@@ -135,14 +135,14 @@ def _agent(owner: str = OWNER) -> str:
 
 
 def _bindings(agent_slug: str = "approver", person: str = THIRD) -> dict:
-    return {"reviewer": {"agent": agent_slug}, "checker": {"person": person}}
+    return {"reviewer": {"kind": "agent", "value": agent_slug}, "checker": {"kind": "person", "value": person}}
 
 
 def test_a_destination_must_be_fixed_in_the_definition_and_never_come_from_output(running):
     from src.workflows import contracts
 
     contract = contracts.get_contract(CONTRACT)
-    bindings = {"chan": {"slack_channel": "#alerts"}}
+    bindings = {"chan": {"kind": "slack_channel", "value": "#alerts"}}
     good = _ctx(
         running, body={"call": CONTRACT, "input": {"channel": "$bindings.chan", "text": "$x"}}, bindings=bindings
     )
@@ -379,14 +379,14 @@ def test_a_connection_is_the_binding_named_after_the_provider_and_nothing_fuzzy(
         get_by_name=lambda v: next((s for s in sources.values() if s["name"] == v), None),
     )
     monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: repo)
-    by_id = _ctx(running, bindings={"linear": {"connection": "linear-id"}})
-    by_name = _ctx(running, bindings={"linear": {"connection": "Linear"}})
+    by_id = _ctx(running, bindings={"linear": {"kind": "connection", "value": "linear-id"}})
+    by_name = _ctx(running, bindings={"linear": {"kind": "connection", "value": "Linear"}})
     assert common.find_connection(by_id, "linear")["id"] == "linear-id"
     assert common.find_connection(by_name, "linear")["id"] == "linear-id"
     with pytest.raises(ActionBlocked):
-        common.find_connection(_ctx(running, bindings={"tracker": {"connection": "linear-id"}}), "linear")
+        common.find_connection(_ctx(running, bindings={"tracker": {"kind": "connection", "value": "linear-id"}}), "linear")
     with pytest.raises(ActionBlocked):
-        common.find_connection(_ctx(running, bindings={"linear": {"connection": "linear"}}), "linear")
+        common.find_connection(_ctx(running, bindings={"linear": {"kind": "connection", "value": "linear"}}), "linear")
 
 
 def test_optional_fields_given_empty_count_as_omitted_and_required_ones_are_refused():

@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from src.workflows.actions.common import digest_of
+from src.workflows.actions.common import binding_value, digest_of
 from src.workflows.engine.executors import ApprovalState, EffectPlan, StepContext
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, WorkflowError
 
@@ -484,8 +484,8 @@ def persisted_verdict(run: Mapping[str, Any] | None) -> Verdict | None:
 def _person_id(ctx: StepContext, binding: str) -> str | None:
     from src.repositories import users_repo
 
-    value = (ctx.bindings.get(binding) or {}).get("person")
-    if not isinstance(value, str) or not value:
+    value = binding_value(ctx.bindings, binding, ("person",))
+    if value is None:
         return None
     repo = users_repo()
     user = repo.get_by_id(value) or repo.get_by_email_ci(value)
@@ -495,8 +495,8 @@ def _person_id(ctx: StepContext, binding: str) -> str | None:
 def _agent_id(ctx: StepContext, binding: str) -> str | None:
     from src.repositories import agents_repo
 
-    value = (ctx.bindings.get(binding) or {}).get("agent")
-    if not isinstance(value, str) or not value:
+    value = binding_value(ctx.bindings, binding, ("agent",))
+    if value is None:
         return None
     agent = agents_repo().get_by_slug(ctx.owner_user_id, value)
     return str(agent["id"]) if agent else None

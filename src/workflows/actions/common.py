@@ -72,16 +72,12 @@ def validate_input(
     return out
 
 
-def binding_values(bindings: Mapping[str, Mapping[str, str]], kinds: tuple[str, ...]) -> dict[str, str]:
-    found: dict[str, str] = {}
-    for name, body in bindings.items():
-        if not isinstance(body, Mapping):
-            continue
-        for kind in kinds:
-            value = body.get(kind)
-            if isinstance(value, str) and value:
-                found[name] = value
-    return found
+def binding_value(bindings: Mapping[str, Mapping[str, str]], name: str, kinds: tuple[str, ...]) -> str | None:
+    body = bindings.get(name)
+    if not isinstance(body, Mapping) or body.get("kind") not in kinds:
+        return None
+    value = body.get("value")
+    return value if isinstance(value, str) and value else None
 
 
 @dataclass(frozen=True)
@@ -106,7 +102,7 @@ def verify_destinations(
         match = BINDING_REF.match(raw) if isinstance(raw, str) else None
         if match is not None:
             name = match.group(1)
-            bound = binding_values(ctx.bindings, field.binding_kinds).get(name)
+            bound = binding_value(ctx.bindings, name, field.binding_kinds)
             if bound is None or bound != value:
                 raise ActionRefused(
                     f"the {field.path} no longer matches the binding {name!r} fixed at activation",
@@ -127,9 +123,8 @@ def verify_destinations(
 def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
     from src.repositories import mcp_sources_repo
 
-    binding = ctx.bindings.get(provider)
-    value = binding.get("connection") if isinstance(binding, Mapping) else None
-    if not isinstance(value, str) or not value:
+    value = binding_value(ctx.bindings, provider, ("connection",))
+    if value is None:
         raise ActionBlocked(
             f"the workflow needs a binding named {provider!r} of kind connection", code="connection_missing"
         )
