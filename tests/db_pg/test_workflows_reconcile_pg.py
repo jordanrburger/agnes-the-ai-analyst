@@ -13,11 +13,11 @@ from src.workflows.locks import lock_root
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
 from tests.db_pg.test_workflows_engine_pg import BASIC, READ_OUT, _root, _save, _tick
-from tests.db_pg.test_workflows_pg import _run_blocked
+from tests.db_pg.test_workflows_pg import OWNER, _run_blocked
 
 pytestmark = pytest.mark.pg_only
 
-OWNER, LENDER, DEPUTY, STRANGER = "wfr-owner", "wfr-lender", "wfr-deputy", "wfr-stranger"
+LENDER, DEPUTY, STRANGER = "wfr-lender", "wfr-deputy", "wfr-stranger"
 
 
 @pytest.fixture(autouse=True)
