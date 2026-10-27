@@ -20,7 +20,7 @@ export function sliceKey(editor: Editor, from: number, to: number): string {
   return JSON.stringify(editor.state.doc.slice(from, to, true).toJSON())
 }
 
-function candidateHolds(candidate: PmNode, extensions: () => AnyExtension[]): boolean {
+export function candidateHolds(candidate: PmNode, extensions: () => AnyExtension[]): boolean {
   const scratch = new Editor({ extensions: extensions(), content: candidate.toJSON() })
   try {
     const body = serializeBody(scratch)
@@ -75,7 +75,7 @@ export function applyRange(
   }
 }
 
-function commit(editor: Editor, tr: Transaction): void {
+export function commit(editor: Editor, tr: Transaction): void {
   tr.setMeta('addToHistory', true)
   editor.view.dispatch(closeHistory(tr))
   editor.view.dispatch(closeHistory(editor.view.state.tr))
@@ -143,7 +143,7 @@ export function summaryPosition(doc: PmNode, mode: EditorMode = 'document'): num
   return position
 }
 
-function withoutAutolinks(node: JSONContent, source: string): JSONContent {
+export function withoutAutolinks(node: JSONContent, source: string): JSONContent {
   const explicit = new Set(
     Array.from(source.matchAll(/\]\(\s*<?([^)\s>]+)/g), (match) => match[1] as string),
   )

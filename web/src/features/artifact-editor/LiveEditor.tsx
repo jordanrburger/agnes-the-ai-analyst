@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import type { Node as PmNode } from '@tiptap/pm/model'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useNavigate } from '@tanstack/react-router'
@@ -9,6 +10,8 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } from './api'
 import { Autosaver, digest, type SaveStatus } from './autosave'
+import { applyEdit } from './assistant/applyEdit'
+import type { EditOperation } from './assistant/blockEdit'
 import { currentTarget } from './assistant/proposal'
 import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
@@ -673,6 +676,8 @@ export function LiveEditor({
         insertDiagram(editor, position, figureHtml, () => editorExtensions()),
       insertMarkdown: (position: number, markdown: string) =>
         insertMarkdown(editor, position, markdown, () => editorExtensions()),
+      applyEdit: (operations: EditOperation[], expected: PmNode) =>
+        applyEdit(editor, operations, expected, () => editorExtensions()),
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 
