@@ -286,3 +286,81 @@ def test_a_stale_acknowledgement_cannot_consent_to_a_new_reply_domain(svc, monke
             definition_version=1,
         )
     assert _requirement(artifact_id, definition).disclosure_digest != reviewed.disclosure_digest
+
+
+def _record_ctx(run, step, fence=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(root_run_id=run["root_run_id"], step_run_id=step["id"], fence=fence)
+
+
+def test_a_stale_snapshot_update_cannot_erase_the_send_record(svc):  # noqa: F811
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+    from src.workflows.actions import email
+
+    run = _running_run(_activate(_save(svc)))
+    step = workflow_runs_repo().ensure_step_run(run["id"], "do[0].note")
+    engine = workflow_engine_repo()
+    stale = engine.get_step(step["id"])
+    record = {
+        "message_id": "<wf-x@agnes.invalid>",
+        "reply_address": "r@agnes.invalid",
+        "mailbox": "b@h",
+        "recipients": ["a@x.invalid"],
+        "send_started_at": "2026-10-27T12:00:00+00:00",
+    }
+    email.persist_send_record(_record_ctx(run, step), record)
+    engine.update_step(
+        run["root_run_id"],
+        step["id"],
+        fence=None,
+        state="blocked",
+        decision={**(stale["decision"] or {}), "outcome_unknown": True},
+    )
+    after = engine.get_step(step["id"])
+    assert after["decision"]["send_record"] == record
+    assert after["decision"]["outcome_unknown"] is True
+
+
+def test_the_record_is_merged_without_replacing_what_the_step_already_decided(svc):  # noqa: F811
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+    from src.workflows.actions import email
+
+    run = _running_run(_activate(_save(svc)))
+    step = workflow_runs_repo().ensure_step_run(run["id"], "do[0].note")
+    engine = workflow_engine_repo()
+    engine.update_step(run["root_run_id"], step["id"], fence=None, decision={"waiting": "approval"})
+    email.persist_send_record(
+        _record_ctx(run, step),
+        {
+            "message_id": "m",
+            "reply_address": "r",
+            "mailbox": "b",
+            "recipients": ["a"],
+            "send_started_at": "2026-10-27T12:00:00+00:00",
+        },
+    )
+    decision = engine.get_step(step["id"])["decision"]
+    assert decision["waiting"] == "approval" and decision["send_record"]["message_id"] == "m"
+
+
+def test_a_worker_that_lost_its_lease_cannot_save_the_record(svc):  # noqa: F811
+    from src.repositories import workflow_engine_repo, workflow_runs_repo
+    from src.workflows.actions import email
+    from src.workflows.fence import LeaseLost
+    from src.workflows.fence import Fence
+
+    run = _running_run(_activate(_save(svc)))
+    step = workflow_runs_repo().ensure_step_run(run["id"], "do[0].note")
+    with pytest.raises(LeaseLost):
+        email.persist_send_record(
+            _record_ctx(run, step, Fence("no-such-job", "token")),
+            {
+                "message_id": "m",
+                "reply_address": "r",
+                "mailbox": "b",
+                "recipients": ["a"],
+                "send_started_at": "2026-10-27T12:00:00+00:00",
+            },
+        )
+    assert "send_record" not in (workflow_engine_repo().get_step(step["id"])["decision"] or {})

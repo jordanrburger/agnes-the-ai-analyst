@@ -252,6 +252,7 @@ def test_every_reply_carries_its_own_source_label():
         [f"{TRUSTED}; dmarc=fail", f"{TRUSTED}; dmarc=pass"],
         [f"{TRUSTED}; dkim=pass header.from=example.invalid"],
         [f"{TRUSTED}; dmarc=passX"],
+        [f"{TRUSTED}; spf=pass (note \\); dmarc=pass )"],
     ],
 )
 def test_a_dmarc_pass_must_be_the_structured_result_of_the_topmost_trusted_header(auth):
@@ -266,6 +267,7 @@ def test_a_dmarc_pass_must_be_the_structured_result_of_the_topmost_trusted_heade
         [f"{TRUSTED} 1; DMARC=PASS"],
         [f"{TRUSTED}; dmarc=pass", f"{TRUSTED}; dmarc=fail"],
         ["evil.example; dmarc=fail", f"{TRUSTED}; dmarc=pass"],
+        [f"{TRUSTED}; dmarc=pass (a comment \\) here)"],
     ],
 )
 def test_a_genuine_dmarc_pass_is_accepted(auth):
@@ -320,6 +322,7 @@ class FakeImap:
     sections: ClassVar[dict] = {"1": b"Thanks, yes."}
     header_blob: ClassVar[bytes] = b"Subject: hi\r\n\r\n"
     internaldate: ClassVar[str] = '"27-Oct-2026 12:30:00 +0000"'
+    structure_items: ClassVar[list | None] = None
 
     def __init__(self, host, port, **kwargs):
         self.commands: list[tuple] = []
@@ -341,6 +344,8 @@ class FakeImap:
             return "OK", [b"3 4"]
         what = " ".join(str(a) for a in args)
         if "BODYSTRUCTURE" in what:
+            if self.structure_items is not None:
+                return "OK", self.structure_items
             return "OK", [f"4 (UID 4 BODYSTRUCTURE {self.structure})".encode()]
         if "HEADER" in what:
             limit = int(what.split("<0.")[1].split(">")[0]) if "<0." in what else None
@@ -373,6 +378,7 @@ def imap(monkeypatch):
     FakeImap.sections = {"1": b"Thanks, yes."}
     FakeImap.header_blob = b"Subject: hi\r\n\r\n"
     FakeImap.internaldate = '"27-Oct-2026 12:30:00 +0000"'
+    FakeImap.structure_items = None
     monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeImap)
     return FakeImap
 
@@ -467,3 +473,42 @@ def test_a_structure_with_too_many_parts_is_not_walked(imap):
     imap.structure = f'({parts} "MIXED" NIL NIL NIL NIL)'
     result = rm.open_mailbox(SECRET).fetch_text(4, 1000)
     assert result.text == "" and result.truncated is True
+
+
+def test_a_structure_sent_as_imap_literals_is_parsed_like_quoted_strings(imap):
+    imap.structure_items = [
+        (b'4 (UID 4 BODYSTRUCTURE ("TEXT" {5}', b"PLAIN"),
+        b' ("CHARSET" "UTF-8") NIL NIL "7BIT" 11 1 NIL NIL NIL))',
+    ]
+    result = rm.open_mailbox(SECRET).fetch_text(4, 1000)
+    assert result.text == "Thanks, yes." and result.html_only is False
+
+
+def test_a_literal_holding_quotes_and_backslashes_stays_one_string(imap):
+    imap.structure_items = [
+        (b'4 (UID 4 BODYSTRUCTURE ("TEXT" "PLAIN" ("NAME" {7}', b'a"b\\c(d'),
+        b' ) NIL NIL "7BIT" 11 1 NIL NIL NIL))',
+    ]
+    assert rm.open_mailbox(SECRET).fetch_text(4, 1000).text == "Thanks, yes."
+
+
+def test_a_multipart_marked_as_an_attachment_is_not_descended_into(imap):
+    imap.structure = (
+        '(("TEXT" "HTML" ("CHARSET" "UTF-8") NIL NIL "7BIT" 20 1 NIL NIL NIL)'
+        '(("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 9 1 NIL NIL NIL) '
+        '"MIXED" ("BOUNDARY" "i") ("ATTACHMENT" ("FILENAME" "a.eml")) NIL NIL) '
+        '"MIXED" ("BOUNDARY" "b") NIL NIL NIL)'
+    )
+    imap.sections = {"1": b"<p>hi</p>", "2.1": b"Approved."}
+    result = rm.open_mailbox(SECRET).fetch_text(4, 1000)
+    assert result.text == "" and result.html_only is True
+
+
+def test_an_oversized_structure_response_is_refused_before_it_is_parsed(imap, monkeypatch):
+    def explode(text):
+        raise AssertionError("an oversized structure must not be parsed")
+
+    monkeypatch.setattr(rm, "parse_structure", explode)
+    imap.structure_items = [(b"4 (UID 4 BODYSTRUCTURE (", b"x" * (rm.MAX_STRUCTURE_BYTES + 1)), b"))"]
+    with pytest.raises(rm.MailboxError):
+        rm.open_mailbox(SECRET).fetch_text(4, 1000)

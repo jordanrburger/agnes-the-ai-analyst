@@ -414,3 +414,19 @@ def test_a_send_without_usable_reply_routing_is_refused(planning, monkeypatch, t
     monkeypatch.setattr(rm, "reply_address_template", lambda: template)
     with pytest.raises(ActionBlocked):
         email.EmailSend().plan(_planning_ctx())
+
+
+def test_a_lost_lease_while_saving_the_record_stops_the_send(send_ready, monkeypatch):
+    from src.workflows.fence import LeaseLost
+
+    def lose(ctx, record):
+        raise LeaseLost("lease gone")
+
+    monkeypatch.setattr(email, "persist_send_record", lose)
+
+    def never(*args, **kwargs):
+        raise AssertionError("the relay must not be contacted")
+
+    monkeypatch.setattr(mail_send, "deliver", never)
+    with pytest.raises(LeaseLost):
+        send_ready.send(_ctx(), _plan(), ATTEMPT)
