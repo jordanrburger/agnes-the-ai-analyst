@@ -1,7 +1,7 @@
 """Issue triage: a responder and triage state per issue report, the assignment history, the rubric
 
-Revision ID: 0424_issue_triage
-Revises: 0423_workflow_restored_from
+Revision ID: 0425_issue_triage
+Revises: 0424_workflow_jira_trigger
 Create Date: 2026-10-28
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0424_issue_triage"
-down_revision: str | Sequence[str] | None = "0423_workflow_restored_from"
+revision: str = "0425_issue_triage"
+down_revision: str | Sequence[str] | None = "0424_workflow_jira_trigger"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
