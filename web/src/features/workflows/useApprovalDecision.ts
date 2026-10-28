@@ -32,7 +32,9 @@ export function useApprovalDecision(api: ApiClient, refresh: readonly (readonly 
       await refetch()
     },
     onError: async (error: unknown) => {
-      setProblem(workflowError(error))
+      const message = workflowError(error)
+      setProblem(message)
+      toast.error(message)
       await refetch()
     },
   })

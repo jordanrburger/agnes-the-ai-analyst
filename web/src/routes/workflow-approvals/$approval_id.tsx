@@ -4,6 +4,7 @@ import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
 import { ApprovalConfirm, ApprovalDetail } from '../../features/workflows/ApprovalDecision'
 import { APPROVAL_KEY } from '../../features/workflows/keys'
+import { humanize } from '../../features/workflows/present'
 import type { WorkflowApprovalDetail } from '../../features/workflows/types'
 import { useApprovalDecision } from '../../features/workflows/useApprovalDecision'
 import { AppLink, DetailPage, Note, StateView } from '../../patterns'
@@ -76,7 +77,10 @@ function WorkflowApproval({ id }: { id: string }) {
         eyebrow: 'Workflow approval',
         title: approval.workflow_title?.trim() || 'Workflow approval',
         facts: [
-          { label: 'Step', value: approval.step ?? '—' },
+          {
+            label: 'Step',
+            value: approval.step ? <span title={approval.step}>{humanize(approval.step)}</span> : '—',
+          },
           { label: 'Action', value: approval.contract ?? '—' },
         ],
       })}
