@@ -1354,6 +1354,9 @@ The reason the owner gives when activating a Workflow Version, including when re
 One execution of an activated Workflow Version, started by hand, by a schedule or as a Nested Workflow. _(not built yet)_
 _Avoid_: Job, execution, instance
 
+**Workflow Replay**:
+A Test run of the active Workflow Version over an earlier run's input and event time. It copies what the earlier run received, simulates every write, does not touch the live record of events already seen, and links back to the run it replayed. Distinct from running a Workflow again from a step, which reuses saved step results.
+
 **Workflow Step**:
 One unit of a Workflow: an agent step, a call, a human step, a nested workflow or a dedupe, arranged by do, switch, fork and for. Distinct from a Report action.
 _Avoid_: Task, node, stage

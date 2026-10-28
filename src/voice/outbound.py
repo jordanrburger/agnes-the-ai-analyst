@@ -14,15 +14,33 @@ from typing import Any
 from src.audit_helpers import log_safe
 from src.voice.config import VoiceNotConfigured, outbound_config, require_voice_ready
 from src.voice.enrolment import normalize_e164
-from src.voice.outbound_prompt import compose_instruction, language_of, opening_turn
+from src.voice.outbound_prompt import (
+    HELLO_PROBE,
+    clean_heard,
+    compose_instruction,
+    language_of,
+    opening_turn,
+)
 from src.voice.prompt import apology_text
-from src.voice.twilio import TwilioClient, TwilioRefused, TwilioUncertain, twiml_say_then_stream
+from src.voice.twilio import (
+    TwilioClient,
+    TwilioRefused,
+    TwilioUncertain,
+    twiml_listen_first,
+    twiml_say_hangup,
+    twiml_say_then_listen,
+    twiml_say_then_stream,
+)
 
 logger = logging.getLogger(__name__)
 
 STATUS_PATH = "/api/voice/twilio/status"
 STREAM_PATH = "/api/voice/twilio/stream"
+OPENING_PATH = "/api/voice/twilio/outbound/opening"
 STREAM_KEY_PREFIX = "voice-stream:"
+OPENING_KEY_PREFIX = "voice-opening:"
+HEARD_KEY_PREFIX = "voice-heard:"
+ANSWER_STAGE = "answer"
 STREAM_TOKEN_TTL_SECONDS = 180
 RINGING_TIMEOUT_S = 30
 QUEUE_WAIT_S = 60
@@ -349,7 +367,7 @@ def _ensure_voice_call(
     snapshot = {
         "model": config.model,
         "api_version": config.api_version,
-        "voice_name": settings.get("voice_name") or config.default_voice,
+        "voice_name": pinned_voice(row)[0] or settings.get("voice_name") or config.default_voice,
         "language": language_of(str(row["language"])),
         "instruction_text": "",
         "agent_name": pinned_names(row, "", agent.get("name") or agent.get("slug") or "")[0],
@@ -397,9 +415,15 @@ def _submit(
     language = language_of(str(row["language"]))
     token = secrets.token_urlsafe(32)
     claims = {"call_id": str(row["voice_call_id"]), "call_sid": "", "account_sid": str(credentials.twilio_account_sid)}
-    twiml = disclosure_twiml(row, base, token, language)
+    twiml = (
+        opening_gather_twiml(row, base, language)
+        if listens_first(row)
+        else disclosure_twiml(row, base, token, language)
+    )
     try:
         coordination().kv_set(f"{STREAM_KEY_PREFIX}{token}", json.dumps(claims), ttl_s=STREAM_TOKEN_TTL_SECONDS)
+        if listens_first(row):
+            coordination().kv_set(f"{OPENING_KEY_PREFIX}{row['correlation_id']}", token, ttl_s=STREAM_TOKEN_TTL_SECONDS)
     except CoordinationUnavailable as exc:
         raise OutboundRefusal(
             "coordination_unavailable", "the call stream could not be prepared", transient=True
@@ -441,13 +465,36 @@ def disclosure_of(row: dict[str, Any]) -> str:
     return text
 
 
+def approved_input(row: dict[str, Any]) -> dict[str, Any]:
+    return ((row.get("plan") or {}).get("payload") or {}).get("input") or {}
+
+
+def pinned_voice(row: dict[str, Any]) -> tuple[str | None, str | None]:
+    approved = approved_input(row)
+    name, gender = approved.get("voice_name"), approved.get("voice_gender")
+    return (str(name) if name else None, str(gender) if gender else None)
+
+
+def listens_first(row: dict[str, Any]) -> bool:
+    return pinned_voice(row)[1] is not None
+
+
+def _say_language(language: str) -> str:
+    return "cs-CZ" if language == "cs" else "en-US"
+
+
+def opening_gather_twiml(row: dict[str, Any], base: str, language: str) -> str:
+    action = f"{base}{OPENING_PATH}?oc={row['correlation_id']}"
+    return twiml_listen_first(action, _say_language(language))
+
+
 def disclosure_twiml(row: dict[str, Any], base: str, token: str, language: str) -> str:
     return twiml_say_then_stream(
         disclosure_of(row),
         _ws_base(base) + STREAM_PATH,
         {"token": token},
         apology_text(language),
-        "cs-CZ" if language == "cs" else "en-US",
+        _say_language(language),
     )
 
 
@@ -565,35 +612,102 @@ def bind_sid(row: dict[str, Any], sid: str) -> dict[str, Any] | None:
     return updated
 
 
-def on_status(correlation: str, params: dict[str, str]) -> str:
+def _verified_row(correlation: str, params: dict[str, str]) -> dict[str, Any] | None:
     repo = _repo()
     sid = str(params.get("CallSid", ""))
     row = repo.get_by_correlation(correlation) if correlation else None
     if row is None or not _CALL_SID.fullmatch(sid):
         quarantine("uncorrelated", params)
-        return "quarantined"
+        return None
     try:
         destination = normalize_e164(str(params.get("To", "")))
     except ValueError:
         destination = ""
     if destination != row["to_e164"]:
         quarantine("destination_mismatch", params)
-        return "quarantined"
+        return None
     problem = callback_origin_problem(row, params)
     if problem is not None:
         quarantine(problem, params)
-        return "quarantined"
+        return None
     if row.get("twilio_call_sid") and row["twilio_call_sid"] != sid:
         quarantine("sid_mismatch", params)
-        return "quarantined"
+        return None
     if row.get("twilio_call_sid") is None and bind_sid(row, sid) is None:
         quarantine("sid_mismatch", params)
+        return None
+    return repo.get(str(row["id"])) or row
+
+
+def on_status(correlation: str, params: dict[str, str]) -> str:
+    row = _verified_row(correlation, params)
+    if row is None:
         return "quarantined"
     try:
-        return apply_status(repo.get(str(row["id"])) or row, str(params.get("CallStatus", "")), params)
+        return apply_status(row, str(params.get("CallStatus", "")), params)
     except Exception:
         logger.exception("outbound call %s: the status callback was verified but not applied", row["id"])
         return "deferred"
+
+
+OPENING_DEAD_STATES = ("ended", "result_pending", "done", "failed", "cancelled")
+
+
+def _kv() -> Any:
+    from app.coordination.factory import coordination
+
+    return coordination()
+
+
+def _stored_heard(correlation: str, fresh: str) -> str:
+    kv = _kv()
+    key = f"{HEARD_KEY_PREFIX}{correlation}"
+    kv.lease_acquire(key, json.dumps({"heard": fresh}), ttl_s=STREAM_TOKEN_TTL_SECONDS)
+    stored = kv.lease_owner(key)
+    if stored is None:
+        raise RuntimeError("opening words expired")
+    return str(json.loads(stored).get("heard", ""))
+
+
+def on_opening(correlation: str, params: dict[str, str], stage: str = "") -> str:
+    row = _verified_row(correlation, params)
+    language = language_of(str((row or {}).get("language") or "en"))
+    refusal = twiml_say_hangup(apology_text(language), _say_language(language))
+    if row is None:
+        return refusal
+    if row["state"] in OPENING_DEAD_STATES or row.get("cancel_requested_at") or not listens_first(row):
+        quarantine("opening_not_live", params)
+        return refusal
+    try:
+        token = _kv().kv_get(f"{OPENING_KEY_PREFIX}{correlation}")
+    except Exception:
+        logger.warning("outbound call %s: the opening token could not be read", row["id"], exc_info=True)
+        token = None
+    if not token:
+        quarantine("opening_token_missing", params)
+        return refusal
+    spoken_now = clean_heard(str(params.get("SpeechResult", "")))
+    try:
+        if stage == ANSWER_STAGE:
+            heard, answer = _stored_heard(correlation, ""), spoken_now
+        else:
+            heard, answer = _stored_heard(correlation, spoken_now), ""
+    except Exception:
+        logger.warning("outbound call %s: the opening words could not be kept", row["id"], exc_info=True)
+        quarantine("opening_state_unavailable", params)
+        return refusal
+    silent = not heard
+    if stage != ANSWER_STAGE:
+        spoken = (HELLO_PROBE[language], disclosure_of(row)) if silent else (disclosure_of(row),)
+        action = f"{public_base()}{OPENING_PATH}?oc={correlation}&stage={ANSWER_STAGE}"
+        return twiml_say_then_listen(spoken, action, _say_language(language))
+    return twiml_say_then_stream(
+        (),
+        _ws_base(public_base()) + STREAM_PATH,
+        {"token": token, "heard": heard, "answer": answer, "silent": "true" if silent else "false"},
+        apology_text(language),
+        _say_language(language),
+    )
 
 
 def callback_origin_problem(row: dict[str, Any], params: dict[str, str]) -> str | None:
@@ -931,18 +1045,31 @@ def settle_reservation(row: dict[str, Any], actual: Decimal | None, *, final: bo
         logger.warning("outbound call %s: the budget reservation was not settled", row["id"], exc_info=True)
 
 
-def outbound_instruction(snapshot: dict[str, Any], agent_name: str, language: str) -> str | None:
+def outbound_instruction(
+    snapshot: dict[str, Any], agent_name: str, language: str, heard: str = "", silent: bool = False
+) -> str | None:
     context = _context(snapshot)
     if context is None:
         return None
     row, owner_name = context
+    _voice, gender = pinned_voice(row)
     return compose_instruction(
         agent_name=agent_name,
         owner_name=owner_name,
         language=language,
         questions=[str(q) for q in row["questions"]],
         brief=str(row["brief"]),
+        disclosure=disclosure_of(row) if gender is not None else None,
+        gender=gender,
+        heard=clean_heard(heard),
+        silent=silent,
     )
+
+
+def outbound_listens_first(snapshot: dict[str, Any]) -> bool:
+    call_id = (snapshot.get("outbound") or {}).get("call_id")
+    row = _repo().get(str(call_id)) if call_id else None
+    return bool(row is not None and listens_first(row))
 
 
 def outbound_opening_turn(snapshot: dict[str, Any], agent_name: str, language: str) -> str | None:

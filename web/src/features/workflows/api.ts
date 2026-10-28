@@ -332,6 +332,20 @@ export function workflowsApi(api: ApiClient) {
           },
         }),
       ),
+    startReplay: (
+      id: string,
+      runId: string,
+      expectedActivationId: string | null | undefined,
+    ): Promise<WorkflowRun> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/test-runs', {
+          params: { path: { artifact_id: id } as never },
+          body: {
+            replay_run_id: runId,
+            ...(expectedActivationId ? { expected_activation_id: expectedActivationId } : {}),
+          },
+        }),
+      ),
     approvals: async (id: string): Promise<WorkflowApproval[]> =>
       (
         await unwrap(

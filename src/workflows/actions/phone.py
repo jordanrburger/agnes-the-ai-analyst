@@ -99,6 +99,29 @@ def _limits() -> dict[str, Any]:
     return {"max_call_seconds": seconds, "max_cost_usd": str(reservation_bound(config.model, seconds))}
 
 
+def _effective_voice(agent_id: str) -> str:
+    from src.repositories import agent_voice_settings_repo
+    from src.voice.config import voice_config
+
+    settings = agent_voice_settings_repo().get(agent_id)
+    return str(settings.get("voice_name") or voice_config().default_voice)
+
+
+def voice_content(values: Mapping[str, Any], language: str, agent_name: str, owner_name: str) -> dict[str, str]:
+    from src.voice.gender import voice_gender
+    from src.voice.outbound_prompt import disclosure_with_check
+
+    voice_name = values.get("voice_name")
+    if not voice_name:
+        return {}
+    gender = voice_gender(str(voice_name))
+    return {
+        "voice_name": str(voice_name),
+        "voice_gender": gender,
+        "disclosure": disclosure_with_check(language, gender, agent_name, owner_name),
+    }
+
+
 def pinned(ctx: StepContext, current: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     from src.repositories import workflow_engine_repo
 
@@ -144,6 +167,7 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
             "owner_name": clean_name(str((owner or {}).get("name") or (owner or {}).get("email") or ctx.owner_user_id)),
             "agent_name": clean_name(str(agent.get("name") or agent.get("slug") or "")),
             "limits": _limits(),
+            "voice_name": _effective_voice(str(agent["id"])),
         },
     )
     owner_name = str(values["owner_name"])
@@ -161,6 +185,7 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
         "disclosure": disclosure_text(str(language), agent_name, owner_name),
         "limits": values["limits"],
     }
+    content.update(voice_content(values, str(language), agent_name, owner_name))
     return build_plan(ctx, contract, content=content, destination={"to": number})
 
 

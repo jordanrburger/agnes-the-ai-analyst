@@ -14506,6 +14506,8 @@ def register_foundation_tools(
         seed_run_id: str | None = None,
         idempotency_key: str | None = None,
         input: dict[str, Any] | None = None,
+        replay_run_id: str | None = None,
+        expected_activation_id: str | None = None,
     ) -> dict:
         """Start a test run: reads run live, writes are simulated and labelled. Only the owner may.
 
@@ -14515,7 +14517,11 @@ def register_foundation_tools(
             seed_run_id:     A saved run of the same version whose step outputs seed the test run.
             idempotency_key: Send the same key again to get the same run.
             input:           For a workflow that starts from a form: the answers a submission would carry. Required
-                             then, and refused together with ``seed_run_id``.
+                             then, and refused together with ``seed_run_id`` or ``replay_run_id``.
+            replay_run_id:   An earlier run of this workflow: the active version runs over that run's input and
+                             event context. Not combined with ``from_step`` or ``seed_run_id``.
+            expected_activation_id: With ``replay_run_id``: refuse with ``version_changed`` if the active
+                             activation is another one.
 
         Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
         """
@@ -14527,6 +14533,8 @@ def register_foundation_tools(
                 "seed_run_id": seed_run_id,
                 "idempotency_key": idempotency_key,
                 "input": input,
+                "replay_run_id": replay_run_id,
+                "expected_activation_id": expected_activation_id,
             }.items()
             if v is not None
         }
