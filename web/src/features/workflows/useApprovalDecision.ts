@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
@@ -14,6 +14,11 @@ export function useApprovalDecision(api: ApiClient, refresh: readonly (readonly 
   const [choice, setChoice] = useState<Choice | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
   const [reason, setReason] = useState('')
+  const cancel = useCallback(() => {
+    setChoice(null)
+    setProblem(undefined)
+    setReason('')
+  }, [])
   const refetch = () =>
     Promise.all(refresh.map((key) => queryClient.invalidateQueries({ queryKey: key })))
   const mutation = useMutation({
@@ -46,10 +51,6 @@ export function useApprovalDecision(api: ApiClient, refresh: readonly (readonly 
     choose: setChoice,
     setReason,
     confirm: () => choice && mutation.mutate(choice),
-    cancel: () => {
-      setChoice(null)
-      setProblem(undefined)
-      setReason('')
-    },
+    cancel,
   }
 }

@@ -53,10 +53,6 @@ function Closed({ approval }: { approval: WorkflowApprovalDetail }) {
 
 function WorkflowApprovalRoute() {
   const { approval_id: id } = Route.useParams()
-  return <WorkflowApproval key={id} id={id} />
-}
-
-function WorkflowApproval({ id }: { id: string }) {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => workflowsApi(api), [api])
   const query = useQuery({
@@ -65,6 +61,9 @@ function WorkflowApproval({ id }: { id: string }) {
     retry: false,
   })
   const decision = useApprovalDecision(api, [APPROVAL_KEY(id)])
+  const { cancel } = decision
+
+  useEffect(() => cancel(), [id, cancel])
 
   useEffect(() => {
     document.title = `Workflow approval — ${bootstrap.instance.name}`
@@ -96,7 +95,10 @@ function WorkflowApproval({ id }: { id: string }) {
             approval.state === 'pending' ? (
               <>
                 <ApprovalDetail approval={approval} onDecide={decision.choose} showAction={false} />
-                <ApprovalConfirm decision={decision} open={approval.state === 'pending'} />
+                <ApprovalConfirm
+                  decision={decision}
+                  open={approval.state === 'pending' && decision.choice?.approval.id === approval.id}
+                />
               </>
             ) : (
               <Closed approval={approval} />
