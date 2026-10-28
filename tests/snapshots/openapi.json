@@ -36768,6 +36768,24 @@
         "title": "DeckSlide",
         "type": "object"
       },
+      "DeclaredJiraEvent": {
+        "properties": {
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "site": {
+            "title": "Site",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "project"
+        ],
+        "title": "DeclaredJiraEvent",
+        "type": "object"
+      },
       "DeclinedShareOut": {
         "properties": {
           "decided_at": {
@@ -80021,6 +80039,93 @@
         "title": "RunnerEventPayload",
         "type": "object"
       },
+      "RunsSummaryOut": {
+        "properties": {
+          "average_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Usd"
+          },
+          "has_runs": {
+            "title": "Has Runs",
+            "type": "boolean"
+          },
+          "includes_reserved": {
+            "title": "Includes Reserved",
+            "type": "boolean"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "steps_executed": {
+            "title": "Steps Executed",
+            "type": "integer"
+          },
+          "total_usd": {
+            "title": "Total Usd",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runs",
+          "steps_executed",
+          "total_usd",
+          "includes_reserved",
+          "has_runs",
+          "since",
+          "until"
+        ],
+        "title": "RunsSummaryOut",
+        "type": "object"
+      },
+      "RunsSummaryTimeoutDetail": {
+        "properties": {
+          "error": {
+            "const": "summary_timeout",
+            "title": "Error",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "RunsSummaryTimeoutDetail",
+        "type": "object"
+      },
+      "RunsSummaryTimeoutOut": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/RunsSummaryTimeoutDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RunsSummaryTimeoutOut",
+        "type": "object"
+      },
       "SampleInteraction": {
         "description": "Example dialog shown in the \"Sample interaction\" section.\n\n``assistant`` is markdown \u2014 the API pre-renders to safe HTML in\n``assistant_html`` so the template can inject without a client-side\nmarkdown lib. ``assistant`` stays as the source for copy-paste / future\nre-rendering needs.",
         "properties": {
@@ -106876,6 +106981,22 @@
             "title": "Accepted 24H",
             "type": "integer"
           },
+          "active_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the active version declares.",
+            "title": "Active Start"
+          },
           "armed": {
             "description": "False when this workflow has no webhook trigger; the other fields are empty.",
             "title": "Armed",
@@ -106895,9 +107016,20 @@
           },
           "declared": {
             "default": false,
-            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "description": "True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
             "title": "Declared",
             "type": "boolean"
+          },
+          "declared_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the active version starts on; the latest version's when nothing is active."
           },
           "fire_url": {
             "anyOf": [
@@ -106927,6 +107059,22 @@
             ],
             "title": "Last Delivery At"
           },
+          "latest_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the latest saved version declares.",
+            "title": "Latest Start"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {
@@ -106937,6 +107085,17 @@
               }
             ],
             "title": "Max Concurrent Runs"
+          },
+          "pending_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest saved version starts on, when that differs from the active version's."
           },
           "provider": {
             "anyOf": [
@@ -106988,11 +107147,12 @@
           },
           "provider": {
             "default": "agnes",
-            "description": "How deliveries are signed: agnes, github or linear.",
+            "description": "How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.",
             "enum": [
               "agnes",
               "github",
-              "linear"
+              "linear",
+              "jira"
             ],
             "title": "Provider",
             "type": "string"
@@ -107014,7 +107174,7 @@
                 "type": "null"
               }
             ],
-            "description": "The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.",
+            "description": "The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.",
             "title": "Secret"
           }
         },
@@ -107046,6 +107206,22 @@
             "title": "Accepted 24H",
             "type": "integer"
           },
+          "active_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the active version declares.",
+            "title": "Active Start"
+          },
           "armed": {
             "description": "False when this workflow has no webhook trigger; the other fields are empty.",
             "title": "Armed",
@@ -107065,9 +107241,20 @@
           },
           "declared": {
             "default": false,
-            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "description": "True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
             "title": "Declared",
             "type": "boolean"
+          },
+          "declared_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the active version starts on; the latest version's when nothing is active."
           },
           "fire_url": {
             "anyOf": [
@@ -107097,6 +107284,22 @@
             ],
             "title": "Last Delivery At"
           },
+          "latest_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the latest saved version declares.",
+            "title": "Latest Start"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {
@@ -107107,6 +107310,17 @@
               }
             ],
             "title": "Max Concurrent Runs"
+          },
+          "pending_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest saved version starts on, when that differs from the active version's."
           },
           "provider": {
             "anyOf": [
@@ -212762,9 +212976,18 @@
     },
     "/api/workflows/{artifact_id}/runs": {
       "get": {
-        "description": "The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off.",
+        "description": "The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off.",
         "operationId": "list_runs_api_workflows__artifact_id__runs_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "limit",
@@ -212778,7 +213001,7 @@
             }
           },
           {
-            "description": "A run id: only runs older than it.",
+            "description": "A run id: only runs older than it. An id that is not this workflow's returns no runs.",
             "in": "query",
             "name": "before",
             "required": false,
@@ -212792,8 +213015,96 @@
                   "type": "null"
                 }
               ],
-              "description": "A run id: only runs older than it.",
+              "description": "A run id: only runs older than it. An id that is not this workflow's returns no runs.",
               "title": "Before"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created at or after it.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created at or after it.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created before it. Default: now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created before it. Default: now.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "running",
+                      "needs_you",
+                      "failed",
+                      "stopped",
+                      "finished"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "live or test; omitted: both.",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "live",
+                    "test"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "live or test; omitted: both.",
+              "title": "Mode"
             }
           },
           {
@@ -212834,11 +213145,40 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "properties": {
+                            "error": {
+                              "const": "invalid_filter",
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "title": "InvalidFilterOut",
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`."
           }
         },
         "summary": "List Runs",
@@ -212913,6 +213253,198 @@
           }
         },
         "summary": "Start Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/runs/summary": {
+      "get": {
+        "description": "Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included.",
+        "operationId": "runs_summary_api_workflows__artifact_id__runs_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created at or after it.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created at or after it.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created before it. Default: now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created before it. Default: now.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "running",
+                      "needs_you",
+                      "failed",
+                      "stopped",
+                      "finished"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "live or test; omitted: both.",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "live",
+                    "test"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "live or test; omitted: both.",
+              "title": "Mode"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "properties": {
+                            "error": {
+                              "const": "invalid_filter",
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "title": "InvalidFilterOut",
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsSummaryTimeoutOut"
+                }
+              }
+            },
+            "description": "The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`."
+          }
+        },
+        "summary": "Runs Summary",
         "tags": [
           "workflows"
         ]

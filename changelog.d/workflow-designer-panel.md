@@ -1,0 +1,2 @@
+### Added
+- **A workflow can now be changed in a chat beside its live diagram** (behind the `agent_workflows` switch). People who can edit a workflow get "Edit with designer" on its Diagram tab: ask for a change and the assistant saves it as a new draft version and the diagram redraws, with a line saying which version is drawn and which is active. "Restore version K" saves an earlier version as a new one. Readers, deputies and trashed workflows do not get the designer, and the chat refuses to continue once edit access is removed.
