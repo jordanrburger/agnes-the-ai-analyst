@@ -31981,6 +31981,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Approval
+         * @description One workflow approval, for the person it was asked of, or for the owner or an active deputy of an owner-routed one. It needs no access to the workflow itself.
+         */
+        get: operations["show_approval_api_workflow_approvals__approval_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-approvals/{approval_id}/decision": {
         parameters: {
             query?: never;
@@ -37933,6 +37953,69 @@ export interface components {
             message: string;
             /** Path */
             path: string;
+        };
+        /** ApprovalDetail */
+        ApprovalDetail: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /**
+             * Content
+             * @description The exact destination, payload and evidence digests; null when the content cannot be verified.
+             */
+            content?: {
+                [key: string]: unknown;
+            } | null;
+            /** Contract */
+            contract?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Evidence Digest */
+            evidence_digest: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Owner Routed */
+            owner_routed: boolean;
+            /** Payload Hash */
+            payload_hash: string;
+            /** Policy */
+            policy: string;
+            /** Policy Digest */
+            policy_digest: string;
+            /**
+             * Reason Required
+             * @description True when rejecting needs a reason, because the action sits inside a rework block that repeats with it.
+             * @default false
+             */
+            reason_required: boolean;
+            /** Run Id */
+            run_id?: string | null;
+            /** Stage */
+            stage: number;
+            /**
+             * State
+             * @description pending, approved, consumed, denied, expired or cancelled; a pending approval past its deadline reads expired.
+             */
+            state: string;
+            /** Step */
+            step?: string | null;
+            /**
+             * Workflow Title
+             * @description The workflow's title, shown even to a reader without access to the workflow.
+             */
+            workflow_title?: string | null;
+            /**
+             * Workflow Url
+             * @description Where the reader may open the workflow; null when they have no access to it.
+             */
+            workflow_url?: string | null;
         };
         /** ApprovalItem */
         ApprovalItem: {
@@ -139606,6 +139689,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApprovalList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_approval_api_workflow_approvals__approval_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDetail"];
                 };
             };
             /** @description Not authenticated */

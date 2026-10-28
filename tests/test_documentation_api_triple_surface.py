@@ -1421,6 +1421,11 @@ _EXEMPT: dict[str, str] = {
         "an agent or a command line is refused by design, so there is no CLI command or MCP tool "
         "(`agnes workflow tasks` and `workflow_tasks` list what is waiting)"
     ),
+    "/api/workflow-approvals/{approval_id}": (
+        "the page a person opens from their Inbox to answer one approval; it shows only what "
+        "`agnes workflow approvals` and `workflow_approvals` already list for that person, so there is no "
+        "separate CLI command or MCP tool"
+    ),
     "/api/workflow-approvals/{approval_id}/decision": (
         "approving or rejecting a workflow action is done only by a person in an interactive web session; "
         "a token, an agent or a command line is refused by design, so there is no CLI command or MCP tool "

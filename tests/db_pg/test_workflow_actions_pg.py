@@ -282,7 +282,7 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
         ]
 
     assert [user for user, _ in open_notices()] == [THIRD]
-    assert open_notices()[0][1].endswith("?tab=approvals")
+    assert open_notices()[0][1] == f"/workflow-approvals/{row['id']}"
     notice = {
         "kind": A.APPROVAL_KIND,
         "title": "t",
