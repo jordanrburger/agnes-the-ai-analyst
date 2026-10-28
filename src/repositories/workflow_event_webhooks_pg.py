@@ -81,7 +81,7 @@ def enqueue_run_event_in(conn: Connection, root_run_id: str, event_type: str) ->
     hooked = conn.execute(
         sa.text(
             "SELECT 1 FROM workflow_event_webhooks w JOIN workflow_runs r ON r.artifact_id = w.workflow_artifact_id "
-            "WHERE r.id = :root AND r.root_run_id = r.id AND w.enabled"
+            "WHERE r.id = :root AND r.root_run_id = r.id AND r.mode = 'live' AND w.enabled"
         ),
         {"root": root_run_id},
     ).first()
