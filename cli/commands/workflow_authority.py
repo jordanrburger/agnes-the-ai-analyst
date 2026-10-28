@@ -73,11 +73,10 @@ def _echo_readiness(body: dict[str, Any]) -> None:
     verdict = "READY" if body["ready"] else "NOT READY"
     typer.echo(f"{verdict}: v{body['version_number']} {body['digest']} ({body['duration_ms']} ms)")
     if "blocking_count" in body:
-        scope = (
-            "connections checked live"
-            if body.get("probe_scope") == "live"
-            else "local checks only; connections not checked live"
-        )
+        scope = {
+            "live": "connections checked live",
+            "recent": "connections judged from recent answers",
+        }.get(body.get("probe_scope"), "local checks only; connections not checked live")
         typer.echo(
             f"  {body['blocking_count']} checks need attention, {body['to_confirm_count']} disclosures to confirm "
             f"when activating ({scope})."
@@ -95,7 +94,7 @@ def _echo_readiness(body: dict[str, Any]) -> None:
         if changes["other"]:
             typer.echo(f"    other settings changed: {', '.join(changes['other'])}")
     for check in body["checks"]:
-        if check["status"] != "ok":
+        if check["status"] != "ok" or check["code"] == "disclosure_acknowledged":
             where = f" {check['path']}" if check["path"] else ""
             typer.echo(f"  {_STATUS_MARK[check['status']]}{where}: {check['message']} [{check['code']}]")
             _echo_fix(check)

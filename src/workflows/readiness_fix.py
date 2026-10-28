@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
 from src.workflows import definition_view as view
 from src.workflows import rights
+from src.workflows.validator import iter_steps
 
 
 @dataclass(frozen=True)
@@ -16,8 +19,17 @@ class Fix:
     admin_link: bool = False
     ask_text: str | None = None
     steps: tuple[tuple[str, str], ...] = ()
+    owner_only: bool = False
+    others_text: str | None = None
 
-    def project(self, *, admin: bool) -> dict[str, Any]:
+    def project(self, *, admin: bool, owner: bool = False) -> dict[str, Any]:
+        if self.owner_only and not owner:
+            return {
+                "fix_text": self.others_text,
+                "fix_link": None,
+                "fix_actor": self.actor,
+                "steps": [{"id": step_id, "label": label} for step_id, label in self.steps],
+            }
         show_link = self.link is not None and (admin or not self.admin_link)
         text = self.text if admin or self.ask_text is None else self.ask_text
         return {
@@ -43,23 +55,35 @@ def own_connection_link(source_id: str) -> str:
     return f"/connections/{quote(source_id, safe='')}"
 
 
-def steps_calling(definition: dict[str, Any], operation: str) -> tuple[tuple[str, str], ...]:
+def step_label(name: str) -> str:
+    words = re.sub(r"[-_]+", " ", name).strip()
+    return words[:1].upper() + words[1:]
+
+
+def _steps_matching(definition: dict[str, Any], wanted: Callable[[str], bool]) -> tuple[tuple[str, str], ...]:
     seen: dict[str, str] = {}
-    for step, contract, _input in view.call_steps(definition):
-        if contract == operation:
-            seen.setdefault(step, step)
+    for name, body in iter_steps(list(definition.get("do") or [])):
+        if isinstance(body, dict) and any(wanted(c) for c in view.step_contracts(definition, name)):
+            seen.setdefault(name, step_label(name))
     return tuple(seen.items())
 
 
-def steps_for_provider(definition: dict[str, Any], provider: str) -> tuple[tuple[str, str], ...]:
+def steps_calling(definition: dict[str, Any], operation: str) -> tuple[tuple[str, str], ...]:
+    return _steps_matching(definition, lambda contract: contract == operation)
+
+
+def steps_for_provider(
+    definition: dict[str, Any], provider: str, covers: Callable[[str], bool] | None = None
+) -> tuple[tuple[str, str], ...]:
     from src.workflows import contracts as contract_registry
 
-    seen: dict[str, str] = {}
-    for step, contract_name, _input in view.call_steps(definition):
-        contract = contract_registry.get_contract(contract_name)
-        if contract is not None and contract.provider.lower() == provider.lower():
-            seen.setdefault(step, step)
-    return tuple(seen.items())
+    def wanted(name: str) -> bool:
+        contract = contract_registry.get_contract(name)
+        if contract is None or contract.provider.lower() != provider.lower():
+            return False
+        return covers is None or covers(name)
+
+    return _steps_matching(definition, wanted)
 
 
 def ask_admin(action: str) -> str:

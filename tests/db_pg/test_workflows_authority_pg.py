@@ -1522,7 +1522,7 @@ def test_a_recorded_acknowledgement_is_shown_only_for_the_same_version_and_diges
     shown = _check(again, "disclosure_acknowledged")
     assert shown.status == "ok" and "acknowledged by wfa-owner when version 1 was activated" in shown.message
     assert again.disclosure["acknowledgements_required"] and not again.ready
-    assert (again.blocking_count, again.to_confirm_count) == (0, 1)
+    assert (again.blocking_count, again.to_confirm_count) == (0, 0)
     with pytest.raises(act.NotReady):
         act.activate(user_id=OWNER, artifact_id=aid, version_number=1, acknowledged=[], prober=prober)
 
@@ -1581,7 +1581,7 @@ def test_each_mutating_gap_names_its_remedy_and_only_an_admin_gets_the_link(worl
     check = mutating()
     assert check.public(admin=True)["fix_link"] == "/admin/mcp-tools/t-slack/grants"
     assert "mutating grant" in check.public(admin=True)["fix_text"]
-    assert "notify" in check.message and "slack.post_message" in check.message and "wfa-owner" in check.message
+    assert "'Notify'" in check.message and "slack.post_message" in check.message and "wfa-owner" in check.message
     plain = check.public(admin=False)
     assert plain["fix_link"] is None and plain["fix_text"].startswith("Ask an admin to ")
     _sql(world, "UPDATE tool_grants SET allow_mutating = TRUE WHERE tool_id = 't-slack'")
@@ -1610,19 +1610,25 @@ def test_two_steps_that_share_one_failure_are_both_named(world):
     _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
     report = readiness(aid, 1, prober=Prober())
     steps = _check(report, "mutating_tool_not_granted").public(admin=True)["steps"]
-    assert sorted(step["id"] for step in steps) == ["notify", "notify_again"]
+    assert sorted(step["label"] for step in steps) == ["Notify", "Notify again"]
 
 
 def test_a_missing_account_connection_names_who_must_connect(world):
     aid = _save(world, consent=True)
     _grant(aid)
     _sql(world, "UPDATE mcp_sources SET scope = 'per_user' WHERE id = 'src-slack'")
-    lender = _check(readiness(aid, 1, prober=Prober()), "connection_not_connected").public(admin=False)
+    lender = _check(readiness(aid, 1, prober=Prober()), "connection_not_connected").public(admin=False, owner=True)
     assert lender["fix_actor"].startswith("person:") and lender["fix_link"] is None
+    assert [step["id"] for step in lender["steps"]] == ["notify"]
 
     own = _save(world)
-    owner = _check(readiness(own, 1, prober=Prober()), "connection_not_connected").public(admin=False)
+    report = readiness(own, 1, prober=Prober())
+    mine = report.public(viewer_id=OWNER)["checks"]
+    owner = next(c for c in mine if c["code"] == "connection_not_connected")
     assert owner["fix_actor"] == "owner" and owner["fix_link"] == "/connections/src-slack"
+    deputy = next(c for c in report.public(viewer_id=DEPUTY)["checks"] if c["code"] == "connection_not_connected")
+    assert deputy["fix_actor"] == "owner" and deputy["fix_link"] is None
+    assert deputy["fix_text"] == "The owner wfa-owner has to connect their slack account"
 
 
 def test_an_unconfigured_connection_is_not_the_same_as_an_inconclusive_check(world, monkeypatch):
@@ -1630,6 +1636,7 @@ def test_an_unconfigured_connection_is_not_the_same_as_an_inconclusive_check(wor
     _sql(world, "UPDATE mcp_sources SET name = 'Renamed' WHERE id = 'src-linear'")
     missing = _check(readiness(aid, 1, prober=Prober()), "connection_not_configured").public(admin=False)
     assert missing["fix_actor"] == "admin" and missing["fix_link"] is None
+    assert missing["steps"] == [{"id": "read", "label": "Read"}]
     assert missing["fix_text"].startswith("Ask an admin to ")
     _sql(world, "UPDATE mcp_sources SET name = 'Linear' WHERE id = 'src-linear'")
 
@@ -1642,6 +1649,17 @@ def test_an_unconfigured_connection_is_not_the_same_as_an_inconclusive_check(wor
     assert inconclusive["fix_actor"] == "owner" and "Check connections" in inconclusive["fix_text"]
     assert report.probe_scope == "live"
     assert readiness(aid, 1, probe=False, prober=Prober()).probe_scope == "local"
+
+
+def test_connections_judged_from_recent_answers_are_not_called_live(world):
+    from src.repositories import mcp_source_status_repo
+
+    aid = _save(world)
+    for source_id in ("src-linear", "src-slack"):
+        mcp_source_status_repo().record_observation(source_id, None, datetime.now(UTC), "reachable")
+    prober = Prober()
+    report = readiness(aid, 1, prober=prober)
+    assert prober.calls == [] and report.probe_scope == "recent"
 
 
 def test_an_unacknowledged_disclosure_is_counted_apart_from_blocking_checks(world):

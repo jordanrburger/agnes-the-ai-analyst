@@ -43,7 +43,7 @@ class Check:
     subject: str | None = None
     fix: fixes.Fix | None = None
 
-    def public(self, *, admin: bool = False) -> dict[str, Any]:
+    def public(self, *, admin: bool = False, owner: bool = False) -> dict[str, Any]:
         return {
             "code": self.code,
             "status": self.status,
@@ -51,7 +51,7 @@ class Check:
             "message": self.message,
             "path": self.path,
             "subject": self.subject,
-            **(self.fix.project(admin=admin) if self.fix else fixes.EMPTY_PROJECTION),
+            **(self.fix.project(admin=admin, owner=owner) if self.fix else fixes.EMPTY_PROJECTION),
         }
 
 
@@ -72,10 +72,12 @@ class ReadinessReport:
     probed_connections: int = 0
     blocking_count: int = 0
     to_confirm_count: int = 0
-    probe_scope: Literal["local", "live"] = "local"
+    probe_scope: Literal["local", "recent", "live"] = "local"
+    owner_user_id: str | None = field(default=None, repr=False)
     active_snapshot: dict[str, Any] | None = field(default=None, repr=False)
 
-    def public(self, *, admin: bool = False) -> dict[str, Any]:
+    def public(self, *, admin: bool = False, viewer_id: str | None = None) -> dict[str, Any]:
+        owner = viewer_id is not None and viewer_id == self.owner_user_id
         return {
             "artifact_id": self.artifact_id,
             "version_number": self.version_number,
@@ -84,7 +86,7 @@ class ReadinessReport:
             "authority_epoch": self.authority_epoch,
             "current_activation_id": self.current_activation_id,
             "changes": self.changes,
-            "checks": [c.public(admin=admin) for c in self.checks],
+            "checks": [c.public(admin=admin, owner=owner) for c in self.checks],
             "disclosure": self.disclosure,
             "duration_ms": self.duration_ms,
             "probed_connections": self.probed_connections,
@@ -214,7 +216,7 @@ def readiness(
         run.red("readiness_failed", f"the readiness check could not finish ({type(exc).__name__})")
     report.checks = run.checks
     report.ready = bool(run.checks) and all(c.status == "ok" for c in run.checks) and report.digest is not None
-    report.probe_scope = "live" if probe else "local"
+    report.probe_scope = _probe_scope(report, run.checks, probe)
     report.to_confirm_count = sum(1 for c in run.checks if c.code == "disclosure_unacknowledged")
     report.blocking_count = sum(1 for c in run.checks if c.status != "ok" and c.code != "disclosure_unacknowledged")
     report.duration_ms = int((time.perf_counter() - started) * 1000)
@@ -231,6 +233,17 @@ def readiness(
             report.duration_ms,
         )
     return report
+
+
+def _probe_scope(report: ReadinessReport, checks: list[Check], probe: bool) -> Literal["local", "recent", "live"]:
+    if not probe:
+        return "local"
+    asked = {"replies_mailbox_reachable", "jira_issue_type_simple"}
+    if report.probed_connections > 0 or any(c.code in asked for c in checks):
+        return "live"
+    if any(c.code == "connection_reachable" for c in checks):
+        return "recent"
+    return "local"
 
 
 def _evaluate(
@@ -251,6 +264,7 @@ def _evaluate(
         return
     report.authority_epoch = int(workflow["authority_epoch"])
     owner = workflow["owner_user_id"]
+    report.owner_user_id = owner
     active = workflow_activations_repo().get_active(run.artifact_id)
     report.current_activation_id = active["id"] if active else None
     report.active_snapshot = active
@@ -811,12 +825,19 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
         run.ok("step_profiles_enforceable", "every step profile can be enforced")
 
 
+def _lender_covers(operations: Collection[str]) -> Callable[[str], bool]:
+    from src.workflows.consents import operation_matches
+
+    return lambda name: operation_matches(tuple(operations), name)
+
+
 def _connection_red(
     run: _Run,
     result: rights.RightsResult,
     ref: str,
     steps: tuple[tuple[str, str], ...],
     *,
+    owner_id: str = "",
     message: str | None = None,
     path: str = "",
     subject: str | None = None,
@@ -834,6 +855,8 @@ def _connection_red(
                 actor="owner",
                 link=fixes.own_connection_link(result.source_id) if result.source_id else None,
                 steps=steps,
+                owner_only=True,
+                others_text=f"The owner {person_name(owner_id)} has to connect their {ref} account",
             )
         else:
             fix = fixes.Fix(
@@ -858,7 +881,7 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
             if source is not None:
                 sources[(owner, key)] = source
         else:
-            _connection_red(run, result, ref, fixes.steps_for_provider(definition, key), subject=key)
+            _connection_red(run, result, ref, fixes.steps_for_provider(definition, key), owner_id=owner, subject=key)
     return sources
 
 
@@ -947,7 +970,7 @@ def _consent_checks(
                 run,
                 access,
                 req.connection_ref or req.connection,
-                fixes.steps_for_provider(definition, req.connection),
+                fixes.steps_for_provider(definition, req.connection, _lender_covers(req.operations)),
                 message=f"{req.person_label}: {access.message}",
                 path=path,
                 subject=req.person_label,

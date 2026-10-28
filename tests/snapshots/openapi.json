@@ -109740,9 +109740,10 @@
             "type": "integer"
           },
           "probe_scope": {
-            "description": "local: connections were not checked live; live: they were asked.",
+            "description": "live: at least one connection was asked in this check; recent: connections were judged from recent answers only; local: connections were not checked.",
             "enum": [
               "local",
+              "recent",
               "live"
             ],
             "title": "Probe Scope",
@@ -109757,7 +109758,7 @@
             "type": "boolean"
           },
           "to_confirm_count": {
-            "description": "Disclosures the owner confirms in the activation dialog.",
+            "description": "Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks.",
             "title": "To Confirm Count",
             "type": "integer"
           },

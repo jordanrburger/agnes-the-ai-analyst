@@ -68,9 +68,14 @@ class WorkflowReadinessOut(BaseModel):
     duration_ms: int
     probed_connections: int
     blocking_count: int = Field(description="Checks that block activation, not counting disclosures to confirm.")
-    to_confirm_count: int = Field(description="Disclosures the owner confirms in the activation dialog.")
-    probe_scope: Literal["local", "live"] = Field(
-        description="local: connections were not checked live; live: they were asked."
+    to_confirm_count: int = Field(
+        description="Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks."
+    )
+    probe_scope: Literal["local", "recent", "live"] = Field(
+        description=(
+            "live: at least one connection was asked in this check; recent: connections were judged from recent "
+            "answers only; local: connections were not checked."
+        )
     )
 
 
@@ -237,11 +242,15 @@ _STATUS: dict[type[Exception], int] = {
 }
 
 
-def _http(exc: E.WorkflowError, *, admin: bool = False) -> HTTPException:
+def _http(exc: E.WorkflowError, *, admin: bool = False, viewer_id: str | None = None) -> HTTPException:
     if isinstance(exc, activation_rules.NotReady):
         return HTTPException(
             status_code=422,
-            detail={"error": "not_ready", "message": exc.message, "readiness": exc.report.public(admin=admin)},
+            detail={
+                "error": "not_ready",
+                "message": exc.message,
+                "readiness": exc.report.public(admin=admin, viewer_id=viewer_id),
+            },
         )
     status = next((code for kind, code in _STATUS.items() if isinstance(exc, kind)), None)
     if status is None:
@@ -335,7 +344,7 @@ def get_readiness(
         version_number=version,
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
-    ).public(admin=is_admin_session(user))
+    ).public(admin=is_admin_session(user), viewer_id=human_id(user))
     return _reduced_readiness(report) if reduced else report
 
 
@@ -416,7 +425,7 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
         artifact = artifacts_repo().get(artifact_id)
         if artifact is None or effective_level(user, artifact) is None:
             return HTTPException(status_code=404, detail={"error": "not_found"})
-    return _http(exc, admin=is_admin_session(user))
+    return _http(exc, admin=is_admin_session(user), viewer_id=human_id(user))
 
 
 @router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)
