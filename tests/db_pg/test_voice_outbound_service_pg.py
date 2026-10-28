@@ -40,6 +40,7 @@ class FakeTwilio:
         self.on_create = None
         self.raises: Exception | None = None
         self.hangup_result = True
+        self.next_sid = SID
         self.info: dict = {"CallStatus": "completed", "CallDuration": "42", "Price": "-0.0130", "PriceUnit": "USD"}
 
     def create_call(self, **kwargs):
@@ -48,7 +49,7 @@ class FakeTwilio:
             self.on_create()
         if self.raises:
             raise self.raises
-        return SID
+        return self.next_sid
 
     def hangup(self, sid):
         self.hung.append(sid)
@@ -252,6 +253,7 @@ def test_the_same_number_may_be_rung_again_right_away(env):
 
     first = place(request(env, "k1"), env["budget"])
     assert finalize_call(first["voice_call_id"], "failed", "hangup")
+    env["twilio"].next_sid = "CA" + "b" * 32
     second = place(request(env, "k2"), env["budget"])
     assert first["id"] != second["id"] and len(env["twilio"].created) == 2
 
