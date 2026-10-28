@@ -10,6 +10,7 @@ import {
   FactList,
   ResourceChip,
   SidePanel,
+  SidePanelSection,
   StateView,
   StatusMark,
   type Fact,
@@ -287,7 +288,13 @@ export function RunOverlayDiagram({
         <div className="tw:flex tw:flex-col tw:gap-4">
           <FactList layout="properties" label="What this step does" facts={stepFacts(does, api)} />
           {origins.length > 0 && (
-            <FactList layout="properties" label={ORIGINS_LABEL} facts={fieldOriginFacts(origins)} />
+            <SidePanelSection title={ORIGINS_LABEL}>
+              <FactList
+                layout="properties"
+                label={ORIGINS_LABEL}
+                facts={fieldOriginFacts(origins)}
+              />
+            </SidePanelSection>
           )}
           {mine.length === 0 ? (
             <StateView

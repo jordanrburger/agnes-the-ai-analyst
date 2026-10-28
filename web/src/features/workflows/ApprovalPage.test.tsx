@@ -21,6 +21,7 @@ describe('Workflow approval page', () => {
 
   it('says where each field of the action comes from, or that it could not be determined', async () => {
     renderAt(PAGE, { [DETAIL]: () => json(APPROVAL_DETAIL) })
+    expect(await screen.findByRole('heading', { name: 'Where the values come from' })).toBeVisible()
     expect(await screen.findByText("from the workflow's channel setting")).toBeInTheDocument()
     expect(screen.getByText('written by the agent in step Assess')).toBeInTheDocument()
   })
