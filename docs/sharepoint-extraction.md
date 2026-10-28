@@ -1289,6 +1289,15 @@ time on the next crawl that lists them; `agnes admin sharepoint extract
 Claims written before this change keep no date until their documents are
 extracted again.
 
+**Only the ontology's types reach the graph.** Before a document's facts
+are sent to ingest, every node whose type is not one of the ontology's
+entity types, every edge whose type is not one of its relationship types,
+and every edge whose endpoint id starts with a type the ontology does not
+have (`for_client:acme`, which ingest would otherwise create as a node of
+type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
+in the pass report. The extraction prompt already asks for this; the check
+makes it hold when the model ignores it.
+
 ## Verifying completeness
 
 "Did we really get everything?" is a live Graph Search count compared
