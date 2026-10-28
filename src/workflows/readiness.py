@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
-from src.workflows import rights, shared_agents
+from src.workflows import rights, shared_agents, web_sources
 from src.workflows.rework import rework_enabled
 
 logger = logging.getLogger(__name__)
@@ -258,6 +258,7 @@ def _evaluate(
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
     _data_read_checks(run, report, definition, owner)
+    _web_read_checks(run, report, definition)
     agents = _agent_checks(run, report, definition, owner)
     loans, loaned_agents = _borrowed_checks(run, definition, owner)
     agents.update(loaned_agents)
@@ -267,6 +268,7 @@ def _evaluate(
     consent_pins = _consent_checks(run, report, definition, owner, connection_sources)
     report.pins["consents"] = consent_pins
     _email_checks(run, report, definition, owner, validated, probe)
+    _phone_checks(run, definition, owner)
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
@@ -417,6 +419,12 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_connection", result.message, path=path)
         elif kind in ("agent", "collection"):
             continue
+        elif kind == "web_domain":
+            problem = web_sources.binding_problem(value)
+            if problem is None:
+                run.ok("binding_web_domain", f"public pages of {value} may be read", path=path)
+            else:
+                run.red("binding_web_domain", problem, path=path)
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
 
@@ -472,6 +480,33 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
             run.red("binding_collection", f"the owner cannot read collection {collection}", path=path)
     report.pins["tables"] = tables
     report.pins["collections"] = collections
+
+
+def _web_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any]) -> None:
+    domains: dict[str, list[str]] = {}
+    for name, contract_name, call_input in view.call_steps(definition):
+        if contract_name != web_sources.FETCH:
+            continue
+        where = f"do.{name}.input.domains"
+        if not web_sources.enabled():
+            run.red("web_reads_off", "web reads are switched off on this instance", path=where, subject=name)
+            continue
+        scope: set[str] = set()
+        for ref in (call_input.get("domains") if isinstance(call_input, dict) else None) or []:
+            found = view.binding_entry(definition, ref) if isinstance(ref, str) else None
+            if found and found[0] == web_sources.BINDING_KIND and web_sources.binding_problem(found[1]) is None:
+                scope.add(found[1])
+        if not scope:
+            run.red("web_domains_missing", f"{name} names no valid web_domain binding", path=where, subject=name)
+            continue
+        domains[name] = sorted(scope)
+        run.ok(
+            "web_domains_pinned",
+            f"{name} may read pages of {', '.join(domains[name])}, pinned at activation",
+            path=where,
+            subject=name,
+        )
+    report.pins["web_domains"] = domains
 
 
 def _agent_owner(definition: dict[str, Any], step: view.AgentStep, owner: str) -> tuple[str | None, str | None]:
@@ -908,6 +943,67 @@ def _email_checks(
         else:
             run.ok("sender_consent_given", f"{email} agreed to send to {recipients}", subject=email)
             report.pins["sender_identity"] = si.pin_for(req, row)
+
+
+def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    from app.switches import switch_value
+    from src.repositories import users_repo
+    from src.voice.config import outbound_config, twilio_credentials, voice_config, voice_credentials
+    from src.voice.outbound import agent_problem, caller_id_for, public_url_problem
+    from src.workflows.actions.phone import PHONE_CONTRACT
+
+    steps = [
+        (name, call_input) for name, contract, call_input in view.call_steps(definition) if contract == PHONE_CONTRACT
+    ]
+    if not steps:
+        return
+    if not switch_value(contract_registry.PHONE_SWITCH):
+        run.red("phone_switched_off", "phone calls from workflows are not turned on on this instance")
+        return
+    if not switch_value("voice_calls"):
+        run.red("voice_switched_off", "voice calls are not turned on on this instance")
+        return
+    run.ok("phone_switches_on", "phone calls and voice calls are turned on")
+    if voice_credentials() is None:
+        run.red("voice_gemini_missing", "the Gemini API key for voice calls is not set")
+    else:
+        run.ok("voice_gemini_set", "the Gemini API key for voice calls is set")
+    if twilio_credentials() is None:
+        run.red("voice_twilio_missing", "the Twilio credentials for voice calls are not set")
+    else:
+        run.ok("voice_twilio_set", "the Twilio credentials for voice calls are set")
+    try:
+        from app.worker.kinds_voice import _extractor
+
+        _extractor()
+        run.ok("phone_extraction_llm", "an extraction model is configured for call summaries")
+    except ValueError:
+        run.red("phone_extraction_llm_missing", "no extraction model is configured, so a call cannot be summarised")
+    url_problem = public_url_problem()
+    if url_problem is not None:
+        run.red(url_problem[0], url_problem[1])
+    else:
+        run.ok("phone_public_url_set", "Twilio can call this instance back over https at its public URL")
+    if outbound_config().max_calls_per_day <= 0:
+        run.red("phone_daily_cap_zero", "voice.outbound.max_calls_per_day is 0, so no call can be placed")
+    config = voice_config()
+    for name, call_input in steps:
+        target = view.resolve_value(definition, (call_input or {}).get("agent"))
+        if not isinstance(target, str):
+            run.red("phone_agent_unknown", "the agent that makes the call is not bound", subject=name)
+            continue
+        result, agent = rights.agent_rights(owner, target)
+        if not result.ok or agent is None:
+            run.red("phone_agent_unavailable", result.message, subject=name)
+            continue
+        user = users_repo().get_by_id(owner)
+        problem = agent_problem(dict(user), agent) if user else ("owner_missing", "the owner account is gone")
+        if problem is not None:
+            run.red("phone_agent_not_allowed", problem[1], subject=name)
+        elif not caller_id_for(str(agent["id"]), config.enrolment_from_number):
+            run.red("phone_caller_id_missing", "no number is set to ring from for this agent", subject=name)
+        else:
+            run.ok("phone_agent_ready", f"agent {target} may call and has a number to ring from", subject=name)
 
 
 def _reply_mailbox_checks(run: _Run, probe: bool) -> None:

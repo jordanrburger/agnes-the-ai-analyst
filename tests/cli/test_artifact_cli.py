@@ -229,6 +229,17 @@ def test_update_keeps_sets_or_clears_the_ref(runner, api, tmp_path, field, flag,
     assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
 
 
+def test_update_always_sends_require_head_and_no_require_head_sends_false(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
+    assert runner.invoke(app, base).exit_code == 0
+    assert api.calls[-1][2]["json"]["require_head"] is True
+    assert runner.invoke(app, [*base, "--no-require-head"]).exit_code == 0
+    assert api.calls[-1][2]["json"]["require_head"] is False
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",

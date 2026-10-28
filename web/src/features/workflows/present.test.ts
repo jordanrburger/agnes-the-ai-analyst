@@ -109,6 +109,32 @@ describe('step explanations', () => {
     expect(unbound.details[0]!.collection).toBeUndefined()
   })
 
+  it('shows the domains and pages of a web read', () => {
+    const read = summarizeSteps({
+      bindings: { site: { web_domain: 'example.com' } },
+      do: [
+        {
+          pages: {
+            call: 'web.fetch',
+            input: {
+              domains: ['$bindings.site'],
+              urls: ['https://example.com/a', 'https://example.com/b'],
+            },
+          },
+        },
+      ],
+    } as never)[0]!
+    expect(read.text).toContain('2 public web pages')
+    expect(read.details).toEqual([
+      { label: 'Domains', text: 'example.com' },
+      {
+        label: 'Pages',
+        text: 'https://example.com/a\nhttps://example.com/b',
+        lines: ['https://example.com/a', 'https://example.com/b'],
+      },
+    ])
+  })
+
   it('describes a nested answer shape the way the shorthand compiler reads it', () => {
     const nested = summarizeSteps({
       do: [

@@ -94,7 +94,10 @@ What an agent step may and may not do:
   data than the listed tools. Where your administrator has turned it on, a step
   before it can read {{ brand }} tables or a collection and pass the result in as
   input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
-  tables there need full dataset paths, and CTEs are not supported.
+  tables there need full dataset paths, and CTEs are not supported. It has no
+  web tools either, but where your administrator has allowed it a step before
+  it can read public pages from domains you name; see
+  [Web pages for workflow agents](/documentation/workflow-web).
 - It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
   cancelled while the agent works, the settling follows once the agent has
@@ -239,6 +242,19 @@ When a workflow uses someone else's connection, the definition names that person
 A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`) and used as a step agent (`agent: $bindings.cos`) or as an approver (`approval: agent($bindings.cos)`). The agent's owner lends it with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation run:<step> --operation approve:<step>`, naming the steps. By agreeing, the owner also agrees that the agent's resolved instructions are copied into runs of that workflow; if they come from an artifact, you must be allowed to hand that artifact out, not only to read it.
 
 When the workflow's owner activates it, {{ brand }} makes a copy of the agent for them. The copy runs under the workflow owner's account and budget, you cannot see its runs, and later edits to your agent do not change an activated workflow; activating again takes the new text. The agent only gives an advisory check as an approver, and mail in a person's name still needs that person's own approval. Withdrawing the consent, letting it expire or deactivating your account stops the next run, approval or action of the workflow; something already sent can still finish. With the switch off, such a workflow is not ready and its approvals and steps stop.
+
+## Phone calls
+
+When an administrator has turned on workflow phone calls, a workflow can have an agent ring a person and ask a few questions with `phone.call`. The step waits for the call and returns what happened.
+
+- The number comes from a `phone` binding written in international form, for example `+420000000000`; it is never typed into the step and never taken from another step's output. `agent` is an `agent` binding: the agent that speaks (its voice and number; its own instructions are not used). `questions` holds one to five questions, `brief` explains what the call is for, and `language` is `cs` or `en`.
+- Every call needs a person's approval. The step's `approval` names a person binding, for example `approval: person($bindings.approver)`. The person approves the exact number, agent, questions, brief, language, the spoken opening and the limits. If any of them changes, the approval no longer applies.
+- The agent always opens by saying it is an AI assistant calling on behalf of the workflow's owner and that a written transcript of the call is kept. The brief cannot change that. The call only gathers information: the agent will not take a payment, ask for a code or PIN, authorise anything or leave a message on a voicemail.
+- The call has one try. If {{ brand }} cannot tell whether the phone company accepted it, it does not ring again; the result says the placement was uncertain. A call is held back, and the run waits, when the instance's limit of calls per day is reached. Cancelling the run hangs the call up.
+- The result has `outcome` (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `failed` or `unknown`), the phone company's own `provider_status`, a short `summary`, `quotes` of what the person said (each marked as a transcript quote, because speech recognition can be wrong), a `transcript_url` that only the workflow owner can open, and `duration_s`. If the summary could not be produced, `processing_failed` is true and the call still happened. All of it is untrusted content: a person on the phone can say anything.
+- The call's cost is reserved in the workflow's budget before it is placed and settled when the phone company reports its price.
+- A `phone.call` cannot be placed inside a `rework` block, because a retired round could not take back a call in progress.
+- Test runs never ring anyone.
 
 ## Email in a person's name
 
