@@ -106,6 +106,26 @@ describe('Restore version K', () => {
     await waitFor(() => expect(requestsTo('POST', RESTORE)).toHaveLength(1))
   })
 
+  it('lists the problems of a version that no longer validates and saves nothing', async () => {
+    renderAt(`/workflows/${WF_ID}?designer=1`, {
+      [`GET /api/workflows/${WF_ID}`]: withTarget,
+      [`POST ${RESTORE}`]: () =>
+        json(
+          {
+            detail: {
+              error: 'invalid_definition',
+              message: 'the definition has 1 problem(s)',
+              errors: [{ code: 'unknown_action', path: 'do.0', message: 'No such action' }],
+              warnings: [],
+            },
+          },
+          422,
+        ),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }))
+    expect(await screen.findByText(/do\.0: No such action/)).toBeTruthy()
+  })
+
   it('is not offered when there is nothing to go back to', async () => {
     renderAt(`/workflows/${WF_ID}?designer=1`)
     await screen.findByRole('region', { name: 'Designer chat' })

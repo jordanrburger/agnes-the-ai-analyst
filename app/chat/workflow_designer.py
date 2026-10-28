@@ -1,15 +1,3 @@
-"""Server-side gate and context of the ``workflow-designer`` chat profile.
-
-The designer panel of the workflow page is a chat session bound to ONE
-workflow. Nothing about the binding is trusted from the client: creating the
-session, resuming it, spawning its runner and every later turn re-check, as
-the session's own owner, that workflows are on, the artifact is a live
-(non-trashed) workflow and the person still holds manage level on it. A
-deputy's view grants nothing. A failed check is a typed
-:class:`~app.chat.artifact_companion.CompanionRefused`, never a fallback to an
-ordinary chat.
-"""
-
 from __future__ import annotations
 
 import dataclasses

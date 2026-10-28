@@ -247,3 +247,36 @@ def test_an_unattended_approval_is_refused_once_the_editor_lost_access(
     manager._repo = SimpleNamespace(get_session=lambda *_: (_ for _ in ()).throw(RuntimeError("db down")))
     assert allow() is False
     assert manager._deliver_local_approval.await_count == 1
+
+
+@pytest.mark.pg_only
+def test_a_crash_respawn_is_refused_once_the_editor_lost_access(state_backend, seeded_app_both, switch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.chat.artifact_companion import CompanionRefused
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+
+    c, owner, wf = _world(seeded_app_both)
+    repo = ChatRepository(None)
+    session = repo.create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
+    )
+    manager = ChatManager.__new__(ChatManager)
+    manager._repo = repo
+    manager._workdir_mgr = MagicMock()
+    manager._workdir_mgr.prepare_session_dir.return_value = "/tmp/designer"
+    live = SimpleNamespace(chat_id=session.id, session_dir=None)
+
+    assert asyncio.run(manager._prepare_companion_respawn(session, live, stage="respawn")) == "/tmp/designer"
+    persona = manager._workdir_mgr.prepare_session_dir.call_args.kwargs["profile"]
+    assert wf in persona.claude_md
+
+    assert c.delete(f"/api/artifacts/{wf}", headers=owner).status_code == 204
+    manager._workdir_mgr.prepare_session_dir.reset_mock()
+    with pytest.raises(CompanionRefused) as refused:
+        asyncio.run(manager._prepare_companion_respawn(session, live, stage="respawn"))
+    assert refused.value.reason == "workflow_trashed"
+    manager._workdir_mgr.prepare_session_dir.assert_not_called()

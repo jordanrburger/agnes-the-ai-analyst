@@ -4360,6 +4360,17 @@ class ChatManager:
             session_dir = await asyncio.to_thread(self._prepare_action_session_dir, session)
             live.session_dir = session_dir
             return session_dir
+        if is_designer_session(session):
+            try:
+                designer_prof = await asyncio.to_thread(resolve_designer_session, session)
+            except CompanionRefused as refused:
+                self._audit_companion_denied(session, refused.reason, stage=stage)
+                raise
+            session_dir = self._workdir_mgr.prepare_session_dir(
+                session.user_email, live.chat_id, profile=designer_prof
+            )
+            live.session_dir = session_dir
+            return session_dir
         if not is_artifact_bound(session):
             return None
         prof, resolution = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage=stage)
