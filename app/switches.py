@@ -283,7 +283,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="store_review_gates",
         purpose="rollout",
-        issue=1,
+        issue=5854,
         introduced="2026-10-28",
         config_keys=("features", "store_review_gates"),
         env_var="",
