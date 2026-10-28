@@ -291,6 +291,8 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
 
     def fill(budget: int) -> None:
         omitted.clear()
+        for _call, _section, _items, key, slot in plan:
+            bundle[key][slot] = []
         used = _size({**bundle, "omitted": []})
         exhausted = False
         for call, section, items, key, slot in plan:

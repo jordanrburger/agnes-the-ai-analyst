@@ -64,3 +64,35 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars)
         assert knowledge._size(bundle) <= max_chars
         assert any(o["section"] == "artifact.head_summary" for o in bundle["omitted"])
+
+
+def test_a_retry_pass_does_not_charge_already_kept_items_twice(monkeypatch):
+    class Svc:
+        class repo:
+            @staticmethod
+            def list_versions(aid):
+                return []
+
+        class decisions:
+            @staticmethod
+            def list_decisions(actor, artifact_id):
+                return {"data": []}
+
+        def head_summary(self, pub):
+            return {"head_summary": None, "head_keywords": []}
+
+        def reader_urls(self, pub):
+            return {"url": None}
+
+        def list_comments(self, actor, artifact_id):
+            return {"scope": "all", "counts": {}, "data": []}
+
+    headings = [{"level": 1, "text": "A", "offset": i} for i in range(6_000)]
+    monkeypatch.setattr(
+        knowledge, "_outline_block", lambda svc, pub: ({"version": 1, "representation": "markdown", "total_chars": 1}, headings)
+    )
+    monkeypatch.setattr(knowledge.links_view, "visible_links", lambda repo, user, aid: {})
+    monkeypatch.setattr(knowledge.links_view, "public_links", lambda links: {})
+    bundle = knowledge.build(Svc(), None, {"id": "abc", "head_version": 1}, "read", {}, max_chars=200_000)
+    assert knowledge._size(bundle) <= 200_000
+    assert len(bundle["outline"]["headings"]) > 4_000
