@@ -145,16 +145,35 @@ def twiml_connect_stream(stream_url: str, parameters: dict[str, str], fallback_t
 
 
 def twiml_say_then_stream(
-    spoken: str, stream_url: str, parameters: dict[str, str], fallback_text: str, language: str
+    spoken: str | tuple[str, ...], stream_url: str, parameters: dict[str, str], fallback_text: str, language: str
 ) -> str:
+    texts = (spoken,) if isinstance(spoken, str) else spoken
+    says = "".join(_say(text, language) for text in texts)
     params = "".join(
         f"<Parameter name={quoteattr(name)} value={quoteattr(value)}/>" for name, value in parameters.items()
     )
     return (
         '<?xml version="1.0" encoding="UTF-8"?><Response>'
-        f"{_say(spoken, language)}<Connect><Stream url={quoteattr(stream_url)}>{params}</Stream></Connect>"
+        f"{says}<Connect><Stream url={quoteattr(stream_url)}>{params}</Stream></Connect>"
         f"{_say(fallback_text, language)}<Hangup/></Response>"
     )
+
+
+GATHER_SPEECH_TIMEOUT_S = 3
+
+
+def twiml_listen_first(action: str, language: str) -> str:
+    attrs = {
+        "input": "speech",
+        "timeout": str(GATHER_SPEECH_TIMEOUT_S),
+        "speechTimeout": "auto",
+        "language": language,
+        "actionOnEmptyResult": "true",
+        "method": "POST",
+        "action": action,
+    }
+    rendered = " ".join(f"{name}={quoteattr(value)}" for name, value in attrs.items())
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response><Gather {rendered}/></Response>'
 
 
 class TwilioClient:
