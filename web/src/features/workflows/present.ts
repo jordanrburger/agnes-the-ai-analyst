@@ -240,7 +240,8 @@ function answerFields(schema: unknown): string {
 function valueText(definition: Definition, value: unknown, loops: ReadonlySet<string>): string {
   if (typeof value === 'string') return describeReferences(resolve(definition, value), loops)
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) return value.map((item) => valueText(definition, item, loops)).join(', ')
+  if (Array.isArray(value))
+    return value.map((item) => valueText(definition, item, loops)).join(', ')
   if (isObj(value))
     return Object.entries(value)
       .map(([key, item]) => `${humanize(key).toLowerCase()} ${valueText(definition, item, loops)}`)
