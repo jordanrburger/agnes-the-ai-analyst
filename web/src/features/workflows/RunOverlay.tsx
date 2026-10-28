@@ -10,6 +10,7 @@ import {
   FactList,
   ResourceChip,
   SidePanel,
+  SidePanelSection,
   StateView,
   StatusMark,
   type Fact,
@@ -21,7 +22,7 @@ import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { isForbidden, isRefused } from './errors'
 import { RUN_KEY } from './keys'
-import { summarizeSteps, type StepDetail } from './present'
+import { fieldOriginFacts, ORIGINS_LABEL, summarizeSteps, type StepDetail } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
 import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
@@ -230,6 +231,7 @@ export function RunOverlayDiagram({
   const info = opened ? model?.info.get(opened) : undefined
   const mine = info?.stepKey ? rootSteps.filter((step) => step.step_path === info.stepKey) : []
   const node = opened ? model?.nodes.find((n) => n.id === opened) : undefined
+  const origins = info?.stepKey ? (pinned?.field_origins?.[info.stepKey] ?? []) : []
   const does = info ? described.find((entry) => entry.path === info.path) : undefined
 
   return (
@@ -285,6 +287,15 @@ export function RunOverlayDiagram({
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
           <FactList layout="properties" label="What this step does" facts={stepFacts(does, api)} />
+          {origins.length > 0 && (
+            <SidePanelSection title={ORIGINS_LABEL}>
+              <FactList
+                layout="properties"
+                label={ORIGINS_LABEL}
+                facts={fieldOriginFacts(origins)}
+              />
+            </SidePanelSection>
+          )}
           {mine.length === 0 ? (
             <StateView
               state="empty"
