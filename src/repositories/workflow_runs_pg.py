@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -32,6 +33,16 @@ from src.workflows.locks import (
 )
 
 _TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
+
+_OPEN_SQL = "('queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown')"
+
+STATUS_GROUP_SQL: dict[str, str] = {
+    "running": f"(r.state IN ('queued', 'running') OR (r.state IN {_OPEN_SQL} AND r.cancel_requested_at IS NOT NULL))",
+    "needs_you": "(r.state IN ('waiting_for_approval', 'blocked', 'outcome_unknown') AND r.cancel_requested_at IS NULL)",
+    "failed": "r.state IN ('failed', 'rejected')",
+    "stopped": "r.state = 'cancelled'",
+    "finished": "r.state = 'succeeded'",
+}
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
@@ -323,18 +334,86 @@ class WorkflowRunsPgRepository:
                 .first()
             )
 
-    def list_for_artifact(self, artifact_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, Any]]:
+    @staticmethod
+    def _root_filter(
+        since: datetime | None, until: datetime | None, status_groups: tuple[str, ...] | None, mode: str | None
+    ) -> tuple[str, dict[str, Any]]:
+        clauses = ["r.artifact_id = :artifact_id", "r.parent_run_id IS NULL"]
+        params: dict[str, Any] = {}
+        if since is not None:
+            clauses.append("r.created_at >= :since")
+            params["since"] = since
+        if until is not None:
+            clauses.append("r.created_at < :until")
+            params["until"] = until
+        if mode is not None:
+            clauses.append("r.mode = :mode")
+            params["mode"] = mode
+        if status_groups is not None:
+            predicates = [STATUS_GROUP_SQL[g] for g in status_groups]
+            clauses.append("(" + " OR ".join(predicates) + ")" if predicates else "FALSE")
+        return " AND ".join(clauses), params
+
+    def list_for_artifact(
+        self,
+        artifact_id: str,
+        limit: int = 50,
+        before: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        status_groups: tuple[str, ...] | None = None,
+        mode: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = self._root_filter(since, until, status_groups, mode)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM workflow_runs WHERE artifact_id = :id AND parent_run_id IS NULL "
-                    "AND (CAST(:before AS VARCHAR) IS NULL OR (created_at, id) < "
-                    "(SELECT created_at, id FROM workflow_runs WHERE id = :before AND artifact_id = :id)) "
-                    "ORDER BY created_at DESC, id DESC LIMIT :limit"
+                    f"SELECT r.* FROM workflow_runs r WHERE {where} "
+                    "AND (CAST(:before AS VARCHAR) IS NULL OR (r.created_at, r.id) < "
+                    "(SELECT created_at, id FROM workflow_runs WHERE id = :before AND artifact_id = :artifact_id)) "
+                    "ORDER BY r.created_at DESC, r.id DESC LIMIT :limit"
                 ),
-                {"id": artifact_id, "limit": limit, "before": before},
+                {**params, "artifact_id": artifact_id, "limit": limit, "before": before},
             ).mappings()
             return [dict(r) for r in rows]
+
+    def summary_for_artifact(
+        self,
+        artifact_id: str,
+        *,
+        since: datetime,
+        until: datetime,
+        status_groups: tuple[str, ...] | None = None,
+        mode: str | None = None,
+        timeout_ms: int = 5000,
+    ) -> dict[str, Any]:
+        where, params = self._root_filter(since, until, status_groups, mode)
+        statement = sa.text(
+            f"WITH roots AS (SELECT r.id FROM workflow_runs r WHERE {where}), "
+            "steps AS (SELECT COUNT(*) AS n FROM workflow_step_runs s JOIN workflow_runs t ON t.id = s.run_id "
+            "WHERE t.root_run_id IN (SELECT id FROM roots) "
+            "AND s.state IN ('running', 'waiting_for_approval', 'blocked', 'failed', 'succeeded') "
+            "AND COALESCE(s.decision ->> 'seeded', 'false') <> 'true' "
+            "AND s.step_path <> '__input' AND s.step_path NOT LIKE '%:iter'), "
+            "cost AS (SELECT "
+            "COALESCE(SUM(CASE WHEN b.state = 'settled' THEN COALESCE(b.actual_usd, b.reserved_usd) ELSE 0 END), 0) "
+            "AS settled, "
+            "COALESCE(SUM(CASE WHEN b.state IN ('reserved', 'unknown') THEN b.reserved_usd ELSE 0 END), 0) AS reserved "
+            "FROM workflow_budget_reservations b WHERE b.root_run_id IN (SELECT id FROM roots)) "
+            "SELECT (SELECT COUNT(*) FROM roots) AS runs, steps.n AS steps_executed, cost.settled, cost.reserved, "
+            "EXISTS (SELECT 1 FROM workflow_runs x WHERE x.artifact_id = :artifact_id AND x.parent_run_id IS NULL) "
+            "AS has_runs FROM steps, cost"
+        )
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(timeout_ms)}"))
+            row = conn.execute(statement, {**params, "artifact_id": artifact_id}).mappings().one()
+        return {
+            "runs": int(row["runs"]),
+            "steps_executed": int(row["steps_executed"]),
+            "settled_usd": Decimal(row["settled"] or 0),
+            "reserved_usd": Decimal(row["reserved"] or 0),
+            "has_runs": bool(row["has_runs"]),
+        }
 
     def transition(self, run_id: str, from_states: tuple[str, ...], to_state: str, error: str | None = None) -> bool:
         with self._engine.begin() as conn:

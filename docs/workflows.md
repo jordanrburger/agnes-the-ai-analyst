@@ -330,6 +330,12 @@ The executor protocol lives in `src/workflows/engine/executors.py`: `StepExecuto
 
 Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired), `cancelled`, or stop in `blocked`, `waiting_for_approval` or `outcome_unknown` until someone acts.
 
+### Runs list filters and summary
+
+`GET /api/workflows/{id}/runs` and `GET /api/workflows/{id}/runs/summary` share `since`, `until`, `status` and `mode`, applied to the ROOT run's `created_at` (half-open `[since, until)`, timezone-aware, at most 366 days). Status groups: `running` (queued, running, and any open run with a cancel requested, shown as Stopping), `needs_you` (waiting_for_approval, blocked, outcome_unknown, no cancel requested), `failed` (failed, rejected), `stopped` (cancelled), `finished` (succeeded); several groups are ORed. The list's `before` cursor is resolved by id outside the filters, so a run whose status changed still pages; an id of another workflow returns no rows. The list without `since`/`until` is not limited by date; the summary defaults to the 30 days before `until`.
+
+The summary is one SQL statement with a 5 s statement timeout (a timeout is `503 summary_timeout`, never partial totals). Roots are selected once; steps executed and cost are aggregated independently against them, so many steps and many reservations never multiply. Steps executed counts `workflow_step_runs` of the root and its nested runs in state running, waiting_for_approval, blocked, failed or succeeded, excluding rows replayed from a saved run (`decision.seeded`), the engine's bookkeeping steps (`__input`, `:iter`), pending and skipped steps; a retry is the same row, a loop or branch iteration is its own row. Cost uses the budget formula of the run view: settled (actual, else reserved) plus reserved and unknown reservations, over all root runs including test runs and cancelled runs; it is the lifetime cost of runs created in the window, so the figure can change after the period ends. The average is the total over the number of root runs, six decimals; null with no runs.
+
 ## Agent steps
 
 An `agent` step is run by the agent executor (`src/workflows/agent_steps.py`). Each attempt of a step is one governed agent run.
