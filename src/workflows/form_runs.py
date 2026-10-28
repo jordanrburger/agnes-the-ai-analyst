@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from decimal import Decimal
 from typing import Any
 
@@ -15,6 +16,8 @@ from src.workflows.errors import (
     WorkflowPaused,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def _not_found() -> RunRefused:
     return RunRefused("form_not_found", "no such form", 404)
@@ -28,6 +31,11 @@ def _active_form(artifact_id: str, caller_user_id: str) -> tuple[dict[str, Any],
     if workflow is None:
         raise _not_found()
     activation = workflow_activations_repo().get_active(artifact_id)
+    if activation is not None and (
+        activation["authority_epoch"] != workflow["authority_epoch"]
+        or activation["owner_user_id"] != workflow["owner_user_id"]
+    ):
+        activation = None
     is_owner = workflow["owner_user_id"] == caller_user_id
     pinned = ((activation or {}).get("pins") or {}).get("form") or {}
     if not rights.user_is_active(caller_user_id) or not (
@@ -109,9 +117,13 @@ def submit_form(
         raise RunRefused("workflow_paused", exc.message) from exc
     except ActivationInactive as exc:
         raise RunRefused("activation_inactive", exc.message) from exc
-    if created:
-        kick_run(run_id)
-    return {"run_id": run_id, "created": created, **_receipt(workflow_runs_repo().get(run_id) or {})}
+    run = workflow_runs_repo().get(run_id) or {}
+    if run.get("state") == "queued":
+        try:
+            kick_run(run_id)
+        except Exception:
+            logger.warning("workflow form: could not start run %s; the sweep will pick it up", run_id, exc_info=True)
+    return {"run_id": run_id, "created": created, **_receipt(run)}
 
 
 def _receipt(run: dict[str, Any]) -> dict[str, Any]:

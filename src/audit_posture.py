@@ -1615,6 +1615,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /workflows": "exempt:ui_support",
     "GET /workflows/{artifact_id}": "exempt:ui_support",
     "GET /workflow-tasks/{task_id}": "exempt:ui_support",
+    "GET /workflows/{artifact_id}/form": "exempt:ui_support",
     "GET /workflow-approvals/{approval_id}": "exempt:ui_support",
     "GET /workflow-runs/{run_id}/settle": "exempt:ui_support",
     "GET /wallet/mandates": "exempt:ui_support",

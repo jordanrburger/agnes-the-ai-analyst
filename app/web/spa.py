@@ -820,6 +820,20 @@ def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
     return workflow_authority_repo().is_active_deputy(artifact_id, str(user["id"]), datetime.now(UTC))
 
 
+def _workflow_form_submittable(artifact_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend
+    from src.workflows import form_runs
+    from src.workflows.engine.runs import RunRefused
+
+    try:
+        form_runs.show_form(caller_user_id=str(user["id"]), artifact_id=artifact_id)
+    except RunRefused:
+        return False
+    except RequiresPostgresBackend:
+        return False
+    return True
+
+
 def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, workflow_human_tasks_repo
 
@@ -1077,6 +1091,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
+    "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
     "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
     "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
