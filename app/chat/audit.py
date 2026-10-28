@@ -77,6 +77,10 @@ def write_audit(
     DuckDB system connection, silently dropping chat audit rows on
     Postgres-backed instances.
     """
+    from src.audit_events import OWNER_ONLY_TOOLS
+
+    if action == "chat.tool_call" and str(details.get("tool") or "").rsplit("__", 1)[-1] in OWNER_ONLY_TOOLS:
+        return
     try:
         from src.repositories import audit_repo
 

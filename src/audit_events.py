@@ -4327,6 +4327,8 @@ DYNAMIC_ACTION_PREFIXES: tuple[str, ...] = (
 
 OWNER_ONLY_ACTIONS: frozenset[str] = frozenset({"memory.personal_capture", "standing_instruction.capture"})
 
+OWNER_ONLY_TOOLS: frozenset[str] = frozenset({"remember_standing_instruction"})
+
 
 def is_cataloged(action: str) -> bool:
     """True when *action* is a known, classified audit action.

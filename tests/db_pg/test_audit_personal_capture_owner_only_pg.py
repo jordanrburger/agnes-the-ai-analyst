@@ -1,10 +1,3 @@
-"""Security exception: what went into a person's own memory stays out of an admin's audit reads.
-
-An admin reading ``agnes_audit``, the Activity timeline or a person's activity page
-sees no row recording another person's personal capture, and so none of its ids;
-the person still sees their own rows.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -78,3 +71,41 @@ def test_admin_audit_reads_leave_out_another_persons_capture_rows(seeded_app_bot
     own_actions = [r[0] for r in own.json()["rows"]]
     assert "memory.personal_capture" in own_actions
     assert "standing_instruction.capture" in own_actions
+
+
+def test_viewing_as_the_owner_does_not_reveal_their_capture_rows(seeded_app_both, state_backend):
+    if state_backend != "pg":
+        pytest.skip("agnes_audit row scoping is exercised on Postgres")
+    from connectors.internal.access import INTERNAL_TABLES_BY_ID, build_filter_clause, sample_internal_rows
+    from src.source_access.principal import READ_ACTOR_KEY
+
+    _seed()
+    viewed_as = {
+        "id": ANALYST_ID,
+        READ_ACTOR_KEY: {"actor_user_id": "admin1", "subject_user_id": ANALYST_ID, "via": "view_as"},
+    }
+    table = INTERNAL_TABLES_BY_ID["agnes_audit"]
+    for unscoped in (True, False):
+        rows = sample_internal_rows(table, build_filter_clause(table, viewed_as, unscoped), 50)
+        actions = {r["action"] for r in rows if r.get("user_id") == ANALYST_ID}
+        assert "token.create" in actions
+        assert not actions & {"memory.personal_capture", "standing_instruction.capture"}
+    rows, _ = audit_repo().query(user_id=ANALYST_ID, viewer_id="")
+    assert {r["action"] for r in rows} == {"token.create"}
+
+
+def test_a_standing_instruction_tool_call_writes_no_named_tool_row(seeded_app_both, state_backend):
+    if state_backend != "pg":
+        pytest.skip("agnes_audit row scoping is exercised on Postgres")
+    from app.chat.audit import write_audit
+
+    for tool in ("mcp__host__remember_standing_instruction", "mcp__host__list_tables"):
+        write_audit(
+            user_email="analyst@test.com",
+            user_id=ANALYST_ID,
+            action="chat.tool_call",
+            details={"session_id": "session-private", "tool": tool, "args_hash": "x"},
+            duration_ms=5,
+        )
+    rows, _ = audit_repo().query(user_id=ANALYST_ID, action="chat.tool_call")
+    assert ["list_tables" in str(r["params"]) for r in rows] == [True]

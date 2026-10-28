@@ -1232,3 +1232,29 @@ def test_facets_rejects_unknown_trail(audit_repo):
     repo, _, _ = audit_repo
     with pytest.raises(ValueError):
         repo.facets(since=datetime(2000, 1, 1, tzinfo=timezone.utc), trail="not-a-real-trail")
+
+
+def test_owner_only_actions_are_left_out_for_another_viewer(audit_repo):
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    repo.log(user_id="owner", action="memory.personal_capture", params={"note_id": "n1"})
+    repo.log(user_id="owner", action="standing_instruction.capture", params={"mode": "command"})
+    repo.log(user_id="owner", action="token.create")
+    repo.log(user_id="capturer", action="memory.personal_capture", params={"note_id": "n2"})
+
+    admin_rows, _ = repo.query(since=since, viewer_id="admin")
+    assert sorted((r["user_id"], r["action"]) for r in admin_rows) == [("owner", "token.create")]
+    own_rows, _ = repo.query(since=since, viewer_id="owner")
+    assert sorted(r["action"] for r in own_rows) == [
+        "memory.personal_capture",
+        "standing_instruction.capture",
+        "token.create",
+    ]
+    unified, _ = repo.query_unified(since=since, trail="audit", viewer_id="admin")
+    assert [r["action"] for r in unified] == ["token.create"]
+    assert repo.count_for_user("owner", viewer_id="admin") == 1
+    assert repo.count_for_user("owner", viewer_id="owner") == 3
+    assert repo.count_for_user("owner") == 3
+    assert repo.kpis(since=since, trail="audit", viewer_id="admin")["events_total"] == 1
+    assert [b["value"] for b in repo.facets(since=since, trail="audit", viewer_id="admin")["actions"]] == ["token.create"]
+    assert repo.active_users_since(since) == 1

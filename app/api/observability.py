@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from app.api.activity import _audit_read
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-from app.auth.super_admin import require_audit_log_access
+from app.auth.super_admin import audit_viewer_id, require_audit_log_access
 
 from src.repositories import (
     audit_repo,
@@ -143,7 +143,7 @@ def facets(
             source=source,
             trail=trail,
             include_self_reads=include_self_reads,
-            viewer_id=_user["id"],
+            viewer_id=audit_viewer_id(_user),
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -231,7 +231,7 @@ def kpis(
             source=source,
             trail=trail,
             include_self_reads=include_self_reads,
-            viewer_id=_user["id"],
+            viewer_id=audit_viewer_id(_user),
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

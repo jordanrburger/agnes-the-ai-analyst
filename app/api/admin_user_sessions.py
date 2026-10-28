@@ -32,7 +32,12 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-from app.auth.super_admin import guard_protected_account, require_audit_log_access, require_transcript_access
+from app.auth.super_admin import (
+    audit_viewer_id,
+    guard_protected_account,
+    require_audit_log_access,
+    require_transcript_access,
+)
 from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
 
@@ -468,7 +473,7 @@ def list_user_activity(
     _resolve_user(user_id, conn)
 
     audit = audit_repo()
-    rows, _ = audit.query(user_id=user_id, viewer_id=user["id"], limit=limit + offset)
+    rows, _ = audit.query(user_id=user_id, viewer_id=audit_viewer_id(user), limit=limit + offset)
     # Apply offset via slicing — cursor-based pagination is per-page only
     rows = rows[offset : offset + limit]
 
@@ -485,7 +490,7 @@ def list_user_activity(
             except (ValueError, TypeError):
                 pass
 
-    total = audit_repo().count_for_user(user_id, viewer_id=user["id"])
+    total = audit_repo().count_for_user(user_id, viewer_id=audit_viewer_id(user))
 
     try:
         audit_repo().log(

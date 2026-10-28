@@ -71,6 +71,7 @@ def test_sample_internal_rows_admin_sees_all_on_both_backends(_env):
 
     audit_def = INTERNAL_TABLES_BY_ID["agnes_audit"]
     where = build_filter_clause(audit_def, {"id": "admin1"}, is_admin=True)
+    assert "memory.personal_capture" in where and "user_id = 'admin1'" in where
     rows = sample_internal_rows(audit_def, where, 50)
     actions = {r.get("action") for r in rows}
     assert {"probe.a", "probe.b"} <= actions, (

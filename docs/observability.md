@@ -788,13 +788,16 @@ already received are out of its reach.
 **Personal-capture audit rows.** The audit actions that record what went into a
 person's own memory (`OWNER_ONLY_ACTIONS` in `src/audit_events.py`:
 `memory.personal_capture` and `standing_instruction.capture`) are listed only to
-that person. `agnes_audit`, the Activity timeline with its facets and KPI cards,
-and the per-person activity page leave out another person's rows, and the
-"active users today" pulse does not count them, nor does the usage summary's slow-actions list, whose
-rolling count would otherwise show when one happened. The rows carry the note
-id and its status, never the signal, the turns or the conversation;
-migration `0423_audit_capture_opaque` removes those ids from rows written
-before.
+that person. `agnes_audit`, the Activity timeline with its facets and KPI cards
+and the per-person activity page leave out another person's rows; the "active
+users today" pulse and the usage summary's slow-actions list, whose rolling count
+would otherwise show when one happened, do not count them. An admin viewing as
+the person does not see them either. The rows carry the note id and its status,
+never the signal, the turns or the conversation, and on Postgres migration
+`0423_audit_capture_opaque` removes those ids from rows written before (DuckDB
+app-state is frozen and keeps them). A call to a tool in `OWNER_ONLY_TOOLS`
+(`remember_standing_instruction`) writes no `mcp.tool_call` or `chat.tool_call`
+row naming the tool: the capture route's own owner-only row is its audit.
 
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501

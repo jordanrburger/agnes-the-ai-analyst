@@ -1228,9 +1228,14 @@ def build_filter_clause(
     """
     if table.filter_kind == "aggregate":
         return ""
+    from src.source_access.principal import is_view_as
+
+    viewing_as = table.owner_only_rows is not None and is_view_as(user)
     if is_admin:
         conditions = []
-        if table.owner_only_rows is not None:
+        if viewing_as:
+            conditions.append(f"NOT COALESCE({table.owner_only_rows}, FALSE)")
+        elif table.owner_only_rows is not None:
             own = _filter_value(user, table.filter_kind).replace("'", "''")
             conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
         if withhold_transcript_derived and table.transcript_derived_rows is not None:
@@ -1248,6 +1253,8 @@ def build_filter_clause(
         own = f"{table.filter_column} = '{safe}'"
     if shared:
         return _shared_filter_clause(table, own)
+    if viewing_as:
+        return f"WHERE {own} AND NOT COALESCE({table.owner_only_rows}, FALSE)"
     return f"WHERE {own}"
 
 
