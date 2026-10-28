@@ -219,6 +219,10 @@ describe('overlayFor', () => {
       { step_path: 'notify', state: 'failed', decision: { cancelled: true } },
     ])
     expect(marks[idOf('Person approves')]).toMatchObject({ tone: 'stopped', label: 'Stopped' })
+    const approved = overlayFor(g, [
+      { step_path: 'notify', state: 'failed', decision: { cancelled: true }, approved: true },
+    ])
+    expect(approved[idOf('Person approves')]).toMatchObject({ finished: true })
     expect(marks[idOf('Notify')]).toMatchObject({ tone: 'stopped' })
   })
 
