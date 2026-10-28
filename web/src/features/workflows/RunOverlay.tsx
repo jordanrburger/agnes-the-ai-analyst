@@ -254,11 +254,7 @@ export function RunOverlayDiagram({
         closeLabel="Close step"
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
-          <FactList
-            layout="properties"
-            label="What this step does"
-            facts={stepFacts(does)}
-          />
+          <FactList layout="properties" label="What this step does" facts={stepFacts(does)} />
           {mine.length === 0 ? (
             <StateView
               state="empty"

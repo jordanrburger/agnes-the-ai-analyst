@@ -71,10 +71,7 @@ describe('step explanations', () => {
 
   it('lists the cases of a switch with their conditions and where they go', () => {
     const cases = find('Route').details[0]!
-    expect(cases.lines).toEqual([
-      'If Ask: verdict is yes → Both',
-      'Otherwise → the run ends',
-    ])
+    expect(cases.lines).toEqual(['If Ask: verdict is yes → Both', 'Otherwise → the run ends'])
   })
 })
 

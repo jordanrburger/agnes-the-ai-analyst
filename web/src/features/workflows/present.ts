@@ -204,15 +204,13 @@ function answerFields(schema: unknown): string {
     .join('; ')
 }
 
-function inputText(
-  definition: Definition,
-  input: Obj,
-  loops: ReadonlySet<string>,
-): string {
+function inputText(definition: Definition, input: Obj, loops: ReadonlySet<string>): string {
   const parts: string[] = []
   for (const [key, value] of Object.entries(input)) {
     if (typeof value === 'string')
-      parts.push(`${humanize(key).toLowerCase()}: ${clip(describeReferences(resolve(definition, value), loops), 60)}`)
+      parts.push(
+        `${humanize(key).toLowerCase()}: ${clip(describeReferences(resolve(definition, value), loops), 60)}`,
+      )
     else if (typeof value === 'number' || typeof value === 'boolean')
       parts.push(`${humanize(key).toLowerCase()}: ${String(value)}`)
   }
