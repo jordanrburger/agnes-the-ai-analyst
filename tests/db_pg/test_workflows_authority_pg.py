@@ -262,6 +262,19 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
         "template_unmapped",
         "network_not_enforced",
     }
+    by_code = {c.code: c for c in run.checks if c.status == "red"}
+    template = by_code["template_unmapped"]
+    assert "pick an available sandbox template" in template.public(admin=False)["fix_text"]
+    shown = template.public(admin=True)
+    assert "add an image mapping for 'big'" in shown["fix_text"] and shown["fix_link"] == "/admin/server-config"
+    egress = by_code["egress_not_enforced"].public(admin=False)
+    assert egress["fix_actor"] == "owner" and egress["fix_link"] == "/workflows/a?designer=1"
+    assert by_code["network_not_enforced"].public(admin=True)["fix_actor"] == "admin"
+
+    definition["do"][0]["s"]["profile"] = {"egress_allow": []}
+    empty = readiness_mod._Run("a", datetime.now(UTC))
+    readiness_mod._sandbox_checks(empty, definition)
+    assert "egress_not_enforced" in {c.code for c in empty.checks}
 
 
 def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monkeypatch):

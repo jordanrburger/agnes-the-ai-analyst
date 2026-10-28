@@ -663,7 +663,6 @@ def _borrowed_checks(
                 f"{req.person_label} is not an active person",
                 path=path,
                 subject=req.slug,
-                person=req.person_label,
             )
             continue
         result, agent = rights.agent_rights(req.person_user_id, req.slug)
@@ -824,10 +823,18 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
         if template:
             mapped = getattr(cfg, "docker_images", {}) if cfg is not None else {}
             if template not in mapped:
+                owner_text = "Change it in the workflow designer: pick an available sandbox template or remove it"
                 run.red(
                     "template_unmapped",
                     f"sandbox template {template!r} has no image on this server and would silently use the default",
                     path=f"{path}.profile.sandbox_template",
+                    fix=fixes.Fix(
+                        text=owner_text,
+                        actor="owner",
+                        link=fixes.designer_link(run.artifact_id),
+                        admin_text=f"{owner_text}, or add an image mapping for '{template}'",
+                        admin_extra_link=fixes.SERVER_CONFIG,
+                    ),
                 )
         if (step.sandbox or {}).get("network") == "none" and getattr(cfg, "docker_egress_mode", "none") == "open":
             run.red(

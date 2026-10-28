@@ -21,8 +21,17 @@ class Fix:
     steps: tuple[tuple[str, str], ...] = ()
     owner_only: bool = False
     others_text: str | None = None
+    admin_text: str | None = None
+    admin_extra_link: str | None = None
 
     def project(self, *, admin: bool, owner: bool = False) -> dict[str, Any]:
+        if admin and self.admin_text is not None:
+            return {
+                "fix_text": self.admin_text,
+                "fix_link": self.admin_extra_link or self.link,
+                "fix_actor": self.actor,
+                "steps": [{"id": step_id, "label": label} for step_id, label in self.steps],
+            }
         if self.owner_only and not owner:
             return {
                 "fix_text": self.others_text,
@@ -154,8 +163,8 @@ def _admin(action: str, link: str | None = SERVER_CONFIG) -> Rule:
     return Rule(action, "admin", link)
 
 
-_LENDER_CONSENT = "{who} has to agree to lend it on the workflow page"
-_LENDER_AGENT = "{who} has to lend the agent on the workflow page"
+_LENDER_CONSENT = "{who} has to give consent; the owner can ask them from the workflow's Settings tab"
+_LENDER_AGENT = _LENDER_CONSENT
 
 DEFAULT_REMEDIES: dict[str, Rule] = {
     "not_a_workflow": Rule(REPORT, "none"),
@@ -180,18 +189,22 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "binding_connection": _designer("point the binding at a connection the owner may use"),
     "binding_web_domain": _designer("use a public web domain"),
     "web_domains_missing": _designer("name the domains the workflow may read"),
-    "template_unmapped": _designer("map every input the template needs"),
+    "template_unmapped": Rule(
+        "Change it in the workflow designer: pick an available sandbox template or remove it", "owner", DESIGNER
+    ),
     "approver_unusable": _designer("choose an approver agent that is ready"),
     "disclosure_blocked": _designer("remove the pairing that is not supported"),
     "agent_owner": _designer("use an agent the owner owns or one lent to the workflow"),
-    "agent_other_owner": _designer("use an agent that belongs to the lender", _LENDER_AGENT, WORKFLOW_SETTINGS),
-    "agent_not_lendable": _designer("choose an agent that can be lent", _LENDER_AGENT, WORKFLOW_SETTINGS),
+    "agent_other_owner": _designer("use an agent that belongs to the workflow owner"),
+    "agent_not_lendable": _designer(
+        "choose an agent that can be lent", "{who} has to change the agent so it can be lent"
+    ),
     "agent_missing": _designer("use an agent that exists", "{who} has to create or restore the agent"),
     "agent_not_ready": _designer("use an agent that is ready", "{who} has to finish the agent"),
     "agent_paused": _designer("use an agent that is not paused", "{who} has to unpause the agent"),
     "artifact_missing": _designer("use an artifact that exists"),
     "artifact_not_allowed": _designer("use an artifact the owner can change"),
-    "agent_lender_unknown": _designer("name an active person as the lender", _LENDER_AGENT, WORKFLOW_SETTINGS),
+    "agent_lender_unknown": _designer("choose an active person as the lender"),
     "agent_loan_missing": Rule(
         "Ask the lender to lend the agent on the workflow page",
         "owner",
@@ -212,14 +225,14 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
         "Ask the person to widen their consent on the workflow page",
         "owner",
         WORKFLOW_SETTINGS,
-        "{who} has to widen their consent on the workflow page",
+        _LENDER_CONSENT,
         WORKFLOW_SETTINGS,
     ),
     "consent_outputs": Rule(
         "Ask the person to allow these values in their consent on the workflow page",
         "owner",
         WORKFLOW_SETTINGS,
-        "{who} has to allow these values in their consent on the workflow page",
+        _LENDER_CONSENT,
         WORKFLOW_SETTINGS,
     ),
     "consent_operation_uncovered": Rule(
@@ -231,7 +244,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
         "Ask the sender to agree to send on the workflow page",
         "owner",
         WORKFLOW_SETTINGS,
-        "{who} has to agree to send on the workflow page",
+        _LENDER_CONSENT,
         WORKFLOW_SETTINGS,
     ),
     "phone_agent_unknown": _designer("choose an agent that exists"),
@@ -267,7 +280,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "phone_public_url_not_https": _admin("make the public URL of this instance https"),
     "phone_caller_id_missing": _admin("set a number to ring from for this agent"),
     "phone_daily_cap_zero": _admin("raise the daily call cap above zero"),
-    "egress_not_enforced": _admin("enforce egress limits for the sandbox"),
+    "egress_not_enforced": _designer("remove the unsupported per-step egress_allow setting"),
     "network_not_enforced": _admin("enforce network limits for the sandbox"),
     "sandbox_config_unreadable": _admin("repair the sandbox configuration"),
     "replies_template_invalid": _admin("correct the reply address template"),
@@ -277,15 +290,35 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
 }
 
 
+ADMIN_ALSO: dict[str, tuple[str, str]] = {"agent_other_owner": ("turn on shared agents", SERVER_CONFIG)}
+
+
+def designer_link(workflow_id: str) -> str:
+    return DESIGNER.format(wf=quote(workflow_id, safe=""))
+
+
 def default_fix(code: str, workflow_id: str, person: str | None = None) -> Fix | None:
     rule = DEFAULT_REMEDIES.get(code)
     if rule is None:
         return None
     encoded = quote(workflow_id, safe="")
-    if person and rule.person_text:
-        link = rule.person_link.format(wf=encoded) if rule.person_link else None
-        return Fix(text=rule.person_text.format(who=person), actor=f"person:{person}", link=link)
     link = rule.link.format(wf=encoded) if rule.link else None
+    if person and rule.person_text:
+        text = rule.person_text.format(who=person)
+        if rule.person_text == _LENDER_CONSENT:
+            return Fix(text=text, actor="owner", link=link, owner_only=True, others_text=text)
+        return Fix(text=text, actor=f"person:{person}")
+    if code in ADMIN_ALSO:
+        extra, extra_link = ADMIN_ALSO[code]
+        return Fix(
+            text=rule.text,
+            actor=rule.actor,
+            link=link,
+            admin_text=f"{rule.text}, or {extra}",
+            admin_extra_link=extra_link,
+        )
     if rule.actor == "admin":
         return admin_fix(rule.text, link)
+    if rule.link == WORKFLOW_SETTINGS:
+        return Fix(text=rule.text, actor=rule.actor, link=link, owner_only=True, others_text=rule.text)
     return Fix(text=rule.text, actor=rule.actor, link=link)
