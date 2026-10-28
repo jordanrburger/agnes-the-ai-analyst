@@ -147,10 +147,15 @@ _CLAUSE_BREAK = re.compile(r"[.;,:!?]|\b(?:and|but|then|while|whereas|after|befo
 
 
 def _clause_around(quote: str, start: int, end: int) -> str:
-    breaks = [match for match in _CLAUSE_BREAK.finditer(quote)]
-    left = max((match.end() for match in breaks if match.end() <= start), default=0)
-    right = min((match.start() for match in breaks if match.start() >= end), default=len(quote))
-    return quote[left:right]
+    cuts = [0, *(edge for match in _CLAUSE_BREAK.finditer(quote) for edge in match.span()), len(quote)]
+    spans = [(cuts[k], cuts[k + 1]) for k in range(0, len(cuts), 2)]
+    index = next((j for j, (left, right) in enumerate(spans) if left <= start and end <= right), None)
+    if index is None:
+        return quote
+    own = quote[spans[index][0] : spans[index][1]]
+    if tokens(_YEARS_AGO.sub(" ", own)):
+        return own
+    return " ".join(quote[left:right] for left, right in spans[max(0, index - 1) : index + 2])
 
 
 def _years_ago(around: date, quote: str, statement: str) -> set[int]:

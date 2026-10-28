@@ -199,6 +199,15 @@ def test_one_excerpt_yields_one_dated_note_per_fact_each_with_its_own_verbatim_q
     )
     kept = run_personal_signal_pass(one_quote, ref, 0, borrowed, owner_user_id="u1")
     assert [draft.statement for draft in kept] == ["The user moved to Prague in 2019."]
+    leading = _life_record("Four years ago, I moved to Prague, and last week I started studying Czech.")
+    fronted = _Reply(
+        _notes(
+            ("The user moved to Prague in 2019.", "Four years ago, I moved to Prague"),
+            ("The user started studying Czech in 2019.", "Four years ago, I moved to Prague, and last week I started studying Czech."),
+        )
+    )
+    kept = run_personal_signal_pass(leading, ref, 0, fronted, owner_user_id="u1")
+    assert [draft.statement for draft in kept] == ["The user moved to Prague in 2019."]
 
 
 
