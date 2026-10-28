@@ -67,7 +67,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | Part | Meaning |
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
-| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>`, or `webhook: true` (a signed call from outside starts a run once the owner arms it) |
+| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>`, or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
 | `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`) or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
@@ -652,6 +652,37 @@ Switch `workflow_email_send` (rollout, default off; also needs `agent_workflows`
   forwarded email exposes the token, so the token is not proof of who answered; DMARC authenticates the sender's
   domain, not the person. Agnes never deletes from the mailbox; retention is the operator's, and reply text in run
   outputs follows run output retention.
+
+## Event start (Jira)
+
+`trigger: {event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}` starts a live run when a Jira Cloud
+issue is created in that project. The site is a literal `*.atlassian.net` host and the project a literal key; neither is
+a binding, and the trigger needs only `agent_workflows` (it does not depend on the Jira actions switch).
+
+- *Transport.* It reuses the signed webhook trigger: the owner arms it (`PUT /api/workflows/{id}/webhook-trigger` with
+  `provider: jira`, or **Settings** > **Start when a Jira issue is created**, from a signed-in session) and gets a fire
+  URL and a secret, shown once. A `webhook: true` workflow is armed with agnes, github or linear only, and an event
+  workflow with jira only.
+- *Jira setup.* In Jira: System > WebHooks > Create a WebHook, the fire URL as the URL, the secret as the Secret, the
+  event Issue created, the JQL `project = KEY`.
+- *Verification.* `src/workflows/jira_events.py` checks `X-Hub-Signature: sha256=<hex HMAC-SHA256(secret, raw body)>`
+  in constant time over the raw body before the JSON is parsed. `src/agent_triggers.py` is not involved. The payload
+  `timestamp` must be an integer of epoch milliseconds within 24 hours in the past and 5 minutes in the future, else
+  `401 stale_timestamp`.
+- *Admission, under the workflow lock.* The verified facts (event, site host of `issue.self`, project key, issue id)
+  are matched against the definition of the active activation read under the lock: another event type, another site
+  or another project is recorded as `ignored` without a dedupe key, so it never uses up the issue's identity. A paused
+  workflow, a missing active version or a definition that no longer declares the event is `ignored` as well: an event
+  that arrives while the workflow is paused is dropped, and Jira does not retry a `202`.
+- *Dedupe.* The identity is `jira:<site>:<issue id>`, kept for the whole workflow across activations: it is looked up
+  in the accepted deliveries and in every root webhook run of the workflow, so a resent delivery, or a retry after
+  the workflow was activated again, answers `duplicate` with the first run.
+- *Limits.* The hourly cap is unchanged. The open-run cap counts live root runs only (webhook triggers of every
+  provider), so an open test run or a nested run no longer blocks deliveries.
+- *Input.* `$run.input` is a projection, not the raw body: `source`, `event`, `site`, `issue_id`, `issue_key`,
+  `project_key`, `issue_type`, `summary`, `description` (plain text from the Atlassian document or string, up to 8 KB,
+  cut with a marker), `reporter`, `created` and `url`. It is untrusted content like any `$run.input`.
+- The run kind stays `webhook`; nobody is its initiator and the owner's rights apply.
 
 ## Not built yet
 
