@@ -246,18 +246,22 @@ def list_runs(
     until: datetime | None = None,
     status_groups: tuple[str, ...] | None = None,
     mode: str | None = None,
+    definition_version: int | None = None,
 ) -> list[dict[str, Any]]:
-    from src.repositories import workflow_activations_repo, workflow_runs_repo
+    from src.repositories import workflow_runs_repo
     from src.workflows.engine import console
 
     rows = workflow_runs_repo().list_for_artifact(
-        artifact_id, limit, before, since=since, until=until, status_groups=status_groups, mode=mode
+        artifact_id,
+        limit,
+        before,
+        since=since,
+        until=until,
+        status_groups=status_groups,
+        mode=mode,
+        definition_version=definition_version,
     )
-    versions = {a["id"]: a["version_number"] for a in workflow_activations_repo().list_for_artifact(artifact_id)}
-    return [
-        r | {"definition_version": versions.get(r["activation_id"])}
-        for r in console.enrich_list([_summary(r) for r in rows])
-    ]
+    return console.enrich_list([_summary(r) for r in rows])
 
 
 def _summary(run: dict[str, Any]) -> dict[str, Any]:
@@ -276,6 +280,7 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "created_at",
         "started_at",
         "finished_at",
+        "definition_version",
     )
     return {k: run.get(k) for k in keys}
 

@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   CONSENT,
   LENDER_ID,
+  DEFINITION_V2,
   READINESS_RED,
   RUN_LIVE,
+  RUN_LIVE_DETAIL,
   RUN_TEST,
   SHOW,
   VERSION_1,
@@ -335,7 +337,7 @@ describe('Workflow detail', () => {
       [`GET /api/workflows/${WF_ID}/readiness`]: () =>
         json({
           ...READINESS_RED,
-          blocking_count: 2,
+          blocking_count: 4,
           checks: [
             check({
               steps: [{ id: 'post', label: 'Post to linear' }],
@@ -343,6 +345,8 @@ describe('Workflow detail', () => {
               fix_link: '/admin/mcp-tools/t1/grants',
             }),
             check({ code: 'connection_unknown', message: 'Elsewhere', fix_link: '//evil.example' }),
+            check({ code: 'backslash_link', message: 'Backslash', fix_link: '/\\evil.example' }),
+            check({ code: 'space_link', message: 'Spaced', fix_link: '/admin/x y' }),
           ],
         }),
     })
@@ -483,22 +487,154 @@ describe('Workflow detail', () => {
     expect(within(dialog).getByRole('checkbox')).not.toBeChecked()
   })
 
-  it('draws the newest run of the shown version by default', async () => {
+  it('asks the server for the newest run of the shown version and draws that one', async () => {
     renderAt(PAGE, {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
-      [`GET /api/workflows/${WF_ID}/runs`]: () =>
-        json({
-          data: [
-            { ...RUN_TEST, id: 'run-old', definition_version: 1 },
-            { ...RUN_LIVE, id: 'run-new', definition_version: 2 },
-          ],
-        }),
+      [`GET /api/workflows/${WF_ID}/runs`]: (req) =>
+        new URL(req.url).searchParams.get('definition_version') === '2'
+          ? json({ data: [{ ...RUN_LIVE, id: 'run-new', definition_version: 2 }] })
+          : json({ data: [{ ...RUN_TEST, id: 'run-old', definition_version: 1 }] }),
     })
     await screen.findByTestId('diagram')
     await waitFor(() =>
       expect(requestsTo('GET', '/api/workflow-runs/run-new').length).toBeGreaterThan(0),
     )
     expect(requestsTo('GET', '/api/workflow-runs/run-old')).toHaveLength(0)
+    const asked = requestsTo('GET', `/api/workflows/${WF_ID}/runs`).map((r) => new URL(r.url))
+    expect(
+      asked.some(
+        (url) =>
+          url.searchParams.get('definition_version') === '2' && url.searchParams.get('limit') === '1',
+      ),
+    ).toBe(true)
+  })
+
+  it('recovers from a refused activation when the check is repeated', async () => {
+    let refusedBlocker = true
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: (req) =>
+        json(
+          new URL(req.url).searchParams.get('probe') === 'true' && !refusedBlocker
+            ? { ...READINESS_RED, blocking_count: 0, probe_scope: 'live' }
+            : READINESS_RED,
+        ),
+      [`POST /api/workflows/${WF_ID}/activation`]: () =>
+        json(
+          {
+            detail: {
+              error: 'not_ready',
+              message: 'not ready',
+              readiness: { checks: [check({ message: 'Slack did not answer' })] },
+            },
+          },
+          409,
+        ),
+    })
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
+    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    expect(await within(dialog).findByText('Slack did not answer')).toBeInTheDocument()
+    expect(confirm).toBeDisabled()
+    refusedBlocker = false
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
+    await waitFor(() => expect(within(dialog).queryByText('Slack did not answer')).toBeNull())
+    const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
+    expect(asked.some((url) => url.searchParams.get('probe') === 'true')).toBe(true)
+    await waitFor(() => expect(confirm).toBeEnabled())
+  })
+
+  it('keeps the selector and offers the newer version after a save while another was picked', async () => {
+    const state = { head: 2 }
+    const saved = (version: number) => ({
+      version_number: version,
+      digest: `sha256:${version}`,
+      created_by: OWNER.id,
+      created_at: '2026-10-20T09:00:00Z',
+      contract_drift: [],
+    })
+    const shown = (req: Request) => {
+      const asked = Number(new URL(req.url).searchParams.get('version')) || state.head
+      return json({
+        ...SHOW,
+        versions: Array.from({ length: state.head }, (_, i) => saved(state.head - i)),
+        version: {
+          ...saved(asked),
+          definition: {
+            workflow: 'support-watch',
+            goal: `Goal of version ${asked}`,
+            do: [{ read: { agent: 'a', task: 'Task' } }],
+          },
+        },
+      })
+    }
+    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: shown })
+    expect(await screen.findByText('Goal of version 1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show version 2' }))
+    expect(await screen.findByText('Goal of version 2')).toBeInTheDocument()
+    state.head = 3
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    expect(await screen.findByText('Version 3 is newer than the active version.')).toBeInTheDocument()
+    expect(await screen.findByText('Goal of version 1')).toBeInTheDocument()
+    expect(screen.getByText('Definition shown')).toBeInTheDocument()
+  })
+
+  it('keeps the selector and a retry when the chosen definition cannot be loaded', async () => {
+    let broken = true
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: (req) =>
+        new URL(req.url).searchParams.get('version') === '1' && broken
+          ? json({ detail: 'down' }, 500)
+          : json(SHOW),
+    })
+    expect(await screen.findByText('Definition shown')).toBeInTheDocument()
+    expect(screen.getByText('Version 2 is newer than the active version.')).toBeInTheDocument()
+    broken = false
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull())
+  })
+
+  it('consumes an activation link that arrives with the designer and exits the designer', async () => {
+    const rendered = renderAt(`${PAGE}?designer=1&activate=2`)
+    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('activate'))
+    expect(rendered.router.state.location.searchStr).not.toContain('designer')
+    expect(
+      await screen.findByText(/The designer was closed and the activation link was not used/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('says when a run of another version is drawn and drops the run when the version is switched', async () => {
+    const rendered = renderAt(`${PAGE}?run=run-live`, {
+      [`GET /api/workflow-runs/run-live`]: () =>
+        json({
+          ...RUN_LIVE_DETAIL,
+          reduced: false,
+          console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
+        }),
+    })
+    expect(await screen.findByText(/This run used version 2, so the diagram/)).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show version 2' })[0]!)
+    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('run='))
+  })
+
+  it('does not show a ready banner above a failed re-check', async () => {
+    let down = false
+    renderAt(`${PAGE}?tab=readiness`, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        down ? json({ detail: 'down' }, 500) : json(READINESS_RED),
+    })
+    expect(await screen.findByText('Ready to activate')).toBeInTheDocument()
+    down = true
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    await waitFor(() => expect(screen.queryByText('Ready to activate')).toBeNull())
   })
 
   it('keeps a plain diagram when the runs cannot be loaded', async () => {

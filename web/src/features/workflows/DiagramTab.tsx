@@ -1,8 +1,8 @@
-import { useRouterState } from '@tanstack/react-router'
+import { useRouter, useRouterState } from '@tanstack/react-router'
 import { Button, Label, Select } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useId, useMemo, useState } from 'react'
-import { FactList, IconButton, StateView, type Fact } from '../../patterns'
+import { lazy, Suspense, useCallback, useId, useMemo, useState, type ReactNode } from 'react'
+import { FactList, IconButton, Note, StateView, type Fact } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
@@ -47,13 +47,20 @@ export function DiagramTab({
   onDesign?: () => void
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
+  const router = useRouter()
   const selectId = useId()
   const id = show.artifact_id
   const head = show.versions[0]?.version_number ?? show.version?.version_number ?? null
   const active = show.active_version ?? null
-  const choices = panel ? [] : versionChoices(active, head)
-  const [picked, setPicked] = useState<number | null>(null)
-  const wanted = panel ? (show.version?.version_number ?? null) : (picked ?? active ?? head)
+  const basis = `${active}:${head}`
+  const [pick, setPick] = useState<{ version: number; basis: string } | null>(null)
+  const explicit = pick && pick.basis === basis ? pick.version : null
+  const base = panel ? [] : versionChoices(active, head)
+  const extras = [pick?.version ?? null].filter(
+    (version): version is number => version !== null && !base.some((c) => c.value === version),
+  )
+  const choices = [...base, ...extras.map((version) => ({ value: version, label: `Version ${version}` }))]
+  const wanted = panel ? (show.version?.version_number ?? null) : (explicit ?? active ?? head)
   const loaded = wanted !== null && show.version?.version_number === wanted
   const fetched = useQuery({
     queryKey: DEFINITION_KEY(id, wanted),
@@ -80,6 +87,20 @@ export function DiagramTab({
     },
     [model],
   )
+  const choose = useCallback(
+    (next: number, dropRun: boolean) => {
+      setPick({ version: next, basis })
+      setSelected(null)
+      if (!dropRun) return
+      const { pathname, searchStr } = router.state.location
+      const params = new URLSearchParams(searchStr)
+      if (!params.has('run')) return
+      params.delete('run')
+      const rest = params.toString()
+      void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
+    },
+    [basis, router],
+  )
   if (wanted === null) {
     return (
       <StateView
@@ -88,34 +109,10 @@ export function DiagramTab({
       />
     )
   }
-  if (!loaded && fetched.isPending) {
-    return <StateView state="loading" message="Loading the definition…" />
-  }
-  if (!loaded && fetched.isError) {
-    return <StateView state="failed" message={workflowError(fetched.error)} />
-  }
-  if (!definition || !version || !model) {
-    return <StateView state="empty" message="This version has no definition to draw." />
-  }
   const choice = choices.find((entry) => entry.value === wanted)
   const newer = !panel && active !== null && head !== null && head > active && wanted === active
-  const counts = countSteps(steps)
-  const about: Fact[] = [
-    { label: 'Goal', value: text(definition.goal) || '—' },
-    { label: 'Starts', value: triggerText(definition) },
-    {
-      label: 'Made of',
-      value: [
-        plural(counts.steps, 'step'),
-        plural(counts.agents, 'agent step'),
-        plural(counts.actions, 'action'),
-        plural(counts.people, 'person step'),
-      ].join(', '),
-    },
-  ]
-  const description = text(definition.description)
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-6">
+  const picker = (
+    <>
       {choices.length > 1 && (
         <div className="tw:flex tw:flex-col tw:gap-1">
           <Label htmlFor={selectId}>Definition shown</Label>
@@ -123,86 +120,117 @@ export function DiagramTab({
             id={selectId}
             items={choices.map((entry) => ({ value: String(entry.value), label: entry.label }))}
             value={String(wanted)}
-            onValueChange={(value) => {
-              setPicked(Number(value))
-              setSelected(null)
-            }}
+            onValueChange={(value) => choose(Number(value), true)}
           />
         </div>
       )}
       {newer && (
-        <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
+        <Note
+          tone="neutral"
+          action={{ label: `Show version ${head}`, onClick: () => choose(head, true) }}
+        >
           {`Version ${head} is newer than the active version.`}
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => {
-              setPicked(head)
-              setSelected(null)
-            }}
-          >
-            {`Show version ${head}`}
-          </Button>
-        </p>
+        </Note>
       )}
-      {!panel && <FactList facts={about} layout="properties" label="About this workflow" />}
-      {!panel && description && <p className="tw:m-0 tw:max-w-prose">{description}</p>}
-      <SectionCard
-        id="workflow-diagram"
-        title="Workflow diagram"
-        actions={
-          onDesign && (
-            <IconButton
-              variant="secondary"
-              label="Edit this workflow with the designer chat"
-              onClick={onDesign}
-            >
-              Edit with designer
-            </IconButton>
-          )
-        }
-        description={`${choice?.label ?? `Version ${version.version_number}`}, drawn from its definition. Select a step to jump to its description below.`}
-      >
-        {!panel && (show.can_manage === true || fromUrl) ? (
-          <RunOverlayDiagram
-            key={wanted}
-            api={api}
-            show={show}
-            version={wanted}
-            plain={model}
-            plainSelected={selected}
-            onPlainOpen={open}
-          />
-        ) : (
-          <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
-            <FlowDiagram
-              label="Workflow diagram"
-              nodes={model.nodes}
-              edges={model.edges}
-              lanes={WORKFLOW_LANES}
-              selectedId={selected}
-              onOpen={open}
+    </>
+  )
+  let content: ReactNode
+  if (!loaded && fetched.isPending) {
+    content = <StateView state="loading" message="Loading the definition…" />
+  } else if (!loaded && fetched.isError) {
+    content = (
+      <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
+        <StateView state="failed" message={workflowError(fetched.error)} />
+        <Button type="button" variant="secondary" size="small" onClick={() => void fetched.refetch()}>
+          Try again
+        </Button>
+      </div>
+    )
+  } else if (!definition || !version || !model) {
+    content = <StateView state="empty" message="This version has no definition to draw." />
+  } else {
+    const counts = countSteps(steps)
+    const about: Fact[] = [
+      { label: 'Goal', value: text(definition.goal) || '—' },
+      { label: 'Starts', value: triggerText(definition) },
+      {
+        label: 'Made of',
+        value: [
+          plural(counts.steps, 'step'),
+          plural(counts.agents, 'agent step'),
+          plural(counts.actions, 'action'),
+          plural(counts.people, 'person step'),
+        ].join(', '),
+      },
+    ]
+    const description = text(definition.description)
+    content = (
+      <>
+        {!panel && <FactList facts={about} layout="properties" label="About this workflow" />}
+        {!panel && description && <p className="tw:m-0 tw:max-w-prose">{description}</p>}
+        <SectionCard
+          id="workflow-diagram"
+          title="Workflow diagram"
+          actions={
+            onDesign && (
+              <IconButton
+                variant="secondary"
+                label="Edit this workflow with the designer chat"
+                onClick={onDesign}
+              >
+                Edit with designer
+              </IconButton>
+            )
+          }
+          description={`${choice?.label ?? `Version ${version.version_number}`}, drawn from its definition. Select a step to jump to its description below.`}
+        >
+          {!panel && (show.can_manage === true || fromUrl) ? (
+            <RunOverlayDiagram
+              key={wanted}
+              api={api}
+              show={show}
+              version={wanted}
+              plain={model}
+              plainSelected={selected}
+              onPlainOpen={open}
+              onShowVersion={(next) => choose(next, false)}
             />
-          </Suspense>
-        )}
-      </SectionCard>
-      <FactList
-        facts={steps.map((step) => ({
-          label: step.path,
-          value: collectionOf(step) ? (
-            <>
-              {step.line} <CollectionName api={api} id={collectionOf(step)!} />
-            </>
           ) : (
-            step.line
-          ),
-          id: stepAnchor(step.path),
-          title: step.exact || undefined,
-        }))}
-        layout="properties"
-        label="What happens, in order"
-      />
+            <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
+              <FlowDiagram
+                label="Workflow diagram"
+                nodes={model.nodes}
+                edges={model.edges}
+                lanes={WORKFLOW_LANES}
+                selectedId={selected}
+                onOpen={open}
+              />
+            </Suspense>
+          )}
+        </SectionCard>
+        <FactList
+          facts={steps.map((step) => ({
+            label: step.path,
+            value: collectionOf(step) ? (
+              <>
+                {step.line} <CollectionName api={api} id={collectionOf(step)!} />
+              </>
+            ) : (
+              step.line
+            ),
+            id: stepAnchor(step.path),
+            title: step.exact || undefined,
+          }))}
+          layout="properties"
+          label="What happens, in order"
+        />
+      </>
+    )
+  }
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-6">
+      {picker}
+      {content}
     </div>
   )
 }

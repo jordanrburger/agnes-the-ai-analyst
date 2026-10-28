@@ -85,7 +85,7 @@ export function ReadinessTab({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      {report && banner && !pending && (
+      {report && banner && !pending && !error && (
         <Note tone={banner.tone} heading={banner.heading}>
           {banner.body}
         </Note>

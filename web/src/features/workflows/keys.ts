@@ -22,6 +22,8 @@ export const RUNS_LIST_KEY = (id: string, filter: string) =>
   ['workflows', id, 'runs', 'list', filter] as const
 export const RUNS_SUMMARY_KEY = (id: string, filter: string) =>
   ['workflows', id, 'runs', 'summary', filter] as const
+export const NEWEST_RUN_KEY = (id: string, version: number) =>
+  ['workflows', id, 'runs', 'newest', version] as const
 export const RUN_KEY = (id: string, runId: string) => ['workflows', id, 'run', runId] as const
 export const APPROVALS_KEY = (id: string) => ['workflows', id, 'approvals'] as const
 export const TASKS_KEY = (id: string) => ['workflows', id, 'tasks'] as const

@@ -8,6 +8,7 @@ import {
   CodeBlock,
   dateTime,
   FactList,
+  Note,
   ResourceChip,
   SidePanel,
   SidePanelSection,
@@ -21,12 +22,12 @@ import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { isForbidden, isRefused } from './errors'
-import { RUN_KEY } from './keys'
+import { NEWEST_RUN_KEY, RUN_KEY } from './keys'
 import { fieldOriginFacts, ORIGINS_LABEL, summarizeSteps, type StepDetail } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
 import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
-import { useRuns } from './useRuns'
+import { RUNS_POLL_MS, useRuns } from './useRuns'
 
 const FlowDiagram = lazy(() =>
   import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -157,6 +158,7 @@ export function RunOverlayDiagram({
   plain,
   plainSelected,
   onPlainOpen,
+  onShowVersion,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -164,6 +166,7 @@ export function RunOverlayDiagram({
   plain: DiagramModel
   plainSelected: string | null
   onPlainOpen: (id: string) => void
+  onShowVersion: (version: number) => void
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
@@ -180,13 +183,20 @@ export function RunOverlayDiagram({
   const runs = useRuns(client, id, show.can_manage === true)
   const loaded = runs.data?.rows
   const rows = useMemo(() => (runs.isError ? [] : (loaded ?? [])), [runs.isError, loaded])
+  const newestOfVersion = useQuery({
+    queryKey: NEWEST_RUN_KEY(id, version),
+    queryFn: () => client.newestRunOfVersion(id, version),
+    enabled: show.can_manage === true,
+    retry: false,
+    refetchInterval: RUNS_POLL_MS,
+  })
+  const defaultRun = newestOfVersion.isError ? null : (newestOfVersion.data ?? null)
   const runId =
     chosen === NO_RUN
       ? null
       : (chosen ??
         (fromUrl !== null && !forbidden.has(fromUrl) ? fromUrl : null) ??
-        rows.find((row) => !forbidden.has(row.id) && row.definition_version === version)?.id ??
-        null)
+        (defaultRun && !forbidden.has(defaultRun.id) ? defaultRun.id : null))
   const detail = useQuery({
     queryKey: runId ? RUN_KEY(id, runId) : ['workflows', id, 'run', 'none'],
     queryFn: () => client.run(runId as string),
@@ -259,6 +269,17 @@ export function RunOverlayDiagram({
               setOpened(null)
             }}
           />
+          {pinned?.definition_version != null && pinned.definition_version !== version && (
+            <Note
+              tone="warn"
+              action={{
+                label: `Show version ${pinned.definition_version}`,
+                onClick: () => onShowVersion(pinned.definition_version as number),
+              }}
+            >
+              {`This run used version ${pinned.definition_version}, so the diagram is drawn from it. The goal and steps above and below are for version ${version}.`}
+            </Note>
+          )}
           {pinned?.definition_version != null && (
             <FactList
               layout="properties"

@@ -35,9 +35,11 @@ import { pausedNote, useWorkflowControls, type Role } from '../../features/workf
 import { BuilderShell } from '../../patterns/BuilderShell'
 import {
   DetailPage,
+  byUrgency,
   IconButton,
   InfoTip,
   Note,
+  type NoteItem,
   StateView,
   Timestamp,
   UrlTabs,
@@ -179,6 +181,20 @@ function WorkflowRoute() {
     onDone: closeDesigner,
   })
 
+  useEffect(() => {
+    if (!wantsDesigner || params.get('activate') === null) return
+    const rest = new URLSearchParams(searchStr)
+    rest.delete('activate')
+    const { pathname } = router.state.location
+    void router.navigate({
+      href: withDesigner(pathname, rest.toString(), false),
+      replace: true,
+    })
+    setActivateProblem(
+      'The designer was closed and the activation link was not used. Press Activate when you are ready.',
+    )
+  }, [wantsDesigner, params, searchStr, router])
+
   const showFetching = query.isFetching
   const { activate: openActivation, versionBlockedReason } = controls
   useEffect(() => {
@@ -287,36 +303,44 @@ function WorkflowRoute() {
       })}
       notes={(workflow) => {
         const text = pausedNote(workflow)
-        return (
-          <>
-            {text && (
-              <Note
-                tone="warn"
-                heading="This workflow is paused"
-                action={
-                  controls.canResume ? { label: 'Resume', onClick: controls.resume } : undefined
-                }
-              >
-                {text}
-              </Note>
-            )}
-            {activateProblem && (
-              <Note
-                tone="warn"
-                heading="The activation was not opened"
-                onDismiss={() => setActivateProblem(null)}
-              >
-                {activateProblem}
-              </Note>
-            )}
-            {workflow.needs_reactivation && !text && (
-              <Note tone="warn" heading="Its authority changed">
-                A consent, a deputy or the owner changed since this version was activated. The owner
-                activates it again before it runs.
-              </Note>
-            )}
-          </>
-        )
+        const items: NoteItem[] = [
+          ...(text
+            ? [
+                {
+                  id: 'paused',
+                  tone: 'warn' as const,
+                  title: 'This workflow is paused',
+                  detail: text,
+                  action: controls.canResume
+                    ? { label: 'Resume', onClick: controls.resume }
+                    : undefined,
+                },
+              ]
+            : []),
+          ...(activateProblem
+            ? [
+                {
+                  id: 'activation-not-opened',
+                  tone: 'warn' as const,
+                  title: 'The activation was not opened',
+                  detail: activateProblem,
+                  onDismiss: () => setActivateProblem(null),
+                },
+              ]
+            : []),
+          ...(workflow.needs_reactivation && !text
+            ? [
+                {
+                  id: 'authority-changed',
+                  tone: 'warn' as const,
+                  title: 'Its authority changed',
+                  detail:
+                    'A consent, a deputy or the owner changed since this version was activated. The owner activates it again before it runs.',
+                },
+              ]
+            : []),
+        ]
+        return items.length > 0 ? <Note items={byUrgency(items)} /> : null
       }}
       sections={() => []}
       loading="Loading workflow…"
