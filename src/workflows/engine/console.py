@@ -85,11 +85,18 @@ def next_schedule(artifact_id: str, now: datetime | None = None) -> dict[str, An
     return {"status": "scheduled", "next_at": slot} if slot else None
 
 
+def _step_state(step: dict[str, Any]) -> str:
+    if step["state"] == "failed" and (step.get("decision") or {}).get("cancelled") is True:
+        return "cancelled"
+    return str(step["state"])
+
+
 def _progress(root_id: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
     mine = [s for s in steps if s["run_id"] == root_id]
     counts: dict[str, int] = {}
     for step in mine:
-        counts[step["state"]] = counts.get(step["state"], 0) + 1
+        state = _step_state(step)
+        counts[state] = counts.get(state, 0) + 1
     return {
         "finished": sum(1 for s in mine if s["state"] in FINISHED_STATES),
         "counts": counts,
@@ -105,6 +112,7 @@ def _activity(
     tasks: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], bool]:
     path_of = {s["id"]: s["step_path"] for s in steps}
+    branch_of = {s["id"]: s.get("branch") or "" for s in steps}
     events: list[dict[str, Any]] = []
 
     def add(at: Any, kind: str, run_id: str, step_run_id: str | None = None, **extra: Any) -> None:
@@ -116,6 +124,7 @@ def _activity(
                 "kind": kind,
                 "run_id": run_id,
                 "step_path": path_of.get(step_run_id) if step_run_id else None,
+                "branch": branch_of.get(step_run_id) if step_run_id else None,
                 "state": extra.get("state"),
                 "attempts": extra.get("attempts"),
             }
@@ -133,7 +142,7 @@ def _activity(
             "step_finished",
             step["run_id"],
             step["id"],
-            state=step["state"],
+            state=_step_state(step),
             attempts=step["attempts"],
         )
     for approval in approvals:

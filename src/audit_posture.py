@@ -151,6 +151,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/mcp-sources/{source_id}/secret": "mcp_source.secret.set",
     "PUT /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.set",
     "DELETE /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.clear",
+    "PUT /api/admin/mcp-sources/{source_id}/instructions": "mcp_source.instructions.approve",
+    "DELETE /api/admin/mcp-sources/{source_id}/instructions": "mcp_source.instructions.revoke",
     "PUT /api/admin/mcp-tools/{tool_id}": "mcp_tool.update",
     "PUT /api/admin/mcp-tools/{tool_id}/projection-map": "mcp_tool.projection_map",
     # -- app.api.admin_extraction ----------------------------------------------
@@ -1197,6 +1199,10 @@ POSTURE: dict[str, str] = {
     "DELETE /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.remove",
     "POST /api/workflows/{artifact_id}/event-webhook/rotate-secret": "workflow.event_webhook.rotate",
     "POST /api/workflows/{artifact_id}/event-webhook/reenable": "workflow.event_webhook.reenable",
+    "PUT /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.arm",
+    "DELETE /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.disarm",
+    "POST /api/workflows/{artifact_id}/webhook-trigger/rotate-secret": "workflow.webhook_trigger.rotate",
+    "POST /api/v1/workflow-triggers/{artifact_id}/fire": "workflow_trigger.fire",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -1436,6 +1442,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-sources": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}/member-access": "exempt:ui_support",
+    "GET /api/admin/mcp-sources/{source_id}/instructions": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
@@ -2038,6 +2045,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.mcp_passthrough --
     "GET /api/mcp/passthrough/tools": "exempt:ui_support",
     "GET /api/mcp/passthrough/sources/{source_id}": "exempt:ui_support",
+    "GET /api/mcp/passthrough/instructions": "exempt:ui_support",
     # -- app.api.mcp_streamable --
     "GET /.well-known/oauth-authorization-server": "exempt:static",
     "GET /.well-known/oauth-authorization-server/api/mcp/http": "exempt:static",
@@ -2558,6 +2566,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflows/{artifact_id}/consents": "artifact.read",
     "GET /api/workflows/{artifact_id}/deputies": "artifact.read",
     "GET /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.read",
+    "GET /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).

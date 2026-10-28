@@ -107,6 +107,63 @@ class WorkflowRunsPgRepository:
             grant=grant,
         )
 
+    def insert_root_run_in(
+        self,
+        conn: Connection,
+        *,
+        activation_id: str,
+        initiator_user_id: str | None,
+        trigger_kind: str,
+        trigger_key: str | None,
+        mode: str,
+        budget_cap_usd: Decimal | None,
+        seed_run_id: str | None = None,
+        grant: SeedGrant | None = None,
+        guard: Callable[[Connection, dict[str, Any]], None] | None = None,
+        input_value: dict[str, Any] | None = None,
+    ) -> str:
+        run_id = new_id("wfr")
+        activation = self._runnable_activation(conn, activation_id)
+        if guard is not None:
+            guard(conn, activation)
+        if seed_run_id is not None and grant is not None:
+            self._check_seed(conn, seed_run_id, activation, grant)
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
+                "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd, "
+                "seeded_from_run_id) VALUES (:id, :id, 0, :artifact_id, :activation_id, :owner, :initiator, "
+                ":mode, :kind, :key, :epoch, :cap, :seeded)"
+            ),
+            {
+                "id": run_id,
+                "artifact_id": activation["artifact_id"],
+                "activation_id": activation_id,
+                "owner": activation["owner_user_id"],
+                "initiator": initiator_user_id,
+                "mode": mode,
+                "kind": trigger_kind,
+                "key": trigger_key,
+                "epoch": activation["authority_epoch"],
+                "cap": budget_cap_usd,
+                "seeded": seed_run_id,
+            },
+        )
+        if seed_run_id is not None:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_run_inputs (run_id, input) "
+                    "SELECT :id, input FROM workflow_run_inputs WHERE run_id = :seed"
+                ),
+                {"id": run_id, "seed": seed_run_id},
+            )
+        if input_value is not None:
+            conn.execute(
+                sa.text("INSERT INTO workflow_run_inputs (run_id, input) VALUES (:id, CAST(:input AS jsonb))"),
+                {"id": run_id, "input": json.dumps(input_value)},
+            )
+        return run_id
+
     def _create_root_run(
         self,
         *,
@@ -120,34 +177,19 @@ class WorkflowRunsPgRepository:
         grant: SeedGrant | None = None,
         guard: Callable[[Connection, dict[str, Any]], None] | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        run_id = new_id("wfr")
         try:
             with self._engine.begin() as conn:
-                activation = self._runnable_activation(conn, activation_id)
-                if guard is not None:
-                    guard(conn, activation)
-                if seed_run_id is not None and grant is not None:
-                    self._check_seed(conn, seed_run_id, activation, grant)
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
-                        "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd, "
-                        "seeded_from_run_id) VALUES (:id, :id, 0, :artifact_id, :activation_id, :owner, :initiator, "
-                        ":mode, :kind, :key, :epoch, :cap, :seeded)"
-                    ),
-                    {
-                        "id": run_id,
-                        "artifact_id": activation["artifact_id"],
-                        "activation_id": activation_id,
-                        "owner": activation["owner_user_id"],
-                        "initiator": initiator_user_id,
-                        "mode": mode,
-                        "kind": trigger_kind,
-                        "key": trigger_key,
-                        "epoch": activation["authority_epoch"],
-                        "cap": budget_cap_usd,
-                        "seeded": seed_run_id,
-                    },
+                run_id = self.insert_root_run_in(
+                    conn,
+                    activation_id=activation_id,
+                    initiator_user_id=initiator_user_id,
+                    trigger_kind=trigger_kind,
+                    trigger_key=trigger_key,
+                    mode=mode,
+                    budget_cap_usd=budget_cap_usd,
+                    seed_run_id=seed_run_id,
+                    grant=grant,
+                    guard=guard,
                 )
         except IntegrityError:
             if trigger_key is None:

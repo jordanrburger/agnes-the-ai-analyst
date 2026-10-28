@@ -2,15 +2,7 @@ import { ActivityList, dateTime, FactList, Note, type Fact, type StatusTone } fr
 import type { ActivityRowItem } from '../../patterns/ActivityList'
 import { SectionCard } from '../../patterns/SectionCard'
 import { STATUS_WORDS } from '../../patterns/statusWords'
-import {
-  budgetText,
-  milestoneText,
-  progressText,
-  runElapsed,
-  runMark,
-  startedBy,
-  stepMark,
-} from './runs'
+import { budgetText, milestoneText, progressText, runElapsed, runMark, stepMark } from './runs'
 import type { RunActivity, RunConsole as RunConsoleData, WorkflowRun } from './types'
 import { useNow } from './useNow'
 
@@ -32,15 +24,23 @@ function countMark(state: string) {
     : stepMark({ state })
 }
 
+function countsByWord(counts: Record<string, number>): [string, number][] {
+  const out = new Map<string, number>()
+  for (const [state, count] of Object.entries(counts)) {
+    const label = countMark(state).label
+    out.set(label, (out.get(label) ?? 0) + count)
+  }
+  return [...out]
+}
+
 export function RunConsoleView({ data, run }: { data: RunConsoleData; run: WorkflowRun }) {
   const now = useNow()
   const elapsed = runElapsed(run, now)
   const facts: Fact[] = [
-    { label: 'Started by', value: startedBy({ ...run, initiator_name: data.initiator_name }) },
     { label: 'Time', value: elapsed },
     { label: 'Budget', value: budgetText(data.budget) },
-    ...Object.entries(data.progress.counts).map(([state, count]) => ({
-      label: countMark(state).label,
+    ...countsByWord(data.progress.counts).map(([label, count]) => ({
+      label,
       value: String(count),
     })),
   ]

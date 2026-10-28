@@ -6684,6 +6684,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "mcp_source_instructions": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_source_instructions", False),
+            "hint": (
+                "Keep the instructions each MCP Source's server sends when Agnes connects, show them on the "
+                "source's admin page, and deliver the ones an admin approved to the model wherever the caller "
+                "sees that source's tools (Agnes MCP server, web chat, agent runs). OFF keeps and delivers "
+                "nothing. Needs a Postgres-backed instance."
+            ),
+        },
         "cant_answer_reports": {
             "kind": "bool",
             "default": _flag_default("features", "cant_answer_reports", False),

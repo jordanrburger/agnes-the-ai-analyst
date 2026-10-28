@@ -73,6 +73,8 @@ MigrationTask = GenericCopyTask
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
     "workflow_event_webhooks": ["workflow_artifact_id"],
+    "workflow_triggers": ["workflow_artifact_id"],
+    "workflow_run_inputs": ["run_id"],
     "workflow_run_event_sequences": ["root_run_id"],
     "product_events": ["event_id"],
     "mcp_client_names": ["credential_key"],
@@ -138,6 +140,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "metric_reference_links": ["metric_id"],
     "semantic_feedback_votes": ["feedback_id", "user_id"],
     "mcp_source_status": ["source_id"],
+    "mcp_source_instructions": ["source_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],

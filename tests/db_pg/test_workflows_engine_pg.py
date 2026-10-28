@@ -458,6 +458,12 @@ def test_cancel_stops_the_whole_tree_even_when_an_executor_cannot_cancel(svc):
     result = _tick(root, waiting)
     assert result.done and result.state == "cancelled" and _state(root) == "cancelled"
     assert _steps(root)["assess"]["state"] == "failed" and _steps(root)["assess"]["decision"]["cancelled"]
+    from src.workflows.engine import runs as engine_runs
+
+    console = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)["console"]
+    finished = [a for a in console["activity"] if a["kind"] == "step_finished" and a["step_path"] == "assess"]
+    assert [a["state"] for a in finished] == ["cancelled"]
+    assert console["progress"]["counts"].get("failed") is None
 
 
 def test_a_cancel_that_wins_the_lock_stops_the_claim(svc, pg_engine):
@@ -1436,6 +1442,7 @@ def test_the_run_console_records_milestones_and_accounts_the_budget_once(svc):
     assess_started = [a for a in activity if a["kind"] == "step_started" and a["step_path"] == "assess"]
     assess_finished = [a for a in activity if a["kind"] == "step_finished" and a["step_path"] == "assess"]
     assert len(assess_started) == 1 and len(assess_finished) == 1 and assess_finished[0]["attempts"] == 2
+    assert all("branch" in a for a in activity)
     assert {"run_created", "run_started", "run_finished"} <= {a["kind"] for a in activity}
     assert console["activity_truncated"] is False
     assert console["progress"]["finished"] >= 1 and console["progress"]["current"] == []

@@ -62,6 +62,7 @@ export function triggerText(definition: Definition | null | undefined): string {
       ? `Runs on the schedule ${schedule.slice(4).trim()}`
       : `Runs ${schedule}`
   }
+  if (trigger.webhook === true) return 'Starts when its webhook is called'
   return 'Starts when someone runs it'
 }
 

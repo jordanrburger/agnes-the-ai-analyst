@@ -14,7 +14,7 @@ import {
 } from './present'
 import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
-import { stepMark } from './runs'
+import { stepMark, stepState } from './runs'
 import type { Definition, RunStep } from './types'
 
 export interface DiagramInfo {
@@ -355,7 +355,7 @@ export function diagramModel(definition: Definition): DiagramModel {
       tone: 'trigger',
       glyph: typeof trigger.schedule === 'string' ? 'schedule' : 'start',
       kindLabel: 'Starts',
-      lane: typeof trigger.schedule === 'string' ? undefined : 'people',
+      lane: typeof trigger.schedule === 'string' || trigger.webhook === true ? undefined : 'people',
       title: triggerText(definition),
     },
     '~trigger',
@@ -395,6 +395,7 @@ function worst(states: readonly string[]): FlowStatus | undefined {
 
 export type OverlayStep = Pick<RunStep, 'step_path' | 'state'> & {
   decision?: RunStep['decision']
+  approved?: boolean
 }
 
 const refused = (step: OverlayStep): boolean =>
@@ -415,11 +416,13 @@ export function overlayFor(
       if (mine.some((s) => WAITING_FOR_PERSON.has(s.state)))
         status = { ...stepMark({ state: 'waiting_for_approval' }) }
       else if (mine.some(refused)) status = { ...stepMark({ state: 'rejected' }) }
-      else if (mine.some((s) => DECIDED.has(s.state)))
+      else if (mine.some((s) => stepState(s) === 'cancelled' && !s.approved))
+        status = { ...stepMark({ state: 'cancelled' }) }
+      else if (mine.some((s) => DECIDED.has(stepState(s)) || s.approved))
         status = { tone: 'stopped', label: FINISHED_WORD, finished: true }
     } else {
       const sent = meta.gated ? mine.filter((s) => !NOT_SENT.has(s.state) && !refused(s)) : mine
-      status = worst(sent.map((s) => s.state))
+      status = worst(sent.map(stepState))
     }
     if (status) out[node.id] = status
   }

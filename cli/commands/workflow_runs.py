@@ -87,7 +87,10 @@ def workflow_run_show(run_id: str = typer.Argument(..., metavar="RUN"), as_json:
     run = body["run"]
     typer.echo(f"{run['id']}  {run['mode']}  {run['state']}" + (f"  {run['error']}" if run.get("error") else ""))
     for step in body["steps"]:
-        typer.echo(f"  {step['step_path']}  {step['state']}  attempts {step['attempts']}")
+        state = step["state"]
+        if state == "failed" and (step.get("decision") or {}).get("cancelled") is True:
+            state = "cancelled"
+        typer.echo(f"  {step['step_path']}  {state}  attempts {step['attempts']}")
     for inv in body["invocations"]:
         hint = (
             f"  settle it: agnes workflow reconcile {inv['run_id']} {inv['id']} --sent|--not-sent"

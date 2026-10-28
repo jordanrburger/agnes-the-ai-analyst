@@ -2568,6 +2568,17 @@
             ],
             "title": "Attempts"
           },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -8916,6 +8927,21 @@
           "warnings"
         ],
         "title": "ApprovalPreview",
+        "type": "object"
+      },
+      "ApproveInstructionsRequest": {
+        "properties": {
+          "received_sha": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Received Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "received_sha"
+        ],
+        "title": "ApproveInstructionsRequest",
         "type": "object"
       },
       "ArchiveSessionBody": {
@@ -54769,6 +54795,16 @@
             "title": "Id",
             "type": "string"
           },
+          "instructions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceInstructions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_check": {
             "$ref": "#/components/schemas/MCPSourceLastCheck"
           },
@@ -54960,6 +54996,119 @@
           "skipped_disabled"
         ],
         "title": "MCPSourceGrantResult",
+        "type": "object"
+      },
+      "MCPSourceInstructions": {
+        "description": "What an MCP Source's server sent as its instructions at the last connection that changed them, and which\ntext an admin approved for delivery to the model.",
+        "properties": {
+          "approved": {
+            "default": false,
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "approved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "approved_is_current": {
+            "default": false,
+            "title": "Approved Is Current",
+            "type": "boolean"
+          },
+          "approved_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Text"
+          },
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "limit_chars": {
+            "default": 0,
+            "title": "Limit Chars",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "received": {
+            "default": false,
+            "title": "Received",
+            "type": "boolean"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "received_chars": {
+            "default": 0,
+            "title": "Received Chars",
+            "type": "integer"
+          },
+          "received_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Sha"
+          },
+          "received_text": {
+            "default": "",
+            "title": "Received Text",
+            "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "title": "MCPSourceInstructions",
         "type": "object"
       },
       "MCPSourceIntrospection": {
@@ -68492,6 +68641,18 @@
           "name"
         ],
         "title": "PanelChannel",
+        "type": "object"
+      },
+      "PassthroughInstructionsDTO": {
+        "description": "The approved MCP Source instructions for the sources whose tools the caller sees, composed.",
+        "properties": {
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
+          }
+        },
+        "title": "PassthroughInstructionsDTO",
         "type": "object"
       },
       "PassthroughToolDTO": {
@@ -106240,6 +106401,37 @@
         "title": "WebhookCreate",
         "type": "object"
       },
+      "WebhookFireOut": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run the call started, or the earlier run for a duplicate.",
+            "title": "Run Id"
+          },
+          "status": {
+            "description": "accepted started a run, duplicate repeats an earlier call, ignored was dropped.",
+            "enum": [
+              "accepted",
+              "duplicate",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WebhookFireOut",
+        "type": "object"
+      },
       "WebhookSecretStatus": {
         "properties": {
           "has_secret": {
@@ -106282,6 +106474,296 @@
           "url"
         ],
         "title": "WebhookTestUrl",
+        "type": "object"
+      },
+      "WebhookTriggerOut": {
+        "properties": {
+          "accepted_24h": {
+            "default": 0,
+            "title": "Accepted 24H",
+            "type": "integer"
+          },
+          "armed": {
+            "description": "False when this workflow has no webhook trigger; the other fields are empty.",
+            "title": "Armed",
+            "type": "boolean"
+          },
+          "armed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Armed At"
+          },
+          "declared": {
+            "default": false,
+            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "fire_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fire Url"
+          },
+          "ignored_24h": {
+            "default": 0,
+            "title": "Ignored 24H",
+            "type": "integer"
+          },
+          "last_delivery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery At"
+          },
+          "max_concurrent_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Runs"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "rate_limit_per_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Per Hour"
+          },
+          "rate_limited_24h": {
+            "default": 0,
+            "title": "Rate Limited 24H",
+            "type": "integer"
+          },
+          "rejected_24h": {
+            "default": 0,
+            "title": "Rejected 24H",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "armed"
+        ],
+        "title": "WebhookTriggerOut",
+        "type": "object"
+      },
+      "WebhookTriggerPut": {
+        "properties": {
+          "max_concurrent_runs": {
+            "default": 3,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Concurrent Runs",
+            "type": "integer"
+          },
+          "provider": {
+            "default": "agnes",
+            "description": "How deliveries are signed: agnes, github or linear.",
+            "enum": [
+              "agnes",
+              "github",
+              "linear"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "rate_limit_per_hour": {
+            "default": 60,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Rate Limit Per Hour",
+            "type": "integer"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.",
+            "title": "Secret"
+          }
+        },
+        "title": "WebhookTriggerPut",
+        "type": "object"
+      },
+      "WebhookTriggerRotate": {
+        "properties": {
+          "secret": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          }
+        },
+        "title": "WebhookTriggerRotate",
+        "type": "object"
+      },
+      "WebhookTriggerSecretOut": {
+        "properties": {
+          "accepted_24h": {
+            "default": 0,
+            "title": "Accepted 24H",
+            "type": "integer"
+          },
+          "armed": {
+            "description": "False when this workflow has no webhook trigger; the other fields are empty.",
+            "title": "Armed",
+            "type": "boolean"
+          },
+          "armed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Armed At"
+          },
+          "declared": {
+            "default": false,
+            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "fire_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fire Url"
+          },
+          "ignored_24h": {
+            "default": 0,
+            "title": "Ignored 24H",
+            "type": "integer"
+          },
+          "last_delivery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery At"
+          },
+          "max_concurrent_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Runs"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "rate_limit_per_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Per Hour"
+          },
+          "rate_limited_24h": {
+            "default": 0,
+            "title": "Rate Limited 24H",
+            "type": "integer"
+          },
+          "rejected_24h": {
+            "default": 0,
+            "title": "Rejected 24H",
+            "type": "integer"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signing secret, shown this once; empty when you supplied it yourself.",
+            "title": "Secret"
+          }
+        },
+        "required": [
+          "armed"
+        ],
+        "title": "WebhookTriggerSecretOut",
         "type": "object"
       },
       "WhatsNewEntryModel": {
@@ -109404,7 +109886,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -122449,6 +122931,200 @@
           }
         },
         "summary": "Remove Mcp Source Grant",
+        "tags": [
+          "admin-mcp"
+        ]
+      }
+    },
+    "/api/admin/mcp-sources/{source_id}/instructions": {
+      "delete": {
+        "description": "Stop delivering this MCP Source's instructions to the model. The received text stays on record.",
+        "operationId": "revoke_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Mcp Source Instructions",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
+      "get": {
+        "description": "The instructions this MCP Source's server sent when Agnes last connected, and the approved text the model\nreceives. Nothing is delivered until an admin approves it; a change upstream is kept here and waits for a new\napproval while the approved text stays in use.",
+        "operationId": "get_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceInstructions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Source Instructions",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
+      "put": {
+        "description": "Approve the instructions this MCP Source sent, so the model receives them wherever the caller sees the\nsource's tools. `received_sha` must name the text you reviewed; 409 when the source has sent different text\nsince.",
+        "operationId": "approve_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveInstructionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceInstructions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Mcp Source Instructions",
         "tags": [
           "admin-mcp"
         ]
@@ -174011,6 +174687,62 @@
         ]
       }
     },
+    "/api/mcp/passthrough/instructions": {
+      "get": {
+        "description": "The instructions admins approved for the MCP Sources whose tools ``GET /tools`` lists to this caller, as\none block the stdio MCP server (``agnes mcp``) adds to its own server instructions.",
+        "operationId": "list_passthrough_instructions_api_mcp_passthrough_instructions_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassthroughInstructionsDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Passthrough Instructions",
+        "tags": [
+          "mcp-passthrough"
+        ]
+      }
+    },
     "/api/mcp/passthrough/sources/{source_id}": {
       "get": {
         "description": "One MCP source the caller's agents can reach: its tools and, for a personal connection, whether the caller is signed in.",
@@ -208383,6 +209115,49 @@
         ]
       }
     },
+    "/api/v1/workflow-triggers/{artifact_id}/fire": {
+      "post": {
+        "description": "Receive one signed delivery and start a live run of the workflow. The answer is a status and a run id, never the run's output.",
+        "operationId": "fire_workflow_trigger_api_v1_workflow_triggers__artifact_id__fire_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookFireOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fire Workflow Trigger",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/v2/catalog": {
       "get": {
         "operationId": "catalog_api_v2_catalog_get",
@@ -211760,6 +212535,282 @@
           }
         },
         "summary": "Add Version",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/webhook-trigger": {
+      "delete": {
+        "description": "Stop accepting webhook deliveries. Runs already started continue. The owner only, from a signed-in session.",
+        "operationId": "disarm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disarm Webhook Trigger",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "get": {
+        "description": "Whether this workflow can be started by a signed webhook, where to send it and how deliveries went. The owner only; the secret is never shown again.",
+        "operationId": "show_webhook_trigger_api_workflows__artifact_id__webhook_trigger_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Webhook Trigger",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "put": {
+        "description": "Arm the webhook trigger and get its signing secret, shown once. Arming again replaces the secret. The owner only, from a signed-in session.",
+        "operationId": "arm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookTriggerPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerSecretOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Arm Webhook Trigger",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": {
+      "post": {
+        "description": "Replace the signing secret and show the new one once. The owner only, from a signed-in session.",
+        "operationId": "rotate_webhook_trigger_secret_api_workflows__artifact_id__webhook_trigger_rotate_secret_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WebhookTriggerRotate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerSecretOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Webhook Trigger Secret",
         "tags": [
           "workflows"
         ]

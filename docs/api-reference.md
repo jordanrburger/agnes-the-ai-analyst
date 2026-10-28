@@ -1360,6 +1360,7 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 - /api/admin/mcp-sources/{source_id}/grants
 - /api/admin/mcp-sources/{source_id}/grants/{group_id}
 - /api/admin/mcp-sources/{source_id}/member-access
+- /api/admin/mcp-sources/{source_id}/instructions
 
 `PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
 change, so grants and the stored `input_schema` survive. `agnes admin mcp tool
@@ -1442,6 +1443,25 @@ reads it; `DELETE` stops granting future tools and keeps grants already
 written. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
 `agnes admin mcp source member-access show|set|clear <src>`. Not MCP-exposed,
 for the same reason as the source-wide grant.
+
+`GET …/mcp-sources/{source_id}/instructions` shows the MCP Source instructions:
+the text the source's server sent in its initialize reply at the last
+connection whose text differed (`received_text`, cleaned of control characters
+and kept to its first 4000 characters; `received_chars` is the length it had,
+`truncated` says it was cut), its `received_sha`, and the approved text the
+model receives (`approved`, `approved_is_current`; `approved_text` only while it
+differs from the received text, with `approved_at` and `approved_by`). Agnes
+records it whenever it connects to the source (a test, an introspection or a
+forwarded call). `PUT` with `{received_sha}` approves the received text,
+naming exactly the text the admin reviewed: `409 instructions_changed` when the
+source has sent different text since, `404 instructions_not_received` when it
+sent none. `DELETE` (204) stops delivering it and keeps the received text. A change
+upstream is recorded and waits for a new approval while the approved text stays
+in use. Changing the source's transport, url, command, arguments or environment drops its
+received and approved text, since they came from the old server. All three answer `404` while the `mcp_source_instructions` switch is
+off. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
+`agnes admin mcp source instructions show|approve|revoke <src>`. Not
+MCP-exposed: approving text that is then sent to models is a person's decision.
 
 `POST /api/admin/mcp-sources` gives a new source Member Access as it is
 created, with write tools off. An OAuth source gets it for **Everyone**; the
@@ -5433,6 +5453,9 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflows/{artifact_id}/event-webhook — `GET` (owner only, a person) the one HTTPS address that receives the workflow's run events and how its deliveries go: `{configured, url, enabled, consecutive_failures, disabled_at, last_attempt_at, last_success_at, last_status, last_error, queued, delivered, dead, dropped}`; the secret is never returned. `PUT {url}` sets it (`400 webhook_url_forbidden` when it is not HTTPS or resolves to a private, loopback, link-local or metadata address, checked again before every delivery) and returns the same shape plus a new `secret`, shown once; events still queued for the old address are dropped (`409 vault_key_not_configured` when the server has no `AGNES_VAULT_KEY`; the secret is stored encrypted). A handover removes the address, so the new owner sets it again. `DELETE` removes it, `204`, and drops what is queued. CLI `agnes workflow event-webhook show|set|remove`; no MCP tool. Events: `workflow_run.started`, `workflow_run.waiting`, `workflow_run.finished`, for root runs only; the body is `{event_id, sequence, type, occurred_at, workflow_artifact_id, version, run_id, state, trigger_kind, mode, started_at, finished_at, counts: {steps_finished, waiting}}` signed with `x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>`. Delivery is at least once with up to eight attempts, so a receiver dedupes on `event_id` and orders by `sequence`; the address is switched off after `agent_api.webhook_max_failures` failures in a row (default 5). Needs `agent_workflows`.
 - /api/workflows/{artifact_id}/event-webhook/rotate-secret — `POST` (owner only): replaces the signing secret and returns it once, in the same shape as `PUT`. CLI `agnes workflow event-webhook rotate`.
 - /api/workflows/{artifact_id}/event-webhook/reenable — `POST` (owner only): turns deliveries back on after failures stopped them; returns the `GET` shape. CLI `agnes workflow event-webhook reenable`.
+- /api/workflows/{artifact_id}/webhook-trigger — `GET` (owner only, a person) whether the workflow can be started by a signed webhook: `{armed, declared, fire_url, provider, rate_limit_per_hour, max_concurrent_runs, armed_at, accepted_24h, ignored_24h, rate_limited_24h, rejected_24h, last_delivery_at}`; the secret is never returned. `PUT {provider?, secret?, rate_limit_per_hour?, max_concurrent_runs?}` arms it (owner only, interactive session token, never a PAT or a chat session) and returns the same shape plus a `secret`, shown once; `provider` is `agnes` (default), `github` or `linear`, `secret` may be supplied for the last two only (16 to 512 characters), the limits default to 60 an hour and 3 open runs and are bounded at 10000 and 50. `409 trigger_not_declared` when the latest version lacks `trigger: {webhook: true}`; `409 vault_key_not_configured` without `AGNES_VAULT_KEY` (the secret is stored encrypted). Arming again replaces the secret. A handover removes the trigger. `DELETE` disarms it, `204`. `POST .../rotate-secret` (optional `{secret}` for github and linear) replaces the secret and returns it once. CLI `agnes workflow webhook-trigger show|arm|rotate|disarm`; no MCP tool. Needs `agent_workflows`.
+- /api/workflows/{artifact_id}/webhook-trigger/rotate-secret — `POST` (owner only, interactive session token): replaces the signing secret and returns it once, in the same shape as `PUT`; optional `{secret}` for github and linear. CLI `agnes workflow webhook-trigger rotate`.
+- /api/v1/workflow-triggers/{artifact_id}/fire — `POST`, public: the sender is an outside system, admitted by the signature under that workflow's own secret. Order: `agent_workflows` off, no armed and enabled trigger, or an unknown workflow answer the same `404 trigger_not_found` before anything else; body over 256 KB `413 payload_too_large` (while streaming); signature `401 bad_signature`; timestamp (agnes: `X-Agnes-Timestamp`, linear: body `webhookTimestamp`, within 300 s) `401 stale_timestamp`; a body that is not a JSON object, nests deeper than 20 levels, holds more than 10000 values or contains a null character `400 invalid_payload`; then, under the workflow lock and in one transaction: a repeat `202 {"status": "duplicate", "run_id"}`, a paused or inactive workflow `202 {"status": "ignored"}` (recorded, never run later), the hourly cap `429 rate_limited`, the open-run cap `429 too_many_open_runs`, else the run is created and recorded as a delivery together, `202 {"status": "accepted", "run_id"}`. Repeats are keyed on the authenticated content, never on an unsigned header: agnes `sha256(timestamp + "." + body)`, github and linear an `delivery_id` or `event_id` field inside the signed body when it has one, else `sha256(body)`; the key is per workflow, so it survives a new activation, and is kept 30 days. The run is `trigger_kind: webhook`, live, owner authority, no initiator; the body is stored as the run's input and reaches the workflow only as `$run.input`, which agent steps receive as content, never as instructions. Audit: `workflow_trigger.fire` and `workflow_trigger.rejected` (provider, outcome, run id and size only).
 - /api/workflows/{artifact_id}/handover — `POST {new_owner_user_id}` (owner only): hands the workflow over. It is paused (`ownership_transfer`), the authority epoch moves, pending approvals are voided, deputies are removed and consents that do not allow succession lapse. CLI `agnes workflow handover`, MCP `workflow_handover`.
 - /api/artifacts/{artifact_id}/versions/{number}/decision-suggestions — `POST` (no body, Editor): the instance's server-side model drafts candidate decisions for that version from the diff to the previous live version, the version note and the comment threads addressed in it (or dismissed on it), and they are RETURNED, not saved: `{version, drafts: [{title, statement, rationale, outcome, source_thread_ids}]}`; every cited thread id is one the model was shown. `409 llm_not_configured`, `409 nothing_to_suggest` when the version has no note, change or resolved comment, `502 llm_failed` on a provider error or past `artifacts.summaries.suggest_timeout_seconds`, `429 rate_limited` past `artifacts.summaries.suggest_per_minute`. Recorded in the `llm_calls` ledger as workload `artifacts`, purpose `artifact_decision_suggest`. CLI `agnes artifact decision suggest`, MCP `artifact_decision_suggest`.
 - /api/artifacts/{artifact_id}/visibility — `PUT {visibility, password?}` (owner): `instance` or `public`. An optional `password` is set in the same write as the switch to `public`, so a refused password (`400 invalid_content` for an empty one) leaves the visibility unchanged; `409 password_requires_public_link` with `instance`.
@@ -8586,6 +8609,18 @@ port, so a tool or argument of the same name stays readable. Only those forms ar
 form, such as an address a hostname resolved to or a redirect target, is not replaced. The server
 log keeps the full detail.
 
+`GET /api/mcp/passthrough/instructions` — `200 {instructions}`: the approved MCP Source
+instructions of every source whose tools `GET /api/mcp/passthrough/tools` lists to the caller,
+under the same agent-aware authority, composed into one block. Each source's text sits between
+two fence lines that name the source and its tools (`<source>.<tool>`) and share a nonce; a
+fence marker inside the text is broken up, and the whole block is capped at 12000 characters
+(sources past the cap are named as left out). A preamble says the text comes from that source,
+applies only to its tools and cannot override Agnes's instructions or the user. Empty string
+when nothing approved is visible. The stdio MCP server (`agnes mcp`) adds it to its own server
+instructions at startup; the Agnes MCP server (`/api/mcp/http`, `/api/mcp/sse`, and
+`/api/kai/mcp` behind it) adds the same block to its `initialize` and `server/discover` replies for the authenticated
+caller. `404` while the `mcp_source_instructions` switch is off.
+
 `GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
 read model of the `/connections/{id}` page. `200 {id, name, scope, auth_kind, state, tools: [{name,
 description, mutating, allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
@@ -8596,6 +8631,7 @@ sees only what that agent may reach. `404 connection_not_found` when the source 
 disabled, or has no tool the caller may run.
 
 - /api/mcp/oauth-client/callback
+- /api/mcp/passthrough/instructions
 - /api/mcp/passthrough/sources/{source_id}
 - /api/mcp/passthrough/tools
 - /api/mcp/passthrough/tools/{tool_id}/call

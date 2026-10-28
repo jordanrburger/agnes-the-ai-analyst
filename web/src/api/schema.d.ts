@@ -4277,6 +4277,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcp-sources/{source_id}/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Source Instructions
+         * @description The instructions this MCP Source's server sent when Agnes last connected, and the approved text the model
+         *     receives. Nothing is delivered until an admin approves it; a change upstream is kept here and waits for a new
+         *     approval while the approved text stays in use.
+         */
+        get: operations["get_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_get"];
+        /**
+         * Approve Mcp Source Instructions
+         * @description Approve the instructions this MCP Source sent, so the model receives them wherever the caller sees the
+         *     source's tools. `received_sha` must name the text you reviewed; 409 when the source has sent different text
+         *     since.
+         */
+        put: operations["approve_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_put"];
+        post?: never;
+        /**
+         * Revoke Mcp Source Instructions
+         * @description Stop delivering this MCP Source's instructions to the model. The received text stays on record.
+         */
+        delete: operations["revoke_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-sources/{source_id}/introspect": {
         parameters: {
             query?: never;
@@ -21711,6 +21743,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/passthrough/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Passthrough Instructions
+         * @description The instructions admins approved for the MCP Sources whose tools ``GET /tools`` lists to this caller, as
+         *     one block the stdio MCP server (``agnes mcp``) adds to its own server instructions.
+         */
+        get: operations["list_passthrough_instructions_api_mcp_passthrough_instructions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/passthrough/sources/{source_id}": {
         parameters: {
             query?: never;
@@ -31624,6 +31677,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workflow-triggers/{artifact_id}/fire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fire Workflow Trigger
+         * @description Receive one signed delivery and start a live run of the workflow. The answer is a status and a run id, never the run's output.
+         */
+        post: operations["fire_workflow_trigger_api_v1_workflow_triggers__artifact_id__fire_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/catalog": {
         parameters: {
             query?: never;
@@ -32555,6 +32628,54 @@ export interface paths {
          * @description Save a new version of a workflow. An Editor writes it; activating a version is a separate, owner-only step.
          */
         post: operations["add_version_api_workflows__artifact_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/webhook-trigger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Webhook Trigger
+         * @description Whether this workflow can be started by a signed webhook, where to send it and how deliveries went. The owner only; the secret is never shown again.
+         */
+        get: operations["show_webhook_trigger_api_workflows__artifact_id__webhook_trigger_get"];
+        /**
+         * Arm Webhook Trigger
+         * @description Arm the webhook trigger and get its signing secret, shown once. Arming again replaces the secret. The owner only, from a signed-in session.
+         */
+        put: operations["arm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_put"];
+        post?: never;
+        /**
+         * Disarm Webhook Trigger
+         * @description Stop accepting webhook deliveries. Runs already started continue. The owner only, from a signed-in session.
+         */
+        delete: operations["disarm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Webhook Trigger Secret
+         * @description Replace the signing secret and show the new one once. The owner only, from a signed-in session.
+         */
+        post: operations["rotate_webhook_trigger_secret_api_workflows__artifact_id__webhook_trigger_rotate_secret_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35711,6 +35832,8 @@ export interface components {
             at: string;
             /** Attempts */
             attempts?: number | null;
+            /** Branch */
+            branch?: string | null;
             /** Kind */
             kind: string;
             /** Run Id */
@@ -37970,6 +38093,11 @@ export interface components {
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Warnings */
             warnings: string[];
+        };
+        /** ApproveInstructionsRequest */
+        ApproveInstructionsRequest: {
+            /** Received Sha */
+            received_sha: string;
         };
         /** ArchiveSessionBody */
         ArchiveSessionBody: {
@@ -53543,6 +53671,7 @@ export interface components {
             has_vault_secret: boolean;
             /** Id */
             id: string;
+            instructions?: components["schemas"]["MCPSourceInstructions"] | null;
             last_check?: components["schemas"]["MCPSourceLastCheck"];
             /** Name */
             name?: string | null;
@@ -53611,6 +53740,65 @@ export interface components {
             skipped_disabled: number;
             /** Total */
             total: number;
+        };
+        /**
+         * MCPSourceInstructions
+         * @description What an MCP Source's server sent as its instructions at the last connection that changed them, and which
+         *     text an admin approved for delivery to the model.
+         */
+        MCPSourceInstructions: {
+            /**
+             * Approved
+             * @default false
+             */
+            approved: boolean;
+            /** Approved At */
+            approved_at?: string | null;
+            /** Approved By */
+            approved_by?: string | null;
+            /**
+             * Approved Is Current
+             * @default false
+             */
+            approved_is_current: boolean;
+            /** Approved Text */
+            approved_text?: string | null;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /**
+             * Limit Chars
+             * @default 0
+             */
+            limit_chars: number;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Received
+             * @default false
+             */
+            received: boolean;
+            /** Received At */
+            received_at?: string | null;
+            /**
+             * Received Chars
+             * @default 0
+             */
+            received_chars: number;
+            /** Received Sha */
+            received_sha?: string | null;
+            /**
+             * Received Text
+             * @default
+             */
+            received_text: string;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /** MCPSourceIntrospection */
         MCPSourceIntrospection: {
@@ -58218,6 +58406,17 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /**
+         * PassthroughInstructionsDTO
+         * @description The approved MCP Source instructions for the sources whose tools the caller sees, composed.
+         */
+        PassthroughInstructionsDTO: {
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
         };
         /**
          * PassthroughToolDTO
@@ -70709,6 +70908,20 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** WebhookFireOut */
+        WebhookFireOut: {
+            /**
+             * Run Id
+             * @description The run the call started, or the earlier run for a duplicate.
+             */
+            run_id?: string | null;
+            /**
+             * Status
+             * @description accepted started a run, duplicate repeats an earlier call, ignored was dropped.
+             * @enum {string}
+             */
+            status: "accepted" | "duplicate" | "ignored";
+        };
         /** WebhookSecretStatus */
         WebhookSecretStatus: {
             /** Has Secret */
@@ -70725,6 +70938,133 @@ export interface components {
              * @description The receiver to try — it need not be a saved webhook yet.
              */
             url: string;
+        };
+        /** WebhookTriggerOut */
+        WebhookTriggerOut: {
+            /**
+             * Accepted 24H
+             * @default 0
+             */
+            accepted_24h: number;
+            /**
+             * Armed
+             * @description False when this workflow has no webhook trigger; the other fields are empty.
+             */
+            armed: boolean;
+            /** Armed At */
+            armed_at?: string | null;
+            /**
+             * Declared
+             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @default false
+             */
+            declared: boolean;
+            /** Fire Url */
+            fire_url?: string | null;
+            /**
+             * Ignored 24H
+             * @default 0
+             */
+            ignored_24h: number;
+            /** Last Delivery At */
+            last_delivery_at?: string | null;
+            /** Max Concurrent Runs */
+            max_concurrent_runs?: number | null;
+            /** Provider */
+            provider?: string | null;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
+            /**
+             * Rate Limited 24H
+             * @default 0
+             */
+            rate_limited_24h: number;
+            /**
+             * Rejected 24H
+             * @default 0
+             */
+            rejected_24h: number;
+        };
+        /** WebhookTriggerPut */
+        WebhookTriggerPut: {
+            /**
+             * Max Concurrent Runs
+             * @default 3
+             */
+            max_concurrent_runs: number;
+            /**
+             * Provider
+             * @description How deliveries are signed: agnes, github or linear.
+             * @default agnes
+             * @enum {string}
+             */
+            provider: "agnes" | "github" | "linear";
+            /**
+             * Rate Limit Per Hour
+             * @default 60
+             */
+            rate_limit_per_hour: number;
+            /**
+             * Secret
+             * @description The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.
+             */
+            secret?: string | null;
+        };
+        /** WebhookTriggerRotate */
+        WebhookTriggerRotate: {
+            /** Secret */
+            secret?: string | null;
+        };
+        /** WebhookTriggerSecretOut */
+        WebhookTriggerSecretOut: {
+            /**
+             * Accepted 24H
+             * @default 0
+             */
+            accepted_24h: number;
+            /**
+             * Armed
+             * @description False when this workflow has no webhook trigger; the other fields are empty.
+             */
+            armed: boolean;
+            /** Armed At */
+            armed_at?: string | null;
+            /**
+             * Declared
+             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @default false
+             */
+            declared: boolean;
+            /** Fire Url */
+            fire_url?: string | null;
+            /**
+             * Ignored 24H
+             * @default 0
+             */
+            ignored_24h: number;
+            /** Last Delivery At */
+            last_delivery_at?: string | null;
+            /** Max Concurrent Runs */
+            max_concurrent_runs?: number | null;
+            /** Provider */
+            provider?: string | null;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
+            /**
+             * Rate Limited 24H
+             * @default 0
+             */
+            rate_limited_24h: number;
+            /**
+             * Rejected 24H
+             * @default 0
+             */
+            rejected_24h: number;
+            /**
+             * Secret
+             * @description The signing secret, shown this once; empty when you supplied it yourself.
+             */
+            secret?: string | null;
         };
         /** WhatsNewEntryModel */
         WhatsNewEntryModel: {
@@ -80975,6 +81315,149 @@ export interface operations {
             path: {
                 source_id: string;
                 group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPSourceInstructions"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveInstructionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPSourceInstructions"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
             };
             cookie?: never;
         };
@@ -115554,6 +116037,51 @@ export interface operations {
             };
         };
     };
+    list_passthrough_instructions_api_mcp_passthrough_instructions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassthroughInstructionsDTO"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_passthrough_source_api_mcp_passthrough_sources__source_id__get: {
         parameters: {
             query?: never;
@@ -138786,6 +139314,37 @@ export interface operations {
             };
         };
     };
+    fire_workflow_trigger_api_v1_workflow_triggers__artifact_id__fire_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookFireOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     catalog_api_v2_catalog_get: {
         parameters: {
             query?: never;
@@ -141153,6 +141712,200 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowSaved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_webhook_trigger_api_workflows__artifact_id__webhook_trigger_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    arm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookTriggerPut"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disarm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_webhook_trigger_secret_api_workflows__artifact_id__webhook_trigger_rotate_secret_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WebhookTriggerRotate"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerSecretOut"];
                 };
             };
             /** @description Not authenticated */
