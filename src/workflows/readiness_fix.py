@@ -296,7 +296,12 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
 }
 
 
-ADMIN_ALSO: dict[str, tuple[str, str]] = {"agent_other_owner": ("turn on shared agents", SERVER_CONFIG)}
+ADMIN_ALSO: dict[str, tuple[str, str]] = {
+    "agent_other_owner": (
+        "turn on shared agents so the agent's owner can lend it through the owner binding",
+        SERVER_CONFIG,
+    )
+}
 
 
 def designer_link(workflow_id: str) -> str:

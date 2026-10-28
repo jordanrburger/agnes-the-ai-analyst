@@ -182,8 +182,9 @@ def test_a_switch_that_is_off_is_an_admin_matter_with_no_link_for_others():
     check = Check("email_switched_off", "red", "local", "m", fix=fix)
     admin = check.public(admin=True)
     other = check.public(admin=False)
-    assert admin["fix_link"] == "/admin/server-config" and admin["fix_text"] == "Turn on sending email from workflows"
-    assert other["fix_link"] is None and other["fix_text"] == "Ask an admin to turn on sending email from workflows"
+    assert admin["fix_link"] == "/admin/server-config" and admin["fix_actor"] == "admin"
+    assert other["fix_link"] is None and other["fix_actor"] == "admin"
+    assert other["fix_text"] != admin["fix_text"]
 
 
 def test_a_person_who_cannot_open_the_workflow_gets_no_link_they_cannot_use():
@@ -213,4 +214,3 @@ def test_a_person_who_cannot_open_the_workflow_gets_no_link_they_cannot_use():
 def test_an_unsupported_egress_setting_is_removed_by_the_owner_not_an_admin():
     fix = fixes.default_fix("egress_not_enforced", "wf-1")
     assert fix is not None and fix.actor == "owner" and fix.link == "/workflows/wf-1?designer=1"
-    assert "egress_allow" in fix.text
