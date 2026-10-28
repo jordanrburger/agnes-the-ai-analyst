@@ -357,6 +357,9 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
+    "knowledge_repository_capture": SweptFlag(
+        ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
+    ),
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),

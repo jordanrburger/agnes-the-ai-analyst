@@ -3036,6 +3036,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
+    "memory.rules_share_repository": {
+        "label": "Repository part of the personal share",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
+        "to 1. The rest stays for the notes they saved themselves.",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",
@@ -4301,6 +4309,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
         "place, a laptop or a run in Agnes, may take it over.",
+    },
+    "features.knowledge_repository_capture": {
+        "label": "Deliver notes drawn from repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Delivers personal notes drawn from a person's repository only to their own private conversations "
+        "on their default agent or an agent they own. Needs repository hosting and chat user memory. Off by default.",
+        "control": "toggle",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",

@@ -5876,6 +5876,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.2,
             "hint": "Part of the memory budget kept for the agent's notes, from 0 to 1. Unused room goes to the others.",
         },
+        "rules_share_repository": {
+            "kind": "float",
+            "default": 0.5,
+            "hint": (
+                "Part of the personal share kept for notes drawn from the person's Personal Knowledge Repository, "
+                "from 0 to 1. The rest stays for the notes the person saved themselves; room either part leaves "
+                "unused goes to the other. Read on every conversation start."
+            ),
+        },
     },
     "company_decisions": {
         "enabled": {
@@ -7199,6 +7208,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Tell an admin, in the Library and on a connection's page, which tools their agents can use: "
                 "agents run under their owner's group grants, so a tool granted to none of the admin's groups "
                 "never reaches their chats. OFF by default: an admin sees every tool as usable by their agents."
+            ),
+        },
+        "knowledge_repository_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_repository_capture", False),
+            "hint": (
+                "Deliver personal notes drawn from a person's Personal Knowledge Repository, only to their own "
+                "private conversations on their default agent or an agent they own. Needs the Personal Knowledge "
+                "Repository and chat user memory. OFF by default: no such note is delivered anywhere."
             ),
         },
         "improvement_five_tabs": {
