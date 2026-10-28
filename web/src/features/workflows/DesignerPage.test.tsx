@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DesignerChat } from './DesignerChat'
 import { versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
 import { SHOW, WF_ID } from './testing/fixtures'
-import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
+import { bodyOf, json, OWNER, renderAt, requestsTo, stubFetch } from './testing/harness'
 
 vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
 

@@ -42,10 +42,10 @@ export function useWorkflowBridge(artifactId: string | null | undefined) {
       calls.current.delete(id)
       sent.current.add(id)
       if (frame.is_error || target !== artifactId) return
-      const outcome = unwrapped(frame.result ?? null)
+      const outcome: unknown = unwrapped(frame.result ?? null)
       const version =
-        typeof outcome === 'object' && outcome !== null && !Array.isArray(outcome)
-          ? outcome.version_number
+        typeof outcome === 'object' && outcome !== null
+          ? (outcome as Record<string, unknown>).version_number
           : undefined
       tell(
         typeof version === 'number' && Number.isInteger(version) && version > 0
