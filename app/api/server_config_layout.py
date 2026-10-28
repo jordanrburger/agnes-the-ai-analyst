@@ -3169,6 +3169,16 @@ FIELDS: dict[str, _Field] = {
         "run, and Visio diagrams (.vsdx), indexed as their shape text and connections. Off by default.",
         "control": "toggle",
     },
+    "features.connection_agent_tool_grants": {
+        "label": "Show which connection tools agents get",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "The Library and a connection's page tell an admin which tools their agents can use: agents run "
+        "under their owner's group grants, so a tool granted to none of the admin's groups is marked as not "
+        "reaching them. Off by default.",
+        "control": "toggle",
+    },
     "library.rail_bands": {
         "label": "Show Library sections in sidebar",
         "area": "knowledge",

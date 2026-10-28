@@ -65893,6 +65893,10 @@ export interface components {
         };
         /** SourceToolDTO */
         SourceToolDTO: {
+            /** Agents Allowed */
+            agents_allowed: boolean;
+            /** Agents Refusal */
+            agents_refusal?: ("no_grant" | "mutating_not_allowed") | null;
             /** Allowed */
             allowed: boolean;
             /** Description */
