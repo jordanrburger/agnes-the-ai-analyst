@@ -50,7 +50,7 @@ from app.instance_config import (
 )
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.ingest.embeddings import embedding_capability, embedding_model_name
-from src.llm_pricing import cost_usd
+from src.llm_pricing import call_cost_usd
 from src.repositories import (
     RequiresPostgresBackend,
     jobs_repo,
@@ -925,7 +925,7 @@ def backfill_estimate(
     repo = _repo()
     analyzed_count = repo.count_rows(None)
     input_tokens, output_tokens = _estimate_token_shape()
-    per_conversation = cost_usd(
+    per_conversation = call_cost_usd(
         model=model,
         input_tokens=input_tokens,
         output_tokens=output_tokens,

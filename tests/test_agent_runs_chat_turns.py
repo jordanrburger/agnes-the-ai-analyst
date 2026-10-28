@@ -113,7 +113,7 @@ class FakeAgentsRepo:
     def __init__(self, row: dict | None):
         self._row = row
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         return self._row
 
 

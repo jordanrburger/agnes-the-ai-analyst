@@ -1,5 +1,22 @@
-import { FINISHED_WORD, runStatus, STATUS_WORDS, type StatusTone } from '../../patterns'
-import type { RunInvocation, RunStep, WorkflowRun } from './types'
+import {
+  FINISHED_WORD,
+  runStatus,
+  STATUS_WORDS,
+  type StatusTone,
+  type StripFact,
+} from '../../patterns'
+import { durationText } from '../../patterns/moment'
+import { humanize } from './present'
+import type {
+  NextSchedule,
+  RunActivity,
+  RunBudget,
+  RunConsole,
+  RunInvocation,
+  RunsSummary,
+  RunStep,
+  WorkflowRun,
+} from './types'
 
 const OPEN = new Set(['queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown'])
 const SETTLED = new Set(['rejected', 'failed', 'cancelled', 'succeeded'])
@@ -38,15 +55,21 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
   }
 }
 
-export function stepMark(step: Pick<RunStep, 'state'>): Mark {
-  switch (step.state) {
+type StepLike = Pick<RunStep, 'state'> & { decision?: RunStep['decision'] }
+
+export function stepState(step: StepLike): string {
+  return step.state === 'failed' && step.decision?.cancelled === true ? 'cancelled' : step.state
+}
+
+export function stepMark(step: StepLike): Mark {
+  switch (stepState(step)) {
     case 'pending':
     case 'skipped':
       return { tone: 'stopped', label: STATUS_WORDS.stopped }
     case 'succeeded':
       return { tone: 'stopped', label: FINISHED_WORD }
     default:
-      return runMark({ state: step.state, cancel_requested_at: null })
+      return runMark({ state: stepState(step), cancel_requested_at: null })
   }
 }
 
@@ -72,11 +95,13 @@ export function modeLabel(run: Pick<WorkflowRun, 'mode'>): string {
 export function triggerLabel(kind: string): string {
   switch (kind) {
     case 'manual':
-      return 'Started by hand'
+      return 'By hand'
     case 'schedule':
       return 'Schedule'
+    case 'webhook':
+      return 'Webhook'
     case 'nested':
-      return 'Started by another workflow'
+      return 'Another workflow'
     case 'rerun':
       return 'Run again from a step'
     default:
@@ -84,11 +109,32 @@ export function triggerLabel(kind: string): string {
   }
 }
 
+const BRANCH_SEGMENT = /([^/[~]+)(?:~(\d+)|\[(\d+)\])\//g
+
+function repeatWords(branch: string): string[] {
+  const words: string[] = []
+  let rest = branch
+  for (const match of branch.matchAll(BRANCH_SEGMENT)) {
+    if (match[2] !== undefined) words.push(`round ${Number(match[2]) + 1}`)
+    else words.push(`item ${Number(match[3]) + 1}`)
+    rest = rest.replace(match[0], '')
+  }
+  const named = rest.replace(/\/+$/, '')
+  if (named) words.push(`branch ${named}`)
+  return words
+}
+
+export function stepPathText(step: Pick<RunStep, 'step_path' | 'branch'>): string {
+  return `${step.branch}${step.step_path}`
+}
+
 export function stepName(step: Pick<RunStep, 'step_path' | 'branch' | 'iteration'>): string {
-  const parts = [step.step_path]
-  if (step.branch) parts.push(`branch ${step.branch}`)
-  if (step.iteration > 0) parts.push(`round ${step.iteration + 1}`)
-  return parts.join(', ')
+  const words = step.branch
+    ? repeatWords(step.branch)
+    : step.iteration > 0
+      ? [`round ${step.iteration + 1}`]
+      : []
+  return [humanize(step.step_path), ...words].join(' · ')
 }
 
 export function previewOf(value: unknown): string | null {
@@ -149,4 +195,126 @@ export const receiptWord = (state: string) => RECEIPT_WORDS[state] ?? state
 
 export function listOrNone(names: string[]): string {
   return names.length > 0 ? names.join(', ') : 'None'
+}
+
+export function runElapsed(
+  run: Pick<WorkflowRun, 'started_at' | 'finished_at'>,
+  now: Date,
+): string {
+  if (!run.started_at) return 'not started'
+  const start = new Date(run.started_at).getTime()
+  if (run.finished_at) return `took ${durationText(new Date(run.finished_at).getTime() - start)}`
+  return `running for ${durationText(Math.max(0, now.getTime() - start))}`
+}
+
+export function startedBy(
+  run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id'>,
+): string {
+  const who = run.initiator_name ?? (run.initiator_user_id ? 'A person' : null)
+  switch (run.trigger_kind) {
+    case 'schedule':
+    case 'webhook':
+    case 'nested':
+      return triggerLabel(run.trigger_kind)
+    case 'rerun':
+      return who ? `${who}, run again` : 'Run again'
+    case 'manual':
+      return who ? `${who}, by hand` : triggerLabel('manual')
+    default:
+      return who ?? triggerLabel(run.trigger_kind)
+  }
+}
+
+export function money(value: string): string {
+  return `$${Number(value).toFixed(Number(value) < 1 ? 4 : 2)}`
+}
+
+const RESERVED_NOTE = 'includes money set aside'
+
+export function summaryFacts(summary: RunsSummary): StripFact[] {
+  return [
+    { label: 'Runs', value: String(summary.runs) },
+    { label: 'Steps run', value: String(summary.steps_executed) },
+    {
+      label: 'Total cost',
+      value: summary.includes_reserved
+        ? `${money(summary.total_usd)} · ${RESERVED_NOTE}`
+        : money(summary.total_usd),
+      hint: summary.includes_reserved
+        ? 'The cost of the runs started in this period. Includes money set aside for steps that are still running or whose outcome is not known yet.'
+        : 'The cost of the runs started in this period.',
+    },
+    {
+      label: 'Average per run',
+      value:
+        summary.average_usd == null
+          ? '—'
+          : summary.includes_reserved
+            ? `${money(summary.average_usd)} · ${RESERVED_NOTE}`
+            : money(summary.average_usd),
+    },
+  ]
+}
+
+export function budgetText(budget: RunBudget | null | undefined): string | null {
+  if (!budget) return null
+  return budget.includes_reserved
+    ? `Budget accounted ${money(budget.accounted_usd)}, of which ${money(budget.reserved_usd)} is reserved and not yet final`
+    : `Budget accounted ${money(budget.accounted_usd)}`
+}
+
+export function scheduleNote(schedule: NextSchedule | null | undefined): string | null {
+  switch (schedule?.status) {
+    case 'paused':
+      return 'Paused, so nothing starts until it is resumed'
+    case 'inactive':
+      return 'No version is active'
+    case 'previous_open':
+      return 'The previous scheduled run is still open, so the next one waits'
+    case 'due':
+      return 'Due now, starts at the next check'
+    default:
+      return null
+  }
+}
+
+export function progressText(progress: RunConsole['progress'], elapsed: string): string {
+  const finished =
+    progress.finished === 1 ? '1 step finished' : `${progress.finished} steps finished`
+  const now =
+    progress.current.length > 0
+      ? `, now: ${progress.current.map((name) => name.replace(/_/g, ' ')).join(', ')}`
+      : ''
+  return `${finished}${now}, ${elapsed}`
+}
+
+const MILESTONES: Record<string, string> = {
+  run_created: 'Run created',
+  run_started: 'Run started',
+  cancel_requested: 'Stop requested',
+  step_started: 'Step started',
+  approval_requested: 'Approval requested',
+  task_opened: 'Task opened',
+  task_answered: 'Task answered',
+  action_sent: 'Action sent',
+}
+
+export function milestoneText(item: RunActivity): string {
+  const where = item.step_path
+    ? `: ${stepName({ step_path: item.step_path, branch: item.branch ?? '', iteration: 0 })}`
+    : ''
+  switch (item.kind) {
+    case 'run_finished':
+      return `Run ${item.state === 'succeeded' ? FINISHED_WORD.toLowerCase() : runMark({ state: item.state ?? '', cancel_requested_at: null }).label.toLowerCase()}`
+    case 'step_finished':
+      return `Step ${stepMark({ state: item.state ?? '' }).label.toLowerCase()}${where}${item.attempts && item.attempts > 1 ? ` after ${item.attempts} attempts` : ''}`
+    case 'approval_decided':
+      return `Approval ${item.state === 'rejected' ? 'refused' : 'approved'}${where}`
+    case 'approval_escalated':
+      return `Approval handed to a person${where}`
+    case 'receipt_event':
+      return `Receipt: ${receiptWord(item.state ?? '')}${where}`
+    default:
+      return `${MILESTONES[item.kind] ?? item.kind}${where}`
+  }
 }

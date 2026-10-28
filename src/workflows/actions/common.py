@@ -59,6 +59,25 @@ def validate_input(
             continue
         if name not in rendered or value is None:
             raise ActionRefused(f"{contract.name} needs {name!r}", code="invalid_input")
+        if spec.schema == "integer":
+            cap = (limits or {}).get(name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1 or (cap is not None and value > cap):
+                bound = f" between 1 and {cap}" if cap is not None else " of at least 1"
+                raise ActionRefused(f"{name!r} must be a whole number{bound}", code="invalid_input")
+            out[name] = value
+            continue
+        if spec.schema == "string_list":
+            cap = (limits or {}).get(name)
+            if (
+                not isinstance(value, list)
+                or not value
+                or (cap is not None and len(value) > cap)
+                or not all(isinstance(item, str) and item.strip() and "\x00" not in item for item in value)
+            ):
+                bound = f" of at most {cap}" if cap is not None else ""
+                raise ActionRefused(f"{name!r} must be a list{bound} of text values", code="invalid_input")
+            out[name] = list(value)
+            continue
         if not isinstance(value, str):
             raise ActionRefused(f"{name!r} must be text", code="invalid_input")
         if "\x00" in value:
@@ -163,6 +182,24 @@ def authorize_plan(plan: EffectPlan, ctx: StepContext, *, connection: str | None
     )
 
 
+def authorize_resources(
+    plan: EffectPlan, ctx: StepContext, *, connection: str | None, resources: tuple[str, ...]
+) -> Any:
+    from src.workflows.authority import Operation, authorize_operation
+
+    return authorize_operation(
+        Operation(
+            run_id=ctx.run_id,
+            contract=plan.contract_name,
+            operation=plan.contract_name,
+            connection=connection,
+            resources=resources,
+            outputs=None,
+            step=ctx.step_name,
+        )
+    )
+
+
 def reauthorize(plan: EffectPlan, ctx: StepContext, decision: Any) -> str:
     if not decision.allowed:
         raise ActionBlocked(decision.message or decision.code, code=decision.code)
@@ -198,6 +235,7 @@ def build_plan(
     destination: Mapping[str, Any],
 ) -> EffectPlan:
     from src.workflows.approvals import approval_policy_descriptor
+    from src.workflows.rework import in_rework_branch
 
     payload = {"contract": contract.name, "input": dict(content)}
     return EffectPlan(
@@ -207,5 +245,5 @@ def build_plan(
         payload=payload,
         destination=dict(destination),
         evidence=evidence_for(ctx, contract, content, destination),
-        policy=approval_policy_descriptor(ctx.body.get("approval")),
+        policy=approval_policy_descriptor(ctx.body.get("approval"), in_rework_branch(ctx.branch)),
     )

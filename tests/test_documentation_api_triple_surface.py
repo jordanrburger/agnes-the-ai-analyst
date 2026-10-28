@@ -54,6 +54,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/certification-requests": ("certification-request file", "certification_request_file"),
     "/api/certification-requests/suggestions": ("certification-request suggest", "certification_request_suggest"),
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
+    "/api/cant-answer-reports": ("report cant-answer", "report_cant_answer"),
+    "/api/admin/data-requests": ("admin data-request list", "data_request_list"),
+    "/api/admin/data-requests/{request_id}": ("admin data-request show", "data_request_get"),
+    "/api/admin/data-requests/{request_id}/resolve": ("admin data-request resolve", "data_request_resolve"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),
@@ -65,7 +69,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/bpmn-drafts": ("workflow import-bpmn", "workflow_import_bpmn"),
     "/api/workflows/{artifact_id}": ("workflow show", "workflow_show"),
     "/api/workflows/{artifact_id}/versions": ("workflow update", "workflow_update"),
+    "/api/workflows/{artifact_id}/versions/{version}/restore": ("workflow restore", "workflow_restore"),
     "/api/workflows/{artifact_id}/runs": ("workflow runs", "workflow_runs"),
+    "/api/workflows/{artifact_id}/runs/summary": ("workflow runs-summary", "workflow_runs_summary"),
     "/api/workflows/{artifact_id}/test-runs": ("workflow test-run", "workflow_test_run"),
     "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
     "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
@@ -1383,6 +1389,35 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflows/{artifact_id}/webhook-trigger": (
+        "the owner arms, shows and disarms the signed webhook that starts a workflow with `agnes workflow "
+        "webhook-trigger show|arm|disarm`; no MCP tool, because an agent that could arm an entry point that starts "
+        "runs with the owner's authority, or read where it listens, would be an abuse and exfiltration seam, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow webhook-trigger rotate`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/webhook-trigger`"
+    ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "public inbound workflow-trigger receiver: system-to-system, admitted by the delivery's signature under the "
+        "workflow's own secret, never a session or PAT; same webhook carve-out class as "
+        "/api/v1/triggers/{trigger_id}/fire. No analyst CLI or MCP analogue, the outside sender is the only caller"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook": (
+        "the owner points a workflow's run events at an outside address with `agnes workflow event-webhook "
+        "set|show|remove`; no MCP tool, because an agent that could redirect where a person's run events are "
+        "delivered would be a data-exfiltration seam, on the same reasoning as the credential-provisioning exemption "
+        "in CONTRIBUTING.md"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow event-webhook rotate`; no MCP tool, on the same "
+        "reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/reenable": (
+        "the owner turns deliveries back on with `agnes workflow event-webhook reenable`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
     "/api/workflow-tasks/{task_id}": (
         "the page a person opens from their Inbox to answer one task; it shows only what `agnes workflow tasks` "
         "and `workflow_tasks` already list for that person, so there is no separate CLI command or MCP tool"
@@ -1391,6 +1426,11 @@ _EXEMPT: dict[str, str] = {
         "answering a workflow task is done only by the named person in an interactive web session; a token, "
         "an agent or a command line is refused by design, so there is no CLI command or MCP tool "
         "(`agnes workflow tasks` and `workflow_tasks` list what is waiting)"
+    ),
+    "/api/workflow-approvals/{approval_id}": (
+        "the page a person opens from their Inbox to answer one approval; it shows only what "
+        "`agnes workflow approvals` and `workflow_approvals` already list for that person, so there is no "
+        "separate CLI command or MCP tool"
     ),
     "/api/workflow-approvals/{approval_id}/decision": (
         "approving or rejecting a workflow action is done only by a person in an interactive web session; "
@@ -2605,6 +2645,12 @@ _EXEMPT: dict[str, str] = {
         "against). The on-demand suggestion itself is triple-surface: "
         "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
     ),
+    "/api/admin/workflows/reply-mailbox": (
+        "workflow reply mailbox IMAP credentials presence/set/clear — write-only vault write; CLI-reachable via `agnes workflow reply-mailbox set|check|clear`, deliberately "
+        "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md; PUT/DELETE are the 'admin credential-provisioning writes' standing "
+        "exemption (same reasoning as `/api/admin/artifacts/usage-telemetry/headers`)"
+    ),
     "/api/admin/artifacts/usage-telemetry/headers": (
         "workspace usage-telemetry OTLP auth headers presence/set/clear "
         "(design 2026-09-26 §2) — write-only vault write; CLI-reachable via "
@@ -3430,6 +3476,19 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
+    "/api/admin/mcp-sources/{source_id}/instructions": (
+        "shows the instructions an MCP source's server sent and approves or revokes "
+        "their delivery to the model. Reachable via `agnes admin mcp source "
+        "instructions show|approve|revoke`; never MCP-exposed, because approving "
+        "text that is then sent to models is a decision for a person, not for a "
+        "model holding an admin token"
+    ),
+    "/api/mcp/passthrough/instructions": (
+        "read by the stdio MCP server (`agnes mcp`, cli/mcp/_dynamic_passthrough.py) "
+        "at startup and added to its own server instructions; the Agnes MCP "
+        "server delivers the same block in its initialize reply, so there is no "
+        "tool or CLI command for a person to call"
+    ),
     "/api/admin/mcp-sources/{source_id}/member-access": (
         "enables an MCP source for groups and grants them every tool it offers, "
         "now and as members connect — an RBAC widening write. Reachable via "
@@ -3992,6 +4051,11 @@ _EXEMPT: dict[str, str] = {
         "but deliberately not MCP-exposed: it mutates per-document extraction "
         "state and can trigger a re-extraction spend on the next pass, an "
         "operator decision no analyst query needs"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "admin/ops cleanup that deletes fact-graph evidence of excluded paths — CLI-reachable "
+        "(agnes admin sharepoint facts-prune-excluded) but deliberately not MCP-exposed: a bulk, "
+        "destructive operator decision no analyst query needs"
     ),
     # The config drawer's "Preview redaction" panel: paste a sample, see what
     # the anonymizer would do to it before a crawl runs over thousands of
@@ -4597,6 +4661,11 @@ _EXEMPT: dict[str, str] = {
         "web editor only: a private working copy is a browser draft saved as the person types, "
         "sends what the person typed in the composer and lets the editor assistant answer, rewrite the selection, add text or draw, which the person accepts or rejects in the editor. "
         "Agents and scripts write the Markdown themselves and publish it with artifact_update, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/assist/chat": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "the assistant conversation saved with it is read when the editor opens and erased by New conversation, which only the editor panel does. "
+        "Agents and scripts have no conversation panel, so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome": (
         "web editor only: a private working copy is a browser draft saved as the person types, "

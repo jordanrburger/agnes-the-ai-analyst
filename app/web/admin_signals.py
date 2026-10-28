@@ -245,7 +245,9 @@ def _resolve_semantic_findings() -> Optional[Signal]:
     from src.corporate_memory.delivery import delivery_enabled
     from src.semantic.effective import annotations_enabled
 
-    if not delivery_enabled() or not annotations_enabled():
+    from app.services.improvement_waiting import one_count_on
+
+    if not delivery_enabled() or not annotations_enabled() or one_count_on():
         return None
     total = _waiting_count("semantic_findings")
     if not total:
@@ -288,6 +290,22 @@ def _resolve_certification_requests() -> Optional[Signal]:
     )
 
 
+def _resolve_data_requests() -> Optional[Signal]:
+    from app.api.cant_answer import enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not enabled():
+        return None
+    total = _waiting_count("data_requests")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/data-requests",
+        blurb=f"{_plural(total, 'kind of data people asked for is', 'kinds of data people asked for are')} not in Agnes.",
+    )
+
+
 def _memory_queue(queue_key: str) -> Optional[int]:
     from app.services.admin_queue_notify import ROLLED_UP_QUEUES
     from app.services.memory_queue_counts import cached_count
@@ -327,15 +345,22 @@ def _memory_couldnt_check_count() -> Optional[int]:
     return cached_count("memory_checks_failed", count) or None
 
 
+def _memory_review_waiting() -> tuple[Optional[int], str]:
+    from app.services.improvement_waiting import one_count_on, review_waiting
+
+    if not one_count_on():
+        return _memory_queue("memory_review"), "Changes to corporate memory that wait for your decision."
+    waiting = review_waiting()
+    if waiting is None:
+        return None, ""
+    return waiting.total, waiting.decision_blurb()
+
+
 def _resolve_memory_review() -> Optional[Signal]:
-    total = _memory_queue("memory_review")
+    total, blurb = _memory_review_waiting()
     if not total:
         return None
-    return Signal(
-        count=total,
-        href="/admin/improvement",
-        blurb="Changes to corporate memory that wait for your decision.",
-    )
+    return Signal(count=total, href="/admin/improvement", blurb=blurb)
 
 
 def _resolve_memory_conflicts() -> Optional[Signal]:
@@ -755,6 +780,13 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_certification_requests,
+    ),
+    SignalSpec(
+        key="data_requests",
+        title="Data requests",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_data_requests,
     ),
     SignalSpec(
         key="ungranted_plugins",

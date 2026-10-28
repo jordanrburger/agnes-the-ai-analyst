@@ -311,6 +311,10 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/api/cant_answer.py::_readable_tables": (
+        "checks that each table a Can't-Answer Report names is registered and that the calling credential may "
+        "read it, and refuses the report otherwise; it returns table ids only and reads no row, column or value"
+    ),
     "app/api/query.py::_allowed_tables_for_gates": (
         "computes the registry-id set the SQL gates compare references against: get_accessible_tables as is, or "
         "the explicit list of registered ids when a full-surface admin's paused elevation withdrew the admin "
@@ -752,6 +756,7 @@ EXEMPT: frozenset[str] = frozenset(
         # it returns nothing to any HTTP caller itself -- the same
         # writes-only shape as `app/api/sync.py::_run_sync`.
         "src/profiler.py::profile_table",
+        "src/workflows/data_sources.py::owner_can_read_table",
         # `src/rbac.py::require_table_access` -- a thin `can_access_table`-
         # or-403 convenience wrapper. Its one call site
         # (`app/api/query.py::execute_query`'s internal-table short-circuit,

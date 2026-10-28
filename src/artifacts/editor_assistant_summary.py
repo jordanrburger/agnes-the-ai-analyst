@@ -22,7 +22,7 @@ SYSTEM_PROMPT = (
     "to do. Write in the language of the document unless the request says otherwise. Answer as JSON: `summary` is "
     "the Markdown to put at the top of the document, written the way the request asks (by default one short "
     "paragraph); `reply` is a short plain-text note saying what you wrote. Write Markdown only: never raw HTML, "
-    "front matter, footnotes or diagram blocks. A link may only use a web address that the person wrote in the "
+    "front matter, footnotes or diagram blocks; write links only as [text](address), never as reference-style links or <angle-bracket> addresses. A link may only use a web address that the person wrote in the "
     "request or that the document already links to. If the request cannot be answered with a summary, put your "
     "answer in `reply` and leave `summary` empty."
 )

@@ -1194,6 +1194,15 @@ def _run_agent_response(payload: dict) -> dict:
     """
     import asyncio
 
+    from src.workflows.agent_claims import assert_managed_session_allowed
+
+    assert_managed_session_allowed(payload.get("agent_id"), payload.get("workflow_step"))
+    if payload.get("mode") == "continue" and payload.get("chat_id"):
+        from src.repositories import chat_session_repo
+        from src.workflows.agent_claims import assert_session_may_use_agent
+
+        assert_session_may_use_agent(chat_session_repo().get_session(payload["chat_id"]))
+
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_loop, get_current_chat_manager
 
     manager = get_current_chat_manager()
@@ -1215,7 +1224,13 @@ def _run_agent_response(payload: dict) -> dict:
 
     timeout_s = _agent_response_job_timeout_seconds()
     mode = payload.get("mode", "fresh")
-    if mode == "continue":
+    if mode == "continue" and payload.get("runtime") == "tools":
+        from app.chat import tool_runtime
+
+        coro = tool_runtime.await_result(
+            chat_id=payload["chat_id"], turn_id=payload.get("expected_turn_id"), timeout_s=timeout_s
+        )
+    elif mode == "continue":
         coro = await_completion(
             manager,
             chat_id=payload["chat_id"],
@@ -1313,7 +1328,7 @@ def _toolset_for_run(payload: dict, chat_id: str) -> dict:
     from src.repositories import agents_repo
 
     try:
-        agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
+        agent = agents_repo().get_by_id(payload.get("agent_id"), include_managed=True) if payload.get("agent_id") else None
         return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(
@@ -1541,6 +1556,12 @@ def _run_workflow_sweep(payload: dict) -> dict:
     from src.workflows.engine.jobs import run_sweep_job
 
     return run_sweep_job(payload)
+
+
+def _run_workflow_event_deliveries(payload: dict) -> dict:
+    from app.worker.kinds_workflow_event_deliveries import run_workflow_event_deliveries
+
+    return run_workflow_event_deliveries(payload)
 
 
 def _run_workflow_watch(payload: dict) -> dict:
@@ -2496,6 +2517,12 @@ def _run_voice_call_post(payload: dict) -> dict:
     return run_voice_call_post(payload)
 
 
+def _run_phone_call_result(payload: dict) -> Any:
+    from app.worker.kinds_voice import run_phone_call_result
+
+    return run_phone_call_result(payload)
+
+
 def _run_voice_call_sweep(payload: dict) -> dict:
     from app.worker.kinds_voice import run_voice_call_sweep
 
@@ -2547,6 +2574,12 @@ def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
 
     return prune()
+
+
+def _run_product_events_unfinished_turns(payload: dict) -> dict:
+    from src.product_events.unfinished_turns import run
+
+    return run()
 
 
 def _run_product_events_backfill(payload: dict) -> dict:
@@ -2885,6 +2918,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="workflow-event-deliveries",
+            handler=_run_workflow_event_deliveries,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="workflow-watch",
             handler=_run_workflow_watch,
             lane=LIGHT_LANE,
@@ -3214,6 +3256,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="workflow-phone-call-result",
+            handler=_run_phone_call_result,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=30,
+        )
+    )
+    register_kind(
+        JobKind(
             name="voice-call-sweep",
             handler=_run_voice_call_sweep,
             lane=LIGHT_LANE,
@@ -3274,6 +3325,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="product-events-prune",
             handler=_run_product_events_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-unfinished-turns",
+            handler=_run_product_events_unfinished_turns,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

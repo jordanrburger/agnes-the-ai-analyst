@@ -121,10 +121,6 @@ not yet follow each person's SharePoint permissions in every case:
   collection sees its name and description in full. For a collection an admin created
   from a SharePoint scope they carry that scope's folder path, and a collection fed
   by several scopes can carry another scope's.
-- **Moving, deleting or re-ingesting a single file** — #5243. It needs only access to
-  the collection, not to the document, for a person who knows the file's id.
-  Reindexing a folder is different: it needs a readable file in the folder
-  and access to the folder in SharePoint.
 
 In the `collection` model, Library entity facets and typeahead can show names
 from collections the person cannot read and ignore corrections — #4341

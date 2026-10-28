@@ -867,6 +867,26 @@ class MCPConnectResult(BaseModel):
     error: str = ""
 
 
+class MCPSourceInstructions(BaseModel):
+    """What an MCP Source's server sent as its instructions at the last connection that changed them, and which
+    text an admin approved for delivery to the model."""
+
+    available: bool = True
+    reason: str | None = None
+    received: bool = False
+    received_text: str = ""
+    received_sha: str | None = None
+    received_chars: int = 0
+    truncated: bool = False
+    received_at: str | None = None
+    approved: bool = False
+    approved_is_current: bool = False
+    approved_text: str | None = None
+    approved_at: str | None = None
+    approved_by: str | None = None
+    limit_chars: int = 0
+
+
 class MCPSourceDetail(MCPSourceSummary):
     """``get_mcp_source``'s shape: the summary plus tools, per-user coverage,
     the OAuth client registration and the source-level grants."""
@@ -877,6 +897,7 @@ class MCPSourceDetail(MCPSourceSummary):
     grants: list[str] = []
     partial_grants: list[str] = []
     connect_result: MCPConnectResult | None = None
+    instructions: MCPSourceInstructions | None = None
 
 
 class MCPToolProposal(BaseModel):
@@ -1488,6 +1509,9 @@ async def get_mcp_source(
         every, some = set(), set()
     out["grants"] = sorted(every)
     out["partial_grants"] = sorted(some)
+    from src import mcp_source_instructions
+
+    out["instructions"] = mcp_source_instructions.admin_view(source_id)
     return out
 
 
@@ -1717,6 +1741,9 @@ async def update_mcp_source(
         raise HTTPException(status_code=409, detail="name_exists")
     mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
+    from src import mcp_source_instructions
+
+    mcp_source_instructions.forget_if_repointed(source_id, existing, fresh)
     after = {k: (fresh or {}).get(k) for k in ("name", "transport", "command", "url", "enabled")}
     _audit(
         conn,
@@ -2643,6 +2670,9 @@ async def test_mcp_source(
             result = {"ok": False, "tool_count": 0, "error": summary}
         result.update({"checked": True, "blocked_reason": None})
         await asyncio.to_thread(mcp_source_health.wait_for_pending)
+        from src import mcp_source_instructions
+
+        await asyncio.to_thread(mcp_source_instructions.wait_for_pending)
     result["last_check"] = mcp_source_health.health_fields([source_id])[source_id]["last_check"]
     _audit(
         conn,

@@ -386,6 +386,8 @@ def test_a_lender_who_is_only_a_reader_sees_just_the_action_they_may_settle_and_
     body = seen.json()
     assert body["reduced"] is True
     assert body["steps"] == [] and body["runs"] == [] and body["paths"] == {}
+    assert not body.get("console")
+    assert "initiator_name" not in str(body)
     assert [i["id"] for i in body["invocations"]] == [notify["id"]]
     shown = body["invocations"][0]
     assert shown["can_reconcile"] is True and shown["contract_name"] == "slack.post_message"

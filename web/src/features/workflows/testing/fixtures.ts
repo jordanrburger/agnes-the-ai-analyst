@@ -66,6 +66,7 @@ export const SHOW: WorkflowShow = {
   active_activation_id: 'a-1',
   needs_reactivation: false,
   deputy_view: false,
+  can_manage: true,
   versions: [
     {
       version_number: 2,
@@ -252,6 +253,17 @@ export const RUN_TEST = {
   finished_at: '2026-10-27T08:05:00Z',
 }
 
+export const RUNS_SUMMARY = {
+  runs: 2,
+  steps_executed: 7,
+  total_usd: '1.5',
+  average_usd: '0.75',
+  includes_reserved: false,
+  has_runs: true,
+  since: '2026-09-28T00:00:00Z',
+  until: '2026-10-29T00:00:00Z',
+}
+
 const STEP_BASE = {
   run_id: 'run-test',
   branch: '',
@@ -353,6 +365,27 @@ export const APPROVAL = {
     payload: { text: 'Two customers cannot log in' },
     evidence: {},
   },
+  origins: [
+    {
+      field: 'channel',
+      declared: true,
+      truncated: false,
+      sources: [{ kind: 'binding', binding: 'channel', binding_kind: 'slack_channel' }],
+    },
+    {
+      field: 'text',
+      declared: true,
+      truncated: false,
+      sources: [{ kind: 'step', step: 'assess', path: ['output'], producer: 'agent' }],
+    },
+  ],
+}
+
+export const APPROVAL_DETAIL = {
+  ...APPROVAL,
+  state: 'pending',
+  workflow_title: 'Support alerts',
+  workflow_url: `/workflows/${WF_ID}?tab=approvals`,
 }
 
 export const APPROVAL_UNVERIFIED = { ...APPROVAL, id: 'ap-3', content: null }

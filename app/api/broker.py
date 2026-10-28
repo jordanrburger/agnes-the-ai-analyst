@@ -627,7 +627,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
 
 
 _ACTION_MODE_PATH = re.compile(
-    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+)$",
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+|instructions)$",
 )
 
 
@@ -678,7 +678,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     agent_id = getattr(session, "agent_id", None)
     agent = None
     if agent_id:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             # Fail CLOSED, mirroring pat_resolver: a session attributed to a
             # deleted/missing agent must not silently regain the owner's
@@ -940,7 +940,7 @@ def _agent_and_caller_for_ticket(
     if session is None:
         return None, None
     agent_id = getattr(session, "agent_id", None)
-    agent_row = agents_repo().get_by_id(agent_id) if agent_id else None
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if agent_row is None:
         # No bound agent → both halves of the result are unused downstream
         # (every `caller_user_id` consumer sits behind `agent_row is not
@@ -1038,7 +1038,7 @@ def _ticket_owner_for_git(session_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=403, detail="git_not_available_to_co_session")
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         if agent is None or agent.get("deleted_at") is not None:
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
         if not agent_is_passthrough(agent):

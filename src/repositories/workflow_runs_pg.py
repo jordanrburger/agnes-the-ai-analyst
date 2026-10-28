@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -9,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
     ActivationInactive,
@@ -31,6 +33,16 @@ from src.workflows.locks import (
 )
 
 _TERMINAL = ("rejected", "failed", "cancelled", "succeeded")
+
+_OPEN_SQL = "('queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown')"
+
+STATUS_GROUP_SQL: dict[str, str] = {
+    "running": f"(r.state IN ('queued', 'running') OR (r.state IN {_OPEN_SQL} AND r.cancel_requested_at IS NOT NULL))",
+    "needs_you": "(r.state IN ('waiting_for_approval', 'blocked', 'outcome_unknown') AND r.cancel_requested_at IS NULL)",
+    "failed": "r.state IN ('failed', 'rejected')",
+    "stopped": "r.state = 'cancelled'",
+    "finished": "r.state = 'succeeded'",
+}
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:
@@ -106,6 +118,63 @@ class WorkflowRunsPgRepository:
             grant=grant,
         )
 
+    def insert_root_run_in(
+        self,
+        conn: Connection,
+        *,
+        activation_id: str,
+        initiator_user_id: str | None,
+        trigger_kind: str,
+        trigger_key: str | None,
+        mode: str,
+        budget_cap_usd: Decimal | None,
+        seed_run_id: str | None = None,
+        grant: SeedGrant | None = None,
+        guard: Callable[[Connection, dict[str, Any]], None] | None = None,
+        input_value: dict[str, Any] | None = None,
+    ) -> str:
+        run_id = new_id("wfr")
+        activation = self._runnable_activation(conn, activation_id)
+        if guard is not None:
+            guard(conn, activation)
+        if seed_run_id is not None and grant is not None:
+            self._check_seed(conn, seed_run_id, activation, grant)
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
+                "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd, "
+                "seeded_from_run_id) VALUES (:id, :id, 0, :artifact_id, :activation_id, :owner, :initiator, "
+                ":mode, :kind, :key, :epoch, :cap, :seeded)"
+            ),
+            {
+                "id": run_id,
+                "artifact_id": activation["artifact_id"],
+                "activation_id": activation_id,
+                "owner": activation["owner_user_id"],
+                "initiator": initiator_user_id,
+                "mode": mode,
+                "kind": trigger_kind,
+                "key": trigger_key,
+                "epoch": activation["authority_epoch"],
+                "cap": budget_cap_usd,
+                "seeded": seed_run_id,
+            },
+        )
+        if seed_run_id is not None:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_run_inputs (run_id, input) "
+                    "SELECT :id, input FROM workflow_run_inputs WHERE run_id = :seed"
+                ),
+                {"id": run_id, "seed": seed_run_id},
+            )
+        if input_value is not None:
+            conn.execute(
+                sa.text("INSERT INTO workflow_run_inputs (run_id, input) VALUES (:id, CAST(:input AS jsonb))"),
+                {"id": run_id, "input": json.dumps(input_value)},
+            )
+        return run_id
+
     def _create_root_run(
         self,
         *,
@@ -119,34 +188,19 @@ class WorkflowRunsPgRepository:
         grant: SeedGrant | None = None,
         guard: Callable[[Connection, dict[str, Any]], None] | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        run_id = new_id("wfr")
         try:
             with self._engine.begin() as conn:
-                activation = self._runnable_activation(conn, activation_id)
-                if guard is not None:
-                    guard(conn, activation)
-                if seed_run_id is not None and grant is not None:
-                    self._check_seed(conn, seed_run_id, activation, grant)
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
-                        "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd, "
-                        "seeded_from_run_id) VALUES (:id, :id, 0, :artifact_id, :activation_id, :owner, :initiator, "
-                        ":mode, :kind, :key, :epoch, :cap, :seeded)"
-                    ),
-                    {
-                        "id": run_id,
-                        "artifact_id": activation["artifact_id"],
-                        "activation_id": activation_id,
-                        "owner": activation["owner_user_id"],
-                        "initiator": initiator_user_id,
-                        "mode": mode,
-                        "kind": trigger_kind,
-                        "key": trigger_key,
-                        "epoch": activation["authority_epoch"],
-                        "cap": budget_cap_usd,
-                        "seeded": seed_run_id,
-                    },
+                run_id = self.insert_root_run_in(
+                    conn,
+                    activation_id=activation_id,
+                    initiator_user_id=initiator_user_id,
+                    trigger_kind=trigger_kind,
+                    trigger_key=trigger_key,
+                    mode=mode,
+                    budget_cap_usd=budget_cap_usd,
+                    seed_run_id=seed_run_id,
+                    grant=grant,
+                    guard=guard,
                 )
         except IntegrityError:
             if trigger_key is None:
@@ -280,18 +334,90 @@ class WorkflowRunsPgRepository:
                 .first()
             )
 
-    def list_for_artifact(self, artifact_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, Any]]:
+    @staticmethod
+    def _root_filter(
+        since: datetime | None, until: datetime | None, status_groups: tuple[str, ...] | None, mode: str | None
+    ) -> tuple[str, dict[str, Any]]:
+        clauses = ["r.artifact_id = :artifact_id", "r.parent_run_id IS NULL"]
+        params: dict[str, Any] = {}
+        if since is not None:
+            clauses.append("r.created_at >= :since")
+            params["since"] = since
+        if until is not None:
+            clauses.append("r.created_at < :until")
+            params["until"] = until
+        if mode is not None:
+            clauses.append("r.mode = :mode")
+            params["mode"] = mode
+        if status_groups is not None:
+            predicates = [STATUS_GROUP_SQL[g] for g in status_groups]
+            clauses.append("(" + " OR ".join(predicates) + ")" if predicates else "FALSE")
+        return " AND ".join(clauses), params
+
+    def list_for_artifact(
+        self,
+        artifact_id: str,
+        limit: int = 50,
+        before: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        status_groups: tuple[str, ...] | None = None,
+        mode: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = self._root_filter(since, until, status_groups, mode)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM workflow_runs WHERE artifact_id = :id AND parent_run_id IS NULL "
-                    "AND (CAST(:before AS VARCHAR) IS NULL OR (created_at, id) < "
-                    "(SELECT created_at, id FROM workflow_runs WHERE id = :before AND artifact_id = :id)) "
-                    "ORDER BY created_at DESC, id DESC LIMIT :limit"
+                    f"SELECT r.* FROM workflow_runs r WHERE {where} "
+                    "AND (CAST(:before AS VARCHAR) IS NULL OR (r.created_at, r.id) < "
+                    "(SELECT created_at, id FROM workflow_runs WHERE id = :before AND artifact_id = :artifact_id)) "
+                    "ORDER BY r.created_at DESC, r.id DESC LIMIT :limit"
                 ),
-                {"id": artifact_id, "limit": limit, "before": before},
+                {**params, "artifact_id": artifact_id, "limit": limit, "before": before},
             ).mappings()
             return [dict(r) for r in rows]
+
+    def summary_for_artifact(
+        self,
+        artifact_id: str,
+        *,
+        since: datetime,
+        until: datetime,
+        status_groups: tuple[str, ...] | None = None,
+        mode: str | None = None,
+        timeout_ms: int = 5000,
+    ) -> dict[str, Any]:
+        where, params = self._root_filter(since, until, status_groups, mode)
+        statement = sa.text(
+            f"WITH roots AS (SELECT r.id FROM workflow_runs r WHERE {where}), "
+            "steps AS (SELECT COUNT(*) AS n FROM workflow_step_runs s JOIN workflow_runs t ON t.id = s.run_id "
+            "WHERE t.root_run_id IN (SELECT id FROM roots) "
+            "AND s.state IN ('running', 'waiting_for_approval', 'blocked', 'failed', 'succeeded') "
+            "AND COALESCE(s.decision ->> 'seeded', 'false') <> 'true' "
+            "AND s.step_path <> '__input' AND s.step_path NOT LIKE :iter_suffix), "
+            "cost AS (SELECT "
+            "COALESCE(SUM(CASE WHEN b.state = 'settled' THEN COALESCE(b.actual_usd, b.reserved_usd) ELSE 0 END), 0) "
+            "AS settled, "
+            "COALESCE(SUM(CASE WHEN b.state IN ('reserved', 'unknown') THEN b.reserved_usd ELSE 0 END), 0) AS reserved "
+            "FROM workflow_budget_reservations b WHERE b.root_run_id IN (SELECT id FROM roots)) "
+            "SELECT (SELECT COUNT(*) FROM roots) AS runs, steps.n AS steps_executed, cost.settled, cost.reserved, "
+            "EXISTS (SELECT 1 FROM workflow_runs x WHERE x.artifact_id = :artifact_id AND x.parent_run_id IS NULL) "
+            "AS has_runs FROM steps, cost"
+        )
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(timeout_ms)}"))
+            row = (
+                conn.execute(statement, {**params, "artifact_id": artifact_id, "iter_suffix": "%:iter"})
+                .mappings()
+                .one()
+            )
+        return {
+            "runs": int(row["runs"]),
+            "steps_executed": int(row["steps_executed"]),
+            "settled_usd": Decimal(row["settled"] or 0),
+            "reserved_usd": Decimal(row["reserved"] or 0),
+            "has_runs": bool(row["has_runs"]),
+        }
 
     def transition(self, run_id: str, from_states: tuple[str, ...], to_state: str, error: str | None = None) -> bool:
         with self._engine.begin() as conn:
@@ -299,6 +425,14 @@ class WorkflowRunsPgRepository:
             if root is None:
                 return False
             lock_root(conn, root)
+            first_start = (
+                to_state == "running"
+                and run_id == root
+                and conn.execute(
+                    sa.text("SELECT started_at IS NULL FROM workflow_runs WHERE id = :id"), {"id": run_id}
+                ).scalar()
+                is True
+            )
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), error = COALESCE(CAST(:error AS TEXT), error), "
@@ -316,6 +450,11 @@ class WorkflowRunsPgRepository:
                     "terminal": list(_TERMINAL),
                 },
             )
+            if result.rowcount and run_id == root:
+                if first_start:
+                    enqueue_run_event_in(conn, root, EVENT_STARTED)
+                elif to_state in _TERMINAL:
+                    enqueue_run_event_in(conn, root, EVENT_FINISHED)
         return bool(result.rowcount)
 
     def request_cancel(self, run_id: str) -> int:

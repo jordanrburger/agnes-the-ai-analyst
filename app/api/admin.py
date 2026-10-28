@@ -1107,7 +1107,10 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
 
+    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
+
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
@@ -3542,6 +3545,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
+    ("auth", "max_rescope_ancestors"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -3839,7 +3843,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "float",
                     "default": 0.3,
                     "hint": (
-                        "Smallest share of the query's content words (0 to 1) a passage must match to be kept. "
+                        "Smallest match score (0 to 1) a passage must reach to be kept. Each content word of the "
+                        "query counts by how rare it is, and a word found once counts for half its weight "
+                        "(twice: two thirds), so a passage with every word once scores 0.5: keep this below 0.5. "
                         "A value outside 0 to 1 is ignored and the default is used. Only used while "
                         "knowledge_search_relevance_floor is on. Read on every search."
                     ),
@@ -5042,6 +5048,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Clamped to 1-720; default 72. Read each time an approval is opened."
             ),
         },
+        "email_reply_address_template": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Where replies to workflow emails are received: an address that contains {token}, for example "
+                "agnes-replies+{token}@example.com, delivered to the reply mailbox. Empty means workflow emails "
+                "carry no reply address and replies cannot be read. Read on every send."
+            ),
+        },
+        "email_trusted_authserv_id": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The authserv-id your reply mailbox's mail server writes in Authentication-Results. A reply is "
+                "accepted only when the topmost header with this id reports dmarc=pass. Empty means no reply is "
+                "accepted. Read on every read of replies."
+            ),
+        },
         "approver_budget_usd": {
             "kind": "float",
             "default": 0.05,
@@ -5854,6 +5878,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.2,
             "hint": "Part of the memory budget kept for the agent's notes, from 0 to 1. Unused room goes to the others.",
         },
+        "rules_share_repository": {
+            "kind": "float",
+            "default": 0.5,
+            "hint": (
+                "Part of the personal share kept for notes drawn from the person's Personal Knowledge Repository, "
+                "from 0 to 1. The rest stays for the notes the person saved themselves; room either part leaves "
+                "unused goes to the other. Read on every conversation start."
+            ),
+        },
     },
     "company_decisions": {
         "enabled": {
@@ -5913,8 +5946,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Who applies a memory proposal. review (default): a person decides every one. "
                 "Under auto, a create or update proposal is applied without a person only when "
                 "its memory check verified it, at least min_distinct_users people support it, it "
-                "names one domain and its audience is not narrower than everyone. Retirements and "
-                "conflicts always wait for a person."
+                "names one domain and its audience is not narrower than everyone. A conflict applies without "
+                "a reviewer only when a decision owner of every domain it touches wrote and confirmed the "
+                "newer statement themselves, its memory check verified it, it names one domain and it reaches "
+                "everyone; every other conflict and every retirement waits for a person."
             ),
         },
         "min_distinct_users": {
@@ -6249,6 +6284,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 6000,
             "hint": "Upper bound on the characters of chat history given to the voice agent when a call starts from an open chat.",
+        },
+        "outbound": {
+            "kind": "object",
+            "hint": "Calls a workflow places with the phone.call action. Read on every call.",
+            "fields": {
+                "max_calls_per_day": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": "Most calls the instance may start in 24 hours, counting unanswered and uncertain ones.",
+                },
+                "telephony_usd_per_minute": {
+                    "kind": "float",
+                    "default": 0.15,
+                    "hint": (
+                        "Telephony allowance in US dollars per minute that a call reserves in the workflow budget "
+                        "before it is placed. The real Twilio price replaces it once Twilio reports it."
+                    ),
+                },
+            },
         },
     },
     "graph": {
@@ -6660,6 +6714,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "mcp_source_instructions": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_source_instructions", False),
+            "hint": (
+                "Keep the instructions each MCP Source's server sends when Agnes connects, show them on the "
+                "source's admin page, and deliver the ones an admin approved to the model wherever the caller "
+                "sees that source's tools (Agnes MCP server, web chat, agent runs). OFF keeps and delivers "
+                "nothing. Needs a Postgres-backed instance."
+            ),
+        },
+        "cant_answer_reports": {
+            "kind": "bool",
+            "default": _flag_default("features", "cant_answer_reports", False),
+            "hint": (
+                "Can't-Answer Reports: agents report questions they could not answer because data or a "
+                "definition is missing; missing data becomes a Data Request in the admins' Inbox and on the "
+                "Data requests tab. OFF closes the routes and hides the tools and the tab. Needs a "
+                "Postgres-backed instance."
+            ),
+        },
         "access_policy_remote_surfaces": {
             "kind": "bool",
             "default": _flag_default("features", "access_policy_remote_surfaces", False),
@@ -6679,6 +6753,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
                 "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
                 "openai. Turn on only once every API process and worker runs a release that carries it."
+            ),
+        },
+        "otlp_store_first": {
+            "kind": "bool",
+            "default": _flag_default("features", "otlp_store_first", False),
+            "hint": (
+                "Store-first session telemetry ingest: the OTLP receiver stores each batch in the database inbox "
+                "with a synchronous commit and answers 200; the worker's ingest lane does the session work. OFF "
+                "does the session work in the request, as before. Needs the ingest worker lane and Postgres."
             ),
         },
         "quiet_telemetry": {
@@ -6959,6 +7042,54 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "workflow_rework_loops": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_rework_loops", False),
+            "hint": (
+                "Workflow rework loops: a rework block returns a workflow to its start when an approval "
+                "inside it is rejected, with the reason, up to a declared number of repeats, and an approver "
+                "agent may hand an approval to a person. Needs Agentic workflows. OFF by default. Off: "
+                "definitions that use them are refused. Read on every request."
+            ),
+        },
+        "workflow_email_send": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_email_send", False),
+            "hint": (
+                "Workflow email: a workflow sends an email from the instance's mail relay in a named "
+                "person's name after that person approves the exact text, and reads direct replies "
+                "from the instance's technical reply mailbox. Needs agentic workflows and a "
+                "configured mail relay. OFF by default. Off: the email actions do not exist."
+            ),
+        },
+        "workflow_shared_agents": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_shared_agents", False),
+            "hint": (
+                "Other people's agents in workflows: a person can lend an agent to run or approve named steps "
+                "of one workflow; activation copies it into an agent of the workflow's owner. Needs "
+                "agent_workflows. OFF by default. Off: such workflows are not ready and their steps and "
+                "approvals stop. Read on every call."
+            ),
+        },
+        "workflow_data_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_data_reads", False),
+            "hint": (
+                "Data for workflow agents: the agnes.query and agnes.search_collection actions, whose "
+                "results reach an agent step as input. Needs agentic workflows. OFF by default. Off: "
+                "workflows cannot use them. Read on every call."
+            ),
+        },
+        "workflow_web_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_web_reads", False),
+            "hint": (
+                "Web pages for workflow agents: the web.fetch action reads public https pages from domains a "
+                "workflow binds with web_domain bindings, and hands their text to an agent step as input. "
+                "Needs agentic workflows. OFF by default. Off: workflows cannot use it. Read on every call."
+            ),
+        },
         "workflow_jira_actions": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_jira_actions", False),
@@ -6966,6 +7097,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Workflow Jira action: `jira.create_issue` creates an issue in a Jira project through the "
                 "Atlassian connection, with site, project and issue type fixed by a `jira_project` binding. "
                 "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
+            ),
+        },
+        "workflow_phone_calls": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_phone_calls", False),
+            "hint": (
+                "Workflow phone calls: `phone.call` lets an agent ring a number and ask fixed questions "
+                "after a person approves the exact call. Needs agent_workflows and voice calls. OFF by default. Off: the action does not exist and no new call "
+                "is placed; calls already placed finish. Read on every call."
             ),
         },
         "desktop_app_download": {
@@ -7065,6 +7205,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "facts_exclude_paths": {
+            "kind": "bool",
+            "default": _flag_default("features", "facts_exclude_paths", False),
+            "hint": (
+                "Let admins keep SharePoint paths (globs per connection) out of fact extraction and prune "
+                "the claims those paths already contributed. OFF by default."
+            ),
+        },
         "memory_curator_tools": {
             "kind": "bool",
             "default": _flag_default("features", "memory_curator_tools", False),
@@ -7072,6 +7220,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Give domain curators the review tools admins have: an Inbox item per curated domain, "
                 "Improvement in the main navigation, their domains' open questions and co-signing "
                 "proposals that name two domains. OFF by default."
+            ),
+        },
+        "library_xlsm_and_visio": {
+            "kind": "bool",
+            "default": _flag_default("features", "library_xlsm_and_visio", False),
+            "hint": (
+                "Let the Library take macro-enabled Excel workbooks (.xlsm), loaded as tables with macros "
+                "never run, and Visio diagrams (.vsdx), indexed as their shape text and connections. "
+                "OFF by default: both are refused at upload."
+            ),
+        },
+        "connection_agent_tool_grants": {
+            "kind": "bool",
+            "default": _flag_default("features", "connection_agent_tool_grants", False),
+            "hint": (
+                "Tell an admin, in the Library and on a connection's page, which tools their agents can use: "
+                "agents run under their owner's group grants, so a tool granted to none of the admin's groups "
+                "never reaches their chats. OFF by default: an admin sees every tool as usable by their agents."
+            ),
+        },
+        "knowledge_repository_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_repository_capture", False),
+            "hint": (
+                "Deliver personal notes drawn from a person's Personal Knowledge Repository, only to their own "
+                "private conversations on their default agent or an agent they own. Needs the Personal Knowledge "
+                "Repository and chat user memory. OFF by default: no such note is delivered anywhere."
             ),
         },
         "improvement_five_tabs": {
@@ -7126,6 +7301,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "product_events_unfinished_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "product_events_unfinished_turns", False),
+            "hint": (
+                "Product events record a chat answer that never finished as not answered after 30 minutes. "
+                "OFF by default. Needs product events turned on. Takes effect on the next sweep."
+            ),
+        },
         "admin_queue_skips_linked_reports": {
             "kind": "bool",
             "default": _flag_default("features", "admin_queue_skips_linked_reports", False),
@@ -7159,6 +7342,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Knowledge and collection search return only results that match the query and show "
                 "each hit's own score. OFF by default: every candidate is returned and each source "
                 "is rescaled to 0 to 1. Takes effect on the next search."
+            ),
+        },
+        "store_review_gates": {
+            "kind": "bool",
+            "default": _flag_default("features", "store_review_gates", False),
+            "hint": (
+                "The Store's AI review reads up to 256 KB, holds a bundle it could not read in full for an admin, "
+                "gets a second opinion before a security block, reuses the verdict for unchanged files and accepts "
+                "a description that follows its earlier rewrite. OFF by default. Takes effect on the next review."
             ),
         },
         "memory_decision_effects": {
@@ -7278,6 +7470,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
                 "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
                 "person's own. OFF by default. Takes effect on the next query."
+            ),
+        },
+        "improvement_review_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "improvement_review_counts", False),
+            "hint": (
+                "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
+                "Overview, Inbox and Improvement badge show one waiting count. OFF by default. Takes effect on "
+                "the next request."
             ),
         },
         "admin_pause_covers_reads": {
@@ -8007,6 +8208,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "auth": {
+        "max_rescope_ancestors": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many times in a row (0-32) a token minted by `agnes init --as-admin` can itself be "
+                "rescoped before POST /cli/auth/rescope-surface answers 409. Every token in the chain is "
+                "checked on each request the newest one makes. Read on every call."
+            ),
+        },
         "allowed_domain": {
             "kind": "string",
             "hint": (
@@ -9934,6 +10144,12 @@ def update_server_config(
         _product_events_sink.resume()
         if product_events_patch.get("enabled") is True:
             _product_events_sink.mark_live()
+
+    features_patch = request.sections.get("features")
+    if isinstance(features_patch, dict) and "improvement_review_counts" in features_patch:
+        from app.services.admin_queue_notify import refresh_waiting_counts
+
+        refresh_waiting_counts()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-
@@ -19660,6 +19876,7 @@ def _rescan_under_claim(
             api_key_loader=default_api_key_loader,
             model_loader=default_model_loader,
             review_token=review_token,
+            reuse_earlier=False,
         )
     else:
         review_marker.clear(submission_id, review_token)
@@ -19771,6 +19988,7 @@ async def admin_retry_store_submission(
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
         review_token=review_token,
+        reuse_earlier=False,
     )
     return {"ok": True, "submission_id": submission_id, "status": "pending_llm"}
 
@@ -20051,7 +20269,8 @@ async def run_retention_prune(
     ``web_journeys``, ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-    events), ``telemetry_batches`` (raw OTLP request bodies) and
+    events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
+    (OTLP request bodies the worker failed to process, fixed at 7 days) and
     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
@@ -20059,10 +20278,10 @@ async def run_retention_prune(
     ``run-audit-prune``); admins can also run it on demand.
 
     Every trail's window comes from ``retention.<trail>_days`` in
-    ``instance.yaml``, except two: ``client_sessions`` follows
-    ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
-    at 7 days and always runs. A configured window defaults to 0 (keep
-    forever) — nothing is pruned until an admin explicitly sets one — except
+    ``instance.yaml``, except ``client_sessions``, which follows
+    ``retention.session_transcripts_days``, and ``telemetry_batches`` and
+    ``otlp_inbox``, which are fixed at 7 days and always run. A configured
+    window defaults to 0 (keep forever) — nothing is pruned until an admin explicitly sets one — except
     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
     never content or a user id, so a bounded default is the safer one.
     ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
@@ -20097,6 +20316,7 @@ async def run_retention_prune(
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
+        "otlp_inbox": TELEMETRY_BATCH_RETENTION_DAYS,
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)

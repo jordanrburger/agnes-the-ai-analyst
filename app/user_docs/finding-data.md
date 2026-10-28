@@ -152,6 +152,8 @@ Some collections from a connected source keep their facts at several access leve
 
 A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
+Where an admin has turned on macro-enabled workbooks and Visio diagrams, the Library also takes `.xlsm` and `.vsdx` files. An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram. Elsewhere both are refused at upload.
+
 ## When a table is missing
 
 If you can't find the data you expected, work through these steps:
@@ -161,6 +163,8 @@ If you can't find the data you expected, work through these steps:
 3. **Check what you haven't added yet.** On instances where you add granted packages yourself, the table may be in a package you can already reach but haven't added. Open [Data packages](/data-packages) and click **Add to my agents** on the package that carries it. When you ask the agent about such a table, it names the package and can add it for you, so there is nothing to request.
 4. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
 5. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
+
+When an admin has turned on Can't-Answer Reports, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
 
 Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.
 

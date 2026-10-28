@@ -6,6 +6,7 @@ import { Button } from '@keboola/design'
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { IconButton, Note } from '../../patterns'
 import { AssistantPanel } from './assistant/AssistantPanel'
+import { EditPreview } from './assistant/editPreview'
 import { AssistantTarget } from './assistant/proposal'
 import { commentTarget, readSelection } from './assistant/selection'
 import { DiagramAnchor } from './assistant/diagram'
@@ -59,8 +60,12 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
   }
 }
 
+export function refreshAssistantChat(context: EditorSlotContext | null): void {
+  if (context) storeFor(context.editor).afterPublish(context)
+}
+
 export function assistantExtensions(): AnyExtension[] {
-  return [AssistantTarget, SlideBreaks, SummaryPreview, DiagramAnchor]
+  return [AssistantTarget, SlideBreaks, SummaryPreview, EditPreview, DiagramAnchor]
 }
 
 export function AssistantBubbleAction({ context }: { context: EditorSlotContext }): ReactNode {

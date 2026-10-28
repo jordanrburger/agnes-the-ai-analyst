@@ -22,6 +22,7 @@ RUN_JOB_MAX_ATTEMPTS = 25
 _INTERVAL = re.compile(r"^every (\d+)([mh])$")
 _CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
 CRON_LOOKBACK_DAYS = 400
+NEXT_SLOT_SCAN_DAYS = 4 * 366 + 1
 
 
 def job_key(root_run_id: str) -> str:
@@ -88,6 +89,38 @@ def latest_slot(schedule: str, activated_at: datetime, now: datetime) -> datetim
     return None
 
 
+def next_slot(schedule: str, activated_at: datetime, now: datetime) -> datetime | None:
+    text = schedule.strip()
+    interval = _INTERVAL.match(text)
+    if interval is not None:
+        period = timedelta(minutes=int(interval.group(1)) * (60 if interval.group(2) == "h" else 1))
+        if now < activated_at + period:
+            return activated_at + period
+        return activated_at + period * (int((now - activated_at) // period) + 1)
+    cron = _CRON.match(text)
+    if cron is None:
+        return None
+    from src.scheduler import _cron_date_matches, _parse_cron_fields
+
+    fields = _parse_cron_fields(cron.group(1))
+    if fields is None:
+        return None
+    floor = max(now, activated_at)
+    for offset in range(NEXT_SLOT_SCAN_DAYS):
+        day = now.date() + timedelta(days=offset)
+        if not _cron_date_matches(day, fields):
+            continue
+        ahead = [
+            datetime.combine(day, time(hour, minute), tzinfo=now.tzinfo)
+            for hour in sorted(fields[1])
+            for minute in sorted(fields[0])
+        ]
+        ahead = [moment for moment in ahead if moment > floor]
+        if ahead:
+            return min(ahead)
+    return None
+
+
 def start_due_schedules(now: datetime) -> int:
     from src.repositories import workflow_engine_repo, workflow_runs_repo
 
@@ -149,6 +182,16 @@ def close_task_notices() -> int:
         return 0
 
 
+def close_approval_notices() -> int:
+    from src.workflows.approvals import close_stale_approval_notices
+
+    try:
+        return close_stale_approval_notices()
+    except Exception:
+        logger.warning("workflow sweep: the notices of closed approvals could not be resolved", exc_info=True)
+        return 0
+
+
 def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     from app.instance_config import get_agent_workflows_enabled
     from src.repositories import use_pg, workflow_approvals_repo, workflow_engine_repo, workflow_human_tasks_repo
@@ -174,4 +217,5 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
         summary["kicked"] += 1
     summary["reconciled"] = reconcile_finished_runs()
     summary["task_notices"] = close_task_notices()
+    summary["approval_notices"] = close_approval_notices()
     return summary

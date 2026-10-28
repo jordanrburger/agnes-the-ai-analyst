@@ -1,17 +1,20 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import OperationalError
 
+from app.api.workflow_approvals import FieldOriginOut
 from app.api.workflows import require_workflows_enabled
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import reconcile as reconcile_rules
+from src.workflows.engine import console
 from src.workflows.engine import runs as engine_runs
 from src.workflows.engine.runs import RunRefused
 
@@ -60,8 +63,67 @@ class RunOut(BaseModel):
     created: bool | None = None
 
 
-class RunListOut(BaseModel):
-    data: list[RunOut]
+class RunBudgetOut(BaseModel):
+    accounted_usd: str
+    settled_usd: str
+    reserved_usd: str
+    includes_reserved: bool
+
+
+class RunConsoleOut(RunOut):
+    initiator_name: str | None = None
+    budget: RunBudgetOut | None = None
+
+
+class RunNextScheduleOut(BaseModel):
+    status: Literal["scheduled", "due", "paused", "inactive", "previous_open"]
+    next_at: datetime | None = None
+
+
+class RunListConsoleOut(BaseModel):
+    data: list[RunConsoleOut]
+    next_schedule: RunNextScheduleOut | None = None
+
+
+class RunsSummaryOut(BaseModel):
+    runs: int
+    steps_executed: int
+    total_usd: str
+    average_usd: str | None = None
+    includes_reserved: bool
+    has_runs: bool
+    since: datetime
+    until: datetime
+
+
+class ActivityOut(BaseModel):
+    at: datetime
+    kind: str
+    run_id: str
+    step_path: str | None = None
+    branch: str | None = None
+    state: str | None = None
+    attempts: int | None = None
+
+
+class ProgressOut(BaseModel):
+    finished: int
+    counts: dict[str, int]
+    current: list[str]
+
+
+class RunConsoleDetailOut(BaseModel):
+    initiator_name: str | None = None
+    progress: ProgressOut
+    activity: list[ActivityOut]
+    activity_truncated: bool = False
+    budget: RunBudgetOut
+    definition_version: int | None = None
+    definition: dict[str, Any] | None = None
+    field_origins: dict[str, list[FieldOriginOut]] = Field(
+        default_factory=dict,
+        description="Per call step of this run's own pinned definition: where the workflow takes each input from.",
+    )
 
 
 class RunDetailOut(BaseModel):
@@ -74,6 +136,10 @@ class RunDetailOut(BaseModel):
         default=False,
         description="True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
     )
+
+
+class RunDetailConsoleOut(RunDetailOut):
+    console: RunConsoleDetailOut | None = None
 
 
 class ReconcileBody(BaseModel):
@@ -162,18 +228,156 @@ def start_test_run(
     return run
 
 
-@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListOut)
+RunStatusGroup = Literal["running", "needs_you", "failed", "stopped", "finished"]
+RunModeFilter = Literal["live", "test"]
+
+
+class RunFilter:
+    def __init__(
+        self,
+        since: datetime | None = Query(
+            default=None, description="Timezone-aware instant: only runs created at or after it."
+        ),
+        until: datetime | None = Query(
+            default=None, description="Timezone-aware instant: only runs created before it. Default: now."
+        ),
+        status: list[RunStatusGroup] | None = Query(
+            default=None,
+            description="Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+        ),
+        mode: RunModeFilter | None = Query(default=None, description="live or test; omitted: both."),
+    ):
+        self.since = since
+        self.until = until
+        self.status_groups = tuple(dict.fromkeys(status)) if status else None
+        self.mode = mode
+
+    def resolve(self, *, default_window: bool) -> tuple[datetime | None, datetime | None]:
+        for value in (self.since, self.until):
+            if value is not None and value.tzinfo is None:
+                raise _bad_filter("since and until need a timezone, for example 2026-10-01T00:00:00Z.")
+        since = self.since.astimezone(UTC) if self.since else None
+        until = self.until.astimezone(UTC) if self.until else None
+        if until is None and (since is not None or default_window):
+            until = datetime.now(UTC)
+        if since is None and until is not None and default_window:
+            since = until - console.SUMMARY_WINDOW_DEFAULT
+        if since is not None and until is not None:
+            if since >= until:
+                raise _bad_filter("since must be before until.")
+            if until - since > console.SUMMARY_WINDOW_MAX:
+                raise _bad_filter("The date range can be at most 366 days.")
+        return since, until
+
+
+def _bad_filter(message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"error": "invalid_filter", "message": message})
+
+
+class RunsSummaryTimeoutDetail(BaseModel):
+    error: Literal["summary_timeout"]
+    message: str
+
+
+class RunsSummaryTimeoutOut(BaseModel):
+    detail: RunsSummaryTimeoutDetail
+
+
+_INVALID_FILTER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "title": "InvalidFilterOut",
+    "required": ["detail"],
+    "properties": {
+        "detail": {
+            "type": "object",
+            "required": ["error", "message"],
+            "properties": {"error": {"type": "string", "const": "invalid_filter"}, "message": {"type": "string"}},
+        }
+    },
+}
+
+_FILTER_ERRORS: dict[int | str, dict[str, Any]] = {
+    422: {
+        "description": (
+            "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or "
+            "too long date range answers `{detail: {error: invalid_filter, message}}`."
+        ),
+        "content": {
+            "application/json": {
+                "schema": {
+                    "anyOf": [
+                        {"$ref": "#/components/schemas/HTTPValidationError"},
+                        _INVALID_FILTER_SCHEMA,
+                    ]
+                }
+            },
+        },
+    },
+}
+
+
+@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListConsoleOut, responses=_FILTER_ERRORS)
 def list_runs(
+    artifact_id: str,
     limit: int = Query(default=50, ge=1, le=200),
-    before: str | None = Query(default=None, max_length=100, description="A run id: only runs older than it."),
+    before: str | None = Query(
+        default=None,
+        max_length=100,
+        description="A run id: only runs older than it. An id that is not this workflow's returns no runs.",
+    ),
+    flt: RunFilter = Depends(),
     ctx: Any = Depends(_require_manage),
 ) -> dict:
-    """The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off."""
+    """The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off."""
     _user, pub, _level = ctx
-    return {"data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before)}
+    since, until = flt.resolve(default_window=False)
+    return {
+        "data": engine_runs.list_runs(
+            artifact_id=pub["id"],
+            limit=limit,
+            before=before,
+            since=since,
+            until=until,
+            status_groups=flt.status_groups,
+            mode=flt.mode,
+        ),
+        "next_schedule": console.next_schedule(pub["id"]),
+    }
 
 
-@router.get("/api/workflow-runs/{run_id}", response_model=RunDetailOut)
+@router.get(
+    "/api/workflows/{artifact_id}/runs/summary",
+    response_model=RunsSummaryOut,
+    responses={
+        **_FILTER_ERRORS,
+        503: {
+            "model": RunsSummaryTimeoutOut,
+            "description": "The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`.",
+        },
+    },
+)
+def runs_summary(
+    artifact_id: str,
+    flt: RunFilter = Depends(),
+    ctx: Any = Depends(_require_manage),
+    _enabled: None = Depends(require_workflows_enabled),
+) -> dict:
+    """Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included."""
+    _user, pub, _level = ctx
+    since, until = flt.resolve(default_window=True)
+    assert since is not None and until is not None
+    try:
+        return console.runs_summary(pub["id"], since=since, until=until, status_groups=flt.status_groups, mode=flt.mode)
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "57014":
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "summary_timeout", "message": "The summary took too long. Narrow the date range."},
+        ) from exc
+
+
+@router.get("/api/workflow-runs/{run_id}", response_model=RunDetailConsoleOut)
 def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised."""
     try:

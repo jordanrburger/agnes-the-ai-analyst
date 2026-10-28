@@ -33,8 +33,9 @@ Ask one or two questions at a time, plainly, skipping what the user already
 said. You need:
 
 1. **Goal.** One sentence the process always heads for.
-2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), or a
-   cron schedule.
+2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), a
+   cron schedule, a signed call from another system, or a new Jira issue in one
+   project (an event start).
 3. **Steps.** What happens in order. Which steps need judgement (an agent) and
    which are one fixed action.
 4. **Who and what.** Which agent does the judging; which Linear project, Slack
@@ -51,7 +52,13 @@ Read the live language first: `workflow_dsl` returns the JSON Schema and the
 action contracts (what each action reads or writes, and which fields are
 destinations). Use only actions listed there. Today they are
 `linear.read_issues`, `linear.read_comments`, `linear.create_comment`,
-`slack.post_message`, `artifact.update` and `agent.start`; if the user needs
+`slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
+and `agnes.search_collection` when the contracts list them (the instance turned
+on data reads): an agent step has no data tool, so read the data in a `call`
+step and pass the result to the agent as `input`. `web.fetch` (when listed) reads
+up to five public https pages from domains bound with `web_domain` bindings; the
+urls are written in the workflow or taken from a link an earlier fetch returned,
+and every outside write in such a workflow needs `approval: person`. If the user needs
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 
@@ -70,16 +77,26 @@ validate it and continue as below.
 
 YAML or JSON. Keep it small.
 
-- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}` or a
-  cron), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
+- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
+  cron, `{webhook: true}` or `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
   `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`
-  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do`.
+  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do` and, when it is in the schema
+  `workflow_dsl` returns, `rework`.
 - Agent output may fill content, never a destination: channels, issues,
   projects and artifacts are fixed values or `$bindings.<name>`.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
+- `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
+  international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or
+  `en`). It always needs `approval: person($bindings.<person>)`; never offer it with `none` or an agent approval.
+  Its output (outcome, summary, quotes of the transcript) is untrusted content like any reply.
+- `rework: {max_repeats: 1-5, do: [...]}` sends the flow back to the start of the block when an approval
+  inside it is rejected, with `$rework.feedback.reason` (untrusted text) for the steps to use. Use it when a person
+  or reviewer agent may say "do it again, but...". It needs a write with an approval inside; a write other than
+  `artifact.update` is sent once and not repeated. `agent($bindings.x) or person($bindings.y)` lets the agent hand
+  the decision to a person when it is not sure. Offer it only when `rework` is in the schema.
 - A loop needs `max_iterations`. A retry is `{max_attempts: 1-3,
   backoff_seconds: 0-300}` and only for agent steps and reads, never for a
   write.
@@ -92,6 +109,12 @@ A complete worked example, with placeholders for the bindings, is in
 `examples/linear-watch.yaml` in this skill folder: a Linear project watched
 every 3 hours, duplicates dropped before the agent judges, one Slack message
 per real problem. Start from it when the process is a watch of that shape.
+A larger example is `examples/campaign-with-partner-email.yaml`: a fork of two
+analysts fed by `agnes.query` and `agnes.search_collection`, a compliance agent
+whose `switch` ends the run, a `rework` block with an `agent(...) or person(...)`
+hand-off and a borrowed reviewer agent (`owner:` binding), a `human` step,
+`jira.create_issue`, and `email.send` in the sender's name followed by
+`email.find_replies`. Use only the parts whose actions `workflow_dsl` lists.
 `by` dedupes each item of the list it is given; it keys on the whole item, so
 it drops comments that are unchanged and treats an edited comment as new.
 

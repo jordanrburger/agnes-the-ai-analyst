@@ -177,6 +177,7 @@ def session_revoked(user: dict, issued_at: datetime | float | None) -> bool:
 # `finally`), credentials minted from an interactive session JWT (no
 # revocable row to bind to), and every credential minted before this release.
 PARENT_TOKEN_ID_CLAIM = "parent_token_id"
+ANCESTOR_TOKEN_IDS_CLAIM = "ancestor_token_ids"
 
 
 def pat_is_expired(record: dict) -> bool:
@@ -211,12 +212,33 @@ def revocable_lineage(payload: Mapping[str, Any]) -> tuple[str, ...]:
     return (payload["jti"], parent_id) if parent_id else (payload["jti"],)
 
 
-def lineage_refusal(tokens_repo: Any, token_ids: Iterable[str]) -> ResolutionReason | None:
+def token_ancestry(payload: Mapping[str, Any]) -> tuple[str, ...] | None:
+    ancestors = payload.get(ANCESTOR_TOKEN_IDS_CLAIM, [])
+    if not isinstance(ancestors, list) or not all(isinstance(token_id, str) and token_id for token_id in ancestors):
+        return None
+    parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
+    return (parent_id, *ancestors) if parent_id else tuple(ancestors)
+
+
+def ancestry_claims(payload: Mapping[str, Any]) -> dict[str, Any]:
+    ancestry = token_ancestry(payload)
+    return {ANCESTOR_TOKEN_IDS_CLAIM: list(ancestry)} if ancestry else {}
+
+
+def lineage_claims(payload: Mapping[str, Any]) -> dict[str, Any]:
+    if payload.get("typ") not in _PAT_LIKE_TYPES or not payload.get("jti"):
+        return {}
+    return {PARENT_TOKEN_ID_CLAIM: payload["jti"], **ancestry_claims(payload)}
+
+
+def lineage_refusal(
+    tokens_repo: Any, token_ids: Iterable[str], *, check_expiry: bool = True
+) -> ResolutionReason | None:
     for token_id in token_ids:
         row = tokens_repo.get_by_id(token_id)
         if not row or row.get("revoked_at") is not None:
             return "pat_parent_revoked"
-        if pat_is_expired(row):
+        if check_expiry and pat_is_expired(row):
             return "pat_parent_expired"
     return None
 
@@ -236,6 +258,7 @@ def credential_anchor_claims(payload: Mapping[str, Any], token: str | None) -> d
         claims[OAUTH_TOKEN_HASH_CLAIM] = hashlib.sha256(token.encode()).hexdigest()
     elif OAUTH_TOKEN_HASH_CLAIM in payload:
         claims[OAUTH_TOKEN_HASH_CLAIM] = payload[OAUTH_TOKEN_HASH_CLAIM]
+    claims.update(ancestry_claims(payload))
     return claims
 
 
@@ -793,8 +816,10 @@ def resolve_token_to_user(
     # revokes this one too, with no sweep to run and nothing to remember.
     # A parent row that has vanished outright counts as revoked (fail closed):
     # the alternative is a successor that outlives a hard-deleted PAT.
-    parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
-    parent_refusal = lineage_refusal(tokens_repo, (parent_id,)) if parent_id else None
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return None, "invalid_token"
+    parent_refusal = lineage_refusal(tokens_repo, ancestry, check_expiry=scope != TELEMETRY_SCOPE)
     if parent_refusal:
         return None, parent_refusal
     anchor_refusal = credential_anchor_refusal(user, payload)

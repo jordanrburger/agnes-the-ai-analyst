@@ -15,6 +15,7 @@ MAX_FORK_BRANCHES = 8
 MAX_SWITCH_CASES = 16
 MAX_LOOP_ITERATIONS = 20
 MAX_LOOP_NESTING = 2
+MAX_REWORK_REPEATS = 5
 MAX_BINDINGS = 32
 MAX_CHECKS = 10
 MAX_NESTING_DEPTH = 3
@@ -26,6 +27,8 @@ MIN_SCHEDULE_MINUTES = 15
 NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 WORKFLOW_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 JIRA_PROJECT_PATTERN = r"^[A-Za-z0-9-]{1,64}/[A-Z][A-Z0-9_]{1,19}/[A-Za-z0-9][A-Za-z0-9 _.()-]{0,59}$"
+JIRA_SITE_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$"
+JIRA_PROJECT_KEY_PATTERN = r"^[A-Z][A-Z0-9_]{1,19}$"
 DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 BINDING_KINDS = (
@@ -38,13 +41,15 @@ BINDING_KINDS = (
     "email",
     "phone",
     "artifact",
+    "collection",
     "connection",
+    "web_domain",
 )
 
 RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")
 
 STEP_KIND_KEYS = ("agent", "call", "action", "human", "workflow", "by")
-CONTROL_KEYS = ("switch", "fork", "for", "do")
+CONTROL_KEYS = ("switch", "fork", "for", "rework", "do")
 
 _STEP_BODY_KEYS = (
     "agent",
@@ -56,6 +61,7 @@ _STEP_BODY_KEYS = (
     "switch",
     "fork",
     "for",
+    "rework",
     "do",
     "scope",
     "source",
@@ -121,6 +127,12 @@ def workflow_json_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
+                    "usd": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 100000,
+                        "description": "the most this step may spend; without it a step is bounded at 5 USD, which must fit the workflow budget.usd",
+                    },
                     "tokens": {"type": "integer", "minimum": 1},
                     "minutes": {"type": "integer", "minimum": 1},
                 },
@@ -168,6 +180,14 @@ def workflow_json_schema() -> dict[str, Any]:
                     "do": step_list,
                 },
             },
+            "rework": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "max_repeats": {"type": "integer"},
+                    "do": step_list,
+                },
+            },
             "approval": {"type": ["string", "array"], "items": {"type": "string"}, "maxItems": 3},
             "scope": {"enum": ["workflow"]},
             "source": {**_string(100), "pattern": "^(?!agnes:)"},
@@ -202,10 +222,21 @@ def workflow_json_schema() -> dict[str, Any]:
                         "type": "object",
                         "minProperties": 1,
                         "maxProperties": 1,
-                        "propertyNames": {"enum": ["manual", "schedule"]},
+                        "propertyNames": {"enum": ["manual", "schedule", "webhook", "event"]},
                         "properties": {
                             "manual": {"type": ["boolean", "object"]},
                             "schedule": _string(100),
+                            "webhook": {"const": True},
+                            "event": {
+                                "type": "object",
+                                "required": ["jira", "site", "project"],
+                                "additionalProperties": False,
+                                "properties": {
+                                    "jira": {"const": "issue_created"},
+                                    "site": {"type": "string", "pattern": JIRA_SITE_PATTERN},
+                                    "project": {"type": "string", "pattern": JIRA_PROJECT_KEY_PATTERN},
+                                },
+                            },
                         },
                     },
                 ]

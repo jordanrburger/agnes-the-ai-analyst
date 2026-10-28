@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
 from src.workflows.errors import ActivationInactive, SeedNotAllowed, WorkflowError, WorkflowPaused
+from src.workflows.rework import steps_in_rework
 
 INTERNAL_STEP_SUFFIXES = (":iter",)
 INTERNAL_STEPS = ("__input",)
@@ -104,8 +106,15 @@ def start_test_run(
             )
         else:
             version = workflows_repo().get_version(artifact_id, activation["version_number"])
-            if from_step not in step_names((version or {}).get("definition") or {}):
+            definition = (version or {}).get("definition") or {}
+            if from_step not in step_names(definition):
                 raise RunRefused("unknown_step", f"the active version has no step {from_step!r}", 422)
+            if from_step in steps_in_rework(definition):
+                raise RunRefused(
+                    "step_in_rework",
+                    f"{from_step!r} is inside a rework block: start at the block or before it",
+                    422,
+                )
             seed = workflow_runs_repo().get(seed_run_id)
             if seed is None or seed["artifact_id"] != artifact_id or seed["parent_run_id"] is not None:
                 raise RunRefused("seed_not_allowed", "the saved run belongs to another workflow", 403)
@@ -188,10 +197,23 @@ def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]
     return {"run_id": root_id, "state": "cancelling", "already_finished": False}
 
 
-def list_runs(*, artifact_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, Any]]:
+def list_runs(
+    *,
+    artifact_id: str,
+    limit: int = 50,
+    before: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    status_groups: tuple[str, ...] | None = None,
+    mode: str | None = None,
+) -> list[dict[str, Any]]:
     from src.repositories import workflow_runs_repo
+    from src.workflows.engine import console
 
-    return [_summary(r) for r in workflow_runs_repo().list_for_artifact(artifact_id, limit, before)]
+    rows = workflow_runs_repo().list_for_artifact(
+        artifact_id, limit, before, since=since, until=until, status_groups=status_groups, mode=mode
+    )
+    return console.enrich_list([_summary(r) for r in rows])
 
 
 def _summary(run: dict[str, Any]) -> dict[str, Any]:
@@ -296,7 +318,9 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     authorize_run(user, run, caller_user_id)
     root_id = run["root_run_id"]
     engine = workflow_engine_repo()
-    snapshot = engine.snapshot(root_id)
+    from src.workflows.engine import console
+
+    snapshot = engine.snapshot(root_id, console=True)
     tree = snapshot["tree"]
     seen = {r["id"] for r in tree}
     for artifact_id in {r["artifact_id"] for r in tree} - {tree[0]["artifact_id"]}:
@@ -318,13 +342,16 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
             else engine.definition_for(tree_run["activation_id"])
         )
         definitions[tree_run["id"]] = (row or {}).get("definition") or {}
-    return {
+    shown = [s for s in steps if not _internal(s["step_path"])]
+    result: dict[str, Any] = {
         "run": _summary(tree[0]),
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
-        "steps": [_step_view(s) for s in steps if not _internal(s["step_path"])],
+        "steps": [_step_view(s) for s in shown],
         "invocations": invocations,
         "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
+    result["console"] = console.detail_view(snapshot, shown, invocations)
+    return result
 
 
 def _internal(step_path: str) -> bool:

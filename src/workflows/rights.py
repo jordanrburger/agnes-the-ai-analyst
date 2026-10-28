@@ -135,10 +135,12 @@ def artifact_rights(user_id: str, artifact_id: str, required: str = "manage") ->
     return _OK
 
 
-def agent_rights(owner_user_id: str, slug: str) -> tuple[RightsResult, dict[str, Any] | None]:
+def agent_rights(
+    owner_user_id: str, slug: str, *, allow_managed: bool = False
+) -> tuple[RightsResult, dict[str, Any] | None]:
     from src.repositories import agent_pauses_repo, agents_repo
 
-    agent = agents_repo().get_by_slug(owner_user_id, slug)
+    agent = agents_repo().get_by_slug(owner_user_id, slug, include_managed=allow_managed)
     if agent is None:
         return RightsResult(False, "agent_missing", f"no agent {slug!r} exists for this owner"), None
     if str(agent.get("status") or "draft") != "ready":

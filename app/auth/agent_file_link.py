@@ -50,18 +50,24 @@ def mint_file_link_token(
 
 
 def file_link_parent_alive(claims: dict[str, Any], owner: dict[str, Any]) -> bool:
-    from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, credential_anchor_refusal, pat_is_expired
+    from app.auth.pat_resolver import (
+        PARENT_TOKEN_ID_CLAIM,
+        credential_anchor_refusal,
+        lineage_refusal,
+        token_ancestry,
+    )
     from src.repositories import access_token_repo
 
     if credential_anchor_refusal(owner, claims, check_expiry=False):
+        return False
+    ancestry = token_ancestry(claims)
+    if ancestry is None or lineage_refusal(access_token_repo(), ancestry):
         return False
     parent_id = claims.get(PARENT_TOKEN_ID_CLAIM)
     if not parent_id:
         return True
     parent = access_token_repo().get_by_id(parent_id)
-    if not parent or parent.get("revoked_at") is not None or pat_is_expired(parent):
-        return False
-    return _parent_agent_alive(parent.get("agent_id"))
+    return bool(parent) and _parent_agent_alive(parent.get("agent_id"))
 
 
 def _parent_agent_alive(agent_id: str | None) -> bool:

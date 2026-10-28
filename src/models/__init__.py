@@ -18,6 +18,7 @@ from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
@@ -84,6 +85,7 @@ from src.models.client_sessions import (
     ClientSession,
     ClientSessionEvent,
     ClientSessionProjection,
+    OtlpInboxRow,
     TelemetryBatch,
 )
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -156,6 +158,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.mcp_source_instructions import MCPSourceInstructions
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
@@ -275,6 +278,7 @@ from src.models.voice import (
     VoiceDtmfFailure,
 )
 from src.models.vault import SystemSecret
+from src.models.voice_outbound import VoiceOutboundCall
 from src.models.wallet import (
     Merchant,
     SpendingMandate,
@@ -298,12 +302,18 @@ from src.models.workflows import (
     WorkflowDeputy,
     WorkflowDeputyEvent,
     WorkflowEventKey,
+    WorkflowEventOutbox,
     WorkflowEventRevision,
+    WorkflowEventWebhook,
     WorkflowInvocation,
     WorkflowReceipt,
     WorkflowReceiptEvent,
     WorkflowRun,
+    WorkflowRunEventSequence,
+    WorkflowRunInput,
     WorkflowStepRun,
+    WorkflowTrigger,
+    WorkflowTriggerDelivery,
     WorkflowVersion,
 )
 from src.models.ui_preview_feedback import UiPreviewFeedback
@@ -319,12 +329,18 @@ __all__ = [
     "WorkflowDeputy",
     "WorkflowDeputyEvent",
     "WorkflowEventKey",
+    "WorkflowEventOutbox",
     "WorkflowEventRevision",
+    "WorkflowEventWebhook",
     "WorkflowInvocation",
     "WorkflowReceipt",
     "WorkflowReceiptEvent",
     "WorkflowRun",
+    "WorkflowRunEventSequence",
+    "WorkflowRunInput",
     "WorkflowStepRun",
+    "WorkflowTrigger",
+    "WorkflowTriggerDelivery",
     "WorkflowVersion",
     "AgentInstructionRevision",
     "AccessCredential",
@@ -348,6 +364,7 @@ __all__ = [
     "AgentAvatar",
     "AgentPause",
     "AgentQuestion",
+    "CantAnswerReport",
     "AgentTask",
     "AgentTaskRun",
     "AgentJobBinding",
@@ -455,6 +472,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
     "MaterializedResultBases",
@@ -479,6 +497,7 @@ __all__ = [
     "MCPSecret",
     "MCPSource",
     "MCPSourceMemberAccess",
+    "MCPSourceInstructions",
     "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
@@ -625,4 +644,5 @@ __all__ = [
     "AgentVoiceExtension",
     "UserPhonePin",
     "VoiceDtmfFailure",
+    "VoiceOutboundCall",
 ]

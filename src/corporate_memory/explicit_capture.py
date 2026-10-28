@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, ScopeMoveRefused, refuse_leaving
 
 import logging
 import re
@@ -75,20 +76,27 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
         raise SuggestRefused(400, "invalid_organization_note")
     if note.get("status") != "pending":
         raise SuggestRefused(409, "memory_not_pending")
+    try:
+        refuse_leaving(note, ORGANISATION_REVIEW)
+    except ScopeMoveRefused as exc:
+        raise SuggestRefused(exc.status, exc.code) from exc
     signals = memory_signals_repo()
     since = datetime.now(UTC) - timedelta(hours=1)
     recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
     if recent >= cfg.agent_memory_writes_per_hour:
         raise SuggestRefused(429, "memory_rate_limited")
     prepared = prepare_statement(content if content is not None else note["content"])
-    signal = signals.suggest_note(
-        note_id=note["id"],
-        owner_user_id=user_id,
-        content=content,
-        subject=prepared.subject,
-        statement=prepared.statement,
-        pii_findings=prepared.pii_findings,
-    )
+    try:
+        signal = signals.suggest_note(
+            note_id=note["id"],
+            owner_user_id=user_id,
+            content=content,
+            subject=prepared.subject,
+            statement=prepared.statement,
+            pii_findings=prepared.pii_findings,
+        )
+    except ScopeMoveRefused as exc:
+        raise SuggestRefused(exc.status, exc.code) from exc
     if signal is None:
         raise SuggestRefused(409, "memory_not_pending")
     _enqueue()

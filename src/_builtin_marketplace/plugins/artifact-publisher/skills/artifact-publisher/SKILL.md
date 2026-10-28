@@ -265,7 +265,10 @@ may carry the complete suggested text) — see `artifact-collaboration`.
 1. Read `artifact_get(id)`: `status` (stop if `final`), `head_version`,
    `head_mode`, `design_system_ref`, and whether it has live data
    (`artifact_data(id)`).
-2. Build the new document from the current head.
+2. Build the new document from the latest version: `head_version` when
+   `head_mode` is `latest`; when it is `pinned`, the newest number in
+   `artifact_versions(id)` (the served head can be older, and an older base
+   is refused with `409 base_not_head`). That number is your `base_version`.
 3. Publish with everything a version does not inherit:
 
 ```python
@@ -303,9 +306,15 @@ live data. (An Editor can read each query's `name`, `sql`, `description`
 and `max_rows` back from `artifact_data` when they do want to edit it.)
 
 `base_version` records which version you edited; it must be an existing
-live version. It does NOT reject a stale edit: if `head_version` moved
-since you read it, look at `artifact_diff(id, your_base, head)` and fold
-those changes in before publishing, or you will silently undo them.
+live version, and by default it must still be the latest one: if someone
+published since you read it, the publish is refused with `409
+base_not_head` (its `head_version` names the latest). The latest is the
+newest version in `artifact_versions`, which under a pinned head can be
+newer than the served `head_version`. Look at `artifact_diff(id,
+your_base, latest)`, fold those changes in and publish against the latest.
+Only to publish on purpose from an older version, pass `require_head=False`
+(CLI `--no-require-head`); the newer versions' changes are then not in the
+new one.
 
 **Pinned head.** When `head_mode` is `pinned`, the link keeps serving the
 pinned version after you publish. Ask the user whether the new version
@@ -316,8 +325,9 @@ should go live: `artifact_pin_head(id)` serves the latest again,
 Other version operations: `artifact_versions(id)` (history, `may_publish`),
 `artifact_diff(id, older, newer)` (unified text by default — best for
 summarising a change), `artifact_version_delete(id, n)` (never the head, the
-only version, or one an open passage comment quotes). An artifact keeps at most 50 versions by default; at the
-cap a publish is refused (`retention_full`) until an old version is deleted.
+only version, or one an open passage comment quotes). An artifact keeps at most `artifacts.limits.max_live_versions`
+versions (9999 by default); at the cap a publish is refused (`retention_full`)
+until an old version is deleted.
 
 ### Feedback form
 
@@ -455,7 +465,7 @@ The full settings list and every other operation: `references/tools.md`.
 | `409 design_system_unavailable` | The base version's design system is gone; ask the user, then send a new one or `clear_design_system=true`. |
 | `400 invalid_content` | Send exactly one of `html`/`markdown`; `markdown_source` only with `html`. |
 | `429 quota_exceeded` | A per-day or per-hour limit; tell the user and retry later. |
-| `409 base_not_head` | With `require_head=True`: someone published since you read `base_version`. Re-read `head_version`, re-apply your change, publish against it — never re-send the same call. |
+| `409 base_not_head` | Someone published since you read `base_version` (checked by default; `require_head=False` opts out). Re-read `head_version`, re-apply your change, publish against it — never re-send the same call. |
 | `503 storage_failed` | Nothing was published; retry once. |
 | `503 queries_unavailable` | The base version's live-data bundle (inherited when `queries` is omitted) could not be read; nothing was published. Retry once, or send `queries`. |
 

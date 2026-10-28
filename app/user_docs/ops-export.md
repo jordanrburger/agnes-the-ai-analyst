@@ -16,9 +16,10 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 
 ## What is sent
 
-- **Totals per day** for the last days (a week on a normal run, up to 90 days
-  after a gap or on the first run), for example calls, tokens, cost, sessions,
-  tool calls and errors.
+- **Totals per day** for the last days (a week on a normal run and on the first
+  run, up to 90 days after a gap), for example calls, tokens, cost, sessions,
+  tool calls and errors. An administrator sends older days on purpose with
+  `agnes admin ops-export run --days`.
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
   checks. An administrator can turn the lists off and send totals only.

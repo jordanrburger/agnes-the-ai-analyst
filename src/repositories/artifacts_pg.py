@@ -1719,6 +1719,14 @@ class ArtifactsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def count_versions(self, artifact_id: str, *, states: tuple[str, ...] = ("live",)) -> int:
+        with self._engine.connect() as conn:
+            n = conn.execute(
+                sa.text("SELECT count(*) FROM artifact_versions WHERE artifact_id = :pid AND state = ANY(:states)"),
+                {"pid": artifact_id, "states": list(states)},
+            ).scalar_one()
+        return int(n)
+
     def delete_version(self, conn: Connection, artifact_id: str, number: int) -> dict[str, Any]:
         """Delete one version, RETURNING the row so the caller keeps its keys."""
         conn.execute(

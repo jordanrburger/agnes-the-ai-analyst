@@ -33,6 +33,11 @@ function select(editor: Editor, needle: string) {
   })
 }
 
+const chatApi = {
+  assistChat: vi.fn(async () => ({ generation: 0, turns: [] as unknown[] })),
+  clearAssistChat: vi.fn(async () => ({ generation: 1 })),
+}
+
 function mount(
   editor: Editor,
   assist: ReturnType<typeof vi.fn>,
@@ -50,6 +55,7 @@ function mount(
       assistMessage: assist,
       assistSummary,
       assistOutcome: vi.fn(async () => undefined),
+      ...chatApi,
     },
   } as unknown as EditorSlotContext
   return render(<AssistantPanel context={ctx} configured />)
@@ -57,6 +63,8 @@ function mount(
 
 afterEach(() => {
   while (made.length) made.pop()?.destroy()
+  chatApi.assistChat.mockClear()
+  chatApi.clearAssistChat.mockClear()
 })
 
 function answer(reply: string, markdown: string | null) {
@@ -249,5 +257,148 @@ describe('the assistant panel as a chat', () => {
     mount(editor, vi.fn(), assistSummary)
     await userEvent.click(screen.getByRole('button', { name: 'Add a summary at the top' }))
     expect(await screen.findByText('About <b>x</b> only.')).toBeInTheDocument()
+  })
+
+  it('shows a stored open proposal as history that cannot be accepted, with Ask again', async () => {
+    chatApi.assistChat.mockResolvedValueOnce({
+      generation: 2,
+      turns: [
+        {
+          turn_id: 'old1',
+          kind: 'rewrite',
+          asked: 'Shorten',
+          answered: 'Here is a shorter one.',
+          proposal: 'a short old text',
+          outcome: 'open',
+          created_at: '2026-10-27T10:00:00+00:00',
+        },
+        {
+          turn_id: 'old2',
+          kind: 'insert',
+          asked: 'add an intro',
+          answered: 'Added.',
+          proposal: 'An intro.',
+          outcome: 'accepted',
+          created_at: '2026-10-27T10:01:00+00:00',
+        },
+      ],
+    })
+    mount(open(), vi.fn())
+    const log = within(screen.getByRole('log'))
+    expect(await log.findByText('a short old text')).toBeInTheDocument()
+    expect(log.queryByText('Accepted')).not.toBeInTheDocument()
+    expect(log.getByText(/not applied/i)).toBeInTheDocument()
+    const again = log.getAllByRole('button', { name: 'Ask again' })
+    expect(again).toHaveLength(1)
+    await userEvent.click(again[0] as HTMLElement)
+    expect(screen.getByRole('textbox', BOX)).toHaveValue('Shorten')
+    expect(screen.getByText(/Edit the request if needed and send it/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+  })
+
+  it('starts a new conversation only after confirmation and then empties the panel', async () => {
+    const editor = open()
+    const assist = vi.fn()
+    mount(editor, assist)
+    select(editor, 'quick brown fox jumps')
+    await proposal(assist)
+    await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+    expect(chatApi.clearAssistChat).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    await vi.waitFor(() => expect(chatApi.clearAssistChat).toHaveBeenCalledWith('wc'))
+    await vi.waitFor(() => expect(screen.queryByTestId('assistant-turn')).not.toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'New conversation' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the earlier question visible after dismissing a reply', async () => {
+    const editor = open()
+    const assist = vi.fn()
+    mount(editor, assist)
+    select(editor, 'quick brown fox jumps')
+    assist.mockResolvedValueOnce(answer('It is fine as it is.', null))
+    await userEvent.click(screen.getByRole('button', { name: 'Rewrite' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+    const log = within(screen.getByRole('log'))
+    expect(log.getByText('It is fine as it is.')).toBeInTheDocument()
+    expect(log.getByText('Rewrite')).toBeInTheDocument()
+  })
+
+  it('says when the conversation is loading and offers a retry when it cannot be loaded', async () => {
+    chatApi.assistChat.mockRejectedValueOnce(new Error('offline'))
+    mount(open(), vi.fn())
+    expect(await screen.findByText('Could not load the conversation.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await vi.waitFor(() =>
+      expect(screen.queryByText('Could not load the conversation.')).not.toBeInTheDocument(),
+    )
+    expect(chatApi.assistChat).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows Dismissed and Replaced labels but nothing for an accepted turn', async () => {
+    const turn = (id: string, outcome: string) => ({
+      turn_id: id,
+      kind: 'rewrite',
+      asked: `ask ${id}`,
+      answered: `answer ${id}`,
+      proposal: `text ${id}`,
+      outcome,
+      created_at: '2026-10-27T10:00:00+00:00',
+    })
+    chatApi.assistChat.mockResolvedValueOnce({
+      generation: 1,
+      turns: [turn('a', 'accepted'), turn('b', 'dismissed'), turn('c', 'superseded')],
+    })
+    mount(open(), vi.fn())
+    const log = within(screen.getByRole('log'))
+    expect(await log.findByText('Dismissed')).toBeInTheDocument()
+    expect(log.getByText('Replaced by a newer proposal')).toBeInTheDocument()
+    expect(log.queryByText('Accepted')).not.toBeInTheDocument()
+  })
+
+  it('keeps the confirmation open and busy while the conversation is being cleared', async () => {
+    let release!: (value: { generation: number }) => void
+    chatApi.clearAssistChat.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve
+      }),
+    )
+    const editor = open()
+    const assist = vi.fn()
+    mount(editor, assist)
+    select(editor, 'quick brown fox jumps')
+    await proposal(assist)
+    await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: 'Starting' })).toBeInTheDocument()
+    release({ generation: 1 })
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Starting' })).toBeNull())
+  })
+
+  it('offers no Ask again on a stored slides or summary turn', async () => {
+    const turn = (id: string, kind: string) => ({
+      turn_id: id,
+      kind,
+      asked: `ask ${id}`,
+      answered: `answer ${id}`,
+      proposal: `text ${id}`,
+      outcome: 'open',
+      created_at: '2026-10-27T10:00:00+00:00',
+    })
+    chatApi.assistChat.mockResolvedValueOnce({
+      generation: 1,
+      turns: [turn('a', 'slides'), turn('b', 'summary'), turn('c', 'insert')],
+    })
+    mount(open(), vi.fn())
+    const log = within(screen.getByRole('log'))
+    await log.findByText('text c')
+    expect(log.getAllByText(/Not applied/)).toHaveLength(3)
+    expect(log.getAllByRole('button', { name: 'Ask again' })).toHaveLength(1)
   })
 })

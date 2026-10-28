@@ -130,6 +130,24 @@ describe('reachLine', () => {
   })
 })
 
+describe('connectionIssuesLine sign-in wording', () => {
+  it('says the connection is missing for the reader, not for the organization', () => {
+    expect(connectionIssuesLine([{ name: 'Slack', state: 'not_connected', href: '/a' }])).toEqual({
+      kind: 'note',
+      text: 'Slack isn’t connected for you',
+      link: { href: '/a', label: 'Connect' },
+    })
+  })
+
+  it('agrees with more than one connection', () => {
+    const line = connectionIssuesLine([
+      { name: 'Slack', state: 'not_connected', href: '/a' },
+      { name: 'Google', state: 'not_connected', href: '/b' },
+    ])
+    expect(line).toMatchObject({ kind: 'note', text: 'Slack and Google aren’t connected for you' })
+  })
+})
+
 describe('starterRow', () => {
   it('offers the product questions when the reader can reach nothing', () => {
     const row = starterRow(

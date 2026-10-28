@@ -51,6 +51,8 @@ export interface BuilderConversationLead {
   notes?: ReactNode
   approvals?: ReactNode
   preview?: never
+  chat?: never
+  chatLabel?: never
 }
 
 export interface BuilderPreview {
@@ -66,12 +68,26 @@ export interface BuilderPreviewLead {
   placeholder?: never
   notes?: never
   approvals?: never
+  chat?: never
+  chatLabel?: never
 }
 
-export type BuilderShellProps = BuilderShellBase & (BuilderConversationLead | BuilderPreviewLead)
+export interface BuilderChatLead {
+  chat: ReactNode
+  chatLabel: string
+  conversation?: never
+  preview?: never
+  intro?: never
+  placeholder?: never
+  notes?: never
+  approvals?: never
+}
 
-export type BuilderShellContent = Omit<BuilderShellBase, 'header'> &
-  (BuilderConversationLead | BuilderPreviewLead)
+type BuilderLead = BuilderConversationLead | BuilderPreviewLead | BuilderChatLead
+
+export type BuilderShellProps = BuilderShellBase & BuilderLead
+
+export type BuilderShellContent = Omit<BuilderShellBase, 'header'> & BuilderLead
 
 export interface BuilderBlocked {
   message: ReactNode
@@ -366,19 +382,27 @@ export function BuilderShell(props: BuilderShellProps) {
         <LeaveGuard dirty={dirty} tabParam={tabParam} />
       </div>
     )
-  const lead = props.preview ? (
-    <Pane label={props.preview.label} hint={props.preview.hint}>
-      {props.preview.children}
-    </Pane>
-  ) : (
-    <Conversation
-      conversation={props.conversation}
-      intro={props.intro}
-      placeholder={props.placeholder}
-      notes={props.notes}
-      approvals={props.approvals}
-    />
-  )
+  const lead =
+    props.chatLabel !== undefined ? (
+      <section
+        className="builder-shell__chat builder-shell__chat--framed"
+        aria-label={props.chatLabel}
+      >
+        {props.chat}
+      </section>
+    ) : props.preview ? (
+      <Pane label={props.preview.label} hint={props.preview.hint}>
+        {props.preview.children}
+      </Pane>
+    ) : (
+      <Conversation
+        conversation={props.conversation}
+        intro={props.intro}
+        placeholder={props.placeholder}
+        notes={props.notes}
+        approvals={props.approvals}
+      />
+    )
   const pane = (
     <Pane
       label={configLabel}
@@ -388,23 +412,28 @@ export function BuilderShell(props: BuilderShellProps) {
       {config}
     </Pane>
   )
+  const chatVariant = props.chatLabel !== undefined
+  const body = stacked ? (
+    <div className="builder-shell__stack">
+      {lead}
+      {pane}
+    </div>
+  ) : (
+    <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
+      <ResizablePanel defaultSize="42" minSize="28">
+        {lead}
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel minSize="30">{pane}</ResizablePanel>
+    </ResizablePanelGroup>
+  )
+  const classes = ['builder-shell']
+  if (chatVariant) classes.push('builder-shell--chat')
+  if (chatVariant && !stacked) classes.push('builder-shell--pinned')
   return (
-    <div className="builder-shell">
+    <div className={classes.join(' ')}>
       <PageHeader {...header} />
-      {stacked ? (
-        <div className="builder-shell__stack">
-          {lead}
-          {pane}
-        </div>
-      ) : (
-        <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
-          <ResizablePanel defaultSize="42" minSize="28">
-            {lead}
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel minSize="30">{pane}</ResizablePanel>
-        </ResizablePanelGroup>
-      )}
+      {chatVariant ? <div className="builder-shell__body">{body}</div> : body}
       <LeaveGuard dirty={dirty} tabParam={tabParam} />
     </div>
   )

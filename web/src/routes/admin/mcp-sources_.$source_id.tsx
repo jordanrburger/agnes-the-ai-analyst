@@ -208,6 +208,27 @@ function McpSourceDetailRoute() {
     onError: (e) => toast(`Delete failed: ${errorMessage(e, 'unknown error')}`, 'error'),
   })
 
+  const approveInstructions = useMutation({
+    mutationFn: (sha: string) => client.approveInstructions(source_id, sha),
+    onSuccess: () => {
+      toast('Instructions approved; the model receives them from the next connection', 'success')
+      return refresh()
+    },
+    onError: (e) => {
+      toast(`Approve failed: ${errorMessage(e, 'unknown error')}`, 'error')
+      return refresh()
+    },
+  })
+
+  const revokeInstructions = useMutation({
+    mutationFn: () => client.revokeInstructions(source_id),
+    onSuccess: () => {
+      toast('The model no longer receives these instructions', 'success')
+      return refresh()
+    },
+    onError: (e) => toast(`Failed: ${errorMessage(e, 'unknown error')}`, 'error'),
+  })
+
   const materialize = async (tool: MCPToolSummary) => {
     setBusyToolId(tool.tool_id)
     try {
@@ -365,6 +386,11 @@ function McpSourceDetailRoute() {
               setToolsDirty(dirty)
               form.onDirtyChange('discover-tools', dirty)
             },
+          },
+          instructions: {
+            busy: approveInstructions.isPending || revokeInstructions.isPending,
+            onApprove: (sha) => approveInstructions.mutate(sha),
+            onRevoke: () => revokeInstructions.mutate(),
           },
           tools: {
             onMaterialize: (tool) => void materialize(tool),

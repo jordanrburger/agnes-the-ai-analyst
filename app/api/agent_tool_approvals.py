@@ -105,10 +105,12 @@ def _reachable_passthrough_tools(agent: dict[str, Any], *, ignore_action_policy:
     return _visible_passthrough_tools(caller, ignore_agent_policy=ignore_action_policy)
 
 
-def _instance_uses_engine(request: Request) -> bool:
-    """Whether this instance's chat runs on the kai engine — which decides
-    which Agnes MCP surface an agent's tool calls go through."""
+def _instance_uses_engine(request: Request, agent: dict[str, Any]) -> bool:
     from app.api.chat import _chat_config_for_delivery
+    from app.chat.tool_runtime import runs_in_process
+
+    if runs_in_process(agent):
+        return True
 
     try:
         return _chat_config_for_delivery(request).provider == "kai-agent"
@@ -169,7 +171,6 @@ def _validate_new_key(key: str, agent: dict[str, Any], reachable_ids: set[str] |
     kind, ref = parsed
     if kind == "tool":
         from src.repositories.tool_registry import PASSTHROUGH
-
         from src.wallet.access_classify import is_purchased_source
 
         tool = tool_registry_repo().get(ref)
@@ -212,7 +213,7 @@ async def get_tool_approvals(
     repo = agent_tool_approvals_repo()
     agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
     keys = repo.list_keys(agent_id)
-    return _payload(agent, keys, _instance_uses_engine(request))
+    return _payload(agent, keys, _instance_uses_engine(request, agent))
 
 
 @router.put("/{agent_id}/tool-approvals", response_model=ToolApprovalsResponse)
@@ -241,7 +242,7 @@ async def put_tool_approvals(
     reachable_ids: set[str] | None = None
     if any(k.startswith("tool:") for k in added):
         reachable_ids = {t["tool_id"] for t in _reachable_passthrough_tools(agent)}
-    engine = _instance_uses_engine(request)
+    engine = _instance_uses_engine(request, agent)
     for key in added:
         reason = _validate_new_key(key, agent, reachable_ids, engine)
         if reason is not None:

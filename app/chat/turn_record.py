@@ -48,7 +48,7 @@ def _note_subjects(session: Any) -> list[str]:
     from app.chat.session_memory import personal_notes_unbudgeted
     from src.repositories import agents_repo
 
-    agent_row = agents_repo().get_by_id(agent_id)
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True)
     if not agent_row:
         return []
     memories = agent_profile.active_memories_for_readers(agent_row, agent_profile.memory_reader_ids(session))

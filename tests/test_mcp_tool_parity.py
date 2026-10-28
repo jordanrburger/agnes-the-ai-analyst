@@ -481,6 +481,7 @@ _TITLE_VERBS = {
     "deactivate",
     "pause",
     "resume",
+    "restore",
     "grant",
     "revoke",
     "name",

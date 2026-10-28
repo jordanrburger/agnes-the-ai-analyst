@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
+from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
 from src.workflows.engine.evaluate import Scope, output_problems, resolve
@@ -123,6 +124,9 @@ def _bodies(items: list[dict[str, Any]], out: dict[str, dict[str, Any]]) -> None
             loop = body.get("for")
             if isinstance(loop, dict) and isinstance(loop.get("do"), list):
                 _bodies(loop["do"], out)
+            block = body.get("rework")
+            if isinstance(block, dict) and isinstance(block.get("do"), list):
+                _bodies(block["do"], out)
 
 
 class Coordinator:
@@ -295,6 +299,8 @@ class Coordinator:
             kind = next((k for k in spec if k in BINDING_KINDS), None)
             if kind is not None:
                 bindings[name] = {"kind": kind, "value": spec[kind]}
+                if kind == "agent" and isinstance(spec.get("owner"), str):
+                    bindings[name]["owner"] = spec["owner"]
                 values[name] = spec[kind]
         bodies: dict[str, dict[str, Any]] = {}
         _bodies(definition.get("do") or [], bodies)
@@ -311,6 +317,8 @@ class Coordinator:
         if run["parent_run_id"] is not None:
             marker = self.engine.ensure_step(run["root_run_id"], run["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
             info.input_value = marker["output"]
+        else:
+            info.input_value = self.engine.root_input(run["id"])
         return info
 
     def tick(self, root_run_id: str) -> TickResult:
@@ -442,7 +450,9 @@ class Coordinator:
         try:
             watcher.check_streak(artifact_id)
         except Exception:
-            logger.warning("the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True)
+            logger.warning(
+                "the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True
+            )
 
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
@@ -470,9 +480,33 @@ class Coordinator:
                 else None,
             )
 
+    def async_action_executor(self, body: dict[str, Any]) -> Any:
+        name = body.get("call") or body.get("action")
+        if not isinstance(name, str) or contract_registry.in_flight_contract(name) is None:
+            return None
+        return self.registry.action_executor(name)
+
+    def cancel_async_action(self, info: RunInfo, name: str, body: dict[str, Any], sr: dict[str, Any]) -> bool:
+        executor = self.async_action_executor(body)
+        if executor is None:
+            return True
+        cancel = getattr(executor, "cancel", None)
+        if cancel is None:
+            return False
+        context = Walk(self, info).context(name, body, "call", Ctx(sr["branch"], sr["iteration"]), sr, {})
+        try:
+            return bool(cancel(context))
+        except LeaseLost:
+            raise
+        except Exception:
+            logger.warning("workflow step %s: the action could not be cancelled", sr["step_path"], exc_info=True)
+            return False
+
     def cancel_step(
         self, info: RunInfo, name: str, body: dict[str, Any], kind: str, sr: dict[str, Any], scope: Scope
     ) -> bool:
+        if kind == "call":
+            return self.cancel_async_action(info, name, body, sr)
         executor = self.registry.step_executor(kind) if kind in ("agent", "human") else None
         if executor is None:
             return kind not in ("agent", "human")
@@ -551,7 +585,13 @@ class Coordinator:
             info = self.load_for_cancel(step)
             body = info.step_bodies.get(step["step_path"]) if info else None
             kind = _kind_of(body or {})
-            if body is None or kind not in ("agent", "human"):
+            if body is None:
+                return True
+            if kind == "other":
+                if info is None:
+                    return False
+                return self.cancel_async_action(info, step["step_path"], body, step)
+            if kind not in ("agent", "human"):
                 return True
             executor = self.registry.step_executor(kind)
             if info is None or executor is None:
@@ -564,6 +604,48 @@ class Coordinator:
         except Exception:
             logger.warning("workflow step %s: the executor could not cancel it", step["step_path"], exc_info=True)
             return False
+
+    def open_step_stopped(self, step: dict[str, Any]) -> bool:
+        try:
+            info = self.load_for_cancel(step)
+            body = info.step_bodies.get(step["step_path"]) if info else None
+            kind = _kind_of(body or {})
+            if info is not None and body is not None and kind == "other":
+                action = self.async_action_executor(body)
+                confirm_action = getattr(action, "confirm_stopped", None)
+                if confirm_action is None:
+                    return True
+                context = Walk(self, info).context(
+                    step["step_path"], body, "call", Ctx(step["branch"], step["iteration"]), step, {}
+                )
+                return bool(confirm_action(context))
+            if info is None or body is None or kind not in ("agent", "human"):
+                return True
+            executor = self.registry.step_executor(kind)
+            confirm = getattr(executor, "confirm_stopped", None)
+            if confirm is None:
+                return True
+            context = Walk(self, info).context(
+                step["step_path"], body, kind, Ctx(step["branch"], step["iteration"]), step, {}
+            )
+            return bool(confirm(context))
+        except Exception:
+            logger.warning("workflow step %s: the stop could not be confirmed", step["step_path"], exc_info=True)
+            return False
+
+    def seed_decision(self, run: dict[str, Any], name: str, branch: str, iteration: int) -> dict[str, Any]:
+        source = self.engine.get_run(run["seeded_from_run_id"])
+        if source is None:
+            return {}
+        for step in self.engine.steps_for_root(source["root_run_id"]):
+            if (
+                step["run_id"] == source["id"]
+                and step["step_path"] == name
+                and step["branch"] == branch
+                and step["iteration"] == iteration
+            ):
+                return dict(step["decision"] or {})
+        return {}
 
     def load_for_cancel(self, step: dict[str, Any]) -> RunInfo | None:
         row = self.engine.definition_for(step["activation_id"])

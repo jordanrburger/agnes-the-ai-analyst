@@ -1,20 +1,61 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ActivityList, dateTime, Note, StateView, type ActivityItem } from '../../patterns'
+import {
+  ActivityList,
+  DateRangeFilter,
+  dateTime,
+  FactList,
+  FactStrip,
+  NothingFound,
+  Note,
+  StateView,
+  Timestamp,
+  type ActivityItem,
+} from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { RUNS_KEY, RUNS_PAGE } from './keys'
+import { RunsFilterBar } from './RunsFilterBar'
 import { RunDetail } from './RunDetail'
-import { isOpen, modeLabel, runMark, triggerLabel } from './runs'
-import type { WorkflowRun, WorkflowShow } from './types'
+import { useNow } from './useNow'
+import { useRuns, useRunsSummary } from './useRuns'
+import {
+  defaultRange,
+  filterKey,
+  dayKey,
+  MAX_RANGE_DAYS,
+  rangeTooLong,
+  isDefault,
+  parseFilters,
+  runQuery,
+  searchParams,
+  type RunFilters,
+} from './runsFilter'
+import { budgetText, runElapsed, scheduleNote, runMark, startedBy, summaryFacts } from './runs'
+import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
 
-const POLL_MS = 10000
+function scheduleValue(schedule: NextSchedule) {
+  const note = scheduleNote(schedule)
+  if (!schedule.next_at) return note ?? '—'
+  return (
+    <>
+      <Timestamp value={schedule.next_at} />
+      {note ? ` · ${note}` : ''}
+    </>
+  )
+}
 const COLUMNS = ['Run', 'Result', 'Started'] as const
+const RANGE_PRESETS = [
+  { label: 'Last 7 days', days: 6 },
+  { label: 'Last 30 days', days: 29 },
+  { label: 'Last 90 days', days: 89 },
+]
+const FILTER_KEYS = ['mode', 'status', 'since', 'until']
 
 export function RunsTab({
   api,
@@ -45,25 +86,45 @@ export function RunsTab({
       resetScroll: false,
     })
   }
-  const runs = useQuery({
-    queryKey: RUNS_KEY(id),
-    queryFn: () => client.runs(id),
-    retry: false,
-    refetchInterval: (state) => {
-      if (state.state.status === 'error') return false
-      const data = state.state.data as WorkflowRun[] | undefined
-      return data?.some(isOpen) ? POLL_MS : false
-    },
-  })
+  const now = useNow()
+  const day = dayKey(now)
+  const filters = useMemo(() => parseFilters(raw, day), [raw, day])
+  const query = useMemo(() => runQuery(filters), [filters])
+  const queryId = filterKey(query)
+  const tooLong = rangeTooLong(filters)
+  const hrefFor = (next: RunFilters) => {
+    const { pathname, searchStr, hash } = router.state.location
+    const params = new URLSearchParams(searchStr)
+    for (const key of FILTER_KEYS) params.delete(key)
+    for (const [key, value] of Object.entries(searchParams(next, day))) params.set(key, value)
+    const text = params.toString()
+    return `${pathname}${text ? `?${text}` : ''}${hash ? `#${hash}` : ''}`
+  }
+  const setFilters = (next: RunFilters) => {
+    void router.navigate({ href: hrefFor(next), resetScroll: false })
+  }
+  const runs = useRuns(client, id, !tooLong, query)
+  const summary = useRunsSummary(client, id, !tooLong, query)
   const [foreign, setForeign] = useState(false)
-  const newestKey = (runs.data ?? []).map((run) => run.id).join(',')
+  const newestKey = `${queryId}|${(runs.data?.rows ?? []).map((run) => run.id).join(',')}`
   const [loaded, setLoaded] = useState<{ key: string; rows: WorkflowRun[]; more: boolean } | null>(
     null,
   )
+  const [loadedFor, setLoadedFor] = useState(queryId)
+  const generation = useRef(0)
+  if (loadedFor !== queryId) {
+    setLoadedFor(queryId)
+    setLoaded(null)
+    generation.current += 1
+  }
   const older = loaded && loaded.key === newestKey ? loaded : null
   const loadOlder = useMutation({
-    mutationFn: ({ before }: { before: string; key: string }) => client.runs(id, before),
-    onSuccess: (page, { key }) => {
+    mutationFn: async ({ before }: { before: string; key: string }) => {
+      const token = generation.current
+      return { page: await client.runs(id, before, query), token }
+    },
+    onSuccess: ({ page, token }, { key }) => {
+      if (token !== generation.current) return
       setLoaded((current) => ({
         key,
         rows: [...(current && current.key === key ? current.rows : []), ...page],
@@ -108,22 +169,35 @@ export function RunsTab({
   if (runs.isError && isForbidden(runs.error)) {
     return <StateView state="blocked" message="Only an Editor of this workflow can see its runs." />
   }
-  if (runs.isPending) return <StateView state="loading" message="Loading runs…" />
+  if (runs.isPending && !tooLong) return <StateView state="loading" message="Loading runs…" />
   if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
 
   const canStart = isOwner && show.active_version != null
-  const newest = runs.data ?? []
+  const newest = runs.data?.rows ?? []
+  const schedule = runs.data?.schedule ?? null
   const known = new Set(newest.map((run) => run.id))
   const shown = [...newest, ...(older?.rows ?? []).filter((run) => !known.has(run.id))]
   const hasMore = older?.more ?? newest.length >= RUNS_PAGE
+  const atDefault = isDefault(filters, day)
+  const stale = runs.isPlaceholderData
+  const summaryStale = summary.isPlaceholderData
+  const neverRan =
+    !tooLong &&
+    !stale &&
+    !summaryStale &&
+    shown.length === 0 &&
+    summary.isSuccess &&
+    !summary.data.has_runs
   const lastShown = shown[shown.length - 1]
   const items: ActivityItem[] = shown.map((run: WorkflowRun) => {
     const mark = runMark(run)
     return {
       id: run.id,
       tone: mark.tone,
-      title: modeLabel(run),
-      context: triggerLabel(run.trigger_kind),
+      title: 'Run',
+      tag: run.mode === 'test' ? 'Test' : undefined,
+      context: startedBy(run),
+      detail: [runElapsed(run, now), budgetText(run.budget)].filter(Boolean).join(' · '),
       when: dateTime(run.started_at ?? run.created_at),
       outcome: mark.label,
       onOpen: () => setSelected(run.id),
@@ -136,25 +210,43 @@ export function RunsTab({
       title="Runs"
       description="Live runs act with the owner’s authority. A test run reads for real and only pretends to write."
       actions={
-        canStart ? (
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            disabled={start.isPending}
-            onClick={() => start.mutate()}
-          >
-            {start.isPending ? 'Starting…' : 'Start test run'}
-          </Button>
-        ) : undefined
+        <>
+          {!neverRan && (
+            <DateRangeFilter
+              value={{ since: filters.since, until: filters.until }}
+              presets={RANGE_PRESETS}
+              onChange={(range) =>
+                setFilters({ ...filters, ...(range.since && range.until ? range : {}) })
+              }
+            />
+          )}
+          {canStart && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={start.isPending}
+              onClick={() => start.mutate()}
+            >
+              {start.isPending ? 'Starting…' : 'Start test run'}
+            </Button>
+          )}
+        </>
       }
     >
+      {schedule && (
+        <FactList
+          layout="properties"
+          label="Schedule"
+          facts={[{ label: 'Next scheduled opportunity', value: scheduleValue(schedule) }]}
+        />
+      )}
       {foreign && (
         <Note tone="warn" heading="That run belongs to another workflow">
           Open it from that workflow.
         </Note>
       )}
-      {items.length === 0 ? (
+      {neverRan ? (
         <StateView
           state="empty"
           message={
@@ -164,9 +256,44 @@ export function RunsTab({
           }
         />
       ) : (
-        <ActivityList label="Runs" layout="table" columns={COLUMNS} items={items} />
+        <>
+          <RunsFilterBar filters={filters} onChange={setFilters} hrefFor={hrefFor} />
+          {tooLong && (
+            <Note tone="warn" heading="That range is too long">
+              Pick a range of at most {MAX_RANGE_DAYS} days.
+            </Note>
+          )}
+          {!tooLong && summary.data && !summaryStale && (
+            <FactStrip label="Runs summary" facts={summaryFacts(summary.data)} />
+          )}
+          {!tooLong && summary.isError && (
+            <Note tone="warn" heading="The summary is not available">
+              {workflowError(summary.error)}
+            </Note>
+          )}
+          {tooLong ? null : stale ? (
+            <StateView state="loading" message="Loading runs…" />
+          ) : items.length === 0 ? (
+            atDefault ? (
+              <StateView
+                state="nothing_found"
+                message="No runs in the last 30 days. Pick a longer range to see older runs."
+              />
+            ) : (
+              <NothingFound
+                filtered
+                filtersLead="No runs match these filters"
+                onClear={() =>
+                  setFilters({ ...filters, view: 'all', groups: [], ...defaultRange(day) })
+                }
+              />
+            )
+          ) : (
+            <ActivityList label="Runs" layout="table" columns={COLUMNS} items={items} />
+          )}
+        </>
       )}
-      {items.length > 0 && hasMore && lastShown && (
+      {!tooLong && !stale && items.length > 0 && hasMore && lastShown && (
         <div>
           <Button
             type="button"

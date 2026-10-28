@@ -78,7 +78,7 @@ def _rows(client, token, **params) -> list[dict]:
 class TestCostAndTokensOnTheListing:
     def test_row_carries_total_tokens_and_cost_priced_on_its_own_model(self, seeded_app):
         from src.db import get_system_db
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         c, token = seeded_app["client"], seeded_app["admin_token"]
         conn = get_system_db()
@@ -98,7 +98,7 @@ class TestCostAndTokensOnTheListing:
         row = next(r for r in _rows(c, token) if r["session_file"] == "dir-a/priced.jsonl")
         assert row["total_tokens"] == 1_000 + 2_000 + 3_000 + 4_000
         assert row["cost_usd"] == pytest.approx(
-            cost_usd(
+            aggregate_cost_usd(
                 model="claude-sonnet-4-6",
                 input_tokens=1_000,
                 output_tokens=2_000,
@@ -108,7 +108,7 @@ class TestCostAndTokensOnTheListing:
         )
         # Cache reads are a tenth of input and cache writes a multiple of it —
         # a cost that ignored the cache split would land on a different number.
-        assert row["cost_usd"] != cost_usd(model="claude-sonnet-4-6", input_tokens=10_000)
+        assert row["cost_usd"] != aggregate_cost_usd(model="claude-sonnet-4-6", input_tokens=10_000)
 
     def test_a_row_with_no_counters_prices_to_none_not_zero(self, seeded_app):
         """The UsageProcessor not having recorded usage is not a measurement
@@ -149,7 +149,7 @@ class TestCostKpi:
         model's own priced usage — pricing the pooled token count at one
         model's rate is the failure this pins."""
         from src.db import get_system_db
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         c, token = seeded_app["client"], seeded_app["admin_token"]
         conn = get_system_db()
@@ -167,13 +167,13 @@ class TestCostKpi:
         assert resp.status_code == 200, resp.text
         data = resp.json()
 
-        expected = cost_usd(model="claude-opus-5", input_tokens=10_000) + cost_usd(
+        expected = aggregate_cost_usd(model="claude-opus-5", input_tokens=10_000) + aggregate_cost_usd(
             model="claude-haiku-4-5", input_tokens=10_000
         )
         assert data["tokens_total"] == 20_000
         assert data["cost_usd_total"] == pytest.approx(expected)
         # Both tiers are distinct, so a single-rate total cannot coincide.
-        assert data["cost_usd_total"] != pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=20_000))
+        assert data["cost_usd_total"] != pytest.approx(aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=20_000))
 
     def test_empty_window_reports_zero_not_null(self, seeded_app):
         c, token = seeded_app["client"], seeded_app["admin_token"]
@@ -312,7 +312,7 @@ class TestCostCoverage:
 
     def test_a_partly_measured_window_says_so_and_bills_the_measured_part(self, seeded_app):
         from src.db import get_system_db
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         c, token = seeded_app["client"], seeded_app["admin_token"]
         conn = get_system_db()
@@ -327,7 +327,7 @@ class TestCostCoverage:
             headers=_auth(token),
             params={"since_minutes": 60},
         ).json()
-        assert d["cost_usd_total"] == pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=10_000))
+        assert d["cost_usd_total"] == pytest.approx(aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=10_000))
         assert d["session_coverage"] == "partial"
         assert (d["measured_sessions"], d["unmeasured_sessions"]) == (1, 1)
 
@@ -659,7 +659,7 @@ class TestTheWindowsTrend:
 
     def test_a_point_prices_each_model_on_its_own_rates(self, seeded_app):
         from src.db import get_system_db
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         conn = get_system_db()
         try:
@@ -673,7 +673,7 @@ class TestTheWindowsTrend:
         # sessions landed in rather than assuming it is the only one.
         populated = [p for p in points if p["sessions"]]
         assert len(populated) == 1, points
-        expected = cost_usd(model="claude-opus-5", input_tokens=10_000) + cost_usd(
+        expected = aggregate_cost_usd(model="claude-opus-5", input_tokens=10_000) + aggregate_cost_usd(
             model="claude-haiku-4-5", input_tokens=10_000
         )
         assert populated[0]["sessions"] == 2

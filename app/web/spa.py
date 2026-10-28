@@ -145,10 +145,26 @@ def _corporate_memory_available() -> bool:
     return delivery_enabled()
 
 
+def _cant_answer_reports_available() -> bool:
+    from app.api.cant_answer import enabled
+    from src.repositories import use_pg
+
+    return bool(use_pg()) and enabled()
+
+
 def _topic_findings_available() -> bool:
     from app.switches import switch_value
 
     return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
+
+
+def _review_counts_enabled() -> bool:
+    from app.services.improvement_waiting import one_count_on
+
+    try:
+        return _corporate_memory_available() and one_count_on()
+    except Exception:
+        return False
 
 
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
@@ -247,6 +263,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "news": get_news_enabled,
     "agnes_features": get_agnes_features_enabled,
     "corporate_memory_v2": _corporate_memory_available,
+    "cant_answer_reports": _cant_answer_reports_available,
     "topic_findings": _topic_findings_available,
     "password_login": lambda: provider_allowed("password"),
     "email_login": lambda: provider_allowed("email"),
@@ -821,6 +838,23 @@ def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
     return task is not None and task["assignee_user_id"] == str(user["id"])
 
 
+def _workflow_approval_visible(approval_id: str, user: dict[str, Any]) -> bool:
+    from datetime import UTC, datetime
+
+    from src.repositories import RequiresPostgresBackend, workflow_approvals_repo
+    from src.workflows.approvals import visible_to
+
+    try:
+        repo = workflow_approvals_repo()
+        row = repo.get(approval_id)
+        if row is None:
+            return False
+        context = repo.context_for([approval_id]).get(approval_id)
+    except RequiresPostgresBackend:
+        return False
+    return context is not None and visible_to(row, context, str(user["id"]), datetime.now(UTC))
+
+
 def _workflow_run_settleable(run_id: str, user: dict[str, Any]) -> bool:
     from src.workflows.engine import runs as engine_runs
 
@@ -1052,6 +1086,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
+    "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
@@ -1616,6 +1651,8 @@ def build_bootstrap(
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
+    if _review_counts_enabled():
+        bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:

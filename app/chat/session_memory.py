@@ -12,6 +12,7 @@ from src.corporate_memory.allocation import (
     AGENT,
     ORGANISATION,
     PERSONAL,
+    REPOSITORY,
     RulesBudget,
     allocate,
     greedy,
@@ -80,7 +81,7 @@ def within_share(notes: Sequence[Mapping], scope: str, budget: RulesBudget | Non
 def _agent_row(agent_id: str) -> dict | None:
     from src.repositories import agents_repo
 
-    return agents_repo().get_by_id(agent_id)
+    return agents_repo().get_by_id(agent_id, include_managed=True)
 
 
 def _person(session: Any, owner: dict | None) -> dict | None:
@@ -160,6 +161,66 @@ def _personal_notes(person_id: str, as_of: datetime | None) -> list[dict]:
 
     notes = memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(person_id))
     return _started_before(readable_agent_memories(reader_scopes([person_id]), notes), as_of)
+
+
+def repository_derived(note: Mapping) -> bool:
+    from src.corporate_memory.scope_moves import PERSONAL_REPO
+
+    return note.get("source_kind") == PERSONAL_REPO
+
+
+def repository_capture_on() -> bool:
+    from app.switches import switch_value
+    from src.knowledge_repository.settings import feature_enabled
+
+    return bool(switch_value("knowledge_repository_capture")) and feature_enabled()
+
+
+def _repository_session(session: Any) -> str | None:
+    from src.source_access.session_audience import REPOSITORY_FULL_ORIGINS
+    from src.source_access.session_origin import effective_origin
+
+    from src.repositories import use_pg
+
+    session_id = getattr(session, "id", None)
+    if not session_id or not use_pg() or not repository_capture_on():
+        return None
+    origin = effective_origin(session)
+    return str(session_id) if origin in REPOSITORY_FULL_ORIGINS and origin in PRIVATE_ORIGINS else None
+
+
+def claim_for_repository_notes(session: Any, person_id: str) -> bool:
+    from src.source_access.refusals import SourceAccessRefusal
+    from src.source_access.session_audience import claim_private_for_repository
+
+    session_id = _repository_session(session)
+    if session_id is None:
+        return False
+    try:
+        claim_private_for_repository(session_id, person_id)
+    except SourceAccessRefusal:
+        return False
+    except Exception:
+        logger.exception("session memory: session %s could not be claimed private", session_id)
+        return False
+    return True
+
+
+def received_repository_notes(session: Any, person_id: str) -> bool:
+    from src.source_access.session_audience import may_read_repository, repository_touched
+
+    session_id = _repository_session(session)
+    if session_id is None:
+        return False
+    try:
+        return repository_touched(session_id) and may_read_repository(session_id, person_id)
+    except Exception:
+        logger.exception("session memory: could not read whether session %s may hold repository notes", session_id)
+        return False
+
+
+def _without_repository_notes(notes: list[dict]) -> list[dict]:
+    return [note for note in notes if not repository_derived(note)]
 
 
 def _agent_notes_apply(session: Any, agent: Mapping | None) -> bool:
@@ -244,15 +305,18 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
         costs[id(item)] = organisation_tokens(item)
     for note in [*(personal or []), *agent_notes]:
         costs[id(note)] = note_tokens(note)
-    picks = allocate(
-        budget,
-        {ORGANISATION: organisation or [], PERSONAL: personal or [], AGENT: agent_notes},
-        lambda entry: costs[id(entry)],
-    )
+    typed = _without_repository_notes(personal or [])
+    derived = [note for note in personal or [] if repository_derived(note)] if repository_capture_on() else []
+    ranked = {ORGANISATION: organisation or [], PERSONAL: typed, AGENT: agent_notes, REPOSITORY: derived}
+    picks = allocate(budget, ranked, lambda entry: costs[id(entry)])
+    owner_id = str(notes_agent["owner_user_id"]) if notes_agent is not None else ""
+    if picks.get(REPOSITORY) and not claim_for_repository_notes(session, owner_id):
+        picks = allocate(budget, {**ranked, REPOSITORY: []}, lambda entry: costs[id(entry)])
+    chosen = {id(note) for note in [*picks[PERSONAL], *picks.get(REPOSITORY, [])]}
     return SessionMemory(
         budget=budget,
         organisation=None if organisation is None else picks[ORGANISATION],
-        personal=None if notes_agent is None else picks[PERSONAL],
+        personal=None if notes_agent is None else [note for note in personal or [] if id(note) in chosen],
         agent=picks[AGENT],
         recipe=recipe,
         subject=subject,
@@ -264,7 +328,14 @@ def personal_notes_unbudgeted(session: Any, owner: dict | None = None) -> list[d
     notes_agent = personal_notes_agent(session, _person(session, owner))
     if notes_agent is None:
         return []
-    return _personal_notes(str(notes_agent["owner_user_id"]), None)
+    return _received_personal_notes(session, str(notes_agent["owner_user_id"]))
+
+
+def _received_personal_notes(session: Any, person_id: str) -> list[dict]:
+    notes = _personal_notes(person_id, None)
+    if received_repository_notes(session, person_id):
+        return notes
+    return _without_repository_notes(notes)
 
 
 def selection_for(session: Any, owner: dict | None = None) -> SessionMemory:
@@ -378,7 +449,7 @@ def searchable_notes(user: Any, *, chat_session_id: str | None, own: bool) -> di
     found: dict[str, list[dict]] = {}
     notes_agent = personal_notes_agent(session, user)
     if notes_agent is not None:
-        found[PERSONAL] = _personal_notes(str(notes_agent["owner_user_id"]), None)
+        found[PERSONAL] = _received_personal_notes(session, str(notes_agent["owner_user_id"]))
     agent_id = getattr(session, "agent_id", None)
     agent = _agent_row(str(agent_id)) if agent_id else None
     if agent is not None and _agent_notes_apply(session, agent):
@@ -390,5 +461,5 @@ def personal_bundle(user: Any, *, own: bool) -> dict | None:
     person_id = _own_person_id(user) if own else None
     if person_id is None:
         return None
-    notes = within_share(_personal_notes(person_id, None), PERSONAL)
+    notes = within_share(_without_repository_notes(_personal_notes(person_id, None)), PERSONAL)
     return {"notes": len(notes), "text": render_personal_notes(notes)}

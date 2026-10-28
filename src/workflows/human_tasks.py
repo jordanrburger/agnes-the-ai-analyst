@@ -152,6 +152,12 @@ class HumanStepExecutor:
             return StepWaiting("human", detail={"task_id": task["id"], "expires_at": task["expires_at"].isoformat()})
         return StepFailed(error=f"the task was {state} before anyone answered it")
 
+    def confirm_stopped(self, ctx: StepContext) -> bool:
+        from src.repositories import workflow_human_tasks_repo
+
+        task = workflow_human_tasks_repo().for_step(ctx.step_run_id)
+        return task is None or task["state"] != "open"
+
     def cancel(self, ctx: StepContext) -> None:
         from src.repositories import workflow_human_tasks_repo
 

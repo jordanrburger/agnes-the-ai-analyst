@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { canResume, consentRequestsFor, countSteps, summarizeSteps, workflowState } from './present'
+import {
+  canResume,
+  consentRequestsFor,
+  countSteps,
+  fieldOriginFacts,
+  originText,
+  summarizeSteps,
+  workflowState,
+} from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
 
 describe('summarizeSteps', () => {
@@ -10,11 +18,209 @@ describe('summarizeSteps', () => {
     expect(steps[0]!.text).toBe(
       'Agent support-reviewer works on: Read the new comments and mark the real problems',
     )
-    expect(steps[3]!.text).toBe('Calls slack.post_message, approved by person')
+    expect(steps[3]!.text).toBe('Calls slack.post_message, approved by Person')
   })
 
   it('counts by kind', () => {
     expect(countSteps(steps)).toEqual({ steps: 4, agents: 1, actions: 1, people: 1 })
+  })
+})
+
+describe('a long agent task', () => {
+  const task = `Write a plain explanation. ${'Use the reviewer feedback. '.repeat(10)}End here.`
+  const [step] = summarizeSteps({ do: [{ draft: { agent: 'writer', task } }] } as never)
+
+  it('reads in full in the step panel and clipped in the step list', () => {
+    expect(step!.text).toContain('End here.')
+    expect(step!.line.endsWith('…')).toBe(true)
+  })
+
+  it('leaves the step list line of other steps whole', () => {
+    const branches = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [
+        `branch_with_a_long_name_${i}`,
+        [{ note: { call: 'slack.post_message' } }],
+      ]),
+    )
+    const [fork] = summarizeSteps({ do: [{ split: { fork: branches } }] } as never)
+    expect(fork!.line).toBe(fork!.text)
+  })
+})
+
+describe('step explanations', () => {
+  const definition = {
+    bindings: { reviewer: { person: 'petr@keboola.com' }, notes: { collection: 'team-notes' } },
+    do: [
+      {
+        ask: {
+          human: '$bindings.reviewer',
+          task: 'pick yes or no',
+          output_schema: { 'note?': 'string', verdict: ['yes', 'no'] },
+        },
+      },
+      { both: { call: 'agnes.query', input: { sql: 'select 1 from t' }, approval: 'none' } },
+      {
+        background: {
+          call: 'agnes.search_collection',
+          input: { query: 'project', top_k: 3, collection: '$bindings.notes' },
+          approval: 'none',
+        },
+      },
+      {
+        route: {
+          switch: [
+            { when: '$ask.output.verdict == "yes"', do: [{ both: { call: 'agnes.query' } }] },
+            { default: 'end' },
+          ],
+        },
+      },
+    ],
+  }
+  const steps = summarizeSteps(definition as never)
+  const find = (path: string) => steps.find((s) => s.path === path)!
+
+  it('says what a person step asks, who answers, where and what the answer holds', () => {
+    const ask = find('Ask')
+    expect(ask.details.map((d) => d.label)).toEqual(['Asks', 'Who answers', 'Where', 'Answer'])
+    expect(ask.details[0]!.text).toBe('pick yes or no')
+    expect(ask.details[1]!.text).toContain('petr@keboola.com')
+    expect(ask.details[2]!.text).toContain('Needs you')
+    expect(ask.details[3]!.text).toBe('verdict: yes or no; note (optional)')
+  })
+
+  it('shows the SQL of a data query and the search of a collection search', () => {
+    const query = find('Both')
+    expect(query.text).toContain('read-only')
+    expect(query.details).toEqual([{ label: 'Query', text: 'select 1 from t', code: true }])
+    const search = find('Background')
+    expect(search.details[0]).toEqual({
+      label: 'Collection',
+      text: 'team-notes',
+      collection: 'team-notes',
+    })
+    expect(search.text).toContain('project')
+    expect(search.text).toContain('top 3')
+  })
+
+  it('looks up only a collection its binding names', () => {
+    const unbound = summarizeSteps({
+      do: [{ look: { call: 'agnes.search_collection', input: { collection: '$bindings.x' } } }],
+    } as never)[0]!
+    expect(unbound.details[0]!.collection).toBeUndefined()
+  })
+
+  it('shows the domains and pages of a web read', () => {
+    const read = summarizeSteps({
+      bindings: { site: { web_domain: 'example.com' } },
+      do: [
+        {
+          pages: {
+            call: 'web.fetch',
+            input: {
+              domains: ['$bindings.site'],
+              urls: ['https://example.com/a', 'https://example.com/b'],
+            },
+          },
+        },
+      ],
+    } as never)[0]!
+    expect(read.text).toContain('2 public web pages')
+    expect(read.details).toEqual([
+      { label: 'Domains', text: 'example.com' },
+      {
+        label: 'Pages',
+        text: 'https://example.com/a\nhttps://example.com/b',
+        lines: ['https://example.com/a', 'https://example.com/b'],
+      },
+    ])
+  })
+
+  it('describes a nested answer shape the way the shorthand compiler reads it', () => {
+    const nested = summarizeSteps({
+      do: [
+        {
+          ask: {
+            human: 'a@b.c',
+            output_schema: {
+              customer: { name: 'string' },
+              items: [{ sku: 'string', 'qty?': 'int' }],
+              tags: ['string'],
+              verdict: ['yes', 'no'],
+              'note?': 'string',
+            },
+          },
+        },
+      ],
+    } as never)[0]!
+    expect(nested.details.find((d) => d.label === 'Answer')!.text).toBe(
+      'customer: {name}; items: list of {sku, qty (optional): whole number}; tags: list of text; verdict: yes or no; note (optional)',
+    )
+  })
+
+  it('reads a one-value list as a type only when the compiler does', () => {
+    const odd = summarizeSteps({
+      do: [
+        {
+          ask: { human: 'a@b.c', output_schema: { choice: [' string '], other: ['constructor'] } },
+        },
+      ],
+    } as never)[0]!
+    expect(odd.details.find((d) => d.label === 'Answer')!.text).toBe(
+      'choice:  string ; other: constructor',
+    )
+  })
+
+  it('names list and object inputs such as email recipients', () => {
+    const mail = summarizeSteps({
+      do: [
+        { send: { call: 'email.send', input: { to: ['ann@x.io', 'bob@x.io'], subject: 'Hi' } } },
+      ],
+    } as never)[0]!
+    const input = mail.details.find((d) => d.label === 'Input')!.text
+    expect(input).toContain('ann@x.io, bob@x.io')
+    expect(input).toContain('Hi')
+  })
+
+  it('keeps every input of a call, clipping each long one', () => {
+    const long = 'x'.repeat(200)
+    const call = summarizeSteps({
+      do: [
+        { send: { call: 'slack.post_message', input: { channel: '#a', text: long, more: long } } },
+      ],
+    } as never)[0]!
+    const input = call.details.find((d) => d.label === 'Input')!.text
+    expect(input).toContain('channel: #a')
+    expect(input).toContain('more:')
+    expect(input.length).toBeLessThan(200)
+  })
+
+  it('gives the step list a one-line summary that carries the cases of a switch', () => {
+    const route = find('Route')
+    expect(route.line).toContain('If Ask: verdict is yes → Both')
+    expect(route.line).toContain('Otherwise → the run ends')
+    expect(find('Ask').line).toBe(find('Ask').text)
+  })
+
+  it('reads a loop item in a switch condition as the current item', () => {
+    const looped = summarizeSteps({
+      do: [
+        {
+          each: {
+            for: {
+              as: 'item',
+              in: '$run.input.rows',
+              do: [{ pick: { switch: [{ when: '$item.active == true', do: [] }] } }],
+            },
+          },
+        },
+      ],
+    } as never).find((s) => s.path === 'Each › Pick')!
+    expect(looped.details[0]!.lines![0]).toContain('Current item')
+  })
+
+  it('lists the cases of a switch with their conditions and where they go', () => {
+    const cases = find('Route').details[0]!
+    expect(cases.lines).toEqual(['If Ask: verdict is yes → Both', 'Otherwise → the run ends'])
   })
 })
 
@@ -36,5 +242,70 @@ describe('canResume', () => {
     expect(canResume(paused, 'failure_threshold', 'deputy')).toBe(true)
     expect(canResume(paused, 'owner_request', 'none')).toBe(false)
     expect(canResume(workflowState({ active_version: 1 }), null, 'owner')).toBe(false)
+  })
+})
+
+describe('originText', () => {
+  it('says plainly where a value comes from and never calls a step state agent-written', () => {
+    expect(originText({ kind: 'fixed' })).toBe('fixed in the workflow')
+    expect(originText({ kind: 'binding', binding: 'support_channel' })).toBe(
+      "from the workflow's support channel setting",
+    )
+    expect(
+      originText({ kind: 'step', step: 'assess', path: ['output', 'quotes'], producer: 'agent' }),
+    ).toBe('written by the agent in step Assess (quotes)')
+    expect(originText({ kind: 'step', step: 'assess', path: ['state'], producer: 'agent' })).toBe(
+      'from the state of step Assess',
+    )
+    expect(originText({ kind: 'step', step: 'ask', path: ['output'], producer: 'person' })).toBe(
+      'answered by a person in step Ask',
+    )
+  })
+
+  it('tells the rework paths apart and marks what Agnes added', () => {
+    expect(originText({ kind: 'rework', path: ['feedback', 'reason'] })).toBe(
+      "from the reviewer's reason",
+    )
+    expect(originText({ kind: 'rework', path: ['feedback', 'payload'] })).toBe(
+      'from the rejected draft',
+    )
+    expect(originText({ kind: 'added', by: 'email_sender_binding' })).toBe(
+      "set by Agnes from the workflow's email sender",
+    )
+    expect(originText({ kind: 'unknown', root: 'x' })).toBe('where this comes from is not known')
+  })
+
+  it('matches rework paths by prefix and never reads inherited object keys', () => {
+    expect(originText({ kind: 'rework', path: ['feedback', 'payload', 'text'] })).toBe(
+      'from the rejected draft (text)',
+    )
+    expect(originText({ kind: 'rework', path: ['feedback', 'step'] })).toBe('the rejected step')
+    expect(originText({ kind: 'rework', path: ['iteration'] })).toBe('the rework round')
+    expect(originText({ kind: 'rework', path: ['max_repeats'] })).toBe('the rework repeat limit')
+    expect(originText({ kind: 'rework', path: ['toString'] })).toBe('from the rework feedback')
+    expect(originText({ kind: 'added', by: 'toString' })).toBe(
+      'added by Agnes when it prepared the action',
+    )
+    expect(originText({ kind: 'more_fields' })).toBe('More fields are not listed')
+  })
+
+  it('writes one fact per field', () => {
+    expect(
+      fieldOriginFacts([
+        {
+          field: 'text',
+          truncated: false,
+          sources: [{ kind: 'fixed' }, { kind: 'run_input', path: ['topic'] }],
+        },
+      ]),
+    ).toEqual([{ label: 'Text', value: 'fixed in the workflow; from the run input (topic)' }])
+  })
+
+  it('says a declared field left empty is not sent, without its declared sources', () => {
+    expect(
+      fieldOriginFacts([
+        { field: 'description', sent: false, truncated: false, sources: [{ kind: 'fixed' }] },
+      ]),
+    ).toEqual([{ label: 'Description', value: 'Not sent: it was left empty' }])
   })
 })
