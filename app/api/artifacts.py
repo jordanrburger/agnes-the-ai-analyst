@@ -54,6 +54,7 @@ from app.api.artifacts_models import (
     ArtifactFacetsResponse,
     ArtifactFilteredRun,
     ArtifactFilteredRunRequest,
+    ArtifactKnowledgeResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
@@ -1190,6 +1191,46 @@ def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service))
     except RequiresPostgresBackend:
         decisions = []
     return links_view.context_graph(svc.repo, user, pub, decisions)
+
+
+def _require_knowledge_spaces() -> None:
+    from app.artifacts import knowledge
+
+    if not knowledge.enabled():
+        raise HTTPException(status_code=404, detail={"error": "artifact_knowledge_spaces_disabled"})
+
+
+@router.get(
+    "/{artifact_id}/knowledge",
+    response_model=ArtifactKnowledgeResponse,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+@read_once_per_request
+def get_knowledge(
+    max_chars: int = Query(default=30_000, ge=5_000, le=200_000),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Everything a reader may see about one artifact, in one read, for an agent.
+
+    The artifact's metadata, the outline of its current version (each heading
+    with the character offset ``GET .../content`` starts it at), its current
+    decisions, its comments (all open threads and the most recent closed ones,
+    as the caller may see them), its links, its latest versions and its live
+    data queries. ``max_chars`` bounds the JSON size: sections are filled in
+    that order and whatever does not fit, or is capped or truncated, is listed
+    in ``omitted`` with the call that reads it. Answers ``404
+    artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+    switch is off.
+    """
+    from app.artifacts import knowledge
+
+    user, pub, level = ctx
+    try:
+        return knowledge.build(svc, user, pub, level, _actor(user, level=level), max_chars=max_chars)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 @router.post(

@@ -64,6 +64,16 @@ summary and tags and the text of the current version: a hit in the
 body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
 `tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
 
+**Start from one read.** When `artifact_knowledge` is in your tool list
+(the instance has it on), call `artifact_knowledge(<id>)` /
+`agnes artifact knowledge ID` first: one call returns the artifact's details,
+the outline of the current version with character offsets, current
+decisions, open and recent comments, links, latest versions and live data
+query names, all as your user may see them. Read a section with
+`artifact_read(<id>, offset=<heading offset>)`, and fetch anything listed
+under `omitted` with the call it names. Without it, use the single calls
+below.
+
 **Answering "what did we decide about X?"** Search first, then read the
 recorded decisions before the document text: `artifact_list(q="X")` finds
 the artifact by its body, `artifact_decisions(<id>)` lists what was decided
