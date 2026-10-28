@@ -26,6 +26,14 @@ const PROVIDERS: { value: WebhookProvider; label: string }[] = [
 
 const DEFAULT_RATE_LIMIT_PER_HOUR = 60
 const DEFAULT_MAX_OPEN_RUNS = 3
+const MAX_RATE_LIMIT_PER_HOUR = 10000
+const MAX_OPEN_RUNS = 50
+
+function whole(text: string, max: number): number | null {
+  if (!/^\d+$/.test(text.trim())) return null
+  const value = Number(text.trim())
+  return value >= 1 && value <= max ? value : null
+}
 
 const plural = (count: number | null | undefined, one: string, many: string) =>
   `${count ?? 0} ${count === 1 ? one : many}`
@@ -50,12 +58,16 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   const [disarming, setDisarming] = useState(false)
   const [provider, setProvider] = useState<WebhookProvider>('agnes')
   const [senderSecret, setSenderSecret] = useState('')
+  const [rateLimit, setRateLimit] = useState('')
+  const [maxOpen, setMaxOpen] = useState('')
   const [secret, setSecret] = useState<string | null>(null)
   const [fireUrl, setFireUrl] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
 
   const data: WebhookTrigger | undefined = trigger.data
   const armed = data?.armed === true
+  const rateValue = whole(rateLimit, MAX_RATE_LIMIT_PER_HOUR)
+  const openValue = whole(maxOpen, MAX_OPEN_RUNS)
   const ownSecret = (armed ? data?.provider : provider) !== 'agnes'
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: WEBHOOK_TRIGGER_KEY(id) })
@@ -80,8 +92,8 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       client.armWebhookTrigger(id, {
         provider,
         secret: provider === 'agnes' ? null : senderSecret.trim(),
-        rate_limit_per_hour: data?.rate_limit_per_hour ?? DEFAULT_RATE_LIMIT_PER_HOUR,
-        max_concurrent_runs: data?.max_concurrent_runs ?? DEFAULT_MAX_OPEN_RUNS,
+        rate_limit_per_hour: rateValue ?? DEFAULT_RATE_LIMIT_PER_HOUR,
+        max_concurrent_runs: openValue ?? DEFAULT_MAX_OPEN_RUNS,
       }),
     onSuccess: (result) => {
       setArming(false)
@@ -189,6 +201,8 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
             size="small"
             onClick={() => {
               reset()
+              setRateLimit(String(data?.rate_limit_per_hour ?? DEFAULT_RATE_LIMIT_PER_HOUR))
+              setMaxOpen(String(data?.max_concurrent_runs ?? DEFAULT_MAX_OPEN_RUNS))
               setArming(true)
             }}
           >
@@ -217,7 +231,11 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         confirmLabel="Turn on"
         busyLabel="Turning on…"
         busy={arm.isPending}
-        confirmDisabled={provider !== 'agnes' && senderSecret.trim() === ''}
+        confirmDisabled={
+          (provider !== 'agnes' && senderSecret.trim() === '') ||
+          rateValue === null ||
+          openValue === null
+        }
         tone="primary"
         error={problem}
         initialFocusId="workflow-webhook-trigger-provider"
@@ -237,6 +255,26 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           />
         </FormGroup>
         {provider !== 'agnes' && secretField}
+        <FormGroup>
+          <Label htmlFor="workflow-webhook-trigger-rate">Most calls an hour (1 to 10,000)</Label>
+          <TextInput
+            id="workflow-webhook-trigger-rate"
+            inputMode="numeric"
+            autoComplete="off"
+            value={rateLimit}
+            onValueChange={setRateLimit}
+          />
+        </FormGroup>
+        <FormGroup>
+          <Label htmlFor="workflow-webhook-trigger-open">Most open runs at once (1 to 50)</Label>
+          <TextInput
+            id="workflow-webhook-trigger-open"
+            inputMode="numeric"
+            autoComplete="off"
+            value={maxOpen}
+            onValueChange={setMaxOpen}
+          />
+        </FormGroup>
       </ConfirmAction>
       <ConfirmAction
         open={rotating}
