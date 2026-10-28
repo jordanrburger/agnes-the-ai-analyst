@@ -1935,7 +1935,9 @@ def tables_show(
     typer.echo(f"Size:        {t.get('size_bytes', 0)} bytes")
     typer.echo(f"Parts:       {t.get('part_count', 0)}")
     if t.get("rebuild") == "pending":
-        typer.echo("View:        refresh pending (appends work; queries see the table once it finishes)")
+        typer.echo(
+            "Catalog:     refresh pending for this app's tables (appends work; queries catch up when it finishes)"
+        )
     if t.get("primary_key"):
         typer.echo(f"Primary key: {', '.join(t['primary_key'])}")
     if t.get("description"):
@@ -2014,8 +2016,8 @@ def tables_declare(
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
 
-    verb = "Declared" if "created" not in body else "Created" if body["created"] else "Updated"
-    typer.echo(f"{verb} {table} (view={body.get('view') or body.get('view_name', '')})")
+    verb = "Declared" if body.get("read_back") else "Created" if body.get("created") else "Updated"
+    typer.echo(f"{verb} {table} (view={body.get('view', '')})")
     if body.get("columns_added"):
         typer.echo(f"Columns added: {', '.join(body['columns_added'])}")
     if body.get("rebuild") == "pending":
@@ -2026,10 +2028,6 @@ def tables_declare(
         )
 
 
-_DECLARE_READ_BACK_S = 600.0
-_DECLARE_READ_BACK_EVERY_S = 5.0
-
-
 def _declare_table(slug: str, table: str, payload: dict) -> dict:
     path = f"/api/data-apps/{slug}/tables/{table}"
     try:
@@ -2038,12 +2036,7 @@ def _declare_table(slug: str, table: str, payload: dict) -> dict:
         if not isinstance(exc.__cause__, httpx.ReadTimeout):
             raise
         typer.echo("The server is slow to answer; checking whether the declaration landed...", err=True)
-        landed = tables.wait_for_declaration(
-            lambda: _read_table(path),
-            payload["columns"],
-            within_s=_DECLARE_READ_BACK_S,
-            every_s=_DECLARE_READ_BACK_EVERY_S,
-        )
+        landed = tables.wait_for_declaration(lambda: _read_table(path), payload)
         if landed is None:
             raise
         return landed

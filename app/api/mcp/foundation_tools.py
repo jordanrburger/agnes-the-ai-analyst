@@ -24,7 +24,6 @@ import hashlib
 import json
 import ssl
 import sys
-import time
 from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
@@ -205,24 +204,12 @@ def _app_segment(value: object, label: str) -> str:
     return _path_segment(require_path_segment(value, label))
 
 
-_DECLARE_READ_BACK_S = 120.0
-_DECLARE_READ_BACK_EVERY_S = 5.0
-
-
-async def _await_data_app_table_declared(
-    c: httpx.AsyncClient, url: str, headers_fn: Callable[[], dict], columns: list
-) -> dict | None:
-    deadline = time.monotonic() + _DECLARE_READ_BACK_S
-    while True:
-        try:
-            r = await c.get(url, headers=headers_fn(), timeout=30)
-        except httpx.HTTPError:
-            r = None
-        if r is not None and r.status_code == 200 and data_app_tables.declaration_landed(r.json(), columns):
-            return r.json()
-        if time.monotonic() + _DECLARE_READ_BACK_EVERY_S > deadline:
-            return None
-        await asyncio.sleep(_DECLARE_READ_BACK_EVERY_S)
+async def _read_data_app_table(c: httpx.AsyncClient, url: str, headers_fn: Callable[[], dict]) -> dict | None:
+    try:
+        r = await c.get(url, headers=headers_fn(), timeout=30)
+    except httpx.HTTPError:
+        return None
+    return r.json() if r.status_code == 200 else None
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -10569,7 +10556,9 @@ def register_foundation_tools(
             description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
         Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``;
-        ``"pending"``: appends work now, queries see the table once its view refresh finishes.
+        ``"pending"``: appends work now, queries see the table once its view refresh finishes. When the
+        server is slow to answer, the stored table is read back instead: ``{"view", "table_registry_id",
+        "rebuild", "read_back": true}``.
         Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
         ``agnes app tables declare``.
         """
@@ -10583,7 +10572,9 @@ def register_foundation_tools(
             try:
                 r = await c.put(url, json=payload, headers=headers_fn(), timeout=30)
             except httpx.ReadTimeout:
-                landed = await _await_data_app_table_declared(c, url, headers_fn, columns)
+                landed = await data_app_tables.await_declaration(
+                    lambda: _read_data_app_table(c, url, headers_fn), payload
+                )
                 if landed is None:
                     raise
                 return landed

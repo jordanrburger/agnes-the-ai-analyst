@@ -1824,7 +1824,9 @@ def data_app_table_declare(
         description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
     Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``;
-    ``"pending"``: appends work now, queries see the table once its view refresh finishes.
+    ``"pending"``: appends work now, queries see the table once its view refresh finishes. When the
+    server is slow to answer, the stored table is read back instead: ``{"view", "table_registry_id",
+    "rebuild", "read_back": true}``.
     Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
     ``agnes app tables declare``.
     """
@@ -1841,19 +1843,10 @@ def data_app_table_declare(
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
     except httpx.ReadTimeout:
-        landed = data_app_tables.wait_for_declaration(
-            lambda: _read_data_app_table(path),
-            columns,
-            within_s=_DECLARE_READ_BACK_S,
-            every_s=_DECLARE_READ_BACK_EVERY_S,
-        )
+        landed = data_app_tables.wait_for_declaration(lambda: _read_data_app_table(path), payload)
         if landed is None:
             raise
         return landed
-
-
-_DECLARE_READ_BACK_S = 120.0
-_DECLARE_READ_BACK_EVERY_S = 5.0
 
 
 def _read_data_app_table(path: str) -> dict | None:

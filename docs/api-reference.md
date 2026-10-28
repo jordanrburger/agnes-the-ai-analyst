@@ -8038,7 +8038,8 @@ repaired catalog row, or an earlier refresh still owed) and a
 owed. While it is pending, appends to the table already work, the view of a
 new table does not exist yet, and an added column is only guaranteed to be
 queryable after the refresh; `GET /{slug}/tables/{table}` reports the same
-`rebuild` field until the job lands (a failed job is retried, then picked up
+`rebuild` field (tracked per app, so every table of the app reads `"pending"`
+while any change on it is) until the job lands (a failed job is retried, then picked up
 by the next declaration on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
 (`{"rows": [...], "idempotency_key"?: "<≤128 chars>"}` — every value a scalar
 or null); rows land as an immutable parquet part carrying

@@ -215,7 +215,7 @@ def _source_dir(source_name: str) -> Path:
 
 
 _PENDING_DIR_NAME = ".data_app_rebuild_pending"
-_MARKER_LOCK_NAME = ".lock"
+_MARKER_LOCKS_DIR = ".locks"
 _FULL_PREFIX = "full:"
 REBUILD_JOB_KIND = "data-app-tables-rebuild"
 
@@ -228,10 +228,10 @@ _APPEND_MARKER = "append"
 
 
 @contextmanager
-def _marker_lock() -> Iterator[Path]:
+def _marker_lock(source_name: str) -> Iterator[Path]:
     d = _pending_dir()
-    d.mkdir(parents=True, exist_ok=True)
-    with open(d / _MARKER_LOCK_NAME, "w") as fd:
+    (d / _MARKER_LOCKS_DIR).mkdir(parents=True, exist_ok=True)
+    with open(d / _MARKER_LOCKS_DIR / f"{source_name}.lock", "w") as fd:
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
             yield d
@@ -239,17 +239,17 @@ def _marker_lock() -> Iterator[Path]:
             fcntl.flock(fd, fcntl.LOCK_UN)
 
 
-def _read_marker(marker: Path) -> str | None:
+def _read_marker(source_name: str) -> str | None:
     try:
-        return marker.read_text()
+        return (_pending_dir() / source_name).read_text()
     except FileNotFoundError:
         return None
 
 
 def _mark_rebuild_pending(source_name: str, origin: str = "") -> None:
     try:
-        with _marker_lock() as d:
-            current = _read_marker(d / source_name)
+        with _marker_lock(source_name) as d:
+            current = _read_marker(source_name)
             if current is not None and (origin or current.startswith(_FULL_PREFIX)):
                 return
             (d / source_name).write_text(origin)
@@ -258,27 +258,31 @@ def _mark_rebuild_pending(source_name: str, origin: str = "") -> None:
 
 
 def _stamp_rebuild_owed(source_name: str, *, full: bool = False) -> None:
-    with _marker_lock() as d:
-        current = _read_marker(d / source_name)
+    with _marker_lock(source_name) as d:
+        current = _read_marker(source_name)
         keep_full = full or (current is not None and current.startswith(_FULL_PREFIX))
         (d / source_name).write_text((_FULL_PREFIX if keep_full else "") + uuid.uuid4().hex)
 
 
 def _owe_rebuild(source_name: str, *, full: bool = False) -> None:
-    _stamp_rebuild_owed(source_name, full=full)
+    try:
+        _stamp_rebuild_owed(source_name, full=full)
+    except OSError as exc:
+        logger.warning("could not record the owed rebuild for %s: %s", source_name, exc)
     try:
         from src.repositories import jobs_repo
 
         jobs_repo().enqueue(REBUILD_JOB_KIND, payload={"source": source_name})
     except Exception as exc:  # noqa: BLE001
-        logger.warning("could not queue the owed rebuild for %s (the marker keeps it owed): %s", source_name, exc)
+        logger.warning("could not queue the owed rebuild for %s, running it in-process: %s", source_name, exc)
+        threading.Thread(target=_rebuild_and_track, args=(source_name,), daemon=True).start()
 
 
 def _clear_if_unchanged(source_name: str, seen: str | None) -> None:
     if seen is None:
         return
-    with _marker_lock() as d:
-        if _read_marker(d / source_name) == seen:
+    with _marker_lock(source_name) as d:
+        if _read_marker(source_name) == seen:
             (d / source_name).unlink(missing_ok=True)
 
 
@@ -290,7 +294,7 @@ def pending_rebuild_sources() -> list[str]:
     d = _pending_dir()
     if not d.is_dir():
         return []
-    return sorted(p.name for p in d.iterdir() if p.is_file() and p.name != _MARKER_LOCK_NAME)
+    return sorted(p.name for p in d.iterdir() if p.is_file())
 
 
 def rebuild_pending(source_name: str) -> bool:
@@ -298,16 +302,19 @@ def rebuild_pending(source_name: str) -> bool:
 
 
 def _view_rebuild_owed(source_name: str) -> bool:
-    marker = _read_marker(_pending_dir() / source_name)
+    marker = _read_marker(source_name)
     return marker is not None and marker != _APPEND_MARKER
 
 
 def _rebuild_and_track(source_name: str) -> bool:
-    seen = _read_marker(_pending_dir() / source_name)
-    ok = _best_effort_rebuild(source_name, full=seen is not None and seen.startswith(_FULL_PREFIX))
+    seen = _read_marker(source_name)
+    full = seen is not None and seen.startswith(_FULL_PREFIX)
+    covered = {s: _read_marker(s) for s in pending_rebuild_sources()} if full else {source_name: seen}
+    ok = _best_effort_rebuild(source_name, full=full)
     if ok:
-        _clear_if_unchanged(source_name, seen)
-    else:
+        for covered_source, token in covered.items():
+            _clear_if_unchanged(covered_source, token)
+    elif seen is None:
         _mark_rebuild_pending(source_name)
     return ok
 
@@ -333,7 +340,7 @@ def rebuild_if_owed(touched_sources: Iterable[str] = ()) -> bool:
     pending = pending_rebuild_sources()
     if not pending:
         return False
-    seen = {source_name: _read_marker(_pending_dir() / source_name) for source_name in pending}
+    seen = {source_name: _read_marker(source_name) for source_name in pending}
     try:
         from src.orchestrator import SyncOrchestrator
 
