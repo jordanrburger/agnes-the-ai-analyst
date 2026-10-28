@@ -257,7 +257,9 @@ const MILESTONES: Record<string, string> = {
 }
 
 export function milestoneText(item: RunActivity): string {
-  const where = item.step_path ? `: ${humanize(item.step_path)}` : ''
+  const where = item.step_path
+    ? `: ${stepName({ step_path: item.step_path, branch: item.branch ?? '', iteration: 0 })}`
+    : ''
   switch (item.kind) {
     case 'run_finished':
       return `Run ${item.state === 'succeeded' ? FINISHED_WORD.toLowerCase() : runMark({ state: item.state ?? '', cancel_requested_at: null }).label.toLowerCase()}`
