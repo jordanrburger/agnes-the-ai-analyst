@@ -260,6 +260,7 @@ export function useWorkflowControls(
     generation.current += 1
     const mine = generation.current
     setRechecking(true)
+    setNeedsRecheck(true)
     setRecheckError(undefined)
     void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false, target) })
     void client
@@ -323,7 +324,7 @@ export function useWorkflowControls(
             cleared; read the changes below and confirm again.
           </Note>
         )}
-        {(shownBlockers.length > 0 || problem !== undefined || needsRecheck) && (
+        {(shownBlockers.length > 0 || problem !== undefined || needsRecheck || recheckError !== undefined) && (
           <div>
             <Button
               type="button"

@@ -603,6 +603,35 @@ describe('Workflow detail', () => {
     expect(within(dialog).queryByText('Slack did not answer')).toBeNull()
   })
 
+  it('keeps confirmation off after a failed live check even when no activation was refused', async () => {
+    let fixed = false
+    let probeDown = true
+    renderAt(`${PAGE}?activate=2`, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: (req) => {
+        if (new URL(req.url).searchParams.get('probe') === 'true')
+          return probeDown ? json({ detail: 'down' }, 500) : json({ ...READINESS_RED, probe_scope: 'live' })
+        return fixed
+          ? json(READINESS_RED)
+          : json({ ...READINESS_RED, blocking_count: 1, checks: [check({ message: 'Slack is not set up' })] })
+      },
+    })
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Slack is not set up')
+    fixed = true
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
+    await waitFor(() => expect(within(dialog).queryByText('Slack is not set up')).toBeNull())
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Check again' })).toBeEnabled(),
+    )
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
+    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
+    expect(confirm).toBeDisabled()
+    probeDown = false
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
+    await waitFor(() => expect(confirm).toBeEnabled())
+  })
+
   it('does not let an unrelated local refresh clear a refusal', async () => {
     renderAt(PAGE, { [`POST /api/workflows/${WF_ID}/activation`]: refusal })
     const { dialog, confirm } = await refuseOnce()
