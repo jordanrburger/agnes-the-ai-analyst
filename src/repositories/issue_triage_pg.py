@@ -57,16 +57,19 @@ def _max_attempts() -> int:
     return job_max_attempts(TRIAGE_JOB_KIND)
 
 
-def _enqueue_triage(conn: Connection, issue_id: str) -> None:
-    insert_job_row(
-        conn,
-        kind=TRIAGE_JOB_KIND,
-        payload={"issue_id": issue_id},
-        priority=0,
-        run_after=None,
-        max_attempts=_max_attempts(),
-        idempotency_key=f"{TRIAGE_JOB_KIND}:{issue_id}",
-        created_at=datetime.now(UTC),
+def _enqueue_triage(conn: Connection, issue_id: str) -> bool:
+    return (
+        insert_job_row(
+            conn,
+            kind=TRIAGE_JOB_KIND,
+            payload={"issue_id": issue_id},
+            priority=0,
+            run_after=None,
+            max_attempts=_max_attempts(),
+            idempotency_key=f"{TRIAGE_JOB_KIND}:{issue_id}",
+            created_at=datetime.now(UTC),
+        )
+        is not None
     )
 
 
@@ -208,16 +211,7 @@ class IssueTriagePgRepository:
             )
             queued = 0
             for issue_id in ids:
-                if insert_job_row(
-                    conn,
-                    kind=TRIAGE_JOB_KIND,
-                    payload={"issue_id": issue_id},
-                    priority=0,
-                    run_after=None,
-                    max_attempts=_max_attempts(),
-                    idempotency_key=f"{TRIAGE_JOB_KIND}:{issue_id}",
-                    created_at=datetime.now(UTC),
-                ):
+                if _enqueue_triage(conn, issue_id):
                     queued += 1
         if queued:
             notify_job_waiters(self._engine)

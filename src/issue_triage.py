@@ -62,7 +62,6 @@ class RubricError(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
-        self.message = message
 
 
 def triage_on() -> bool:
@@ -148,11 +147,11 @@ def _group(group_id: str | None) -> dict[str, Any] | None:
 
 
 def _admin_group_id() -> str | None:
+    from app.auth.access import _get_group_id_by_name
     from src.db import SYSTEM_ADMIN_GROUP
-    from src.repositories import user_groups_repo
 
-    admin = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
-    return str(admin["id"]) if admin else None
+    admin = _get_group_id_by_name(SYSTEM_ADMIN_GROUP)
+    return str(admin) if admin else None
 
 
 def default_group_id(rubric: Rubric) -> str | None:
@@ -184,8 +183,13 @@ def active_member_count(group_id: str | None) -> int:
     if not group_id:
         return 0
     from src.repositories import user_group_members_repo
+    from src.service_accounts import is_person
 
-    return len(user_group_members_repo().list_active_member_ids_by_group([group_id]).get(group_id, []))
+    return sum(
+        1
+        for member in user_group_members_repo().list_members_for_group(group_id)
+        if member.get("active", True) is not False and is_person(member)
+    )
 
 
 def validate_rubric(raw: Mapping[str, Any]) -> tuple[tuple[Responder, ...], str | None]:
@@ -211,7 +215,7 @@ def gate_holds_unassigned(created_at: datetime) -> bool:
     if not triage_on():
         return False
     rubric = load_rubric()
-    return rubric.enabled and rubric.enabled_at is not None and created_at >= rubric.enabled_at
+    return rubric.enabled and created_at >= rubric.enabled_at
 
 
 def held_from_tracker(row: Mapping[str, Any]) -> bool:

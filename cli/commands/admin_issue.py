@@ -258,10 +258,7 @@ def _print_rubric(body: dict) -> None:
         typer.echo(f"{r.get('id'):<20} {where:<30} {r.get('name')}")
 
 
-@admin_issue_rubric_app.command("show")
-def show_rubric(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
-    """Show the issue triage rubric and whether it is on."""
-    resp = api_get(_RUBRIC_PATH)
+def _emit_rubric(resp, as_json: bool) -> None:
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -269,6 +266,12 @@ def show_rubric(as_json: bool = typer.Option(False, "--json", help="Emit raw JSO
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     _print_rubric(body)
+
+
+@admin_issue_rubric_app.command("show")
+def show_rubric(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show the issue triage rubric and whether it is on."""
+    _emit_rubric(api_get(_RUBRIC_PATH), as_json)
 
 
 @admin_issue_rubric_app.command("set")
@@ -288,11 +291,4 @@ def set_rubric(
     except (OSError, ValueError) as e:
         typer.echo(f"Could not read {path}: {e}", err=True)
         raise typer.Exit(1) from e
-    resp = api_put(_RUBRIC_PATH, json=rubric)
-    if resp.status_code != 200:
-        _fail(resp)
-    body = resp.json()
-    if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
-        return
-    _print_rubric(body)
+    _emit_rubric(api_put(_RUBRIC_PATH, json=rubric), as_json)

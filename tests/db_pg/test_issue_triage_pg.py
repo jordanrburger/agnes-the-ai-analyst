@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from src.models.issue_triage import TRIAGE_JOB_KIND
 from tests.db_pg._issue_helpers import auth, file_report, repo
 
 pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
@@ -61,7 +62,7 @@ def _triage_jobs(issue_id: str) -> list[str]:
     with get_engine().connect() as conn:
         return list(
             conn.execute(
-                sa.text("SELECT status FROM jobs WHERE idempotency_key = :k"), {"k": f"issue-triage:{issue_id}"}
+                sa.text("SELECT status FROM jobs WHERE idempotency_key = :k"), {"k": f"{TRIAGE_JOB_KIND}:{issue_id}"}
             ).scalars()
         )
 
@@ -198,7 +199,8 @@ def test_a_report_whose_triage_job_was_lost_is_queued_again(env):
     row = file_report(env["client"], env["analyst_token"])
     with get_engine().begin() as conn:
         conn.execute(
-            sa.text("UPDATE jobs SET status = 'failed' WHERE idempotency_key = :k"), {"k": f"issue-triage:{row['id']}"}
+            sa.text("UPDATE jobs SET status = 'failed' WHERE idempotency_key = :k"),
+            {"k": f"{TRIAGE_JOB_KIND}:{row['id']}"},
         )
         conn.execute(
             sa.text("UPDATE issue_triage SET set_at = set_at - interval '1 hour' WHERE issue_id = :id"),

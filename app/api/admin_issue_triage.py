@@ -102,7 +102,7 @@ async def put_rubric(body: RubricBody, user: dict = Depends(require_admin)) -> R
             responders, coordinators = validate_rubric(raw)
         except RubricError as e:
             status = 409 if e.code == "coordinators_empty" else 400
-            raise HTTPException(status_code=status, detail={"error": e.code, "message": e.message}) from e
+            raise HTTPException(status_code=status, detail={"error": e.code, "message": str(e)}) from e
         return issue_triage_repo().save_rubric(
             responders=[r.as_dict() for r in responders],
             coordinators_group_id=coordinators,
