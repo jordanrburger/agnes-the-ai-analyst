@@ -9,6 +9,8 @@ export type WorkflowActivation = components['schemas']['WorkflowActivationOut']
 export type WorkflowConsent = components['schemas']['WorkflowConsentOut']
 export type WorkflowDeputy = components['schemas']['WorkflowDeputyOut']
 export type WorkflowDeputies = components['schemas']['WorkflowDeputiesOut']
+export type EventWebhook = components['schemas']['EventWebhookOut']
+export type EventWebhookSecret = components['schemas']['EventWebhookSecretOut']
 export type WorkflowPause = components['schemas']['WorkflowPauseOut']
 export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
 

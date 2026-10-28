@@ -7,6 +7,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.workflow_event_webhooks_pg import EVENT_WAITING, enqueue_run_event_in
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, new_id
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import lock_root, root_of_invocation
@@ -78,7 +79,8 @@ class WorkflowApprovalsPgRepository:
         escalated_from: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
-            lock_root(conn, root_of_invocation(conn, invocation_id))
+            locked_root = root_of_invocation(conn, invocation_id)
+            lock_root(conn, locked_root)
             if escalated_from is not None:
                 settled = (
                     conn.execute(
@@ -136,6 +138,8 @@ class WorkflowApprovalsPgRepository:
                     "escalated": escalated_from,
                 },
             ).first()
+            if inserted is not None:
+                enqueue_run_event_in(conn, locked_root, EVENT_WAITING)
             row = (
                 conn.execute(
                     sa.text(
