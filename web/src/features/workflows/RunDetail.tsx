@@ -250,7 +250,7 @@ function runFacts(
             value: (
               <>
                 <Timestamp value={eventTime(run) as string} />
-                {run.replay_context?.reconstructed ? ' (reconstructed)' : ''}
+                {run.replay_context?.reconstructed ? ' (estimated: that run never started, so this is when it was queued)' : ''}
               </>
             ),
           },
