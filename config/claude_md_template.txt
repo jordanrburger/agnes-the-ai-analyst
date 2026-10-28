@@ -23,8 +23,6 @@
                                      caller can read
      graph.enabled                — True iff the `facts` feature switch is
                                      on for this instance
-     cant_answer_reports.enabled  — True iff the `cant_answer_reports`
-                                     feature switch is on for this instance
      marketplaces                 — list of {slug, name, plugins:[{name}]}
      user.id, user.email, user.name, user.is_admin, user.groups
      now, today                   — datetime / date string
