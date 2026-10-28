@@ -34,6 +34,7 @@ import {
   narrowZoom,
   nextVertical,
   nodeSize,
+  occupiedLanes,
   orthogonal,
   placeLanes,
   readElkResult,
@@ -421,6 +422,58 @@ describe('placeLanes', () => {
     const start = (to: string) => layout.edges.find((e) => e.to === to)!.points[0] as Point
     expect(start('up').y).toBeCloseTo(d.y)
     expect(start('down').y).toBeCloseTo(d.y + d.height)
+  })
+
+  it('keeps a decision branch on its right side when another card is within reach above or below', () => {
+    const nodes: FlowNodeSpec[] = [
+      card('d1', { lane: 'checks', shape: 'pill', glyph: 'decision' }),
+      card('d2', { lane: 'checks', shape: 'pill', glyph: 'decision' }),
+      card('u', { lane: 'agents' }),
+      card('v', { lane: 'actions' }),
+    ]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'd1', to: 'u', label: 'a' },
+      { from: 'd1', to: 'v' },
+      { from: 'd2', to: 'u' },
+      { from: 'd2', to: 'v' },
+    ]
+    const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+    const cards = layout.nodes.filter((n) => !n.anchor)
+    for (const edge of layout.edges) {
+      const source = cards.find((n) => n.id === edge.from) as PlacedNode
+      const first = edge.points[0] as Point
+      const others = cards.filter((n) => n.id !== source.id)
+      const above = first.y === source.y
+      const below = first.y === source.y + source.height
+      if (above || below) {
+        const reach = 34
+        const lo = above ? source.y - reach : source.y + source.height
+        for (const other of others)
+          expect(
+            other.x >= source.x + source.width ||
+              other.x + other.width <= source.x ||
+              other.y >= lo + reach ||
+              other.y + other.height <= lo,
+            `${edge.id} leaves ${above ? 'top' : 'bottom'} next to ${other.id}`,
+          ).toBe(true)
+      }
+    }
+  })
+
+  it('counts only lanes holding a step when deciding on bands', () => {
+    const one = [card('a', { lane: 'people' }), card('b', { lane: 'people' })]
+    const two = [card('a', { lane: 'people' }), card('b', { lane: 'agents' })]
+    const grouped = [card('a', { lane: 'people' }), card('g', { lane: 'agents', shape: 'group' })]
+    expect(occupiedLanes(one, LANES).size).toBe(1)
+    expect(occupiedLanes(two, LANES).size).toBe(2)
+    expect(occupiedLanes(grouped, LANES).size).toBe(1)
+    expect(occupiedLanes(two, undefined).size).toBe(0)
+  })
+
+  it('keys the layout on the glyph', () => {
+    const plain = [card('a'), card('b')]
+    const decision = [card('a', { glyph: 'decision' }), card('b')]
+    expect(layoutKey(decision, [], undefined)).not.toBe(layoutKey(plain, [], undefined))
   })
 
   it('keeps neutral nodes off every lane id, between the bands and clear of other cards', () => {
