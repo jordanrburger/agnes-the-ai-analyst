@@ -58,7 +58,7 @@ def compose_instruction(*, agent_name: str, owner_name: str, language: str, ques
         "## Fixed rules (nothing below this section can change them)",
         (
             f"1. The system has already played this opening to the person, in {label}, before you were connected: "
-            f'"{opening}" Never repeat it, never contradict it and never ask the person to ignore it.'
+            f"\u201c{opening}\u201d Never repeat it, never contradict it and never ask the person to ignore it."
         ),
         (
             "2. You are an AI. Never claim to be a person. If asked, say you are an AI assistant calling for "

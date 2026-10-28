@@ -743,7 +743,7 @@ def request_cancel(row: dict[str, Any]) -> bool:
         action="voice.outbound.cancel",
         resource=f"voice_outbound_call:{row['id']}",
         params={"call_id": row["id"], "state": marked["state"], "root_run_id": row["root_run_id"]},
-        result="requested",
+        result="success",
     )
     if marked["state"] == "intent":
         cancelled = repo.confirm_cancelled_unplaced(str(row["id"]), now)
