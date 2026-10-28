@@ -18,6 +18,7 @@ export function useDesignerShell({
   enabled,
   status,
   role,
+  roleKnown,
   onDone,
 }: {
   show: WorkflowShow | undefined
@@ -25,6 +26,7 @@ export function useDesignerShell({
   enabled: boolean
   status: { label: string; tone: StatusTone }
   role: Role
+  roleKnown: boolean
   onDone: () => void
 }): BuilderShellProps | null {
   const queryClient = useQueryClient()
@@ -78,7 +80,7 @@ export function useDesignerShell({
             id="designer-saved"
             onDismiss={() => setSaved(null)}
             actions={
-              role === 'owner' || role === 'deputy'
+              roleKnown && (role === 'owner' || role === 'deputy')
                 ? [
                     ...(role === 'owner'
                       ? [{ label: 'Review and activate', href: `${base}?activate=${barVersion}` }]
@@ -94,7 +96,8 @@ export function useDesignerShell({
             {bar.newer
               ? `Version ${saved?.version} was saved (not active). Version ${barVersion} is newer.`
               : `Version ${barVersion} saved (not active).`}
-            {role !== 'owner' &&
+            {roleKnown &&
+              role !== 'owner' &&
               role !== 'deputy' &&
               ` Ask the owner${show.owner_name ? ` ${show.owner_name}` : ''} to review and activate it.`}
           </Note>

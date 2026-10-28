@@ -179,6 +179,7 @@ function WorkflowRoute() {
     enabled: designerOpen,
     status: { label: state.label, tone: state.tone },
     role,
+    roleKnown: role !== 'none' || !deputies.isLoading,
     onDone: closeDesigner,
   })
 
