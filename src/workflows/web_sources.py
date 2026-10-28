@@ -69,7 +69,34 @@ _LINK_REFERENCE = re.compile(r"^\$([a-z][a-z0-9_]*)\.output\.results\[\d+\]\.lin
 _PATH_SAFE = "/?&=%:@!$'()*+,;~-._[]"
 _SKIPPED_CONTENT = frozenset({"script", "style", "noscript", "template", "iframe", "object", "svg", "math"})
 _BLOCKS = frozenset(
-    "p div br li tr h1 h2 h3 h4 h5 h6 section article header footer ul ol table blockquote pre hr nav main aside dd dt".split()
+    [
+        "p",
+        "div",
+        "br",
+        "li",
+        "tr",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "ul",
+        "ol",
+        "table",
+        "blockquote",
+        "pre",
+        "hr",
+        "nav",
+        "main",
+        "aside",
+        "dd",
+        "dt",
+    ]
 )
 
 
