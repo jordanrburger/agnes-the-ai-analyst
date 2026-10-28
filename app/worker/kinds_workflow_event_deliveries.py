@@ -15,14 +15,15 @@ KIND = "workflow-event-deliveries"
 CLAIM_LEASE_S = 120
 UNREADABLE_SECRET_DELAY_S = 300
 WALL_SECONDS = 45
+MAX_POST_TIMEOUT_S = 30.0
 
 Post = Callable[[str, str, dict], int]
 
 
 def _post(url: str, secret: str, payload: dict) -> int:
-    from app.chat.webhook_delivery import post_signed_once
+    from app.chat.webhook_delivery import _delivery_timeout_s, post_signed_once
 
-    return post_signed_once(url, secret, payload)
+    return post_signed_once(url, secret, payload, timeout_s=min(_delivery_timeout_s(), MAX_POST_TIMEOUT_S))
 
 
 def _secret_of(hook: dict[str, Any]) -> str | None:

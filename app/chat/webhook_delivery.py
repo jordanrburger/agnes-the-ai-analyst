@@ -92,7 +92,6 @@ _SIXTOFOUR_NET = ipaddress.ip_network("2002::/16")
 
 _DEFAULT_DELIVERY_TIMEOUT_S = 10.0
 _DEFAULT_MAX_FAILURES = 5
-_MAX_POST_TIMEOUT_S = 30.0
 
 #: Cap on how much of a webhook response body we bother reading — enough to
 #: notice a malformed/oversized response, small enough that a slow or
@@ -280,7 +279,13 @@ def _request_headers(parsed, secret: str, body: bytes, extra_headers: dict[str, 
     return headers
 
 
-def post_signed_once(url: str, secret: str, payload: dict, extra_headers: dict[str, str] | None = None) -> int:
+def post_signed_once(
+    url: str,
+    secret: str,
+    payload: dict,
+    extra_headers: dict[str, str] | None = None,
+    timeout_s: float | None = None,
+) -> int:
     """Validate, pin and POST one signed payload; return the HTTP status.
 
     The synchronous, single-shot form of a delivery — for an owner's "send a
@@ -290,9 +295,7 @@ def post_signed_once(url: str, secret: str, payload: dict, extra_headers: dict[s
     propagate, so the caller can say which of the two happened.
     """
     pinned_ip = validate_and_resolve(url)
-    return _post_status_to_pinned_ip(
-        url, secret, pinned_ip, payload, extra_headers, timeout_s=min(_delivery_timeout_s(), _MAX_POST_TIMEOUT_S)
-    )
+    return _post_status_to_pinned_ip(url, secret, pinned_ip, payload, extra_headers, timeout_s=timeout_s)
 
 
 def _post_status_to_pinned_ip(

@@ -271,11 +271,24 @@ class WorkflowEventWebhooksPgRepository:
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
-                    "UPDATE workflow_event_outbox SET attempts = attempts + 1 "
-                    "WHERE id = :id AND claim_token = :token AND state = 'queued' RETURNING attempts"
+                    "UPDATE workflow_event_outbox o SET attempts = o.attempts + 1 FROM workflow_event_webhooks w "
+                    "WHERE o.id = :id AND o.claim_token = :token AND o.state = 'queued' "
+                    "AND w.workflow_artifact_id = o.workflow_artifact_id AND w.enabled "
+                    "AND w.generation = o.generation RETURNING o.attempts"
                 ),
                 {"id": outbox_id, "token": token},
             ).first()
+            if row is None:
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_event_outbox SET claim_token = NULL, "
+                        "generation = COALESCE((SELECT w.generation FROM workflow_event_webhooks w "
+                        "WHERE w.workflow_artifact_id = workflow_event_outbox.workflow_artifact_id), generation), "
+                        "next_attempt_at = CURRENT_TIMESTAMP + interval '5 seconds' "
+                        "WHERE id = :id AND claim_token = :token AND state = 'queued'"
+                    ),
+                    {"id": outbox_id, "token": token},
+                )
         return int(row[0]) if row is not None else None
 
     def release(self, outbox_id: str, token: str, delay_seconds: int = 5) -> None:

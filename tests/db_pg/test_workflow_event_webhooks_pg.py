@@ -406,11 +406,17 @@ def test_a_rotation_during_an_attempt_still_lets_it_settle_and_a_recreated_addre
     aid, root = _world(svc)
     _engine().set_run_state(root, root, ("queued",), "running")
     hooks = _hooks()
-    first = hooks.get(aid)["generation"]
-    event = hooks.claim_next(120, "tok")
-    assert hooks.begin_attempt(event["id"], "tok") == 1
     from app.secrets_vault import encrypt_secret
 
+    early = hooks.claim_next(120, "early")
+    assert hooks.rotate_secret(aid, encrypt_secret("early-rotation"), OWNER)
+    assert hooks.begin_attempt(early["id"], "early") is None
+    assert _events(root)[0]["attempts"] == 0 and _events(root)[0]["claim_token"] is None
+    _make_due()
+    first = hooks.get(aid)["generation"]
+    event = hooks.claim_next(120, "tok")
+    assert event["generation"] == first
+    assert hooks.begin_attempt(event["id"], "tok") == 1
     assert hooks.rotate_secret(aid, encrypt_secret("rotated"), OWNER)
     assert hooks.get(aid)["generation"] > first
     assert hooks.mark_delivered(event["id"], "tok", 200, aid, first)
