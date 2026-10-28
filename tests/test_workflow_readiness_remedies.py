@@ -3,6 +3,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 from src.workflows import readiness_fix as fixes
 from src.workflows.readiness import Check
 
@@ -171,9 +173,16 @@ def test_the_guard_fails_closed_on_every_way_to_hide_a_code():
     assert rights_codes_in(computed)[1] == ["c"]
 
 
-def test_a_paused_workflow_is_resumed_by_the_owner_from_its_page():
-    fix = fixes.default_fix("workflow_paused", "wf/1")
-    assert fix is not None and fix.actor == "owner" and fix.link == "/workflows/wf%2F1"
+@pytest.mark.parametrize(
+    ("code", "link"),
+    [
+        ("workflow_paused", "/workflows/wf%2F1"),
+        ("egress_not_enforced", "/workflows/wf%2F1?designer=1"),
+    ],
+)
+def test_the_owner_fixes_it_from_the_workflow_or_its_designer(code, link):
+    fix = fixes.default_fix(code, "wf/1")
+    assert fix is not None and fix.actor == "owner" and fix.link == link
 
 
 def test_a_switch_that_is_off_is_an_admin_matter_with_no_link_for_others():
@@ -201,11 +210,6 @@ def test_a_person_who_cannot_open_the_workflow_gets_no_link_they_cannot_use():
         assert check.public(owner=True)["fix_link"] == "/workflows/wf-1?tab=settings"
         theirs = check.public(owner=False)
         assert theirs["fix_link"] is None and "Lena Lender" in theirs["fix_text"]
-
-
-def test_an_unsupported_egress_setting_is_removed_by_the_owner_not_an_admin():
-    fix = fixes.default_fix("egress_not_enforced", "wf-1")
-    assert fix is not None and fix.actor == "owner" and fix.link == "/workflows/wf-1?designer=1"
 
 
 def test_each_kind_of_consent_names_its_own_action():
