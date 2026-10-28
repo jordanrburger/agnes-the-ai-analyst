@@ -2,16 +2,29 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 MAX_ENTRIES = 40
+MAX_TOTAL_CHARS = 12000
 SNIPPET_CHARS = 150
+CONTEXT_CHARS = 30
 MAX_ERRORS = 5
+MAX_INPUTS_LISTED = 6
+REFUSAL_CHARS = 1200
+UNREADABLE_SUMMARY = "Could not build a readable summary; check the raw arguments."
 _NO_ACCESS = "you cannot edit this workflow"
 _NOT_FOUND = "it names a workflow that does not exist"
+
+RANK_AUDIENCE = 0
+RANK_BINDING = 1
+RANK_TRIGGER = 2
+RANK_ADDED = 3
+RANK_APPROVAL = 4
+RANK_OTHER = 5
 
 _SETTING_LABELS = {
     "workflow": "Name changed",
@@ -24,24 +37,29 @@ _SETTING_LABELS = {
     "tests": "Tests changed",
 }
 _RUNS_AS_KEYS = ("agent", "profile", "sandbox")
+_ADDED_SETTING_KEYS = ("agent", "profile", "sandbox", "tools", "task", "budget", "retry", "dedupe_by", "checks")
 _APPROVAL_NONE = "none"
 
 
 @dataclass
 class UpdatePreview:
-    entries: list[tuple[str, str]] = field(default_factory=list)
+    entries: list[tuple[int, str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     refusals: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     omitted: int = 0
+    omitted_summary: str = ""
     compared: bool = False
     denied: bool = False
 
-    def add(self, label: str, value: str) -> None:
-        self.entries.append((label, value))
+    def add(self, label: str, value: str, rank: int = RANK_OTHER) -> None:
+        self.entries.append((rank, label, value))
+
+    def listed(self) -> list[tuple[str, str]]:
+        return [(label, value) for _rank, label, value in self.entries]
 
 
-def _snip(value: Any, limit: int = SNIPPET_CHARS) -> str:
+def _text(value: Any) -> str:
     if isinstance(value, str):
         text = value
     else:
@@ -49,18 +67,54 @@ def _snip(value: Any, limit: int = SNIPPET_CHARS) -> str:
             text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
         except (TypeError, ValueError):
             text = str(value)
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+    return " ".join(text.split())
+
+
+def _snip(value: Any, limit: int = SNIPPET_CHARS) -> str:
+    text = _text(value)
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit].rstrip()}… ({len(text) - limit} more characters not shown)"
+
+
+def _diff_pair(old: Any, new: Any, limit: int = SNIPPET_CHARS) -> tuple[str, str]:
+    a, b = _text(old), _text(new)
+    if len(a) <= limit and len(b) <= limit:
+        return a, b
+    prefix = 0
+    while prefix < min(len(a), len(b)) and a[prefix] == b[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < min(len(a), len(b)) - prefix and a[len(a) - 1 - suffix] == b[len(b) - 1 - suffix]:
+        suffix += 1
+    start = max(0, prefix - CONTEXT_CHARS)
+
+    def view(text: str) -> str:
+        end = min(len(text), len(text) - suffix + CONTEXT_CHARS)
+        body = text[start:end]
+        lead = "…" if start > 0 else ""
+        trail = "…" if end < len(text) else ""
+        if len(body) > limit:
+            trail = f"… ({len(body) - limit} more characters not shown)"
+            body = body[:limit].rstrip()
+        return f"{lead}{body}{trail}"
+
+    return view(a), view(b)
+
+
+def _change(old: Any, new: Any) -> str:
+    left, right = _diff_pair(old, new)
+    return f"{left} -> {right}"
 
 
 def _approval_words(value: Any) -> str:
     if value is None:
         return "not set"
     if isinstance(value, str):
-        return value
+        return _snip(value, 100)
     if isinstance(value, list):
-        return " and ".join(str(v) for v in value) or _APPROVAL_NONE
-    return _snip(value)
+        return _snip(" and ".join(str(v) for v in value) or _APPROVAL_NONE, 100)
+    return _snip(value, 100)
 
 
 def _action_words(name: Any) -> str:
@@ -70,7 +124,7 @@ def _action_words(name: Any) -> str:
         return "an unnamed action"
     contract = contracts.get_contract(name)
     if contract is None:
-        return f"{name} (not in the current action list)"
+        return f"{_snip(name, 60)} (not in the current action list)"
     return f"{contract.title} ({name})"
 
 
@@ -114,12 +168,22 @@ def _trigger_words(trigger: Any) -> str:
         if "schedule" in trigger:
             return f"on a schedule ({_snip(trigger['schedule'], 60)})"
         if "webhook" in trigger:
-            return "by a signed call from another system"
-        if "event" in trigger and isinstance(trigger["event"], dict):
+            extra = trigger["webhook"]
+            suffix = "" if extra is True else f" ({_snip(extra, 80)})"
+            return f"by a signed call from another system{suffix}"
+        if isinstance(trigger.get("event"), dict):
             event = trigger["event"]
-            return f"when a Jira issue is created in {_snip(event.get('project'), 40)}"
-        if "form" in trigger:
-            return "when someone submits a form"
+            return (
+                f"when a Jira issue is created in project {_snip(event.get('project'), 40)} "
+                f"on {_snip(event.get('site'), 80)}"
+            )
+        if isinstance(trigger.get("form"), dict):
+            form = trigger["form"]
+            fields = form.get("fields")
+            names = ", ".join(sorted(str(k) for k in fields)) if isinstance(fields, dict) else "none"
+            by = form.get("by")
+            who = ", ".join(str(v) for v in by) if isinstance(by, list) and by else "nobody listed"
+            return f"when someone submits a form with fields {_snip(names, 120)}; may submit: {_snip(who, 120)}"
     return _snip(trigger)
 
 
@@ -128,12 +192,19 @@ def _setting_words(key: str, value: Any) -> str:
         return "not set"
     if key == "trigger":
         return _trigger_words(value)
-    return _snip(value)
+    return _text(value)
+
+
+def _setting_change(key: str, old: Any, new: Any) -> str:
+    left, right = _setting_words(key, old), _setting_words(key, new)
+    if left == right:
+        return _change(old, new)
+    return _change(left, right)
 
 
 def _binding_words(entry: Any) -> str:
     if not isinstance(entry, dict):
-        return _snip(entry)
+        return _snip(entry, 120)
     parts = [f"{kind} {_snip(value, 80)}" for kind, value in entry.items() if kind != "owner"]
     text = ", ".join(parts)
     if entry.get("owner"):
@@ -143,8 +214,19 @@ def _binding_words(entry: Any) -> str:
 
 def _names(value: Any) -> str:
     if isinstance(value, list):
-        return ", ".join(str(v) for v in value)
-    return _snip(value)
+        return _snip(", ".join(str(v) for v in value), 300)
+    return _snip(value, 300)
+
+
+def _bound_value(definition: dict[str, Any], value: Any) -> str:
+    from src.workflows import definition_view
+
+    text = _snip(value)
+    if isinstance(value, str) and value.startswith("$bindings."):
+        found = definition_view.binding_entry(definition, value)
+        if found:
+            return f"{text} ({found[0]} {_snip(found[1], 80)})"
+    return text
 
 
 def _input_changes(old: Any, new: Any) -> list[str]:
@@ -153,35 +235,96 @@ def _input_changes(old: Any, new: Any) -> list[str]:
     out: list[str] = []
     for key in sorted(set(old) | set(new)):
         if key not in old:
-            out.append(f"input {key} added: {_snip(new[key])}")
+            out.append(f"input {_snip(key, 60)} added: {_snip(new[key])}")
         elif key not in new:
-            out.append(f"input {key} removed (was {_snip(old[key])})")
+            out.append(f"input {_snip(key, 60)} removed (was {_snip(old[key])})")
         elif old[key] != new[key]:
-            out.append(f"input {key}: {_snip(old[key])} -> {_snip(new[key])}")
+            out.append(f"input {_snip(key, 60)}: {_change(old[key], new[key])}")
     return out
 
 
-def _step_changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
-    out: list[str] = []
+def _step_changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[int, str]]:
+    out: list[tuple[int, str]] = []
     for key in sorted(set(old) | set(new)):
         before, after = old.get(key), new.get(key)
         if before == after:
             continue
         if key == "input":
-            out.extend(_input_changes(before, after))
+            out.extend((RANK_OTHER, part) for part in _input_changes(before, after))
         elif key == "approval":
-            out.append(f"approval: {_approval_words(before)} -> {_approval_words(after)}")
+            out.append((RANK_APPROVAL, f"approval: {_approval_words(before)} -> {_approval_words(after)}"))
         elif key in ("call", "action"):
-            out.append(f"action: {_action_words(before)} -> {_action_words(after)}")
+            out.append((RANK_APPROVAL, f"action: {_action_words(before)} -> {_action_words(after)}"))
         elif key in _RUNS_AS_KEYS:
-            out.append(f"{key}: {_snip(before)} -> {_snip(after)}")
+            out.append((RANK_APPROVAL, f"{key}: {_change(before, after)}"))
         elif key == "do":
-            out.append(f"steps inside: {_names(before)} -> {_names(after)}")
+            out.append((RANK_OTHER, f"steps inside: {_names(before)} -> {_names(after)}"))
         elif key in ("switch", "fork", "for", "rework"):
-            out.append(f"{key} (control flow): {_snip(before)} -> {_snip(after)}")
+            out.append((RANK_OTHER, f"{key} (control flow): {_change(before, after)}"))
         else:
-            out.append(f"{key} changed: {_snip(before)} -> {_snip(after)}")
+            out.append((RANK_OTHER, f"{key} changed: {_change(before, after)}"))
     return out
+
+
+def _positions(definition: dict[str, Any]) -> dict[str, str]:
+    out: dict[str, str] = {}
+
+    def walk(items: Any, container: str) -> None:
+        previous: str | None = None
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            for name, body in item.items():
+                out[name] = f"after step {previous}" if previous else f"first step{container}"
+                previous = name
+                if isinstance(body, dict):
+                    descend(body, name)
+
+    def descend(body: dict[str, Any], name: str) -> None:
+        if isinstance(body.get("do"), list):
+            walk(body["do"], f" inside {name}")
+        for case in body.get("switch") or []:
+            if isinstance(case, dict):
+                for key in ("do", "default"):
+                    if isinstance(case.get(key), list):
+                        walk(case[key], f" in a branch of {name}")
+        if isinstance(body.get("fork"), dict):
+            for branch, inner in body["fork"].items():
+                out[branch] = f"parallel branch of {name}"
+                if isinstance(inner, dict):
+                    descend(inner, branch)
+        for key in ("for", "rework"):
+            block = body.get(key)
+            if isinstance(block, dict) and isinstance(block.get("do"), list):
+                walk(block["do"], f" inside {name}")
+
+    walk(definition.get("do"), "")
+    return out
+
+
+def _describe_added(
+    preview: UpdatePreview, definition: dict[str, Any], name: str, body: Any, positions: dict[str, str], label: str
+) -> None:
+    where = positions.get(name)
+    suffix = f" ({where})" if where else ""
+    preview.add(label, f"{name}: {_what(body)}{suffix}", RANK_ADDED)
+    if not isinstance(body, dict):
+        return
+    inputs = body.get("input")
+    if isinstance(inputs, dict):
+        keys = sorted(inputs)
+        for key in keys[:MAX_INPUTS_LISTED]:
+            preview.add(
+                f"{label} input", f"{name} {_snip(key, 60)}: {_bound_value(definition, inputs[key])}", RANK_ADDED
+            )
+        if len(keys) > MAX_INPUTS_LISTED:
+            preview.add(f"{label} input", f"{name}: and {len(keys) - MAX_INPUTS_LISTED} more inputs", RANK_ADDED)
+    keys = list(_ADDED_SETTING_KEYS)
+    if not (body.get("call") or body.get("action")) and "approval" in body:
+        keys.append("approval")
+    for key in keys:
+        if key in body:
+            preview.add(f"{label} setting", f"{name} {key}: {_snip(body[key])}", RANK_APPROVAL)
 
 
 def _pair_text(definition: dict[str, Any], pair: dict[str, Any]) -> str:
@@ -193,14 +336,14 @@ def _pair_text(definition: dict[str, Any], pair: dict[str, Any]) -> str:
         if binding:
             found = definition_view.binding_entry(definition, f"$bindings.{binding}")
             value = found[1] if found else f"${binding}"
-        return f"{item.get('kind')} {value if value is not None else '(unspecified)'}"
+        return f"{item.get('kind')} {_snip(value, 80) if value is not None else '(unspecified)'}"
 
     return f"{side(pair['destination'])} may see {side(pair['source'])}"
 
 
-def _pairs(definition: dict[str, Any], disclosure: dict[str, Any] | None) -> list[str]:
+def _pairs(definition: dict[str, Any], disclosure: dict[str, Any] | None, key: str) -> list[str]:
     out: list[str] = []
-    for pair in (disclosure or {}).get("acknowledgements_required") or []:
+    for pair in (disclosure or {}).get(key) or []:
         try:
             text = _pair_text(definition, pair)
         except Exception:
@@ -211,18 +354,53 @@ def _pairs(definition: dict[str, Any], disclosure: dict[str, Any] | None) -> lis
     return out
 
 
-def _describe_steps_all(preview: UpdatePreview, steps: dict[str, Any]) -> None:
-    for name, body in steps.items():
-        preview.add("Step", f"{name}: {_what(body)}")
+def _describe_steps_all(preview: UpdatePreview, definition: dict[str, Any]) -> None:
+    from src.workflows import changes
+
+    positions = _positions(definition)
+    for name, body in changes.step_bodies(definition).items():
+        _describe_added(preview, definition, name, body, positions, "Step")
 
 
 def _describe_settings_all(preview: UpdatePreview, definition: dict[str, Any]) -> None:
     for key, label in _SETTING_LABELS.items():
         if key in ("workflow", "goal", "description", "tests") or key not in definition:
             continue
-        preview.add(label.replace(" changed", ""), _setting_words(key, definition[key]))
+        rank = RANK_TRIGGER if key == "trigger" else RANK_OTHER
+        preview.add(label.replace(" changed", ""), _setting_words(key, definition[key]), rank)
     for name, entry in (definition.get("bindings") or {}).items():
-        preview.add("Binding", f"{name}: {_binding_words(entry)}")
+        preview.add("Binding", f"{_snip(name, 60)}: {_binding_words(entry)}", RANK_BINDING)
+
+
+def _describe_audience(
+    preview: UpdatePreview,
+    old_def: dict[str, Any] | None,
+    new_def: dict[str, Any],
+    old_disclosure: dict[str, Any] | None,
+    new_disclosure: dict[str, Any] | None,
+) -> None:
+    for key, added, removed, suffix in (
+        ("acknowledgements_required", "Potential audience added", "Potential audience removed", ""),
+        (
+            "blocked",
+            "Blocking audience added",
+            "Blocking audience removed",
+            "; this blocks activation",
+        ),
+    ):
+        after = _pairs(new_def, new_disclosure, key)
+        if old_def is None:
+            label = "Potential audience" if not suffix else "Blocking audience"
+            for text in after:
+                preview.add(label, text + suffix, RANK_AUDIENCE)
+            continue
+        before = _pairs(old_def, old_disclosure, key)
+        for text in after:
+            if text not in before:
+                preview.add(added, text + suffix, RANK_AUDIENCE)
+        for text in before:
+            if text not in after:
+                preview.add(removed, text, RANK_AUDIENCE)
 
 
 def _describe_compare(
@@ -236,57 +414,63 @@ def _describe_compare(
     from src.workflows import changes
 
     old_steps, new_steps = changes.step_bodies(old_def), changes.step_bodies(new_def)
+    positions = _positions(new_def)
     for name, body in new_steps.items():
         if name not in old_steps:
-            preview.add("Step added", f"{name}: {_what(body)}")
+            _describe_added(preview, new_def, name, body, positions, "Step added")
     for name, body in old_steps.items():
         if name not in new_steps:
             preview.add("Step removed", f"{name} ({_what(body)})")
     for name, body in new_steps.items():
         if name in old_steps and old_steps[name] != body:
-            for part in _step_changes(old_steps[name], body):
-                preview.add("Step changed", f"{name}: {part}")
+            for rank, part in _step_changes(old_steps[name], body):
+                preview.add("Step changed", f"{name}: {part}", rank)
     old_top, new_top = changes.top_level_names(old_def), changes.top_level_names(new_def)
     common_old = [n for n in old_top if n in set(new_top)]
     common_new = [n for n in new_top if n in set(old_top)]
     if common_old != common_new:
-        preview.add("Step order changed", f"was {_names(old_top)}; now {_names(new_top)}")
+        preview.add("Step order changed", f"was {_names(old_top)}; now {_names(new_top)}", RANK_APPROVAL)
     for key, label in _SETTING_LABELS.items():
-        if old_def.get(key) != new_def.get(key) and (key in old_def or key in new_def):
-            preview.add(
-                label,
-                f"{_setting_words(key, old_def.get(key))} -> {_setting_words(key, new_def.get(key))}",
-            )
+        if old_def.get(key) != new_def.get(key):
+            rank = RANK_TRIGGER if key == "trigger" else RANK_OTHER
+            preview.add(label, _setting_change(key, old_def.get(key), new_def.get(key)), rank)
     old_bindings, new_bindings = old_def.get("bindings") or {}, new_def.get("bindings") or {}
     for name in sorted(set(old_bindings) | set(new_bindings)):
+        shown = _snip(name, 60)
         if name not in old_bindings:
-            preview.add("Binding added", f"{name}: {_binding_words(new_bindings[name])}")
+            preview.add("Binding added", f"{shown}: {_binding_words(new_bindings[name])}", RANK_BINDING)
         elif name not in new_bindings:
-            preview.add("Binding removed", f"{name} (was {_binding_words(old_bindings[name])})")
+            preview.add("Binding removed", f"{shown} (was {_binding_words(old_bindings[name])})", RANK_BINDING)
         elif old_bindings[name] != new_bindings[name]:
             preview.add(
                 "Binding changed",
-                f"{name}: {_binding_words(old_bindings[name])} -> {_binding_words(new_bindings[name])}",
+                f"{shown}: {_change(_binding_words(old_bindings[name]), _binding_words(new_bindings[name]))}",
+                RANK_BINDING,
             )
     if not disclosure_compared:
         preview.warnings.append(
             "Who could see what was not compared with the earlier version; check the activation dialog before activating."
         )
         return
-    before = _pairs(old_def, old_disclosure)
-    after = _pairs(new_def, new_disclosure)
-    for text in after:
-        if text not in before:
-            preview.add("Potential audience added", text)
-    for text in before:
-        if text not in after:
-            preview.add("Potential audience removed", text)
+    _describe_audience(preview, old_def, new_def, old_disclosure, new_disclosure)
 
 
 def _finish(preview: UpdatePreview) -> UpdatePreview:
-    if len(preview.entries) > MAX_ENTRIES:
-        preview.omitted = len(preview.entries) - MAX_ENTRIES
-        preview.entries = preview.entries[:MAX_ENTRIES]
+    ordered = sorted(preview.entries, key=lambda entry: entry[0])
+    kept: list[tuple[int, str, str]] = []
+    total = 0
+    dropped: list[str] = []
+    for entry in ordered:
+        size = len(entry[1]) + len(entry[2])
+        if len(kept) >= MAX_ENTRIES or total + size > MAX_TOTAL_CHARS:
+            dropped.append(entry[1])
+            continue
+        kept.append(entry)
+        total += size
+    preview.entries = kept
+    preview.omitted = len(dropped)
+    if dropped:
+        preview.omitted_summary = ", ".join(f"{count} x {label}" for label, count in Counter(dropped).most_common())
     return preview
 
 
@@ -320,8 +504,13 @@ def build(
     except Exception:
         logger.debug("workflow update preview failed", exc_info=True)
         preview.entries.clear()
-        preview.refusals.append("the proposed definition could not be read")
+        preview.refusals.clear()
+        preview.warnings.append(UNREADABLE_SUMMARY)
         return preview
+
+
+def _error_text(issue: Any) -> str:
+    return f"{_snip(issue.path, 80)}: {_snip(issue.message, 160)}"
 
 
 def _build(
@@ -333,7 +522,6 @@ def _build(
     yaml_text: Any,
 ) -> UpdatePreview:
     from src.repositories import workflows_repo
-    from src.workflows import changes
     from src.workflows import service as workflows
 
     artifact_id = str(artifact["id"])
@@ -349,15 +537,14 @@ def _build(
             yaml_text if isinstance(yaml_text, str) else None,
         )
     except workflows.BadInput as exc:
-        preview.refusals.append(str(exc))
+        preview.refusals.append(_snip(str(exc), 300))
         return preview
     result = _validate(raw, str(workflow["owner_user_id"]), artifact_id, actor)
     if not result.valid or result.normalized is None:
-        shown = [f"{issue.path}: {issue.message}" for issue in result.errors[:MAX_ERRORS]]
+        shown = [_error_text(issue) for issue in result.errors[:MAX_ERRORS]]
         more = len(result.errors) - MAX_ERRORS
-        preview.refusals.append(
-            "the definition has problems - " + "; ".join(shown) + (f"; and {more} more" if more > 0 else "")
-        )
+        text = "the definition has problems - " + "; ".join(shown) + (f"; and {more} more" if more > 0 else "")
+        preview.refusals.append(_snip(text, REFUSAL_CHARS))
         return preview
     latest = workflows_repo().latest_version(artifact_id)
     latest_number = int(latest["version_number"]) if latest else None
@@ -376,10 +563,9 @@ def _build(
             f"Could not compare with version {base_version if base_version is not None else '?'}; "
             "showing the proposed definition."
         )
-        _describe_steps_all(preview, changes.step_bodies(result.normalized))
+        _describe_steps_all(preview, result.normalized)
         _describe_settings_all(preview, result.normalized)
-        for text in _pairs(result.normalized, result.disclosure):
-            preview.add("Potential audience", text)
+        _describe_audience(preview, None, result.normalized, None, result.disclosure)
         return preview
     old_def = base_row["definition"]
     old_disclosure = None

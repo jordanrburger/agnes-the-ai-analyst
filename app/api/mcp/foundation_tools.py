@@ -14311,7 +14311,7 @@ def register_foundation_tools(
         nested workflow) joined by do, switch, fork and for. A `call` step may use only an action contract
         listed here; each names its effect (read or write), the fields that choose its destination (these
         are always bound, never taken from a step's output) and how it may be retried. How references work in
-        text (``"Customer count: $count.output.rows.0.n"``) is in ``json_schema.description``.
+        text (``"Customer count: $count.output.rows.0.0"``) is in ``json_schema.description``.
 
         Returns ``{"dsl_version", "json_schema", "contracts": [{"name", "effect", "retry", "destinations",
         "inputs", "fingerprint", ...}]}``. Mirrors ``GET /api/workflows/dsl`` and ``agnes workflow dsl``.

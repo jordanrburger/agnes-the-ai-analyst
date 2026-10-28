@@ -1425,15 +1425,18 @@ def _workflow_update(ctx: _Ctx) -> None:
         if title
         else "Save a new draft of a workflow"
     )
-    actor = _actor(ctx) if ctx.artifact else {}
-    outcome = wup.build(
-        artifact=ctx.artifact,
-        level=ctx.level,
-        actor=actor,
-        base_version=base,
-        definition=definition,
-        yaml_text=yaml_text,
-    )
+    try:
+        outcome = wup.build(
+            artifact=ctx.artifact,
+            level=ctx.level,
+            actor=_actor(ctx) if ctx.artifact else {},
+            base_version=base,
+            definition=definition,
+            yaml_text=yaml_text,
+        )
+    except Exception:
+        logger.debug("workflow update approval preview failed", exc_info=True)
+        outcome = wup.UpdatePreview(warnings=[wup.UNREADABLE_SUMMARY])
     for text in outcome.notes:
         ctx.note(text)
     for text in outcome.warnings:
@@ -1443,10 +1446,10 @@ def _workflow_update(ctx: _Ctx) -> None:
     if ctx.artifact is None:
         ctx.refuse("it names a workflow you cannot open")
     ctx.fact("Agent's explanation", explanation)
-    for label, value in outcome.entries:
+    for label, value in outcome.listed():
         ctx.fact(label, _bounded(value))
     if outcome.omitted:
-        ctx.fact("More changes", f"and {outcome.omitted} more that are not listed here")
+        ctx.fact("More changes", _bounded(f"and {outcome.omitted} more not listed here: {outcome.omitted_summary}"))
 
 
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {

@@ -54,7 +54,7 @@ The designer checks the saved version and tells you in plain words what blocks
 activation, who fixes each blocker and where. The check is local: it does not
 call your connections, so the designer says that connections were not checked
 live. If you are an editor but not the owner, the designer cannot run the check and
-tells you to let the owner know that the version is ready for review.
+names the owner and tells you to let them know that the version is ready for review.
 
 The next step is the owner's: open the workflow and choose **Review and
 activate version N**. See [Workflows](/documentation/workflows) for readiness
@@ -63,8 +63,9 @@ and activation.
 ## Writing text that uses results
 
 A step can send a sentence that contains results of earlier steps, for example
-`Customer count: $count.output.rows.0.n` becomes "Customer count: 42". A field
-that is not text, such as a list, takes a result only as its whole value. If a
-result is missing or empty it becomes empty text, so the message still goes
-out as "Customer count: ". The place a message goes to is never taken from a
+`Customer count: $count.output.rows.0.0` (the first cell of the first row of a
+query) becomes "Customer count: 42". A field that is not text, such as a list,
+takes a result only as its whole value. Inside a sentence a missing result
+becomes empty text, so the message still goes out as "Customer count: ", and
+an empty list is written as []. The place a message goes to is never taken from a
 result: it is a fixed value or a binding.

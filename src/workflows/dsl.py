@@ -26,12 +26,14 @@ MIN_SCHEDULE_MINUTES = 15
 
 INTERPOLATION_NOTE = (
     "References: a string input may mix text and references, such as "
-    "'Customer count: $count.output.rows.0.n'. Each reference is replaced by its value when the step runs; "
-    "a number or object becomes text, and a reference to something missing or empty becomes empty text "
-    "('Customer count: ' is still sent). A field that is not text (a list, a number, an object) takes a "
-    "reference only as its whole value, such as '$read.output.rows'. Check every output path against the "
-    "action's output_schema in the contracts. Destinations are never taken from a step's output: use a fixed "
-    "value or $bindings.<name>."
+    "'Customer count: $count.output.rows.0.0' (agnes.query rows are lists of cell values, so rows.0.0 is the "
+    "first cell of the first row and row_count is the number of rows). Inside text each reference is replaced "
+    "by its value when the step runs: text and numbers as they are, a missing value as empty text "
+    "('Customer count: ' is still sent), an empty list or object as [] or {}, other lists and objects as JSON. "
+    "A reference that is the whole value of a field keeps its type and stays null when missing, and a field "
+    "that is not text (a list, a number, an object) takes a reference only that way, such as "
+    "'$read.output.rows'. Check every output path against the action's output_schema in the contracts. "
+    "Destinations are never taken from a step's output: use a fixed value or $bindings.<name>."
 )
 
 NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"

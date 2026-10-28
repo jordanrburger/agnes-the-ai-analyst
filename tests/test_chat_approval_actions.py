@@ -602,7 +602,7 @@ def _wf_definition(**changes) -> dict:
             {
                 "post": {
                     "call": "slack.post_message",
-                    "input": {"channel": "$bindings.channel", "text": "Customer count: $count.output.rows.0.n"},
+                    "input": {"channel": "$bindings.channel", "text": "Customer count: $count.output.rows.0.0"},
                     "approval": "none",
                 }
             },
@@ -688,7 +688,7 @@ def test_an_outgoing_input_change_shows_old_and_new_text(workflow_world):
     changed["do"][1]["post"]["input"]["text"] = "$emails.output.rows"
     p = _update(changed)
     rows = [f["value"] for f in p["facts"] if f["label"] == "Step changed"]
-    assert rows == ["post: input text: Customer count: $count.output.rows.0.n -> $emails.output.rows"]
+    assert rows == ["post: input text: Customer count: $count.output.rows.0.0 -> $emails.output.rows"]
 
 
 def test_an_unreadable_base_is_a_fallback_that_says_so_and_differs_from_a_refusal(workflow_world):
@@ -706,3 +706,131 @@ def test_the_change_list_is_bounded_with_a_count_of_the_rest(workflow_world):
     p = _update(many)
     assert len(p["facts"]) <= 41
     assert _facts(p)["More changes"].startswith("and ")
+
+
+def _stub_validate(monkeypatch, disclosures: dict[str, dict] | None = None, error=None):
+    from app.chat import workflow_update_preview as wup
+    from src.workflows.validator import ValidationResult
+
+    def validate(raw, owner, artifact_id, actor):
+        if error is not None:
+            raise error
+        return ValidationResult(
+            normalized=raw, digest="sha256:x", disclosure=(disclosures or {}).get(raw.get("goal"), _NO_DISCLOSURE)
+        )
+
+    monkeypatch.setattr(wup, "_validate", validate)
+
+
+def test_a_long_input_that_differs_only_at_the_end_shows_the_changed_tail(workflow_world):
+    old = _wf_definition()
+    old["do"][1]["post"]["input"]["text"] = "x" * 160 + " old tail"
+    workflow_world({1: old})
+    new = _wf_definition()
+    new["do"][1]["post"]["input"]["text"] = "x" * 160 + " new tail"
+    rows = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step changed"]
+    assert len(rows) == 1 and "old tail ->" in rows[0] and rows[0].endswith("new tail")
+
+
+def test_an_added_send_step_shows_its_text_destination_and_position(workflow_world):
+    old = _wf_definition(do=_wf_definition()["do"][:1])
+    workflow_world({1: old})
+    new = _wf_definition()
+    new["do"][1]["post"]["input"]["text"] = "$customers.output.rows"
+    facts = [(f["label"], f["value"]) for f in _update(new)["facts"]]
+    assert (
+        "Step added",
+        "post: writes: Slack: post a message (slack.post_message); approval: none (after step count)",
+    ) in facts
+    assert ("Step added input", "post text: $customers.output.rows") in facts
+    assert ("Step added input", "post channel: $bindings.channel (slack_channel #a)") in facts
+
+
+def test_a_trigger_change_is_never_shown_as_identical_before_and_after(workflow_world):
+    def event(site):
+        return {"event": {"jira": "issue_created", "site": site, "project": "SUP"}}
+
+    def form(by):
+        return {"form": {"fields": {"title": "string"}, "by": by}}
+
+    workflow_world({1: _wf_definition(trigger=event("a.atlassian.net"))})
+    site = _facts(_update(_wf_definition(trigger=event("b.atlassian.net"))))["Trigger changed"]
+    assert "on a.atlassian.net" in site and "on b.atlassian.net" in site
+
+    workflow_world({1: _wf_definition(trigger=form(["$bindings.alice"]))})
+    by = _facts(_update(_wf_definition(trigger=form(["$bindings.bob"]))))["Trigger changed"]
+    assert "may submit: $bindings.alice" in by and "may submit: $bindings.bob" in by
+
+
+def test_a_blocked_audience_is_listed_as_blocking_activation(workflow_world, monkeypatch):
+    pair = {
+        "source": {"kind": "agnes_table", "binding": None, "value": "customers"},
+        "destination": {"kind": "slack_channel", "binding": "channel"},
+    }
+    _stub_validate(monkeypatch, {"Wider": {"acknowledgements_required": [], "blocked": [pair]}})
+    workflow_world({1: _wf_definition()})
+    facts = _facts(_update(_wf_definition(goal="Wider")))
+    assert facts["Blocking audience added"] == "slack_channel #a may see agnes_table customers; this blocks activation"
+
+
+def test_the_riskiest_changes_survive_the_cap_and_the_omission_names_the_rest(workflow_world):
+    old = _wf_definition(do=[{"many": {"call": "agnes.query", "input": {f"k{i:02d}": "a" for i in range(42)}}}])
+    workflow_world({1: old})
+    new = _wf_definition(
+        bindings={"channel": {"slack_channel": "#other"}},
+        do=[{"many": {"call": "agnes.query", "input": {f"k{i:02d}": "b" for i in range(42)}}}],
+    )
+    p = _update(new)
+    assert p["facts"][0]["label"] == "Binding changed"
+    assert len([f for f in p["facts"] if f["label"] == "Step changed"]) == 39
+    assert _facts(p)["More changes"] == "and 3 more not listed here: 3 x Step changed"
+
+
+def test_a_huge_key_in_a_refused_definition_is_clipped(workflow_world, monkeypatch):
+    from app.chat import workflow_update_preview as wup
+    from src.workflows.validator import Issue, ValidationResult
+
+    workflow_world({1: _wf_definition()})
+    huge = "x" * 100_000
+    monkeypatch.setattr(
+        wup, "_validate", lambda raw, owner, aid, actor: ValidationResult(errors=[Issue("schema", huge, huge)])
+    )
+    p = _update({huge: 1})
+    assert len(p["refusals"][0]) < 1500 and "more characters not shown" in p["refusals"][0]
+    assert len(json.dumps(p)) < 20_000
+
+
+def test_an_internal_failure_is_a_neutral_warning_not_a_refusal(workflow_world, monkeypatch):
+    workflow_world({1: _wf_definition()})
+    _stub_validate(monkeypatch, error=RuntimeError("boom"))
+    p = _update(_wf_definition())
+    assert p["refusals"] == []
+    assert "Could not build a readable summary; check the raw arguments." in p["warnings"]
+    assert p["notes"][0] == "Saves a draft. Does not activate or run it."
+
+
+def test_the_real_validator_drives_the_preview(readable, monkeypatch):
+    from pathlib import Path
+
+    from app.chat import workflow_update_preview as wup
+    from src.workflows.canonical import parse_definition_text
+    from src.workflows.validator import ValidationContext, validate_definition
+
+    raw = parse_definition_text(
+        (Path(__file__).parent / "fixtures" / "workflows" / "linear_watch.yaml").read_text(encoding="utf-8")
+    )
+    old = validate_definition(raw).normalized
+    repo = _FakeWorkflows({1: old})
+    monkeypatch.setattr("src.repositories.workflows_repo", lambda: repo)
+    monkeypatch.setattr(
+        wup, "_validate", lambda r, owner, aid, actor: validate_definition(r, ValidationContext(owner_user_id=owner))
+    )
+    changed = json.loads(json.dumps(raw))
+    changed["bindings"]["channel"] = {"slack_channel": "#elsewhere"}
+    changed["do"][3]["route"]["switch"][0]["do"][0]["notify"]["input"]["text"] = "Problem: $assess.output.quotes"
+    p = _update(changed)
+    facts = _facts(p)
+    assert p["refusals"] == []
+    assert facts["Binding changed"] == "channel: slack_channel #support-alerts -> slack_channel #elsewhere"
+    assert "Potential audience added" in facts and "#elsewhere" in facts["Potential audience added"]
+    assert any(f["label"] == "Step changed" and "input text" in f["value"] for f in p["facts"])

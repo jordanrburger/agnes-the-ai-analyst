@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { DesignerLanding } from './DesignerLanding'
 import { designerStarters } from './designerStarters'
+import { bypassesOnboarding, landingMode } from './landingMode'
 import { StarterList } from './StarterList'
 import { starterAction } from './starters'
 
@@ -43,5 +44,18 @@ describe('the workflow designer landing', () => {
     if (add?.kind === 'fill') {
       expect(add.text.slice(add.select[0], add.select[1])).toBe('step name')
     }
+  })
+
+  it('keeps the generic landing for a normal chat and hides it for an agent link', () => {
+    const idle = { workflow: undefined, started: false }
+    expect(landingMode({ ...idle, embeddedAgent: null })).toBe('generic')
+    expect(landingMode({ ...idle, embeddedAgent: 'sales' })).toBe('none')
+    expect(landingMode({ workflow: 'wf-1', embeddedAgent: null, started: false })).toBe('designer')
+    expect(landingMode({ workflow: 'wf-1', embeddedAgent: null, started: true })).toBe('none')
+  })
+
+  it('sends every designer message to the designer, never to Stack onboarding or the add command', () => {
+    expect(bypassesOnboarding('wf-1')).toBe(true)
+    expect(bypassesOnboarding(undefined)).toBe(false)
   })
 })

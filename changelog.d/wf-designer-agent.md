@@ -4,4 +4,4 @@
 - **The designer chat opens as "Workflow designer"** with three starters (explain, is it ready, add a step after ...) instead of the general Agnes landing; the last one fills the message box.
 
 ### Changed
-- **`workflow_dsl` explains references in text.** A string input can mix words and references (`Customer count: $count.output.rows.0.n`); a missing result becomes empty text.
+- **`workflow_dsl` explains references in text.** A string input can mix words and references (`Customer count: $count.output.rows.0.0`); a missing result inside text becomes empty text.

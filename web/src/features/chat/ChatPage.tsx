@@ -84,6 +84,7 @@ import { StarterList } from './StarterList'
 import { starterAction, type Starter } from './starters'
 import { DESIGNER_LABEL, designerStarters } from './designerStarters'
 import { DesignerLanding } from './DesignerLanding'
+import { bypassesOnboarding, landingMode } from './landingMode'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { topicErrorMessage } from './topicError'
@@ -662,14 +663,15 @@ export const ChatPage = ({
       () => undefined,
     )
   }, [lifecycle, queryClient, topicView])
-  const showLanding =
-    embeddedAgent === null &&
-    !session.state.items.some(
+  const started =
+    session.state.items.some(
       (item) => item.kind === 'notice' || (item.kind === 'message' && item.message.role === 'user'),
-    ) &&
-    !session.topNotice &&
-    !session.state.turnInFlight &&
-    runCards.views.length === 0
+    ) ||
+    !!session.topNotice ||
+    session.state.turnInFlight ||
+    runCards.views.length > 0
+  const mode = landingMode({ workflow, embeddedAgent, started })
+  const showLanding = mode !== 'none'
 
   const embeddedGreeting = chatId === null ? (embeddedProfile?.greeting?.trim() ?? '') : ''
   const greetedFor = useRef<string | null>(null)
@@ -713,6 +715,10 @@ export const ChatPage = ({
       if (embeddedAgent === null && workflow === undefined && landing.greetIfNew()) {
         session.localReply(greetingFor(brand))
       }
+    }
+    if (bypassesOnboarding(workflow)) {
+      sendToAgent()
+      return
     }
     const offerGap = () => {
       if (gapChecked || attachments.count > 0 || !landing.needsStack) {
@@ -906,7 +912,7 @@ export const ChatPage = ({
       idlePlaceholder={
         topicClosed
           ? 'This topic is done'
-          : showLanding && workflow !== undefined
+          : mode === 'designer'
             ? 'Describe the change you want…'
             : showLanding
               ? landing.view.placeholder
@@ -1152,7 +1158,7 @@ export const ChatPage = ({
               )}
             </div>
           )}
-          {showLanding && workflow !== undefined ? (
+          {mode === 'designer' ? (
             <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
               <DesignerLanding
                 composer={composer}
