@@ -311,7 +311,7 @@ def test_the_person_who_submitted_cannot_approve_but_may_reject(svc, switch):
         root_run_id=run["id"],
         invocation_id=invocation["id"],
         policy="person",
-        stage=0,
+        stage=1,
         payload_hash="h",
         evidence_digest="e",
         policy_digest="p",
