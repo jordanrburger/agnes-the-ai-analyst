@@ -99,7 +99,10 @@ def workflow_runs_summary(
     mode: str | None = _MODE,
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Count a workflow's runs and executed steps and add up their cost for a period (default: the last 30 days)."""
+    """Summarize a workflow's runs: how many, steps run and cost.
+
+    Counts the runs created in a period (default: the last 30 days), their executed steps and their cost.
+    """
     resp = api_get(f"/api/workflows/{artifact_id}/runs/summary", params=_filter_params(since, until, status, mode))
     if resp.status_code != 200:
         _fail(resp)
