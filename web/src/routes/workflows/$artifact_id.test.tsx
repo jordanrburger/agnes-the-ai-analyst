@@ -111,7 +111,11 @@ describe('Workflow detail', () => {
     const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
     await within(dialog).findByText('Support Desk comments reach #support-alerts')
     expect(confirm).toBeDisabled()
+    expect(within(dialog).getByText('Compared with active version 1')).toBeInTheDocument()
+    expect(within(dialog).getByText('notify: changed')).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('checkbox'))
+    expect(confirm).toBeDisabled()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Ship it  ' } })
     await waitFor(() => expect(confirm).toBeEnabled())
     const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
     expect(asked.some((url) => url.searchParams.get('version') === '2')).toBe(true)
@@ -122,7 +126,91 @@ describe('Workflow detail', () => {
     expect(await bodyOf('POST', `/api/workflows/${WF_ID}/activation`)).toEqual({
       version: 2,
       acknowledged: ['pair-1'],
+      note: 'Ship it',
+      expected_active_activation_id: 'a-1',
     })
+  })
+
+  it('returns to an earlier version from the versions table and shows its note afterwards', async () => {
+    let activated = false
+    const noted = () => ({
+      ...SHOW,
+      versions: SHOW.versions.map((v) =>
+        v.version_number === 1 && activated
+          ? {
+              ...v,
+              last_activation: {
+                activation_id: 'a-2',
+                activated_at: '2026-10-27T10:00:00Z',
+                activated_by: OWNER.id,
+                note: 'Back to the stable one',
+                state: 'active',
+              },
+            }
+          : v,
+      ),
+    })
+    renderAt(`${PAGE}?tab=definition`, {
+      [`GET /api/workflows/${WF_ID}`]: () => json(noted()),
+      [`POST /api/workflows/${WF_ID}/activation`]: () => {
+        activated = true
+        return json({
+          id: 'a-2',
+          artifact_id: WF_ID,
+          version_number: 1,
+          definition_digest: 'sha256:1',
+          owner_user_id: OWNER.id,
+          activated_by: OWNER.id,
+          authority_epoch: 2,
+          state: 'active',
+          acknowledgements: [],
+          activated_at: '2026-10-27T10:00:00Z',
+          note: 'Back to the stable one',
+        })
+      },
+    })
+    const trigger = await screen.findByRole('button', { name: 'Actions for version 1' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Activate this version/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'Return to version 1?' })).toBeInTheDocument()
+    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.change(within(dialog).getByRole('textbox'), {
+      target: { value: 'Back to the stable one' },
+    })
+    const confirm = within(dialog).getByRole('button', { name: 'Return to version 1' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    window.dispatchEvent(new Event('focus'))
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/activation`)).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/activation`)).toMatchObject({
+      version: 1,
+      expected_active_activation_id: 'a-1',
+    })
+    const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
+    expect(asked.some((url) => url.searchParams.get('version') === '1')).toBe(true)
+    expect(await screen.findByText(/Back to the stable one/)).toBeInTheDocument()
+  })
+
+  it('counts the note in characters, not UTF-16 units', async () => {
+    renderAt(PAGE)
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
+    const note = within(dialog).getByRole('textbox')
+    fireEvent.change(note, { target: { value: '😀'.repeat(500) } })
+    expect(within(dialog).getByText('500 / 500')).toBeInTheDocument()
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.change(note, { target: { value: '😀'.repeat(501) } })
+    await waitFor(() => expect(confirm).toBeDisabled())
   })
 
   it('disables activation with the reason while a check is red', async () => {

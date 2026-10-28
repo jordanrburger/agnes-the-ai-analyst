@@ -142,7 +142,7 @@ function WorkflowRoute() {
             variant="primary"
             label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
             disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
-            onClick={controls.activate}
+            onClick={() => controls.activate()}
           >
             {controls.activateLabel}
           </IconButton>
@@ -241,7 +241,14 @@ function WorkflowRoute() {
                   {
                     id: 'definition',
                     title: 'Definition',
-                    content: <DefinitionTab api={api} show={show} />,
+                    content: (
+                      <DefinitionTab
+                        api={api}
+                        show={show}
+                        onActivate={role === 'owner' ? controls.activate : undefined}
+                        blockedReason={controls.versionBlockedReason}
+                      />
+                    ),
                   },
                   {
                     id: 'settings',

@@ -150,6 +150,13 @@ export const READINESS_RED: WorkflowReadiness = {
   digest: 'sha256:2',
   ready: false,
   authority_epoch: 1,
+  current_activation_id: 'a-1',
+  changes: {
+    against_version: 1,
+    against_activation_id: 'a-1',
+    steps: [{ name: 'notify', change: 'changed' }],
+    other: [],
+  },
   checks: [
     {
       code: 'owner_active',
