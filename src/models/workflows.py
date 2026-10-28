@@ -774,7 +774,7 @@ class WorkflowTrigger(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("provider IN ('agnes', 'github', 'linear')", name="ck_workflow_triggers_provider"),
+        CheckConstraint("provider IN ('agnes', 'github', 'linear', 'jira')", name="ck_workflow_triggers_provider"),
         CheckConstraint("rate_limit_per_hour BETWEEN 1 AND 10000", name="ck_workflow_triggers_rate"),
         CheckConstraint("max_concurrent_runs BETWEEN 1 AND 50", name="ck_workflow_triggers_concurrency"),
     )

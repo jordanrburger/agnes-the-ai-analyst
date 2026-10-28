@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
+import type { RunQuery } from './runsFilter'
 import type {
   EventWebhook,
   EventWebhookSecret,
@@ -26,9 +27,11 @@ import type {
   WorkflowRun,
   WorkflowRunCancel,
   WorkflowRunDetail,
+  RunsSummary,
   WorkflowReadiness,
   WorkflowReconcile,
   WorkflowReconcileOutcome,
+  WorkflowRestored,
   WorkflowShow,
 } from './types'
 
@@ -82,6 +85,13 @@ export function workflowsApi(api: ApiClient) {
               ...(acknowledged.length > 0 ? { acknowledged } : {}),
             },
           },
+        }),
+      ),
+    restore: (id: string, version: number, base: number): Promise<WorkflowRestored> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/versions/{version}/restore', {
+          params: { path: { artifact_id: id, version } },
+          body: { base_version: base },
         }),
       ),
     activate: (id: string, version: number, acknowledged: string[]): Promise<WorkflowActivation> =>
@@ -221,28 +231,34 @@ export function workflowsApi(api: ApiClient) {
           body: { new_owner_user_id: newOwner },
         }),
       ),
-    runs: async (id: string, before?: string): Promise<WorkflowRun[]> =>
+    runs: async (id: string, before?: string, filter?: RunQuery | null): Promise<WorkflowRun[]> =>
       (
         await unwrap(
           api.GET('/api/workflows/{artifact_id}/runs', {
             params: {
-              path: { artifact_id: id } as never,
-              query: { limit: RUNS_PAGE, ...(before ? { before } : {}) },
+              path: { artifact_id: id },
+              query: { limit: RUNS_PAGE, ...(before ? { before } : {}), ...filter },
             },
           }),
         )
       ).data,
-    runsPage: async (id: string): Promise<RunsPage> => {
+    runsPage: async (id: string, filter?: RunQuery | null): Promise<RunsPage> => {
       const page = await unwrap(
         api.GET('/api/workflows/{artifact_id}/runs', {
           params: {
-            path: { artifact_id: id } as never,
-            query: { limit: RUNS_PAGE },
+            path: { artifact_id: id },
+            query: { limit: RUNS_PAGE, ...filter },
           },
         }),
       )
       return { rows: page.data, schedule: page.next_schedule ?? null }
     },
+    runsSummary: (id: string, filter: RunQuery): Promise<RunsSummary> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/runs/summary', {
+          params: { path: { artifact_id: id }, query: filter },
+        }),
+      ),
     startRun: (id: string, idempotencyKey: string): Promise<WorkflowRun> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/runs', {

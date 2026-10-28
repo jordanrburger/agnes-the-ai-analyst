@@ -1,4 +1,10 @@
-import { FINISHED_WORD, runStatus, STATUS_WORDS, type StatusTone } from '../../patterns'
+import {
+  FINISHED_WORD,
+  runStatus,
+  STATUS_WORDS,
+  type StatusTone,
+  type StripFact,
+} from '../../patterns'
 import { durationText } from '../../patterns/moment'
 import { humanize } from './present'
 import type {
@@ -7,6 +13,7 @@ import type {
   RunBudget,
   RunConsole,
   RunInvocation,
+  RunsSummary,
   RunStep,
   WorkflowRun,
 } from './types'
@@ -222,9 +229,39 @@ export function startedBy(
   }
 }
 
+export function money(value: string): string {
+  return `$${Number(value).toFixed(Number(value) < 1 ? 4 : 2)}`
+}
+
+const RESERVED_NOTE = 'includes money set aside'
+
+export function summaryFacts(summary: RunsSummary): StripFact[] {
+  return [
+    { label: 'Runs', value: String(summary.runs) },
+    { label: 'Steps run', value: String(summary.steps_executed) },
+    {
+      label: 'Total cost',
+      value: summary.includes_reserved
+        ? `${money(summary.total_usd)} · ${RESERVED_NOTE}`
+        : money(summary.total_usd),
+      hint: summary.includes_reserved
+        ? 'The cost of the runs started in this period. Includes money set aside for steps that are still running or whose outcome is not known yet.'
+        : 'The cost of the runs started in this period.',
+    },
+    {
+      label: 'Average per run',
+      value:
+        summary.average_usd == null
+          ? '—'
+          : summary.includes_reserved
+            ? `${money(summary.average_usd)} · ${RESERVED_NOTE}`
+            : money(summary.average_usd),
+    },
+  ]
+}
+
 export function budgetText(budget: RunBudget | null | undefined): string | null {
   if (!budget) return null
-  const money = (value: string) => `$${Number(value).toFixed(Number(value) < 1 ? 4 : 2)}`
   return budget.includes_reserved
     ? `Budget accounted ${money(budget.accounted_usd)}, of which ${money(budget.reserved_usd)} is reserved and not yet final`
     : `Budget accounted ${money(budget.accounted_usd)}`

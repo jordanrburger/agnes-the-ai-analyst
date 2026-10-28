@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -236,11 +237,22 @@ def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]
     return {"run_id": root_id, "state": "cancelling", "already_finished": False}
 
 
-def list_runs(*, artifact_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, Any]]:
+def list_runs(
+    *,
+    artifact_id: str,
+    limit: int = 50,
+    before: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    status_groups: tuple[str, ...] | None = None,
+    mode: str | None = None,
+) -> list[dict[str, Any]]:
     from src.repositories import workflow_runs_repo
     from src.workflows.engine import console
 
-    rows = workflow_runs_repo().list_for_artifact(artifact_id, limit, before)
+    rows = workflow_runs_repo().list_for_artifact(
+        artifact_id, limit, before, since=since, until=until, status_groups=status_groups, mode=mode
+    )
     return console.enrich_list([_summary(r) for r in rows])
 
 

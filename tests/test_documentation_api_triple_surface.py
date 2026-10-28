@@ -67,6 +67,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/versions": ("workflow update", "workflow_update"),
     "/api/workflows/{artifact_id}/versions/{version}/restore": ("workflow restore", "workflow_restore"),
     "/api/workflows/{artifact_id}/runs": ("workflow runs", "workflow_runs"),
+    "/api/workflows/{artifact_id}/runs/summary": ("workflow runs-summary", "workflow_runs_summary"),
     "/api/workflows/{artifact_id}/test-runs": ("workflow test-run", "workflow_test_run"),
     "/api/workflows/{artifact_id}/form": ("workflow form show", "workflow_form"),
     "/api/workflows/{artifact_id}/form-runs": ("workflow form submit", "workflow_form_submit"),

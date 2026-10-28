@@ -127,6 +127,9 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
         trigger_line = f"schedule `{trigger['schedule']}`"
     elif "webhook" in trigger:
         trigger_line = "webhook"
+    elif "event" in trigger:
+        event = trigger["event"]
+        trigger_line = f"Jira issue created in `{event['project']}` on `{event['site']}`"
     elif "form" in trigger:
         trigger_line = "form"
     else:

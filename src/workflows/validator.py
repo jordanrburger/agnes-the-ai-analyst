@@ -323,6 +323,15 @@ class _Walk:
             return {"schedule": text}
         if "webhook" in raw:
             return {"webhook": True}
+        if "event" in raw:
+            event = raw["event"]
+            from src.workflows import jira_events
+
+            if not jira_events.site_valid(event["site"]):
+                self.error("invalid_trigger", "trigger.event.site", "the site is a literal <name>.atlassian.net host")
+            if not jira_events.project_valid(event["project"]):
+                self.error("invalid_trigger", "trigger.event.project", "the project is a literal Jira project key")
+            return {"event": {"jira": event["jira"], "site": event["site"], "project": event["project"]}}
         if "form" in raw:
             return self.form_trigger(raw["form"])
         manual = raw["manual"]
