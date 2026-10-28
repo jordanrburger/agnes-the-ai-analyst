@@ -71,7 +71,6 @@ ARMS = (ARM_BASELINE, ARM_CANDIDATE)
 RESULT_STATUSES = frozenset({"passed", "failed"})
 LEASE_LOST_REASON = "lease_lost"
 _UNCOUNTED_REASONS = frozenset({LEASE_LOST_REASON, SANDBOX_FULL})
-_REFUSED_BEFORE_A_SESSION = frozenset({SANDBOX_FULL, CONCURRENCY_CAP})
 EVALUATION_ABANDONED = "abandoned"
 REASON_DECIDED = "decided"
 FINISHED = "finished"
@@ -485,11 +484,10 @@ def _run_attempt(
         raise
     if lost:
         return _LOST
-    if outcome.session_id is None and outcome.error in _REFUSED_BEFORE_A_SESSION:
+    if outcome.session_id is None and outcome.error == CONCURRENCY_CAP:
         logger.warning(
-            "memory checks: %s refused a turn for %s before a session existed (check %s, %s arm, position %d); "
-            "waiting for room",
-            outcome.error,
+            "memory checks: the session cap refused a turn for %s before a session existed "
+            "(check %s, %s arm, position %d); waiting for room",
             MEMORY_CHECK_RUNNER_USER_EMAIL,
             check["id"],
             arm,
