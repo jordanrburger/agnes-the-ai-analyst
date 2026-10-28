@@ -240,7 +240,7 @@ counts on the day of the turn that answers it, seconds later in practice. A
 prompt no turn has answered yet (the last one of a session, or one interrupted
 before any reply) is not counted until a turn answers it; a live projection
 carries it across its checkpoint. Chat turns and turns written before
-`0425_usage_turn_prompts` carry no count (`NULL`), a rollup row with such a
+`0426_usage_turn_prompts` carry no count (`NULL`), a rollup row with such a
 turn has a `NULL` count, and a session with one counts its summary's
 `user_messages` on its start day when it started in the period, as before.
 The Activity strip, its daily chart and the leaderboard, and the Adoption
