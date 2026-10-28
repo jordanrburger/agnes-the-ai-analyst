@@ -57,6 +57,7 @@ class RunInfo:
     binding_values: dict[str, str]
     input_value: Any = None
     start_step: str | None = None
+    replay_tree: bool = False
     step_bodies: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -313,6 +314,8 @@ class Coordinator:
             start_step=parse_start_step(run["trigger_key"]) if run["seeded_from_run_id"] else None,
             step_bodies=bodies,
         )
+        root = run if run["parent_run_id"] is None else self.engine.get_run(run["root_run_id"])
+        info.replay_tree = bool(root and root.get("replay_context") is not None)
         if run["parent_run_id"] is not None:
             marker = self.engine.ensure_step(run["root_run_id"], run["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
             info.input_value = marker["output"]
@@ -382,7 +385,7 @@ class Coordinator:
         return None
 
     def access_problem(self, run: dict[str, Any]) -> str | None:
-        if run["seeded_from_run_id"] is None:
+        if run["seeded_from_run_id"] is None and run["trigger_kind"] != "replay":
             return None
         from app.artifacts.access import at_least, effective_level
         from src.repositories import artifacts_repo

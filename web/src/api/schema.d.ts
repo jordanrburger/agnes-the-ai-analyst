@@ -32542,7 +32542,7 @@ export interface paths {
         put?: never;
         /**
          * Start Test Run
-         * @description Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step.
+         * @description Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input.
          */
         post: operations["start_test_run_api_workflows__artifact_id__test_runs_post"];
         delete?: never;
@@ -61772,6 +61772,12 @@ export interface components {
             mode: string;
             /** Owner User Id */
             owner_user_id: string;
+            /** Replay Context */
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Replayed From Run Id */
+            replayed_from_run_id?: string | null;
             /** Seeded From Run Id */
             seeded_from_run_id?: string | null;
             /** Started At */
@@ -61894,6 +61900,12 @@ export interface components {
             mode: string;
             /** Owner User Id */
             owner_user_id: string;
+            /** Replay Context */
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Replayed From Run Id */
+            replayed_from_run_id?: string | null;
             /** Seeded From Run Id */
             seeded_from_run_id?: string | null;
             /** Started At */
@@ -67749,6 +67761,11 @@ export interface components {
         /** TestRunStart */
         TestRunStart: {
             /**
+             * Expected Activation Id
+             * @description With replay_run_id: refuse with version_changed if the active activation is another one.
+             */
+            expected_activation_id?: string | null;
+            /**
              * From Step
              * @description Start at this step; earlier steps take their saved outputs.
              */
@@ -67758,6 +67775,11 @@ export interface components {
              * @description Send the same key again to get the same run back instead of starting another.
              */
             idempotency_key?: string | null;
+            /**
+             * Replay Run Id
+             * @description An earlier run of this workflow: the test run takes its input and event context. Not combined with from_step or seed_run_id.
+             */
+            replay_run_id?: string | null;
             /**
              * Seed Run Id
              * @description The saved run whose step outputs seed the test run.

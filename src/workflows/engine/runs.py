@@ -6,7 +6,7 @@ from typing import Any
 
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
-from src.workflows.errors import ActivationInactive, SeedNotAllowed, WorkflowError, WorkflowPaused
+from src.workflows.errors import ActivationInactive, ReplayRefused, SeedNotAllowed, WorkflowError, WorkflowPaused
 from src.workflows.rework import steps_in_rework
 
 INTERNAL_STEP_SUFFIXES = (":iter",)
@@ -84,6 +84,8 @@ def start_test_run(
     from_step: str | None = None,
     seed_run_id: str | None = None,
     idempotency_key: str | None = None,
+    replay_run_id: str | None = None,
+    expected_activation_id: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo, workflows_repo
     from src.workflows import service as workflow_service
@@ -93,8 +95,23 @@ def start_test_run(
     activation = _active(artifact_id)
     if (from_step is None) != (seed_run_id is None):
         raise RunRefused("invalid_request", "from_step and seed_run_id go together", 422)
+    if replay_run_id is not None and seed_run_id is not None:
+        raise RunRefused("invalid_request", "replay_run_id cannot be combined with from_step or seed_run_id", 422)
+    if expected_activation_id is not None and replay_run_id is None:
+        raise RunRefused("invalid_request", "expected_activation_id goes with replay_run_id", 422)
+    if replay_run_id is not None and expected_activation_id is not None and expected_activation_id != activation["id"]:
+        raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
     try:
-        if seed_run_id is None:
+        if replay_run_id is not None:
+            run, created = workflow_service.start_replay_test_run(
+                user=user,
+                activation_id=activation["id"],
+                source_run_id=replay_run_id,
+                trigger_key=f"replay:{replay_run_id}:{idempotency_key or uuid.uuid4().hex}",
+                budget_cap_usd=_budget_cap(activation),
+                expected_activation_id=expected_activation_id,
+            )
+        elif seed_run_id is None:
             run, created = workflow_runs_repo().create_root_run(
                 activation_id=activation["id"],
                 initiator_user_id=caller_user_id,
@@ -128,6 +145,8 @@ def start_test_run(
             )
     except SeedNotAllowed as exc:
         raise RunRefused("seed_not_allowed", exc.message, 403) from exc
+    except ReplayRefused as exc:
+        raise RunRefused(exc.code, exc.message, exc.status) from exc
     except WorkflowPaused as exc:
         raise RunRefused("workflow_paused", exc.message) from exc
     except ActivationInactive as exc:
@@ -215,6 +234,8 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "owner_user_id",
         "initiator_user_id",
         "seeded_from_run_id",
+        "replayed_from_run_id",
+        "replay_context",
         "error",
         "cancel_requested_at",
         "created_at",

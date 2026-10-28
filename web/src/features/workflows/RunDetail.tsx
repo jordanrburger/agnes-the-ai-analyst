@@ -225,7 +225,43 @@ function runFacts(
           },
         ]
       : []),
+    ...(run.replayed_from_run_id
+      ? [
+          {
+            label: 'Replays',
+            value: (
+              <Button
+                type="button"
+                variant="inline"
+                onClick={() => onOpen(run.replayed_from_run_id as string)}
+              >
+                Open that run
+              </Button>
+            ),
+          },
+        ]
+      : run.trigger_kind === 'replay'
+        ? [{ label: 'Replays', value: 'The run it replayed no longer exists' }]
+        : []),
+    ...(eventTime(run)
+      ? [
+          {
+            label: 'Event time',
+            value: (
+              <>
+                <Timestamp value={eventTime(run) as string} />
+                {run.replay_context?.reconstructed ? ' (reconstructed)' : ''}
+              </>
+            ),
+          },
+        ]
+      : []),
   ]
+}
+
+function eventTime(run: WorkflowRun): string | null {
+  const at = run.replay_context?.started_at
+  return typeof at === 'string' ? at : null
 }
 
 export function RunDetail({
@@ -315,6 +351,16 @@ export function RunDetail({
     mutationFn: (step: string) => client.startTestRun(id, { fromStep: step, seedRunId: runId }),
     onSuccess: async (run) => {
       toast.success('Test run started from that step')
+      await refresh()
+      onOpen(run.id)
+    },
+    onError: (error: unknown) => toast.error(workflowError(error)),
+  })
+
+  const replay = useMutation({
+    mutationFn: () => client.startReplay(id, runId, show.active_activation_id),
+    onSuccess: async (run) => {
+      toast.success('Replay started as a test run')
       await refresh()
       onOpen(run.id)
     },
@@ -412,6 +458,15 @@ export function RunDetail({
   const ownerCanRerun = isOwner && show.active_version != null && isSettled(run)
   const sameActivation = show.active_activation_id === run.activation_id
   const canRerun = ownerCanRerun && sameActivation
+  const canReplay = isOwner && show.active_version != null && show.active_activation_id != null
+  const usedVersion = detail.console?.definition_version
+  const replayNote = canReplay
+    ? `Runs the active version (v${show.active_version}) over this run's input; writes are only simulated.${
+        usedVersion != null && usedVersion !== show.active_version
+          ? ` (this run used v${usedVersion})`
+          : ''
+      }`
+    : undefined
   const items: CollapsibleListItem[] = steps.map((step) => {
     const mark = stepMark(step)
     return {
@@ -456,8 +511,20 @@ export function RunDetail({
       <SectionCard
         id="workflow-run"
         title={modeLabel(run)}
+        description={replayNote}
         actions={
           <>
+            {canReplay && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={replay.isPending}
+                onClick={() => replay.mutate()}
+              >
+                {replay.isPending ? 'Starting…' : 'Replay as test run'}
+              </Button>
+            )}
             <AppLink
               href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
             >

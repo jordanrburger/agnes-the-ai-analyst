@@ -122,8 +122,12 @@ class Walk:
 
     def base_scope(self) -> Scope:
         run = self.run
+        context = replay_event_context(run.get("replay_context"))
+        if context is not None:
+            run_vars: dict[str, Any] = {"id": run["id"], **context, "input": self.info.input_value}
+            return Scope(bindings=self.info.binding_values, run=run_vars)
         previous = self.repo.previous_success_at(run["artifact_id"], run["started_at"], run["root_run_id"])
-        run_vars: dict[str, Any] = {
+        run_vars = {
             "id": run["id"],
             "trigger_kind": run["trigger_kind"],
             "started_at": run["started_at"].isoformat() if run["started_at"] else None,
@@ -335,13 +339,34 @@ class Walk:
             )
             self.record_step(scope, name, "succeeded", output)
             return S.DONE
+        reported = self.replay_reported(sr, source) if self.info.replay_tree else None
         for key in keys:
-            status = self.repo.event_status(artifact, source, key, "")
-            (unchanged if status["seen"] else fresh).append(key)
+            if reported is not None:
+                seen = key in reported
+            else:
+                seen = self.repo.event_status(artifact, source, key, "")["seen"]
+            (unchanged if seen else fresh).append(key)
+            if reported is not None:
+                reported.add(key)
         output = {"keys": keys, "new": fresh, "unchanged": unchanged}
-        self.finish(sr, "succeeded", {"observed": len(keys), "dry_run": True}, output)
+        self.finish(sr, "succeeded", {"observed": len(keys), "dry_run": True, "source": source}, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
+
+    def replay_reported(self, sr: dict[str, Any], source: str) -> set[str]:
+        reported: set[str] = set()
+        for step in self.repo.steps_for_root(self.root_id):
+            decision = step.get("decision") or {}
+            output = step.get("output") or {}
+            if (
+                step["id"] != sr["id"]
+                and step["state"] == "succeeded"
+                and decision.get("dry_run")
+                and decision.get("source") == source
+            ):
+                reported.update(output.get("new") or [])
+                reported.update(output.get("unchanged") or [])
+        return reported
 
     def do_nested(self, name: str, body: dict[str, Any], sr: dict[str, Any], scope: Scope) -> Status:
         return self.co.nested_step(self, name, body, sr, scope)
@@ -587,7 +612,12 @@ class Walk:
             carried = self.carry_forward(name, ctx, sr, scope, contract, plan)
             if carried is not None:
                 return carried
-        if keys and not self.repo.invocation_exists(self.root_id, self.full_key(sr)) and self.all_notified(keys):
+        if (
+            keys
+            and not self.info.replay_tree
+            and not self.repo.invocation_exists(self.root_id, self.full_key(sr))
+            and self.all_notified(keys)
+        ):
             self.finish(sr, "skipped", {"deduped": True, "keys": keys})
             return S.DONE
         return self.dispatch(name, body, sr, scope, executor, sctx, plan, contract, keys)
@@ -1264,6 +1294,20 @@ def evaluate_value(expression: Any, scope: Scope) -> Any:
     if isinstance(expression, str) and evaluates(expression):
         return evaluate(expression, scope)
     return resolve(expression, scope)
+
+
+def replay_event_context(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key in ("trigger_kind", "started_at", "previous_success"):
+        item = value.get(key)
+        if item is not None and not isinstance(item, str):
+            return None
+        out[key] = item
+    if out["trigger_kind"] is None:
+        return None
+    return out
 
 
 def event_keys(value: Any) -> list[str]:

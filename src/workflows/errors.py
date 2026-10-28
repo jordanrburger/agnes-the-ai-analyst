@@ -95,6 +95,15 @@ class SeedNotAllowed(WorkflowError):
     code = "seed_not_allowed"
 
 
+class ReplayRefused(WorkflowError):
+    code = "replay_not_allowed"
+
+    def __init__(self, code: str, message: str, status: int = 403):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
 class AuthorityRevoked(WorkflowError):
     code = "authority_revoked"
 

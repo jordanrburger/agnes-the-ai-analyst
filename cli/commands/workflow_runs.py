@@ -39,11 +39,27 @@ def workflow_test_run(
     artifact_id: str = _WORKFLOW,
     from_step: str | None = typer.Option(None, "--from-step", help="Start at this step; needs --seed-run."),
     seed_run: str | None = typer.Option(None, "--seed-run", help="A saved run whose outputs seed earlier steps."),
+    replay: str | None = typer.Option(
+        None, "--replay", help="An earlier run: the active version runs over its input and event context."
+    ),
+    expect_activation: str | None = typer.Option(
+        None, "--expect-activation", help="With --replay: refuse if the active activation is another one."
+    ),
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Start a test run: reads run live, writes are simulated."""
-    payload = {k: v for k, v in {"from_step": from_step, "seed_run_id": seed_run, "idempotency_key": key}.items() if v}
+    payload = {
+        k: v
+        for k, v in {
+            "from_step": from_step,
+            "seed_run_id": seed_run,
+            "idempotency_key": key,
+            "replay_run_id": replay,
+            "expected_activation_id": expect_activation,
+        }.items()
+        if v
+    }
     resp = api_post(f"/api/workflows/{artifact_id}/test-runs", json=payload)
     if resp.status_code != 201:
         _fail(resp)

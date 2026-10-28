@@ -41,6 +41,17 @@ class TestRunStart(RunStart):
     seed_run_id: str | None = Field(
         default=None, max_length=100, description="The saved run whose step outputs seed the test run."
     )
+    replay_run_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="An earlier run of this workflow: the test run takes its input and event context. "
+        "Not combined with from_step or seed_run_id.",
+    )
+    expected_activation_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="With replay_run_id: refuse with version_changed if the active activation is another one.",
+    )
 
 
 class RunOut(BaseModel):
@@ -53,6 +64,8 @@ class RunOut(BaseModel):
     owner_user_id: str
     initiator_user_id: str | None = None
     seeded_from_run_id: str | None = None
+    replayed_from_run_id: str | None = None
+    replay_context: dict[str, Any] | None = None
     error: str | None = None
     cancel_requested_at: datetime | None = None
     created_at: datetime
@@ -182,7 +195,7 @@ def start_test_run(
     ctx: Any = Depends(_require_manage),
     _enabled: None = Depends(require_workflows_enabled),
 ) -> dict:
-    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step."""
+    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input."""
     user, pub, _level = ctx
     pub_access.require_person(user)
     request = body or TestRunStart()
@@ -194,6 +207,8 @@ def start_test_run(
             from_step=request.from_step,
             seed_run_id=request.seed_run_id,
             idempotency_key=request.idempotency_key,
+            replay_run_id=request.replay_run_id,
+            expected_activation_id=request.expected_activation_id,
         )
     except RunRefused as exc:
         raise _refused(exc) from exc
@@ -205,6 +220,7 @@ def start_test_run(
             "artifact_id": pub["id"],
             "from_step": request.from_step,
             "seed_run_id": request.seed_run_id,
+            "replay_run_id": request.replay_run_id,
             "created": run["created"],
         },
     )

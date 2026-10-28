@@ -149,6 +149,21 @@ describe('Workflow runs', () => {
     })
   })
 
+  it('replays a run on the active version and sends the activation it was shown', async () => {
+    renderAt(RUNS, {
+      [`POST /api/workflows/${WF_ID}/test-runs`]: () => json({ ...RUN_TEST, created: true }, 201),
+    })
+    await openRun(/Test run/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay as test run' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/test-runs`)).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/test-runs`)).toEqual({
+      replay_run_id: RUN_TEST.id,
+      expected_activation_id: 'a-1',
+    })
+  })
+
   it('does not offer to run from a step once another activation is the active one', async () => {
     renderAt(RUNS, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, active_activation_id: 'a-2' }),
@@ -165,6 +180,7 @@ describe('Workflow runs', () => {
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     await screen.findByText(/Nothing was sent for slack.post_message/)
     expect(screen.queryByRole('button', { name: 'Run from this step' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Replay as test run' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'All runs' }))
     await runList()
     expect(screen.queryByRole('button', { name: 'Start test run' })).toBeNull()

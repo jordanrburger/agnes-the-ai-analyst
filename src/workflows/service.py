@@ -399,6 +399,40 @@ def start_seeded_test_run(
     )
 
 
+def start_replay_test_run(
+    *,
+    user: Any,
+    activation_id: str,
+    source_run_id: str,
+    trigger_key: str,
+    budget_cap_usd: Any,
+    expected_activation_id: str | None,
+) -> tuple[dict[str, Any], bool]:
+    from src.repositories import workflow_activations_repo, workflow_runs_repo
+    from src.workflows.errors import ReplayRefused, SeedNotAllowed
+    from src.workflows.grants import ReplayGrant
+
+    runs = workflow_runs_repo()
+    source = runs.get(source_run_id)
+    activation = workflow_activations_repo().get(activation_id)
+    if source is None:
+        raise ReplayRefused("run_not_found", "no such run", 404)
+    if activation is None or source["artifact_id"] != activation["artifact_id"] or source["parent_run_id"] is not None:
+        raise ReplayRefused("replay_not_allowed", "only a run of this workflow that was not nested can be replayed")
+    grant = ReplayGrant.from_principal(user, source["artifact_id"], source_run_id)
+    try:
+        _require_run_access(user, source)
+    except SeedNotAllowed as exc:
+        raise ReplayRefused("replay_not_allowed", exc.message) from exc
+    return runs.create_replay_run(
+        grant=grant,
+        activation_id=activation_id,
+        trigger_key=trigger_key,
+        budget_cap_usd=budget_cap_usd,
+        expected_activation_id=expected_activation_id,
+    )
+
+
 def read_seed_outputs(*, user: Any, run_id: str) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo
     from src.workflows.errors import SeedNotAllowed

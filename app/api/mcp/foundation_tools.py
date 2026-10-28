@@ -14231,6 +14231,8 @@ def register_foundation_tools(
         from_step: str | None = None,
         seed_run_id: str | None = None,
         idempotency_key: str | None = None,
+        replay_run_id: str | None = None,
+        expected_activation_id: str | None = None,
     ) -> dict:
         """Start a test run: reads run live, writes are simulated and labelled. Only the owner may.
 
@@ -14239,13 +14241,23 @@ def register_foundation_tools(
             from_step:       Start at this step; earlier steps take their outputs from ``seed_run_id``.
             seed_run_id:     A saved run of the same version whose step outputs seed the test run.
             idempotency_key: Send the same key again to get the same run.
+            replay_run_id:   An earlier run of this workflow: the active version runs over that run's input and
+                             event context. Not combined with ``from_step`` or ``seed_run_id``.
+            expected_activation_id: With ``replay_run_id``: refuse with ``version_changed`` if the active
+                             activation is another one.
 
         Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
         """
         artifact_id = await _artifact_id(artifact_id)
         payload = {
             k: v
-            for k, v in {"from_step": from_step, "seed_run_id": seed_run_id, "idempotency_key": idempotency_key}.items()
+            for k, v in {
+                "from_step": from_step,
+                "seed_run_id": seed_run_id,
+                "idempotency_key": idempotency_key,
+                "replay_run_id": replay_run_id,
+                "expected_activation_id": expected_activation_id,
+            }.items()
             if v is not None
         }
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/test-runs", json=payload)
