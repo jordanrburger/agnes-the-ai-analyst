@@ -214700,7 +214700,7 @@
     },
     "/api/workflows/{artifact_id}/runs": {
       "get": {
-        "description": "The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off.",
+        "description": "The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off.",
         "operationId": "list_runs_api_workflows__artifact_id__runs_get",
         "parameters": [
           {
@@ -214741,6 +214741,25 @@
               ],
               "description": "A run id: only runs older than it. An id that is not this workflow's returns no runs.",
               "title": "Before"
+            }
+          },
+          {
+            "description": "Only runs whose activation ran this saved version.",
+            "in": "query",
+            "name": "definition_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only runs whose activation ran this saved version.",
+              "title": "Definition Version"
             }
           },
           {

@@ -59,7 +59,10 @@ export function DiagramTab({
   const extras = [pick?.version ?? null].filter(
     (version): version is number => version !== null && !base.some((c) => c.value === version),
   )
-  const choices = [...base, ...extras.map((version) => ({ value: version, label: `Version ${version}` }))]
+  const choices = [
+    ...base,
+    ...extras.map((version) => ({ value: version, label: `Version ${version}` })),
+  ]
   const wanted = panel ? (show.version?.version_number ?? null) : (explicit ?? active ?? head)
   const loaded = wanted !== null && show.version?.version_number === wanted
   const fetched = useQuery({
@@ -141,7 +144,12 @@ export function DiagramTab({
     content = (
       <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
         <StateView state="failed" message={workflowError(fetched.error)} />
-        <Button type="button" variant="secondary" size="small" onClick={() => void fetched.refetch()}>
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          onClick={() => void fetched.refetch()}
+        >
           Try again
         </Button>
       </div>

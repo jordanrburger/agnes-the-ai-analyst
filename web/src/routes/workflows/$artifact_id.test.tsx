@@ -504,7 +504,8 @@ describe('Workflow detail', () => {
     expect(
       asked.some(
         (url) =>
-          url.searchParams.get('definition_version') === '2' && url.searchParams.get('limit') === '1',
+          url.searchParams.get('definition_version') === '2' &&
+          url.searchParams.get('limit') === '1',
       ),
     ).toBe(true)
   })
@@ -581,7 +582,9 @@ describe('Workflow detail', () => {
     state.head = 3
     focusManager.setFocused(false)
     focusManager.setFocused(true)
-    expect(await screen.findByText('Version 3 is newer than the active version.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Version 3 is newer than the active version.'),
+    ).toBeInTheDocument()
     expect(await screen.findByText('Goal of version 1')).toBeInTheDocument()
     expect(screen.getByText('Definition shown')).toBeInTheDocument()
   })
