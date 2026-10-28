@@ -1043,7 +1043,13 @@ sandbox can be freed) is not an error. Its position waits 15 seconds and tries
 again, until the tick's time or the budget runs out. The refusal is recorded on
 the attempt, but it does not count toward the two errors that lose a position,
 it does not hold back budget, and the review page does not list it as a failed
-attempt. With `check_parallel_attempts` above the host's sandbox limit, the
+attempt. A turn refused before its chat session exists because the runner
+user is at its concurrent-session cap (`concurrency_cap`) waits the same way:
+no attempt is recorded, nothing is spent, and the worker log names the runner
+user, the check, the arm and the position at warning level. A cap or host that
+never frees therefore pauses the evaluation at the end of every tick rather
+than ending it as `error`; the warning log is the signal.
+With `check_parallel_attempts` above the host's sandbox limit, the
 extra attempts therefore queue rather than fail. When concurrent spawns find
 the host full, they free paused sandboxes one at a time, so each frees a
 different one. A
