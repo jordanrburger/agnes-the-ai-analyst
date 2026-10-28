@@ -123,7 +123,12 @@ def _kind_label(body: dict[str, Any]) -> str:
 
 def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     trigger = normalized.get("trigger", {})
-    trigger_line = f"schedule `{trigger['schedule']}`" if "schedule" in trigger else "manual"
+    if "schedule" in trigger:
+        trigger_line = f"schedule `{trigger['schedule']}`"
+    elif "webhook" in trigger:
+        trigger_line = "webhook"
+    else:
+        trigger_line = "manual"
     outline = [
         f"- `{name}`: {_kind_label(body)}" + (f" `{body['call']}`" if "call" in body else "")
         for name, body in iter_steps(normalized["do"])

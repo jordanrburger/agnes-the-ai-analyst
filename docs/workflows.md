@@ -52,7 +52,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | Part | Meaning |
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
-| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>` |
+| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>`, or `webhook: true` (a signed call from outside starts a run once the owner arms it) |
 | `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`) or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
@@ -403,8 +403,8 @@ second concurrent answer gets `task_closed`. The run is kicked after the commit.
 (`void_open_tasks_in`, same locks as approvals) and the sweep's expiry close open rows; expiry also ends the
 step.
 
-Trust in an agent step's `task`: a reference to `$bindings.*` or `$run.input.*` is written into the
-instruction as authored or as supplied by whoever started the run. Any step output (`$<step>.output...`: a
+Trust in an agent step's `task`: a reference to `$bindings.*` is written into the
+instruction as authored. Anything under `$run.input` (a webhook payload, or what a parent workflow passed to a nested one) is treated like a step output below. Any step output (`$<step>.output...`: a
 person's answer, another agent's result, an action or provider result, a nested workflow's output) is never
 written into the instruction; the task shows `[value N]` and the values follow in a block marked as content,
 never instructions, as `input` does. A person's answer also adds `person:<user id>` to the step's provenance

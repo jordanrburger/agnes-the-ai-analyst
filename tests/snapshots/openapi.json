@@ -2568,6 +2568,17 @@
             ],
             "title": "Attempts"
           },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -105945,6 +105956,37 @@
         "title": "WebhookCreate",
         "type": "object"
       },
+      "WebhookFireOut": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run the call started, or the earlier run for a duplicate.",
+            "title": "Run Id"
+          },
+          "status": {
+            "description": "accepted started a run, duplicate repeats an earlier call, ignored was dropped.",
+            "enum": [
+              "accepted",
+              "duplicate",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WebhookFireOut",
+        "type": "object"
+      },
       "WebhookSecretStatus": {
         "properties": {
           "has_secret": {
@@ -105987,6 +106029,296 @@
           "url"
         ],
         "title": "WebhookTestUrl",
+        "type": "object"
+      },
+      "WebhookTriggerOut": {
+        "properties": {
+          "accepted_24h": {
+            "default": 0,
+            "title": "Accepted 24H",
+            "type": "integer"
+          },
+          "armed": {
+            "description": "False when this workflow has no webhook trigger; the other fields are empty.",
+            "title": "Armed",
+            "type": "boolean"
+          },
+          "armed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Armed At"
+          },
+          "declared": {
+            "default": false,
+            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "fire_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fire Url"
+          },
+          "ignored_24h": {
+            "default": 0,
+            "title": "Ignored 24H",
+            "type": "integer"
+          },
+          "last_delivery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery At"
+          },
+          "max_concurrent_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Runs"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "rate_limit_per_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Per Hour"
+          },
+          "rate_limited_24h": {
+            "default": 0,
+            "title": "Rate Limited 24H",
+            "type": "integer"
+          },
+          "rejected_24h": {
+            "default": 0,
+            "title": "Rejected 24H",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "armed"
+        ],
+        "title": "WebhookTriggerOut",
+        "type": "object"
+      },
+      "WebhookTriggerPut": {
+        "properties": {
+          "max_concurrent_runs": {
+            "default": 3,
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Concurrent Runs",
+            "type": "integer"
+          },
+          "provider": {
+            "default": "agnes",
+            "description": "How deliveries are signed: agnes, github or linear.",
+            "enum": [
+              "agnes",
+              "github",
+              "linear"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "rate_limit_per_hour": {
+            "default": 60,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Rate Limit Per Hour",
+            "type": "integer"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.",
+            "title": "Secret"
+          }
+        },
+        "title": "WebhookTriggerPut",
+        "type": "object"
+      },
+      "WebhookTriggerRotate": {
+        "properties": {
+          "secret": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          }
+        },
+        "title": "WebhookTriggerRotate",
+        "type": "object"
+      },
+      "WebhookTriggerSecretOut": {
+        "properties": {
+          "accepted_24h": {
+            "default": 0,
+            "title": "Accepted 24H",
+            "type": "integer"
+          },
+          "armed": {
+            "description": "False when this workflow has no webhook trigger; the other fields are empty.",
+            "title": "Armed",
+            "type": "boolean"
+          },
+          "armed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Armed At"
+          },
+          "declared": {
+            "default": false,
+            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "fire_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fire Url"
+          },
+          "ignored_24h": {
+            "default": 0,
+            "title": "Ignored 24H",
+            "type": "integer"
+          },
+          "last_delivery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery At"
+          },
+          "max_concurrent_runs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Runs"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "rate_limit_per_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Per Hour"
+          },
+          "rate_limited_24h": {
+            "default": 0,
+            "title": "Rate Limited 24H",
+            "type": "integer"
+          },
+          "rejected_24h": {
+            "default": 0,
+            "title": "Rejected 24H",
+            "type": "integer"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signing secret, shown this once; empty when you supplied it yourself.",
+            "title": "Secret"
+          }
+        },
+        "required": [
+          "armed"
+        ],
+        "title": "WebhookTriggerSecretOut",
         "type": "object"
       },
       "WhatsNewEntryModel": {
@@ -109109,7 +109441,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -208026,6 +208358,49 @@
         ]
       }
     },
+    "/api/v1/workflow-triggers/{artifact_id}/fire": {
+      "post": {
+        "description": "Receive one signed delivery and start a live run of the workflow. The answer is a status and a run id, never the run's output.",
+        "operationId": "fire_workflow_trigger_api_v1_workflow_triggers__artifact_id__fire_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookFireOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fire Workflow Trigger",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/v2/catalog": {
       "get": {
         "operationId": "catalog_api_v2_catalog_get",
@@ -211403,6 +211778,282 @@
           }
         },
         "summary": "Add Version",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/webhook-trigger": {
+      "delete": {
+        "description": "Stop accepting webhook deliveries. Runs already started continue. The owner only, from a signed-in session.",
+        "operationId": "disarm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Disarm Webhook Trigger",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "get": {
+        "description": "Whether this workflow can be started by a signed webhook, where to send it and how deliveries went. The owner only; the secret is never shown again.",
+        "operationId": "show_webhook_trigger_api_workflows__artifact_id__webhook_trigger_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Webhook Trigger",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "put": {
+        "description": "Arm the webhook trigger and get its signing secret, shown once. Arming again replaces the secret. The owner only, from a signed-in session.",
+        "operationId": "arm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookTriggerPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerSecretOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Arm Webhook Trigger",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": {
+      "post": {
+        "description": "Replace the signing secret and show the new one once. The owner only, from a signed-in session.",
+        "operationId": "rotate_webhook_trigger_secret_api_workflows__artifact_id__webhook_trigger_rotate_secret_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WebhookTriggerRotate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookTriggerSecretOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Webhook Trigger Secret",
         "tags": [
           "workflows"
         ]

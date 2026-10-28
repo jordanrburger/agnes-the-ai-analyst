@@ -70,6 +70,13 @@ def stringify(value: Any) -> str:
 
 
 TRUSTED_ROOTS = frozenset({"bindings", "run"})
+UNTRUSTED_RUN_KEYS = frozenset({"input"})
+
+
+def is_trusted(reference: Reference) -> bool:
+    if reference.root not in TRUSTED_ROOTS:
+        return False
+    return not (reference.root == "run" and reference.path and reference.path[0] in UNTRUSTED_RUN_KEYS)
 
 
 def resolve_untrusted(value: Any, scope: Scope) -> tuple[Any, list[str]]:
@@ -78,7 +85,7 @@ def resolve_untrusted(value: Any, scope: Scope) -> tuple[Any, list[str]]:
     def place(match: re.Match[str]) -> str:
         reference = parse_reference(match.group(0))
         found = stringify(scope.lookup(reference))
-        if reference.root in TRUSTED_ROOTS:
+        if is_trusted(reference):
             return found
         values.append(found)
         return f"[value {len(values)}]"

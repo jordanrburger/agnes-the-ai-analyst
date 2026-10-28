@@ -1383,6 +1383,21 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflows/{artifact_id}/webhook-trigger": (
+        "the owner arms, shows and disarms the signed webhook that starts a workflow with `agnes workflow "
+        "webhook-trigger show|arm|disarm`; no MCP tool, because an agent that could arm an entry point that starts "
+        "runs with the owner's authority, or read where it listens, would be an abuse and exfiltration seam, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow webhook-trigger rotate`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/webhook-trigger`"
+    ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "public inbound workflow-trigger receiver: system-to-system, admitted by the delivery's signature under the "
+        "workflow's own secret, never a session or PAT; same webhook carve-out class as "
+        "/api/v1/triggers/{trigger_id}/fire. No analyst CLI or MCP analogue, the outside sender is the only caller"
+    ),
     "/api/workflows/{artifact_id}/event-webhook": (
         "the owner points a workflow's run events at an outside address with `agnes workflow event-webhook "
         "set|show|remove`; no MCP tool, because an agent that could redirect where a person's run events are "

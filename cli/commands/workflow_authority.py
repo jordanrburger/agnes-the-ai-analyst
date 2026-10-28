@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 import typer
@@ -18,6 +19,8 @@ event_webhook_app = typer.Typer(
     help="Send a workflow's run events (started, waiting, finished) to an HTTPS address.", no_args_is_help=True
 )
 workflow_app.add_typer(event_webhook_app, name="event-webhook", rich_help_panel="Run and own")
+webhook_trigger_app = typer.Typer(help="Start a workflow from another system with a signed call.", no_args_is_help=True)
+workflow_app.add_typer(webhook_trigger_app, name="webhook-trigger", rich_help_panel="Run and own")
 reply_mailbox_app = typer.Typer(
     help="Set, check and clear the mailbox that receives replies to workflow emails.", no_args_is_help=True
 )
@@ -441,3 +444,103 @@ def event_webhook_remove(artifact_id: str = _WORKFLOW):
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("Event address removed.")
+
+
+def _echo_webhook_trigger(body: dict[str, Any]) -> None:
+    if not body["armed"]:
+        typer.echo("The webhook trigger is off.")
+        if not body.get("declared"):
+            typer.echo("The latest version does not declare `trigger: {webhook: true}`.")
+        return
+    typer.echo(f"URL: {body['fire_url']}")
+    typer.echo(f"Signed as: {body['provider']}")
+    typer.echo(f"Limits: {body['rate_limit_per_hour']} an hour, {body['max_concurrent_runs']} open at once")
+    typer.echo(
+        f"Last 24 hours: accepted {body['accepted_24h']}, ignored {body['ignored_24h']}, "
+        f"over the limit {body['rate_limited_24h'] + body['rejected_24h']}"
+    )
+    if body.get("last_delivery_at"):
+        typer.echo(f"Last delivery: {body['last_delivery_at']}")
+
+
+def _read_secret_stdin() -> str:
+    value = sys.stdin.read().strip()
+    if not value:
+        typer.echo("--secret-stdin was given but stdin was empty", err=True)
+        raise typer.Exit(1)
+    return value
+
+
+def _echo_trigger_secret(body: dict[str, Any]) -> None:
+    if body.get("secret"):
+        typer.echo(f"Signing secret (shown once, save it now): {body['secret']}")
+
+
+@webhook_trigger_app.command("show")
+def webhook_trigger_show(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Show the webhook URL and how deliveries went.
+
+    Only the workflow owner can see it. The signing secret is never shown again.
+    """
+    resp = api_get(f"/api/workflows/{artifact_id}/webhook-trigger")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_webhook_trigger(body)
+
+
+@webhook_trigger_app.command("arm")
+def webhook_trigger_arm(
+    artifact_id: str = _WORKFLOW,
+    provider: str = typer.Option("agnes", "--provider", help="How deliveries are signed: agnes, github or linear."),
+    rate_limit: int = typer.Option(60, "--rate-limit", help="Most accepted deliveries an hour."),
+    max_open: int = typer.Option(3, "--max-open", help="Most runs from this webhook open at once."),
+    secret_stdin: bool = typer.Option(
+        False, "--secret-stdin", help="Read the sender's own secret from stdin (github or linear)."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Turn the webhook trigger on and get its signing secret.
+
+    Only the workflow owner can arm it, from a signed-in session. The latest version
+    must declare `trigger: {webhook: true}`. The secret is shown once; arming again
+    replaces it.
+    """
+    payload: dict[str, Any] = {"provider": provider, "rate_limit_per_hour": rate_limit, "max_concurrent_runs": max_open}
+    if secret_stdin:
+        payload["secret"] = _read_secret_stdin()
+    resp = api_put(f"/api/workflows/{artifact_id}/webhook-trigger", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_webhook_trigger(body)
+        _echo_trigger_secret(body)
+
+
+@webhook_trigger_app.command("rotate")
+def webhook_trigger_rotate(
+    artifact_id: str = _WORKFLOW,
+    secret_stdin: bool = typer.Option(
+        False, "--secret-stdin", help="Read the sender's own secret from stdin (github or linear)."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Replace the signing secret (owner only); the new one is shown once."""
+    payload: dict[str, str | None] = {"secret": _read_secret_stdin() if secret_stdin else None}
+    resp = api_post(f"/api/workflows/{artifact_id}/webhook-trigger/rotate-secret", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_trigger_secret(body)
+
+
+@webhook_trigger_app.command("disarm")
+def webhook_trigger_disarm(artifact_id: str = _WORKFLOW):
+    """Turn the webhook trigger off (owner only). Runs already started continue."""
+    resp = api_delete(f"/api/workflows/{artifact_id}/webhook-trigger")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Webhook trigger turned off.")

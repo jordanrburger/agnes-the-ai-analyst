@@ -3748,6 +3748,39 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A workflow's owner read the address that receives its run events and its delivery health; the secret is never shown.",
     ),
+    "workflow.webhook_trigger.arm": AuditEvent(
+        "workflow.webhook_trigger.arm",
+        "mutation",
+        "A workflow's owner armed the signed webhook that starts the workflow, or armed it again with a new secret. "
+        "Only the provider and limits are recorded, never the secret.",
+    ),
+    "workflow.webhook_trigger.disarm": AuditEvent(
+        "workflow.webhook_trigger.disarm",
+        "mutation",
+        "A workflow's owner turned off the signed webhook that starts the workflow.",
+    ),
+    "workflow.webhook_trigger.rotate": AuditEvent(
+        "workflow.webhook_trigger.rotate",
+        "mutation",
+        "A workflow's owner replaced the signing secret of its webhook trigger; the secret is never recorded.",
+    ),
+    "workflow.webhook_trigger.read": AuditEvent(
+        "workflow.webhook_trigger.read",
+        "read",
+        "A workflow's owner read its webhook trigger settings and delivery counts; the secret is never shown.",
+    ),
+    "workflow_trigger.fire": AuditEvent(
+        "workflow_trigger.fire",
+        "system",
+        "A signed delivery reached a workflow's webhook trigger and was accepted, ignored, recognised as a repeat "
+        "or refused for a limit. Only the provider, outcome, run id and size are recorded, never the payload.",
+    ),
+    "workflow_trigger.rejected": AuditEvent(
+        "workflow_trigger.rejected",
+        "system",
+        "A delivery to a workflow's webhook trigger failed authentication (bad signature, stale timestamp or "
+        "unreadable secret).",
+    ),
     "workflow.deputy.set": AuditEvent(
         "workflow.deputy.set", "mutation", "A workflow's owner named a deputy until an end date."
     ),

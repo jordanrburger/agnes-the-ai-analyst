@@ -20,7 +20,7 @@ import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './d
 import { isForbidden } from './errors'
 import { RUN_KEY } from './keys'
 import { summarizeSteps } from './present'
-import { isOpen, modeLabel, runMark, stepMark, stepName } from './runs'
+import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
 import type { Definition, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
 import { useRuns } from './useRuns'
@@ -76,6 +76,7 @@ function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
     ].filter(Boolean)
     return {
       label: stepName(step),
+      title: stepPathText(step),
       value: (
         <>
           <StatusMark {...stepMark(step)} quiet /> {notes.join(' · ')}
