@@ -14,7 +14,7 @@ import {
 } from './present'
 import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
-import { stepMark } from './runs'
+import { stepMark, stepState } from './runs'
 import type { Definition, RunStep } from './types'
 
 export interface DiagramInfo {
@@ -419,7 +419,7 @@ export function overlayFor(
         status = { tone: 'stopped', label: FINISHED_WORD, finished: true }
     } else {
       const sent = meta.gated ? mine.filter((s) => !NOT_SENT.has(s.state) && !refused(s)) : mine
-      status = worst(sent.map((s) => s.state))
+      status = worst(sent.map(stepState))
     }
     if (status) out[node.id] = status
   }

@@ -458,6 +458,12 @@ def test_cancel_stops_the_whole_tree_even_when_an_executor_cannot_cancel(svc):
     result = _tick(root, waiting)
     assert result.done and result.state == "cancelled" and _state(root) == "cancelled"
     assert _steps(root)["assess"]["state"] == "failed" and _steps(root)["assess"]["decision"]["cancelled"]
+    from src.workflows.engine import runs as engine_runs
+
+    console = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)["console"]
+    finished = [a for a in console["activity"] if a["kind"] == "step_finished" and a["step_path"] == "assess"]
+    assert [a["state"] for a in finished] == ["cancelled"]
+    assert console["progress"]["counts"].get("failed") is None
 
 
 def test_a_cancel_that_wins_the_lock_stops_the_claim(svc, pg_engine):
