@@ -320,6 +320,9 @@ class _Walk:
             return {"schedule": text}
         if "webhook" in raw:
             return {"webhook": True}
+        if "event" in raw:
+            event = raw["event"]
+            return {"event": {"jira": event["jira"], "site": event["site"], "project": event["project"]}}
         manual = raw["manual"]
         if isinstance(manual, dict):
             unknown = sorted(set(manual) - {"by"})
