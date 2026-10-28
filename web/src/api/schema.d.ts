@@ -52294,6 +52294,22 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** LastActivationOut */
+        LastActivationOut: {
+            /**
+             * Activated At
+             * Format: date-time
+             */
+            activated_at: string;
+            /** Activated By */
+            activated_by: string;
+            /** Activation Id */
+            activation_id: string;
+            /** Note */
+            note?: string | null;
+            /** State */
+            state: string;
+        };
         /** LastDeposit */
         LastDeposit: {
             /** Amount Usd */
@@ -71062,6 +71078,16 @@ export interface components {
              */
             acknowledged?: string[];
             /**
+             * Expected Active Activation Id
+             * @description The activation id the readiness check showed as active (null: nothing was active). Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed.
+             */
+            expected_active_activation_id?: string | null;
+            /**
+             * Note
+             * @description Why this version is being activated; at most 500 characters, visible to everyone who can open the workflow.
+             */
+            note?: string | null;
+            /**
              * Version
              * @description The version to activate; the latest when omitted.
              */
@@ -71088,12 +71114,25 @@ export interface components {
             definition_digest: string;
             /** Id */
             id: string;
+            /** Note */
+            note?: string | null;
             /** Owner User Id */
             owner_user_id: string;
             /** State */
             state: string;
             /** Version Number */
             version_number: number;
+        };
+        /** WorkflowChangesOut */
+        WorkflowChangesOut: {
+            /** Against Activation Id */
+            against_activation_id?: string | null;
+            /** Against Version */
+            against_version?: number | null;
+            /** Other */
+            other: string[];
+            /** Steps */
+            steps: components["schemas"]["WorkflowStepChangeOut"][];
         };
         /** WorkflowCheckOut */
         WorkflowCheckOut: {
@@ -71347,8 +71386,11 @@ export interface components {
             artifact_id: string;
             /** Authority Epoch */
             authority_epoch?: number | null;
+            changes?: components["schemas"]["WorkflowChangesOut"] | null;
             /** Checks */
             checks: components["schemas"]["WorkflowCheckOut"][];
+            /** Current Activation Id */
+            current_activation_id?: string | null;
             /** Digest */
             digest?: string | null;
             /** Disclosure */
@@ -71437,6 +71479,16 @@ export interface components {
             /** Versions Next Before */
             versions_next_before?: number | null;
         };
+        /** WorkflowStepChangeOut */
+        WorkflowStepChangeOut: {
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "added" | "removed" | "changed";
+            /** Name */
+            name: string;
+        };
         /** WorkflowTaskAnswerBody */
         WorkflowTaskAnswerBody: {
             /**
@@ -71517,6 +71569,7 @@ export interface components {
             } | null;
             /** Digest */
             digest: string;
+            last_activation?: components["schemas"]["LastActivationOut"] | null;
             /** Restored From */
             restored_from?: number | null;
             /** Version Number */
