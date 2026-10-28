@@ -354,6 +354,27 @@ export const APPROVAL = {
     payload: { text: 'Two customers cannot log in' },
     evidence: {},
   },
+  origins: [
+    {
+      field: 'channel',
+      declared: true,
+      truncated: false,
+      sources: [{ kind: 'binding', binding: 'channel', binding_kind: 'slack_channel' }],
+    },
+    {
+      field: 'text',
+      declared: true,
+      truncated: false,
+      sources: [{ kind: 'step', step: 'assess', path: ['output'], producer: 'agent' }],
+    },
+  ],
+}
+
+export const APPROVAL_DETAIL = {
+  ...APPROVAL,
+  state: 'pending',
+  workflow_title: 'Support alerts',
+  workflow_url: `/workflows/${WF_ID}?tab=approvals`,
 }
 
 export const APPROVAL_UNVERIFIED = { ...APPROVAL, id: 'ap-3', content: null }

@@ -627,7 +627,7 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
 
 
 _ACTION_MODE_PATH = re.compile(
-    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+)$",
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+|instructions)$",
 )
 
 

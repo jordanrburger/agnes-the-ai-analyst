@@ -4,8 +4,8 @@ import { FactList, StateView, type Fact } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
 import { diagramModel, stepAnchor, WORKFLOW_LANES } from './diagram'
-import { RunOverlayDiagram } from './RunOverlay'
-import { countSteps, plural, summarizeSteps, triggerText } from './present'
+import { CollectionName, RunOverlayDiagram } from './RunOverlay'
+import { countSteps, plural, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
 
 const FlowDiagram = lazy(() =>
@@ -23,6 +23,10 @@ function reveal(anchor: string): void {
   row.tabIndex = -1
   row.focus({ preventScroll: true })
   row.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
+}
+
+function collectionOf(step: StepSummary): string | undefined {
+  return step.details.find((detail) => detail.collection)?.collection
 }
 
 export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }) {
@@ -100,7 +104,13 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
       <FactList
         facts={steps.map((step) => ({
           label: step.path,
-          value: step.text,
+          value: collectionOf(step) ? (
+            <>
+              {step.line} <CollectionName api={api} id={collectionOf(step)!} />
+            </>
+          ) : (
+            step.line
+          ),
           id: stepAnchor(step.path),
           title: step.exact || undefined,
         }))}

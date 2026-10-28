@@ -838,6 +838,23 @@ def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
     return task is not None and task["assignee_user_id"] == str(user["id"])
 
 
+def _workflow_approval_visible(approval_id: str, user: dict[str, Any]) -> bool:
+    from datetime import UTC, datetime
+
+    from src.repositories import RequiresPostgresBackend, workflow_approvals_repo
+    from src.workflows.approvals import visible_to
+
+    try:
+        repo = workflow_approvals_repo()
+        row = repo.get(approval_id)
+        if row is None:
+            return False
+        context = repo.context_for([approval_id]).get(approval_id)
+    except RequiresPostgresBackend:
+        return False
+    return context is not None and visible_to(row, context, str(user["id"]), datetime.now(UTC))
+
+
 def _workflow_run_settleable(run_id: str, user: dict[str, Any]) -> bool:
     from src.workflows.engine import runs as engine_runs
 
@@ -1069,6 +1086,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
+    "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),

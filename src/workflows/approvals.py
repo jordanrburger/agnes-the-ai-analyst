@@ -49,6 +49,15 @@ APPROVER_FRAMING_TOKENS = 2000
 MAX_AGENT_POLICY_CHARS = 4000
 VERDICT_KEY = "workflow_approval"
 MAX_REASON_CHARS = 500
+APPROVAL_KIND = "workflow_approval"
+APPROVAL_TARGET = "workflow_approval"
+NOTICE_RESOLUTIONS = {
+    "approved": "Approved",
+    "consumed": "Approved",
+    "denied": "Rejected",
+    "rejected": "Rejected",
+    "cancelled": "Cancelled",
+}
 
 _VERDICT_SCHEMA = {
     "type": "object",
@@ -270,6 +279,69 @@ def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, r
         logger.warning("the owner could not be told about a denied approval", exc_info=True)
 
 
+def approval_url(approval_id: str) -> str:
+    return f"/workflow-approvals/{approval_id}"
+
+
+def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
+    from app.notifications import coordination, inbox_envelope, notify_channel
+    from src.repositories import workflow_approvals_repo, workflow_authority_repo
+
+    if row.get("assignee_user_id"):
+        recipients = [str(row["assignee_user_id"])]
+    else:
+        try:
+            deputies = workflow_authority_repo().active_deputies(ctx.artifact_id, _now())
+        except Exception:
+            logger.warning(
+                "the deputies of %s could not be read for an approval notice", ctx.artifact_id, exc_info=True
+            )
+            return
+        recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
+    payload = {
+        "kind": APPROVAL_KIND,
+        "title": "A workflow action waits for your approval",
+        "body": f"Step {ctx.step_name}",
+        "url": approval_url(str(row["id"])),
+        "event_key": f"workflow-approval:{row['id']}:open",
+        "target_type": APPROVAL_TARGET,
+        "target_id": str(row["id"]),
+    }
+    notice = inbox_envelope(payload)
+    if notice is None:
+        return
+    try:
+        added = workflow_approvals_repo().sync_notices(
+            str(row["id"]), list(dict.fromkeys(recipients)), notice, _now(), "No longer yours to approve"
+        )
+    except Exception:
+        logger.warning("the notices of workflow approval %s could not be updated", row["id"], exc_info=True)
+        return
+    if not added or (workflow_approvals_repo().get(str(row["id"])) or {}).get("state") != "pending":
+        return
+    for user in added:
+        try:
+            coordination().publish(notify_channel(user), json.dumps(payload))
+        except Exception:
+            logger.warning("approval notice for %s stored but not pushed live", user, exc_info=True)
+
+
+def resolve_approval_notices(approval_ids: list[str], resolution: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    for approval_id in approval_ids:
+        resolve_target_notifications(APPROVAL_KIND, APPROVAL_TARGET, approval_id, resolution)
+
+
+def close_stale_approval_notices(limit: int = 200) -> int:
+    from src.repositories import workflow_approvals_repo
+
+    closed = workflow_approvals_repo().closed_with_open_notice(_now(), limit)
+    for state, ids in closed.items():
+        resolve_approval_notices(ids, NOTICE_RESOLUTIONS.get(state, "Expired"))
+    return sum(len(ids) for ids in closed.values())
+
+
 def _pick(rows: list[dict[str, Any]], stage: int) -> dict[str, Any] | None:
     mine = [r for r in rows if r["stage"] == stage]
     for state in ("consumed", "approved", "pending"):
@@ -347,6 +419,8 @@ class WorkflowApprovalGate:
             if state in ("expired", "cancelled") or (state in ("pending", "approved") and row["expires_at"] <= now):
                 return ApprovalState("expired", detail={"approval_id": row["id"], "stage": stage})
             if state == "pending":
+                if row["policy"] == "person":
+                    notify_approvers(ctx, row)
                 return ApprovalState(
                     "pending",
                     approval_ids=tuple(ids),
@@ -698,7 +772,32 @@ def _agent_id(ctx: StepContext, binding: str) -> str | None:
     return str(agent["id"]) if agent else None
 
 
-def item_view(row: Mapping[str, Any], context: Mapping[str, Any] | None) -> dict[str, Any]:
+def _origins_of(
+    context: Mapping[str, Any] | None, shown: Mapping[str, Any], definitions: dict[str, Any] | None
+) -> list[dict[str, Any]] | None:
+    from src.repositories import workflow_engine_repo
+    from src.workflows.field_origins import approval_origins
+
+    activation_id = (context or {}).get("activation_id")
+    step = (context or {}).get("step_path")
+    if not activation_id or not step:
+        return None
+    cache = definitions if definitions is not None else {}
+    if activation_id not in cache:
+        cache[activation_id] = workflow_engine_repo().definition_for(str(activation_id))
+    pinned = cache[activation_id]
+    if pinned is None or pinned.get("version_digest") != pinned.get("definition_digest"):
+        return None
+    try:
+        return approval_origins(pinned.get("definition") or {}, str(step), (context or {}).get("contract_name"), shown)
+    except (TypeError, AttributeError, KeyError, ValueError):
+        logger.warning("approval origins could not be derived", exc_info=True)
+        return None
+
+
+def item_view(
+    row: Mapping[str, Any], context: Mapping[str, Any] | None, definitions: dict[str, Any] | None = None
+) -> dict[str, Any]:
     detail = ((context or {}).get("decision") or {}).get("detail") or {}
     action = detail.get("action") if isinstance(detail, dict) else None
     verified = isinstance(action, dict) and digest_of(action.get("payload")) == row["payload_hash"]
@@ -725,6 +824,7 @@ def item_view(row: Mapping[str, Any], context: Mapping[str, Any] | None) -> dict
         }
         if shown is not None
         else None,
+        "origins": _origins_of(context, shown, definitions) if shown is not None else None,
     }
 
 
@@ -734,7 +834,52 @@ def list_pending(user_id: str, limit: int = 100, artifact_id: str | None = None)
     repo = workflow_approvals_repo()
     rows = repo.pending_for_user(user_id, _now(), limit, artifact_id)
     contexts = repo.context_for([r["id"] for r in rows])
-    return [item_view(r, contexts.get(r["id"])) for r in rows]
+    definitions: dict[str, Any] = {}
+    return [item_view(r, contexts.get(r["id"]), definitions) for r in rows]
+
+
+def effective_state(row: Mapping[str, Any], now: datetime) -> str:
+    if row["state"] in ("pending", "approved") and row["expires_at"] <= now:
+        return "expired"
+    return str(row["state"])
+
+
+def visible_to(row: Mapping[str, Any], context: Mapping[str, Any] | None, user_id: str, now: datetime) -> bool:
+    if row["policy"] != "person":
+        return False
+    if row["assignee_user_id"] is not None:
+        return str(row["assignee_user_id"]) == user_id
+    artifact_id = (context or {}).get("artifact_id")
+    if not row["owner_routed"] or artifact_id is None:
+        return False
+    from src.repositories import workflow_authority_repo, workflows_repo
+
+    workflow = workflows_repo().get(str(artifact_id))
+    if workflow is None:
+        return False
+    if workflow.get("owner_user_id") == user_id:
+        return True
+    return workflow_authority_repo().is_active_deputy(str(artifact_id), user_id, now)
+
+
+def view_approval(approval_id: str, user_id: str) -> dict[str, Any]:
+    from src.repositories import artifacts_repo, workflow_approvals_repo
+
+    repo = workflow_approvals_repo()
+    row = repo.get(approval_id)
+    if row is None:
+        raise NotEligible("no such approval")
+    context = repo.context_for([approval_id]).get(approval_id)
+    now = _now()
+    if context is None or not visible_to(row, context, user_id, now):
+        raise NotEligible("no such approval")
+    state = effective_state(row, now)
+    view = item_view(row, context)
+    if state != "pending":
+        view["content"] = None
+        view["origins"] = None
+    artifact = artifacts_repo().get(str(context["artifact_id"])) if context.get("artifact_id") else None
+    return {**view, "state": state, "workflow_title": (artifact or {}).get("title")}
 
 
 def decide_by_person(
@@ -787,6 +932,8 @@ def decide_by_person(
         in_txn=record,
         reason=cleaned or None,
     )
+    resolve_approval_notices([approval_id], "Approved" if approve else "Rejected")
+    _wake(str(decided["root_run_id"]))
     if deputy and events:
         from src.workflows.operators import Operator, notify_deputy_action
 
@@ -804,6 +951,15 @@ def decide_by_person(
             (reason or "")[:MAX_REASON_CHARS],
         )
     return decided
+
+
+def _wake(root_run_id: str) -> None:
+    try:
+        from src.workflows.engine.jobs import kick_run
+
+        kick_run(root_run_id)
+    except Exception:
+        logger.warning("the run %s could not be woken after an approval was decided", root_run_id, exc_info=True)
 
 
 def _workflow_owner(artifact_id: str) -> str:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,6 +13,37 @@ from src.workflows import approvals
 from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, WorkflowError
 
 router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+
+
+class OriginSourceOut(BaseModel):
+    kind: str = Field(
+        description="fixed, binding, step, run_input, run, loop, rework, unknown or added (a value Agnes set itself)."
+    )
+    binding: str | None = None
+    binding_kind: str | None = None
+    step: str | None = None
+    path: list[str] | None = None
+    producer: str | None = Field(
+        default=None, description="For a step source: agent, action, person, workflow or other."
+    )
+    alias: str | None = None
+    loop: str | None = Field(default=None, description="For a loop source: item or iteration.")
+    root: str | None = None
+    by: str | None = Field(
+        default=None, description="For an added source: email_sender_binding, connection_binding or agnes."
+    )
+
+
+class FieldOriginOut(BaseModel):
+    field: str
+    sources: list[OriginSourceOut]
+    declared: bool | None = Field(
+        default=None, description="False for a field the action added itself; absent in the run console."
+    )
+    sent: bool | None = Field(
+        default=None, description="On an approval, false for a declared field that was left empty and so is not sent."
+    )
+    truncated: bool = False
 
 
 class ApprovalItem(BaseModel):
@@ -36,6 +67,25 @@ class ApprovalItem(BaseModel):
     content: dict[str, Any] | None = Field(
         default=None,
         description="The exact destination, payload and evidence digests; null when the content cannot be verified.",
+    )
+    origins: list[FieldOriginOut] | None = Field(
+        default=None,
+        description=(
+            "Where the workflow takes each field of the action from, read on the server from the definition pinned "
+            "to the approval's own run. Null whenever the content is not shown or the definition does not agree with it."
+        ),
+    )
+
+
+class ApprovalDetail(ApprovalItem):
+    state: str = Field(
+        description="pending, approved, consumed, denied, expired or cancelled; a pending approval past its deadline reads expired."
+    )
+    workflow_title: str | None = Field(
+        default=None, description="The workflow's title, shown even to a reader without access to the workflow."
+    )
+    workflow_url: str | None = Field(
+        default=None, description="Where the reader may open the workflow; null when they have no access to it."
     )
 
 
@@ -75,6 +125,36 @@ def list_my_approvals(
 ) -> dict[str, list[dict[str, Any]]]:
     """Workflow approvals waiting for you: the actions you are the named approver of, or may answer as the owner or an active deputy."""
     return {"data": approvals.list_pending(require_person(user), limit, artifact_id)}
+
+
+def _workflow_url(artifact_id: str | None, user: Any) -> str | None:
+    if not artifact_id:
+        return None
+    from app.artifacts.access import at_least, effective_level
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or workflows_repo().get(artifact_id) is None:
+        return None
+    url = f"/workflows/{artifact_id}?tab=approvals"
+    level = effective_level(user, artifact)
+    if level is not None and at_least(level, "read"):
+        return url
+    if artifact.get("status") != "trashed" and workflow_authority_repo().is_active_deputy(
+        artifact_id, require_person(user), datetime.now(UTC)
+    ):
+        return url
+    return None
+
+
+@router.get("/api/workflow-approvals/{approval_id}", response_model=ApprovalDetail)
+def show_approval(approval_id: str, user: Any = Depends(get_current_user)) -> dict[str, Any]:
+    """One workflow approval, for the person it was asked of, or for the owner or an active deputy of an owner-routed one. It needs no access to the workflow itself."""
+    try:
+        detail = approvals.view_approval(approval_id, require_person(user))
+    except NotEligible as exc:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such approval"}) from exc
+    return {**detail, "workflow_url": _workflow_url(detail.get("artifact_id"), user)}
 
 
 @router.post("/api/workflow-approvals/{approval_id}/decision", response_model=DecisionOut)

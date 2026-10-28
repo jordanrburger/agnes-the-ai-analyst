@@ -8690,6 +8690,169 @@
         "title": "ApprovalDecisionBody",
         "type": "object"
       },
+      "ApprovalDetail": {
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The exact destination, payload and evidence digests; null when the content cannot be verified.",
+            "title": "Content"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "evidence_digest": {
+            "title": "Evidence Digest",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldOriginOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.",
+            "title": "Origins"
+          },
+          "owner_routed": {
+            "title": "Owner Routed",
+            "type": "boolean"
+          },
+          "payload_hash": {
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "policy": {
+            "title": "Policy",
+            "type": "string"
+          },
+          "policy_digest": {
+            "title": "Policy Digest",
+            "type": "string"
+          },
+          "reason_required": {
+            "default": false,
+            "description": "True when rejecting needs a reason, because the action sits inside a rework block that repeats with it.",
+            "title": "Reason Required",
+            "type": "boolean"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "integer"
+          },
+          "state": {
+            "description": "pending, approved, consumed, denied, expired or cancelled; a pending approval past its deadline reads expired.",
+            "title": "State",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "workflow_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow's title, shown even to a reader without access to the workflow.",
+            "title": "Workflow Title"
+          },
+          "workflow_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the reader may open the workflow; null when they have no access to it.",
+            "title": "Workflow Url"
+          }
+        },
+        "required": [
+          "id",
+          "stage",
+          "policy",
+          "owner_routed",
+          "payload_hash",
+          "evidence_digest",
+          "policy_digest",
+          "expires_at",
+          "created_at",
+          "state"
+        ],
+        "title": "ApprovalDetail",
+        "type": "object"
+      },
       "ApprovalFinding": {
         "properties": {
           "code": {
@@ -8767,6 +8930,21 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldOriginOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.",
+            "title": "Origins"
           },
           "owner_routed": {
             "title": "Owner Routed",
@@ -44396,6 +44574,56 @@
         "title": "FeedbackResolve",
         "type": "object"
       },
+      "FieldOriginOut": {
+        "properties": {
+          "declared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False for a field the action added itself; absent in the run console.",
+            "title": "Declared"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On an approval, false for a declared field that was left empty and so is not sent.",
+            "title": "Sent"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OriginSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field",
+          "sources"
+        ],
+        "title": "FieldOriginOut",
+        "type": "object"
+      },
       "FileEntry": {
         "description": "One file in a plugin / skill / agent bundle. Path is relative to the\nbundle root; size is bytes (rendered with ``humanbytes`` on the client).",
         "properties": {
@@ -67772,6 +68000,125 @@
         "title": "OpsExportTokenPresence",
         "type": "object"
       },
+      "OriginSourceOut": {
+        "properties": {
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding"
+          },
+          "binding_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Kind"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an added source: email_sender_binding, connection_binding or agnes.",
+            "title": "By"
+          },
+          "kind": {
+            "description": "fixed, binding, step, run_input, run, loop, rework, unknown or added (a value Agnes set itself).",
+            "title": "Kind",
+            "type": "string"
+          },
+          "loop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a loop source: item or iteration.",
+            "title": "Loop"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "producer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a step source: agent, action, person, workflow or other.",
+            "title": "Producer"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "OriginSourceOut",
+        "type": "object"
+      },
       "OtlpExportStatus": {
         "properties": {
           "content_export": {
@@ -78431,6 +78778,17 @@
               }
             ],
             "title": "Definition Version"
+          },
+          "field_origins": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/FieldOriginOut"
+              },
+              "type": "array"
+            },
+            "description": "Per call step of this run's own pinned definition: where the workflow takes each input from.",
+            "title": "Field Origins",
+            "type": "object"
           },
           "initiator_name": {
             "anyOf": [
@@ -103817,6 +104175,21 @@
         "title": "VersionCreate",
         "type": "object"
       },
+      "VersionRestore": {
+        "properties": {
+          "base_version": {
+            "description": "The head version you looked at; a newer head refuses the restore.",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_version"
+        ],
+        "title": "VersionRestore",
+        "type": "object"
+      },
       "VersionSubmit": {
         "properties": {
           "actions": {
@@ -107813,6 +108186,42 @@
         "title": "WorkflowReadinessOut",
         "type": "object"
       },
+      "WorkflowRestored": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "restored_from": {
+            "title": "Restored From",
+            "type": "integer"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version_number",
+          "digest",
+          "warnings",
+          "restored_from"
+        ],
+        "title": "WorkflowRestored",
+        "type": "object"
+      },
       "WorkflowSaved": {
         "properties": {
           "artifact_id": {
@@ -107966,6 +108375,18 @@
               }
             ],
             "title": "Title"
+          },
+          "undo_target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the head's \"Back to version\" goes to; null when there is none.",
+            "title": "Undo Target"
           },
           "version": {
             "anyOf": [
@@ -108185,6 +108606,17 @@
           "digest": {
             "title": "Digest",
             "type": "string"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From"
           },
           "version_number": {
             "title": "Version Number",
@@ -210099,6 +210531,71 @@
         ]
       }
     },
+    "/api/workflow-approvals/{approval_id}": {
+      "get": {
+        "description": "One workflow approval, for the person it was asked of, or for the owner or an active deputy of an owner-routed one. It needs no access to the workflow itself.",
+        "operationId": "show_approval_api_workflow_approvals__approval_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Approval",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/workflow-approvals/{approval_id}/decision": {
       "post": {
         "description": "Approve or reject one workflow action. Only a person in an interactive session may; tokens and agents are refused.",
@@ -212535,6 +213032,90 @@
           }
         },
         "summary": "Add Version",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/versions/{version}/restore": {
+      "post": {
+        "description": "Save an older version's definition as a new version. An Editor does it; the active version does not change.",
+        "operationId": "restore_version_api_workflows__artifact_id__versions__version__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRestored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Version",
         "tags": [
           "workflows"
         ]

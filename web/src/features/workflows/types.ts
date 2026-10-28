@@ -11,6 +11,10 @@ export type WorkflowDeputy = components['schemas']['WorkflowDeputyOut']
 export type WorkflowDeputies = components['schemas']['WorkflowDeputiesOut']
 export type EventWebhook = components['schemas']['EventWebhookOut']
 export type EventWebhookSecret = components['schemas']['EventWebhookSecretOut']
+export type WebhookTrigger = components['schemas']['WebhookTriggerOut']
+export type WebhookTriggerSecret = components['schemas']['WebhookTriggerSecretOut']
+export type WebhookTriggerArm = components['schemas']['WebhookTriggerPut']
+export type WebhookProvider = WebhookTriggerArm['provider']
 export type WorkflowPause = components['schemas']['WorkflowPauseOut']
 export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
 
@@ -75,6 +79,9 @@ export type WorkflowReconcileOutcome = 'accepted' | 'not_sent'
 export type WorkflowReconcile = components['schemas']['ReconcileOut']
 
 export type WorkflowApproval = components['schemas']['ApprovalItem']
+export type FieldOrigin = components['schemas']['FieldOriginOut']
+export type OriginSource = components['schemas']['OriginSourceOut']
+export type WorkflowApprovalDetail = components['schemas']['ApprovalDetail']
 export type WorkflowApprovalDecision =
   components['schemas']['app__api__workflow_approvals__DecisionOut']
 

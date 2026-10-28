@@ -176,6 +176,67 @@ class WorkflowApprovalsPgRepository:
             raise ApprovalClosed("this approval was already used")
         return dict(row), inserted is not None
 
+    def sync_notices(
+        self, approval_id: str, recipients: list[str], notice: dict[str, Any], now: datetime, departed_resolution: str
+    ) -> list[str] | None:
+        from src.repositories import notifications_inbox_repo
+
+        inbox = notifications_inbox_repo()
+        with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                return None
+            lock_root(conn, root)
+            live = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_approvals WHERE id = :id AND state = 'pending' AND expires_at > :now "
+                    "FOR UPDATE"
+                ),
+                {"id": approval_id, "now": now},
+            ).first()
+            if live is None:
+                return None
+            added = [user for user in recipients if inbox.add_on(conn, user_id=user, **notice)]
+            target = {"kind": notice["kind"], "tt": notice["target_type"], "tid": approval_id, "keep": recipients}
+            reopened = conn.execute(
+                sa.text(
+                    "UPDATE notifications SET resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
+                    "read_at = NULL, created_at = now() "
+                    "WHERE user_id = ANY(CAST(:keep AS text[])) AND event_key = :ek AND resolved_at IS NOT NULL "
+                    "AND resolution = CAST(:res AS text) RETURNING user_id"
+                ),
+                {"keep": recipients, "ek": notice["event_key"], "res": departed_resolution},
+            ).scalars()
+            added += [str(user) for user in reopened]
+            conn.execute(
+                sa.text(
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
+                    "WHERE kind = :kind AND target_type = :tt AND target_id = :tid AND resolved_at IS NULL "
+                    "AND NOT (user_id = ANY(CAST(:keep AS text[])))"
+                ),
+                {**target, "res": departed_resolution},
+            )
+        return added
+
+    def closed_with_open_notice(self, now: datetime, limit: int = 200) -> dict[str, list[str]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id, CASE WHEN a.state = 'pending' THEN 'expired' ELSE a.state END AS state "
+                    "FROM workflow_approvals a WHERE (a.state <> 'pending' OR a.expires_at <= :now) AND EXISTS ("
+                    "SELECT 1 FROM notifications n WHERE n.kind = 'workflow_approval' "
+                    "AND n.target_type = 'workflow_approval' AND n.target_id = a.id AND n.resolved_at IS NULL) "
+                    "ORDER BY a.id LIMIT :limit"
+                ),
+                {"now": now, "limit": limit},
+            ).all()
+        grouped: dict[str, list[str]] = {}
+        for approval_id, state in rows:
+            grouped.setdefault(state, []).append(approval_id)
+        return grouped
+
     def get(self, approval_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _row(
@@ -207,9 +268,11 @@ class WorkflowApprovalsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT a.*, w.owner_user_id AS workflow_owner FROM workflow_approvals a "
-                        "JOIN workflow_runs r ON r.id = a.root_run_id "
-                        "JOIN workflows w ON w.artifact_id = r.artifact_id WHERE a.id = :id FOR UPDATE OF a"
+                        "SELECT a.*, w.owner_user_id AS workflow_owner, ir.artifact_id AS invocation_artifact_id "
+                        "FROM workflow_approvals a "
+                        "JOIN workflow_invocations i ON i.id = a.invocation_id "
+                        "JOIN workflow_runs ir ON ir.id = i.run_id "
+                        "JOIN workflows w ON w.artifact_id = ir.artifact_id WHERE a.id = :id FOR UPDATE OF a"
                     ),
                     {"id": approval_id},
                 )
@@ -218,7 +281,11 @@ class WorkflowApprovalsPgRepository:
             )
             if row is None:
                 raise ApprovalClosed("no such approval")
-            if row["state"] != "pending" or row["expires_at"] <= now:
+            expired_now = conn.execute(
+                sa.text("SELECT expires_at <= clock_timestamp() FROM workflow_approvals WHERE id = :id"),
+                {"id": approval_id},
+            ).scalar()
+            if row["state"] != "pending" or row["expires_at"] <= now or expired_now:
                 raise ApprovalClosed("the approval is no longer open")
             if via != row["policy"]:
                 raise NotEligible(f"a {row['policy']} approval is decided by {row['policy']}, not {via}")
@@ -334,7 +401,7 @@ class WorkflowApprovalsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT a.id, i.contract_name, i.invocation_key, i.run_id, r.artifact_id, "
+                    "SELECT a.id, i.contract_name, i.invocation_key, i.run_id, r.artifact_id, r.activation_id, "
                     "s.step_path, s.branch, s.decision FROM workflow_approvals a "
                     "JOIN workflow_invocations i ON i.id = a.invocation_id "
                     "JOIN workflow_runs r ON r.id = i.run_id "
@@ -367,10 +434,10 @@ class WorkflowApprovalsPgRepository:
         return bool(
             conn.execute(
                 sa.text(
-                    "SELECT 1 FROM workflow_deputies d JOIN workflow_runs r ON r.artifact_id = d.artifact_id "
-                    "WHERE r.id = :root AND d.deputy_user_id = :user AND d.ends_at > clock_timestamp()"
+                    "SELECT 1 FROM workflow_deputies d WHERE d.artifact_id = :artifact "
+                    "AND d.deputy_user_id = :user AND d.ends_at > clock_timestamp()"
                 ),
-                {"root": approval["root_run_id"], "user": user_id},
+                {"artifact": approval["invocation_artifact_id"], "user": user_id},
             ).first()
         )
 
@@ -427,14 +494,13 @@ class WorkflowApprovalsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT a.* FROM workflow_approvals a JOIN workflow_runs r ON r.id = a.root_run_id "
+                    "SELECT a.* FROM workflow_approvals a JOIN workflow_invocations i ON i.id = a.invocation_id "
+                    "JOIN workflow_runs r ON r.id = i.run_id "
                     "JOIN workflows w ON w.artifact_id = r.artifact_id WHERE a.state = 'pending' "
                     "AND a.policy = 'person' AND a.expires_at > :now AND (a.assignee_user_id = :user OR "
                     "(a.owner_routed AND (w.owner_user_id = :user OR EXISTS (SELECT 1 FROM workflow_deputies d "
                     "WHERE d.artifact_id = w.artifact_id AND d.deputy_user_id = :user "
-                    "AND d.ends_at > :now)))) AND (CAST(:artifact AS VARCHAR) IS NULL OR EXISTS (SELECT 1 FROM "
-                    "workflow_invocations i JOIN workflow_runs ir ON ir.id = i.run_id WHERE i.id = a.invocation_id "
-                    "AND ir.artifact_id = :artifact)) "
+                    "AND d.ends_at > :now)))) AND (CAST(:artifact AS VARCHAR) IS NULL OR r.artifact_id = :artifact) "
                     "ORDER BY a.created_at LIMIT :limit"
                 ),
                 {"user": user_id, "now": now, "limit": limit, "artifact": artifact_id},

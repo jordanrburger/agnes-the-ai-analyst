@@ -65,16 +65,16 @@
     "thinking-orbs": "0.3.2",
     "three": "0.186.1",
     "voice-glow": "0.3.0",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.0",
     "@eslint/js": "10.0.1",
     "@keboola/agent-precheck": "0.2.5",
     "@playwright/test": "^1.54.0",
-    "@storybook/addon-a11y": "10.6.1",
-    "@storybook/addon-docs": "10.6.1",
-    "@storybook/react-vite": "10.6.1",
+    "@storybook/addon-a11y": "10.6.2",
+    "@storybook/addon-docs": "10.6.2",
+    "@storybook/react-vite": "10.6.2",
     "@tanstack/router-cli": "1.167.38",
     "@tanstack/router-plugin": "1.168.40",
     "@testing-library/jest-dom": "7.0.1",
@@ -98,10 +98,10 @@
     "pixelmatch": "^7.1.0",
     "pngjs": "^7.0.0",
     "postcss": "^8.5.28",
-    "storybook": "10.6.1",
+    "storybook": "10.6.2",
     "typescript": "^5.9.0",
     "typescript-eslint": "8.70.1",
-    "vite": "8.3.0",
-    "vitest": "5.0.1"
+    "vite": "8.3.3",
+    "vitest": "5.0.3"
   }
 }

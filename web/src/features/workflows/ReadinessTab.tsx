@@ -2,13 +2,14 @@ import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { IndexBody, Note, StateView, StatusMark, type Column } from '../../patterns'
+import { IndexBody, Note, relativeAgo, StateView, StatusMark, type Column } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { READINESS_KEY } from './keys'
 import { checkStats, checkStatus, checkTitle, plural } from './present'
 import type { WorkflowCheck, WorkflowShow } from './types'
+import { useNow } from './useNow'
 
 const ALL_COLUMNS: Column<WorkflowCheck>[] = [
   { id: 'check', header: 'Check', cell: (check) => checkTitle(check) },
@@ -40,6 +41,7 @@ export function ReadinessTab({
   const queryClient = useQueryClient()
   const id = show.artifact_id
   const version = reduced ? null : (show.version?.version_number ?? null)
+  const now = useNow()
   const [live, setLive] = useState(false)
   const local = useQuery({
     queryKey: READINESS_KEY(id, false, version),
@@ -53,6 +55,8 @@ export function ReadinessTab({
     retry: false,
   })
   const report = live && probed.data ? probed.data : local.data
+  const checking = local.isFetching || (live && probed.isFetching)
+  const checkedAt = live && probed.data ? probed.dataUpdatedAt : local.dataUpdatedAt
   const pending = local.isPending || (live && probed.isFetching)
   const error =
     (live && probed.isError ? probed.error : null) ?? (local.isError ? local.error : null)
@@ -92,7 +96,7 @@ export function ReadinessTab({
         title={report?.version_number ? `Version ${report.version_number}` : 'Readiness'}
         meta={
           report
-            ? `${plural(stats.ok, 'check')} passed${live && probed.data ? ', connections asked just now' : ''}`
+            ? `${plural(stats.ok, 'check')} passed${live && probed.data ? ', connections asked' : ''}${checkedAt > 0 ? ` · checked ${relativeAgo(checkedAt, now)}` : ''}`
             : undefined
         }
         actions={
@@ -108,8 +112,14 @@ export function ReadinessTab({
                 {probed.isFetching ? 'Asking the connections…' : 'Check connections'}
               </Button>
             )}
-            <Button type="button" variant="invisible" size="small" onClick={recheck}>
-              Check again
+            <Button
+              type="button"
+              variant="invisible"
+              size="small"
+              disabled={checking}
+              onClick={recheck}
+            >
+              {checking ? 'Checking…' : 'Check again'}
             </Button>
           </>
         }

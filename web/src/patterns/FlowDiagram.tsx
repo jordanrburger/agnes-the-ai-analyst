@@ -56,6 +56,7 @@ import {
   narrowZoom,
   overflowsNarrow,
   nextVertical,
+  occupiedLanes,
   roundedPath,
   type FlowEdgeSpec,
   type FlowGlyph,
@@ -591,7 +592,7 @@ function wantsBands(
   nodes: readonly FlowNodeSpec[],
   lanes: readonly FlowLane[] | undefined,
 ): boolean {
-  return lanes !== undefined && nodes.some((node) => lanes.some((lane) => lane.id === node.lane))
+  return occupiedLanes(nodes, lanes).size >= 2
 }
 
 function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: FlowDiagramProps) {

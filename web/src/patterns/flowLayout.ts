@@ -328,7 +328,10 @@ export function layoutKey(
 ): string {
   return [
     nodes
-      .map((n) => `${n.id}|${n.shape}|${n.parent ?? ''}|${n.lane ?? ''}|${n.branches ? 1 : 0}`)
+      .map(
+        (n) =>
+          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.lane ?? ''}|${n.branches ? 1 : 0}`,
+      )
       .join(';'),
     edges.map((e) => `${e.from}>${e.to}|${e.label ?? ''}`).join(';'),
     (lanes ?? []).map((l) => `${l.id}=${l.label}`).join(','),
@@ -479,6 +482,8 @@ const ROW_TRACK = 10
 const LABEL_MAX = 34
 const SPREAD_STEP = 24
 const STUB = 6
+const EXIT_RISE = 10
+const EXIT_CLEAR = 34
 
 interface Entry {
   id: string
@@ -518,6 +523,7 @@ interface Plan {
   ty: number
   ry: number
   stubX: number
+  exit?: 'top' | 'bottom'
   segE?: Seg
   segB?: Seg
 }
@@ -559,6 +565,20 @@ const dedupe = (points: Point[]): Point[] =>
     (p, i) => i === 0 || p.x !== (points[i - 1] as Point).x || p.y !== (points[i - 1] as Point).y,
   )
 
+export function occupiedLanes(
+  nodes: readonly FlowNodeSpec[],
+  lanes: readonly FlowLane[] | undefined,
+): Set<number> {
+  const used = new Set<number>()
+  if (!lanes) return used
+  const laneIndex = new Map(lanes.map((lane, i) => [lane.id, i]))
+  for (const spec of nodes) {
+    const i = spec.lane === undefined ? undefined : laneIndex.get(spec.lane)
+    if (i !== undefined && spec.shape !== 'group') used.add(i)
+  }
+  return used
+}
+
 export function placeLanes(
   base: FlowLayout,
   nodes: readonly FlowNodeSpec[],
@@ -567,13 +587,9 @@ export function placeLanes(
 ): FlowLayout {
   if (!lanes || lanes.length === 0 || base.vertical) return base
   const laneIndex = new Map(lanes.map((lane, i) => [lane.id, i]))
-  const used = new Set<number>()
-  for (const spec of nodes) {
-    const i = spec.lane === undefined ? undefined : laneIndex.get(spec.lane)
-    if (i !== undefined && spec.shape !== 'group') used.add(i)
-  }
+  const used = occupiedLanes(nodes, lanes)
   const occ = [...used].sort((a, b) => a - b)
-  if (occ.length === 0) return base
+  if (occ.length < 2) return base
   const occIndex = new Map(occ.map((laneDef, i) => [laneDef, i]))
   const laneCount = occ.length
   const mid = Math.floor((laneCount - 1) / 2)
@@ -1010,6 +1026,39 @@ export function placeLanes(
     segsByGutter.set(gutterIndex, [...(segsByGutter.get(gutterIndex) ?? []), seg])
     return seg
   }
+  const crowds = (source: Entry, from: number, to: number): boolean =>
+    entries.some(
+      (e) =>
+        e.kind === 'card' &&
+        e !== source &&
+        e.x < source.x + source.w &&
+        e.x + e.w > source.x &&
+        e.y < to &&
+        e.y + e.h > from,
+    )
+  const overBracket = (source: Entry, test: (b: Bracket) => boolean): boolean =>
+    brackets.some((b) => {
+      const xs = (byId.get(`S:${b.group}`) as Entry).x
+      const xj = (byId.get(`J:${b.group}`) as Entry).x
+      return xs < source.x + source.w && xj > source.x && test(b)
+    })
+  const freeAbove = (source: Entry): boolean => {
+    const top = source.y - EXIT_CLEAR
+    return (
+      !crowds(source, top, source.y) &&
+      !overBracket(
+        source,
+        (b) => (b.y1 > top && b.y1 < source.y) || (b.y1 < source.y && b.y1 + BRACKET_HEADER > top),
+      )
+    )
+  }
+  const freeBelow = (source: Entry): boolean => {
+    const base = source.y + source.h
+    return (
+      !crowds(source, base, base + EXIT_CLEAR) &&
+      !overBracket(source, (b) => b.y2 > base && b.y2 < base + EXIT_CLEAR)
+    )
+  }
   const leaving = new Map<string, Plan[]>()
   for (const plan of plans) {
     const from = byId.get(plan.link.from) as Entry
@@ -1021,10 +1070,26 @@ export function placeLanes(
   for (const [id, list] of leaving) {
     if (list.length < 2) continue
     const source = byId.get(id) as Entry
-    const step = Math.min(SPREAD_STEP, (source.h - 8) / (list.length - 1))
     const ordered = [...list].sort((p, q) => p.ty - q.ty)
-    ordered.forEach((plan, i) => {
-      plan.sy = source.y + source.h / 2 + (i - (list.length - 1) / 2) * step
+    const side = [...ordered]
+    if (specs.get(id)?.glyph === 'decision') {
+      const movable = ordered.filter((plan) => !plan.straight)
+      const first = movable[0]
+      const last = movable[movable.length - 1]
+      if (first && freeAbove(source)) {
+        first.exit = 'top'
+        first.sy = source.y - EXIT_RISE
+        side.splice(side.indexOf(first), 1)
+      }
+      if (last && last !== first && freeBelow(source)) {
+        last.exit = 'bottom'
+        last.sy = source.y + source.h + EXIT_RISE
+        side.splice(side.indexOf(last), 1)
+      }
+    }
+    const sideStep = Math.min(SPREAD_STEP, (source.h - 8) / Math.max(1, side.length - 1))
+    side.forEach((plan, i) => {
+      plan.sy = source.y + source.h / 2 + (i - (side.length - 1) / 2) * sideStep
     })
   }
   for (const plan of plans) {
@@ -1108,7 +1173,13 @@ export function placeLanes(
           ? [s, { x: s.x, y: plan.sy }, e]
           : [{ x: s.x, y: plan.sy }, { x: e.x, y: plan.sy }, e]
     } else {
-      const lead: Point[] = [{ x: s.x, y: plan.sy }]
+      const lead: Point[] = plan.exit
+        ? [
+            { x: from.x + from.w / 2, y: plan.exit === 'top' ? from.y : from.y + from.h },
+            { x: from.x + from.w / 2, y: plan.sy },
+            { x: s.x, y: plan.sy },
+          ]
+        : [{ x: s.x, y: plan.sy }]
       if (plan.ry !== plan.sy)
         lead.push({ x: plan.stubX, y: plan.sy }, { x: plan.stubX, y: plan.ry })
       if (plan.mode === 'same') {

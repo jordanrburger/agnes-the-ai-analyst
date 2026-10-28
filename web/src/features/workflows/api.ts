@@ -4,6 +4,9 @@ import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
 import type {
   EventWebhook,
   EventWebhookSecret,
+  WebhookTrigger,
+  WebhookTriggerArm,
+  WebhookTriggerSecret,
   WorkflowActivation,
   WorkflowConsent,
   WorkflowDeputies,
@@ -11,6 +14,7 @@ import type {
   WorkflowHandover,
   WorkflowApproval,
   WorkflowApprovalDecision,
+  WorkflowApprovalDetail,
   WorkflowTask,
   WorkflowTaskAnswered,
   WorkflowListItem,
@@ -139,6 +143,14 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id, deputy_user_id: deputyId } },
         }),
       ),
+    collectionName: async (id: string): Promise<string | null> => {
+      const collection = (await unwrap(
+        api.GET('/api/collections/{collection_id}', {
+          params: { path: { collection_id: id } },
+        }),
+      )) as { name?: unknown }
+      return typeof collection.name === 'string' && collection.name ? collection.name : null
+    },
     eventWebhook: (id: string): Promise<EventWebhook> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/event-webhook', {
@@ -167,6 +179,35 @@ export function workflowsApi(api: ApiClient) {
     reenableEventWebhook: (id: string): Promise<EventWebhook> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/event-webhook/reenable', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
+    webhookTrigger: (id: string): Promise<WebhookTrigger> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/webhook-trigger', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
+    armWebhookTrigger: (id: string, arm: WebhookTriggerArm): Promise<WebhookTriggerSecret> =>
+      unwrap(
+        api.PUT('/api/workflows/{artifact_id}/webhook-trigger', {
+          params: { path: { artifact_id: id } },
+          body: arm,
+        }),
+      ),
+    rotateWebhookTriggerSecret: (
+      id: string,
+      secret: string | null,
+    ): Promise<WebhookTriggerSecret> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/webhook-trigger/rotate-secret', {
+          params: { path: { artifact_id: id } },
+          body: { secret },
+        }),
+      ),
+    disarmWebhookTrigger: (id: string) =>
+      unwrap(
+        api.DELETE('/api/workflows/{artifact_id}/webhook-trigger', {
           params: { path: { artifact_id: id } },
         }),
       ),
@@ -241,6 +282,12 @@ export function workflowsApi(api: ApiClient) {
           }),
         )
       ).data,
+    approval: (approvalId: string): Promise<WorkflowApprovalDetail> =>
+      unwrap(
+        api.GET('/api/workflow-approvals/{approval_id}', {
+          params: { path: { approval_id: approvalId } },
+        }),
+      ),
     decideApproval: (
       approvalId: string,
       decision: 'approve' | 'reject',

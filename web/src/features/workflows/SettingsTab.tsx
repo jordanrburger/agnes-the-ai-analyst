@@ -5,6 +5,7 @@ import { ConsentsSection } from './ConsentsSection'
 import { DeputiesSection } from './DeputiesSection'
 import { EventWebhookSection } from './EventWebhookSection'
 import { HandoverSection } from './HandoverSection'
+import { WebhookTriggerSection } from './WebhookTriggerSection'
 import { personLabel, type WorkflowState } from './present'
 import type { Role } from './useControls'
 import type { Viewer, WorkflowShow } from './types'
@@ -54,6 +55,7 @@ export function SettingsTab({
       </SectionCard>
       <ConsentsSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
       <DeputiesSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
+      {isOwner && <WebhookTriggerSection api={api} show={show} />}
       {isOwner && <EventWebhookSection api={api} show={show} />}
       {isOwner && <HandoverSection api={api} show={show} />}
     </div>

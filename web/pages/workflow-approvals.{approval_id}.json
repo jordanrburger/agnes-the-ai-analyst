@@ -1,0 +1,15 @@
+{
+  "path": "/workflow-approvals/{approval_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Workflow approval",
+    "chrome": "app",
+    "guard": "agent_workflows",
+    "admin": false,
+    "entity": "workflow_approval"
+  }
+}

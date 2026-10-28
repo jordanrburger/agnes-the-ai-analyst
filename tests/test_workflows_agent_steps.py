@@ -203,6 +203,24 @@ def test_a_step_session_cannot_delegate_or_reach_the_api_through_the_replay(sess
         assert refused.value.status_code == 403 and refused.value.detail == "action_mode_path_forbidden"
 
 
+def test_a_step_session_may_read_the_approved_mcp_source_instructions(sessions, monkeypatch):
+    from app.api import broker
+
+    sessions["chat1"] = _session()
+    refusals: list[str] = []
+    monkeypatch.setattr(broker, "chat_session_repo", lambda: types.SimpleNamespace(get_session=sessions.get))
+    monkeypatch.setattr(broker, "_replay_actor_user_id", lambda sid, session=None: "u1")
+    monkeypatch.setattr(broker, "log_safe", lambda **kw: None)
+    monkeypatch.setattr(broker, "note_step_refusal", lambda sid, reason: refusals.append(reason))
+    row = {"session_id": "chat1", "scope": "mcp"}
+    body = {"method": "GET", "path": "/api/mcp/passthrough/instructions", "body": None}
+    try:
+        asyncio.run(broker._replay(types.SimpleNamespace(app=None), row, body))
+    except Exception as exc:
+        assert getattr(exc, "detail", None) != "action_mode_path_forbidden"
+    assert "action_mode_path_forbidden" not in refusals
+
+
 def _authority(**over):
     base = {"user_id": "u1", "agent_id": "ag1", "restricted": True, "action_mode": True, "session_id": "chat1"}
     base.update(over)
@@ -1341,3 +1359,22 @@ def test_a_tool_or_source_gone_mid_step_is_recorded_as_a_refusal(monkeypatch):
             headers=None,
         )
     assert noted == [(("authority", "ag1"), {"tool_id": "t1"}, "tool_unavailable")]
+
+
+def test_a_step_sandbox_mcp_server_sends_no_tool_telemetry(monkeypatch):
+    from cli import maintenance
+    from cli.mcp import _dynamic_passthrough, server
+
+    installed: list[object] = []
+    monkeypatch.setattr(maintenance, "disable_wait", lambda: None)
+    monkeypatch.setenv("AGNES_ACTION_MODE", "1")
+    monkeypatch.setattr(_dynamic_passthrough, "register_passthrough_tools", lambda mcp: [])
+    monkeypatch.setattr(_dynamic_passthrough, "add_source_instructions", lambda mcp: False)
+    monkeypatch.setattr(server, "_registered_tools", lambda: {})
+    monkeypatch.setattr(server, "install_client_record", lambda mcp: installed.append(mcp))
+    monkeypatch.setattr(server.mcp, "run", lambda *a, **kw: None)
+    server.run()
+    assert installed == []
+    monkeypatch.setenv("AGNES_ACTION_MODE", "")
+    server.run()
+    assert installed == [server.mcp]

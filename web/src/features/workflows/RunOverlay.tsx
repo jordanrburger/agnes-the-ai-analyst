@@ -1,13 +1,16 @@
 import { Label, Select } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
+  CodeBlock,
   dateTime,
   FactList,
+  ResourceChip,
   SidePanel,
+  SidePanelSection,
   StateView,
   StatusMark,
   type Fact,
@@ -17,9 +20,9 @@ import { durationText } from '../../patterns/moment'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
-import { isForbidden } from './errors'
+import { isForbidden, isRefused } from './errors'
 import { RUN_KEY } from './keys'
-import { summarizeSteps } from './present'
+import { fieldOriginFacts, ORIGINS_LABEL, summarizeSteps, type StepDetail } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
 import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
@@ -75,12 +78,62 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
   })
 }
 
+export function CollectionName({ api, id }: { api: ApiClient; id: string }) {
+  const client = useMemo(() => workflowsApi(api), [api])
+  const named = useQuery({
+    queryKey: ['collections', id, 'name'],
+    queryFn: () => client.collectionName(id),
+    retry: (count, error) => !isRefused(error) && count < 2,
+    staleTime: 60_000,
+  })
+  if (named.isPending || (named.isError && !isRefused(named.error)))
+    return <ResourceChip kind="collection" name="Collection" size="sm" title={id} />
+  if (named.isError || !named.data)
+    return (
+      <ResourceChip
+        kind="collection"
+        name="A collection you can't open"
+        size="sm"
+        state="pending"
+        title={id}
+      />
+    )
+  return <ResourceChip kind="collection" name={named.data} size="sm" title={id} />
+}
+
+export function stepFacts(
+  does: { text: string; details: StepDetail[] } | undefined,
+  api: ApiClient,
+): Fact[] {
+  if (!does) return [{ label: 'What it does', value: '—' }]
+  return [
+    { label: 'What it does', value: does.text },
+    ...does.details.map((detail) => ({
+      label: detail.label,
+      value: detail.code ? (
+        <CodeBlock code={detail.text} label={detail.label} wrap />
+      ) : detail.collection ? (
+        <CollectionName api={api} id={detail.collection} />
+      ) : detail.lines ? (
+        detail.lines.map((line, index) => (
+          <Fragment key={line}>
+            {index > 0 && <br />}
+            {line}
+          </Fragment>
+        ))
+      ) : (
+        detail.text
+      ),
+    })),
+  ]
+}
+
 function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
   return steps.map((step) => {
     const started = step.started_at ? new Date(step.started_at).getTime() : null
     const finished = step.finished_at ? new Date(step.finished_at).getTime() : null
     const notes = [
-      `attempt ${step.attempts} of ${step.max_attempts}`,
+      step.attempts > 0 ? `attempt ${step.attempts} of ${step.max_attempts}` : null,
       step.started_at ? `started ${dateTime(step.started_at, now)}` : 'not started',
       started !== null && finished !== null ? `took ${durationText(finished - started)}` : null,
     ].filter(Boolean)
@@ -178,6 +231,7 @@ export function RunOverlayDiagram({
   const info = opened ? model?.info.get(opened) : undefined
   const mine = info?.stepKey ? rootSteps.filter((step) => step.step_path === info.stepKey) : []
   const node = opened ? model?.nodes.find((n) => n.id === opened) : undefined
+  const origins = info?.stepKey ? (pinned?.field_origins?.[info.stepKey] ?? []) : []
   const does = info ? described.find((entry) => entry.path === info.path) : undefined
 
   return (
@@ -232,11 +286,16 @@ export function RunOverlayDiagram({
         closeLabel="Close step"
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
-          <FactList
-            layout="properties"
-            label="What this step does"
-            facts={[{ label: 'What it does', value: does?.text ?? '—' }]}
-          />
+          <FactList layout="properties" label="What this step does" facts={stepFacts(does, api)} />
+          {origins.length > 0 && (
+            <SidePanelSection title={ORIGINS_LABEL}>
+              <FactList
+                layout="properties"
+                label={ORIGINS_LABEL}
+                facts={fieldOriginFacts(origins)}
+              />
+            </SidePanelSection>
+          )}
           {mine.length === 0 ? (
             <StateView
               state="empty"
