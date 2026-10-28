@@ -1362,9 +1362,11 @@ def test_a_tool_or_source_gone_mid_step_is_recorded_as_a_refusal(monkeypatch):
 
 
 def test_a_step_sandbox_mcp_server_sends_no_tool_telemetry(monkeypatch):
+    from cli import maintenance
     from cli.mcp import _dynamic_passthrough, server
 
     installed: list[object] = []
+    monkeypatch.setattr(maintenance, "disable_wait", lambda: None)
     monkeypatch.setenv("AGNES_ACTION_MODE", "1")
     monkeypatch.setattr(_dynamic_passthrough, "register_passthrough_tools", lambda mcp: [])
     monkeypatch.setattr(_dynamic_passthrough, "add_source_instructions", lambda mcp: False)
