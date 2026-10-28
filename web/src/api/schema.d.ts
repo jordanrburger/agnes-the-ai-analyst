@@ -32591,6 +32591,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Version
+         * @description Save an older version's definition as a new version. An Editor does it; the active version does not change.
+         */
+        post: operations["restore_version_api_workflows__artifact_id__versions__version__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/webhook-trigger": {
         parameters: {
             query?: never;
@@ -70051,6 +70071,14 @@ export interface components {
              */
             yaml?: string | null;
         };
+        /** VersionRestore */
+        VersionRestore: {
+            /**
+             * Base Version
+             * @description The head version you looked at; a newer head refuses the restore.
+             */
+            base_version: number;
+        };
         /** VersionSubmit */
         VersionSubmit: {
             /**
@@ -71395,6 +71423,19 @@ export interface components {
             /** Version Number */
             version_number?: number | null;
         };
+        /** WorkflowRestored */
+        WorkflowRestored: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Digest */
+            digest: string;
+            /** Restored From */
+            restored_from: number;
+            /** Version Number */
+            version_number: number;
+            /** Warnings */
+            warnings: components["schemas"]["IssueOut"][];
+        };
         /** WorkflowSaved */
         WorkflowSaved: {
             /** Artifact Id */
@@ -71444,6 +71485,11 @@ export interface components {
             paused?: components["schemas"]["PausedOut"] | null;
             /** Title */
             title?: string | null;
+            /**
+             * Undo Target
+             * @description The version the head's "Back to version" goes to; null when there is none.
+             */
+            undo_target?: number | null;
             version?: components["schemas"]["WorkflowVersionOut"] | null;
             /** Versions */
             versions: components["schemas"]["WorkflowVersionOut"][];
@@ -71530,6 +71576,8 @@ export interface components {
             } | null;
             /** Digest */
             digest: string;
+            /** Restored From */
+            restored_from?: number | null;
             /** Version Number */
             version_number: number;
             /** Yaml */
@@ -141607,6 +141655,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowSaved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_version_api_workflows__artifact_id__versions__version__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRestore"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRestored"];
                 };
             };
             /** @description Not authenticated */
