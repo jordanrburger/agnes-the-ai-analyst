@@ -180,7 +180,10 @@ def workflow_reconcile(
 
 @form_app.command("show")
 def form_show(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
-    """Show the form that starts a workflow: its fields and the activation it belongs to."""
+    """Show the form that starts a workflow.
+
+    Lists its fields and the activation it belongs to.
+    """
     resp = api_get(f"/api/workflows/{artifact_id}/form")
     if resp.status_code != 200:
         _fail(resp)
@@ -207,7 +210,10 @@ def form_submit(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Submit the form and start a run. Prints the key so a lost answer can be retried safely."""
+    """Submit the form and start a run.
+
+    Prints the key first, so a lost answer can be retried safely with --key.
+    """
     answers = _read_input(input_text)
     if activation is None:
         shown = api_get(f"/api/workflows/{artifact_id}/form")
