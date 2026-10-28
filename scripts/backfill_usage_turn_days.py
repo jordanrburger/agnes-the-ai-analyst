@@ -1,6 +1,6 @@
 """Rebuild ``usage_turn_days``, the per-day rollup of ``usage_turns`` (migrations
 ``0393_usage_turn_days``, ``0409_usage_turn_days_model``,
-``0418_usage_turn_days_long_prompt`` and ``0427_usage_turn_prompts``), on an
+``0418_usage_turn_days_long_prompt`` and ``0428_usage_turn_prompts``), on an
 instance whose ``usage_turns`` was too large for the migration to populate in
 place, and optionally re-project live telemetry sessions so their turns carry
 prompt counts.
