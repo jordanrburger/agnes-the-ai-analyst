@@ -60,13 +60,11 @@ describe('Workflow detail', () => {
     Element.prototype.scrollIntoView = scrolled
     vi.stubGlobal(
       'matchMedia',
-      vi
-        .fn()
-        .mockReturnValue({
-          matches: false,
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-        }),
+      vi.fn().mockReturnValue({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }),
     )
     renderAt(PAGE)
     fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Ask' }))
