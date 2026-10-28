@@ -609,10 +609,16 @@ describe('Workflow detail', () => {
     renderAt(`${PAGE}?activate=2`, {
       [`GET /api/workflows/${WF_ID}/readiness`]: (req) => {
         if (new URL(req.url).searchParams.get('probe') === 'true')
-          return probeDown ? json({ detail: 'down' }, 500) : json({ ...READINESS_RED, probe_scope: 'live' })
+          return probeDown
+            ? json({ detail: 'down' }, 500)
+            : json({ ...READINESS_RED, probe_scope: 'live' })
         return fixed
           ? json(READINESS_RED)
-          : json({ ...READINESS_RED, blocking_count: 1, checks: [check({ message: 'Slack is not set up' })] })
+          : json({
+              ...READINESS_RED,
+              blocking_count: 1,
+              checks: [check({ message: 'Slack is not set up' })],
+            })
       },
     })
     const dialog = await screen.findByRole('dialog')

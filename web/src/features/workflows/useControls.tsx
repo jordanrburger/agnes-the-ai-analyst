@@ -324,7 +324,10 @@ export function useWorkflowControls(
             cleared; read the changes below and confirm again.
           </Note>
         )}
-        {(shownBlockers.length > 0 || problem !== undefined || needsRecheck || recheckError !== undefined) && (
+        {(shownBlockers.length > 0 ||
+          problem !== undefined ||
+          needsRecheck ||
+          recheckError !== undefined) && (
           <div>
             <Button
               type="button"
