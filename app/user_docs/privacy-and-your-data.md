@@ -212,7 +212,8 @@ that only a **super admin** can hand out:
 - **Transcript access** to read other people's conversations and what is
   derived from them (session transcripts and their summaries, other people's
   agent runs, opening {{ brand }} as another person).
-- **Audit log access** to read the audit trail of everyone.
+- **Audit log access** to read the audit trail of everyone, except the entries
+  recording what went into a person's own memory, which only that person sees.
 
 A Content admin without them still sees how {{ brand }} is used (sessions,
 tokens, cost, tools, adoption), and everyone still reads their own audit

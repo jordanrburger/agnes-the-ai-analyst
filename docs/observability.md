@@ -164,7 +164,7 @@ their own usage with `agnes query` instead of an admin page:
 | `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
 | `agnes_sessions_everyone` | `usage_session_summary` (fixed column list) | only with `usage_visible_to_everyone` on: every session except other people's private ones, for every signed-in person including admins |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
-| `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
+| `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off), except another person's personal-capture rows |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
 | `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
@@ -784,6 +784,17 @@ the three purposes as one `personal_memory` group, so it gives cost and volume
 but not how far a statement got. Migration `0371_llm_calls_personal_opaque`
 applies the same to ledger rows recorded before; spans an OTLP collector has
 already received are out of its reach.
+
+**Personal-capture audit rows.** The audit actions that record what went into a
+person's own memory (`OWNER_ONLY_ACTIONS` in `src/audit_events.py`:
+`memory.personal_capture` and `standing_instruction.capture`) are listed only to
+that person. `agnes_audit`, the Activity timeline with its facets and KPI cards,
+and the per-person activity page leave out another person's rows, and the
+"active users today" pulse does not count them. The rows carry the note id and
+its status, never the signal, the turns or the conversation;
+migration `0423_audit_capture_opaque` removes those ids from rows written
+before. Instance-wide aggregates (the slow-actions list) still count them,
+since they never break down by person.
 
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501

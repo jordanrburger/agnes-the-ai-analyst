@@ -101,6 +101,13 @@ def _personal_purpose_rows() -> str:
     return f"CAST(purpose AS VARCHAR) IN ({listed})"
 
 
+def _owner_only_audit_rows() -> str:
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
+    listed = ", ".join("'" + action.replace("'", "''") + "'" for action in sorted(OWNER_ONLY_ACTIONS))
+    return f"CAST(action AS VARCHAR) IN ({listed})"
+
+
 def _ops_table(name: str, display_name: str, summary: str, columns: dict[str, str]) -> InternalTable:
     return InternalTable(
         registry_id=f"agnes_ops_{name}",
@@ -276,8 +283,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "instance — API calls, queries, syncs, admin operations. You see "
             "your own rows; everyone's rows need the audit log access right on "
             "a full-surface credential (an admin holds it unless the instance "
-            "reserves it to named people). Server-side only; query with `agnes query`."
+            "reserves it to named people), except the rows recording what went into "
+            "another person's own memory, which only that person sees. "
+            "Server-side only; query with `agnes query`."
         ),
+        owner_only_rows=_owner_only_audit_rows(),
         column_descriptions={
             "timestamp": "When the action happened.",
             "user_id": "Who performed it (users.id); the row-level filter keys on this.",

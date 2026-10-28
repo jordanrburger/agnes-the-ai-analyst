@@ -143,6 +143,7 @@ def facets(
             source=source,
             trail=trail,
             include_self_reads=include_self_reads,
+            viewer_id=_user["id"],
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -230,6 +231,7 @@ def kpis(
             source=source,
             trail=trail,
             include_self_reads=include_self_reads,
+            viewer_id=_user["id"],
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

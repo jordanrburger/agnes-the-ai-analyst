@@ -216,6 +216,7 @@ def activity_timeline(
             q=q,
             source=source,
             include_self_reads=include_self_reads,
+            viewer_id=user["id"],
             cursor=cursor,
             limit=limit,
         )

@@ -468,7 +468,7 @@ def list_user_activity(
     _resolve_user(user_id, conn)
 
     audit = audit_repo()
-    rows, _ = audit.query(user_id=user_id, limit=limit + offset)
+    rows, _ = audit.query(user_id=user_id, viewer_id=user["id"], limit=limit + offset)
     # Apply offset via slicing — cursor-based pagination is per-page only
     rows = rows[offset : offset + limit]
 
@@ -485,7 +485,7 @@ def list_user_activity(
             except (ValueError, TypeError):
                 pass
 
-    total = audit_repo().count_for_user(user_id)
+    total = audit_repo().count_for_user(user_id, viewer_id=user["id"])
 
     try:
         audit_repo().log(
