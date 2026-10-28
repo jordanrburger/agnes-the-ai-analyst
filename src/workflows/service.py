@@ -299,23 +299,27 @@ def restore_version(
     return {**saved, "restored_from": version_number}
 
 
+def undo_target_in(lineage: dict[int, int | None]) -> int | None:
+    if not lineage:
+        return None
+    numbers = sorted(lineage)
+
+    def prev(number: int, seen: frozenset[int]) -> int | None:
+        if number in seen:
+            return None
+        origin = lineage.get(number)
+        if origin is not None and origin < number:
+            return prev(origin, seen | {number})
+        lower = [n for n in numbers if n < number]
+        return lower[-1] if lower else None
+
+    return prev(numbers[-1], frozenset())
+
+
 def undo_target(artifact_id: str) -> int | None:
     from src.repositories import workflows_repo
 
-    lineage = workflows_repo().restored_from_map(artifact_id)
-    if not lineage:
-        return None
-
-    def prev(number: int, seen: frozenset[int]) -> int | None:
-        if number <= 1 or number in seen:
-            return None
-        origin = lineage.get(number)
-        if origin is not None and origin in lineage and origin < number:
-            return prev(origin, seen | {number})
-        candidate = number - 1
-        return candidate if candidate in lineage else None
-
-    return prev(max(lineage), frozenset())
+    return undo_target_in(workflows_repo().restored_from_map(artifact_id))
 
 
 def _version_view(row: dict[str, Any], *, with_definition: bool) -> dict[str, Any]:

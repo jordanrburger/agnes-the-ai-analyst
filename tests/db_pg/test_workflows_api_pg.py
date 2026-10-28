@@ -196,7 +196,12 @@ def test_restoring_a_version_records_its_lineage_and_the_undo_target_skips_disca
     wf_id = _three_versions(c, tok)
     path = f"/api/workflows/{wf_id}"
 
-    assert _restore(c, tok, wf_id, 2, 2).status_code == 409
+    stale = _restore(c, tok, wf_id, 2, 2)
+    assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "base_not_head")
+    from src.repositories import artifacts_repo, workflows_repo
+
+    assert workflows_repo().latest_version(wf_id)["version_number"] == 3
+    assert artifacts_repo().get(wf_id)["head_version"] == 3
     assert _restore(c, tok, wf_id, 99, 3).status_code == 404
     done = _restore(c, tok, wf_id, 2, 3)
     assert done.status_code == 201, done.text
@@ -230,7 +235,8 @@ def test_a_restore_needs_an_editor_the_switch_and_a_live_workflow(state_backend,
     switch["on"] = True
 
     assert c.delete(f"/api/artifacts/{wf_id}", headers=owner).status_code == 204
-    assert _restore(c, owner, wf_id, 1, 3).status_code >= 400
+    trashed = _restore(c, owner, wf_id, 1, 3)
+    assert (trashed.status_code, trashed.json()["detail"]["error"]) == (409, "invalid_state")
 
 
 @pytest.mark.pg_only
