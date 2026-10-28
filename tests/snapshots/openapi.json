@@ -108994,6 +108994,42 @@
             "title": "Code",
             "type": "string"
           },
+          "fix_actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who has to act: owner, admin, person:<name> or none.",
+            "title": "Fix Actor"
+          },
+          "fix_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An internal Agnes path where it can be done; only given to someone who may open that page.",
+            "title": "Fix Link"
+          },
+          "fix_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain text saying what to do about this check.",
+            "title": "Fix Text"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -109010,6 +109046,14 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "steps": {
+            "description": "The workflow steps this check affects.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepRefOut"
+            },
+            "title": "Steps",
+            "type": "array"
           },
           "subject": {
             "anyOf": [
@@ -109736,6 +109780,11 @@
             ],
             "title": "Authority Epoch"
           },
+          "blocking_count": {
+            "description": "Checks that block activation, not counting disclosures to confirm.",
+            "title": "Blocking Count",
+            "type": "integer"
+          },
           "changes": {
             "anyOf": [
               {
@@ -109784,6 +109833,16 @@
             "title": "Duration Ms",
             "type": "integer"
           },
+          "probe_scope": {
+            "description": "live: at least one connection was asked in this check; recent: connections were judged from recent answers only; local: connections were not checked.",
+            "enum": [
+              "local",
+              "recent",
+              "live"
+            ],
+            "title": "Probe Scope",
+            "type": "string"
+          },
           "probed_connections": {
             "title": "Probed Connections",
             "type": "integer"
@@ -109791,6 +109850,11 @@
           "ready": {
             "title": "Ready",
             "type": "boolean"
+          },
+          "to_confirm_count": {
+            "description": "Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks.",
+            "title": "To Confirm Count",
+            "type": "integer"
           },
           "version_number": {
             "anyOf": [
@@ -109810,7 +109874,10 @@
           "checks",
           "disclosure",
           "duration_ms",
-          "probed_connections"
+          "probed_connections",
+          "blocking_count",
+          "to_confirm_count",
+          "probe_scope"
         ],
         "title": "WorkflowReadinessOut",
         "type": "object"
@@ -110075,6 +110142,24 @@
           "change"
         ],
         "title": "WorkflowStepChangeOut",
+        "type": "object"
+      },
+      "WorkflowStepRefOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "WorkflowStepRefOut",
         "type": "object"
       },
       "WorkflowTaskAnswerBody": {

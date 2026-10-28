@@ -72,6 +72,15 @@ def workflow_readiness(
 def _echo_readiness(body: dict[str, Any]) -> None:
     verdict = "READY" if body["ready"] else "NOT READY"
     typer.echo(f"{verdict}: v{body['version_number']} {body['digest']} ({body['duration_ms']} ms)")
+    if "blocking_count" in body:
+        scope = {
+            "live": "connections checked live",
+            "recent": "connections judged from recent answers",
+        }.get(body.get("probe_scope"), "local checks only; connections not checked live")
+        typer.echo(
+            f"  {body['blocking_count']} checks need attention, {body['to_confirm_count']} disclosures not yet "
+            f"confirmed for this version ({scope}). Activating again asks to confirm every disclosure."
+        )
     changes = body.get("changes")
     if changes is not None:
         if changes["against_version"] is None:
@@ -85,11 +94,22 @@ def _echo_readiness(body: dict[str, Any]) -> None:
         if changes["other"]:
             typer.echo(f"    other settings changed: {', '.join(changes['other'])}")
     for check in body["checks"]:
-        if check["status"] != "ok":
+        if check["status"] != "ok" or check["code"] == "disclosure_acknowledged":
             where = f" {check['path']}" if check["path"] else ""
             typer.echo(f"  {_STATUS_MARK[check['status']]}{where}: {check['message']} [{check['code']}]")
+            _echo_fix(check)
     for pair in body["disclosure"]["acknowledgements_required"]:
         typer.echo(f"  acknowledge with --acknowledge {pair['pair_id']}: {pair['text']}")
+
+
+def _echo_fix(check: dict[str, Any]) -> None:
+    if check.get("steps"):
+        typer.echo(f"      steps: {', '.join(step['label'] for step in check['steps'])}")
+    if check.get("fix_text"):
+        who = f" ({check['fix_actor']})" if check.get("fix_actor") and check["fix_actor"] != "none" else ""
+        typer.echo(f"      fix{who}: {check['fix_text']}")
+    if check.get("fix_link"):
+        typer.echo(f"      where: {check['fix_link']}")
 
 
 @workflow_app.command("activate", rich_help_panel="Run and own")

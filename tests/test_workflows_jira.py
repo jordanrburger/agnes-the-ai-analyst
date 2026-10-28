@@ -222,6 +222,7 @@ def _readiness_run(monkeypatch, outcome, definition=None):
     monkeypatch.setattr(jira, "fetch_required_fields", fetch)
     run = readiness._Run("wf", datetime.now(UTC))
     readiness._jira_checks(run, definition or _definition(), "owner", True)
+    assert run.asked == len(fetch_subjects) > 0
     return [(c.code, c.status) for c in run.checks]
 
 
