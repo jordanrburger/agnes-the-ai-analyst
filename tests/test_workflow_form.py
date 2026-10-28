@@ -152,3 +152,30 @@ def test_a_service_account_or_system_identity_cannot_use_a_form():
         with pytest.raises(HTTPException) as refused:
             _person({"id": "u2", "kind": kind})
         assert refused.value.status_code == 403
+
+
+def test_a_blank_or_padded_choice_is_refused_in_the_definition():
+    for word in (" ", "padded ", " padded"):
+        definition = copy.deepcopy(BASE)
+        definition["trigger"]["form"]["fields"] = {"choice": ["normal", word]}
+        assert "invalid_trigger" in _codes(definition), repr(word)
+
+
+def test_a_chat_or_connector_session_cannot_use_a_form_but_a_person_session_and_token_can():
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.auth.dependencies import require_person_credential
+
+    person = {"id": "u1", "kind": "human"}
+
+    def ask(payload):
+        return require_person_credential(SimpleNamespace(state=SimpleNamespace(token_payload=payload)), person)
+
+    assert ask({"typ": "session"}) is person
+    assert ask({"typ": "pat"}) is person
+    for payload in ({"typ": "session", "scope": "chat"}, {"typ": "session", "scope": "mcp-oauth"}):
+        with pytest.raises(HTTPException) as refused:
+            ask(payload)
+        assert refused.value.status_code == 403

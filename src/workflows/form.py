@@ -131,6 +131,9 @@ def compile_fields(fields: Any) -> tuple[dict[str, Any] | None, list[tuple[str, 
         if "enum" in compiled and any(len(option) > MAX_STRING_CHARS for option in compiled["enum"]):
             problems.append((path, f"a list of allowed words has words of at most {MAX_STRING_CHARS} characters"))
             continue
+        if "enum" in compiled and any(option != option.strip() or not option for option in compiled["enum"]):
+            problems.append((path, "a list of allowed words has an empty word or one with spaces at either end"))
+            continue
         if "enum" in compiled and any(_unsubmittable(option) for option in compiled["enum"]):
             problems.append((path, "a list of allowed words has a word with a control character or invalid text"))
             continue
