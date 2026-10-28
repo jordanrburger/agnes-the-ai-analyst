@@ -73,6 +73,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/runs": ("workflow runs", "workflow_runs"),
     "/api/workflows/{artifact_id}/runs/summary": ("workflow runs-summary", "workflow_runs_summary"),
     "/api/workflows/{artifact_id}/test-runs": ("workflow test-run", "workflow_test_run"),
+    "/api/workflows/{artifact_id}/form": ("workflow form show", "workflow_form"),
+    "/api/workflows/{artifact_id}/form-runs": ("workflow form submit", "workflow_form_submit"),
     "/api/workflow-runs/{run_id}": ("workflow run-show", "workflow_run_show"),
     "/api/workflow-runs/{run_id}/cancel": ("workflow cancel", "workflow_cancel_run"),
     "/api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": ("workflow reconcile", "workflow_reconcile"),
@@ -539,6 +541,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
     "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),

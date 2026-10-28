@@ -55,7 +55,10 @@ destinations). Use only actions listed there. Today they are
 `slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
 and `agnes.search_collection` when the contracts list them (the instance turned
 on data reads): an agent step has no data tool, so read the data in a `call`
-step and pass the result to the agent as `input`. If the user needs
+step and pass the result to the agent as `input`. `web.fetch` (when listed) reads
+up to five public https pages from domains bound with `web_domain` bindings; the
+urls are written in the workflow or taken from a link an earlier fetch returned,
+and every outside write in such a workflow needs `approval: person`. If the user needs
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 
@@ -75,7 +78,10 @@ validate it and continue as below.
 YAML or JSON. Keep it small.
 
 - `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
-  cron, `{webhook: true}` or `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
+  cron, `{webhook: true}`, `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`,
+  or `{form: {fields: {title: string, "level?": [low, high]}, by: [$bindings.person]}}`
+  to start from a form: flat shorthand fields only, and nobody in `by` may also be a
+  `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
@@ -85,6 +91,10 @@ YAML or JSON. Keep it small.
 - Agent output may fill content, never a destination: channels, issues,
   projects and artifacts are fixed values or `$bindings.<name>`.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
+- `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
+  international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or
+  `en`). It always needs `approval: person($bindings.<person>)`; never offer it with `none` or an agent approval.
+  Its output (outcome, summary, quotes of the transcript) is untrusted content like any reply.
 - `rework: {max_repeats: 1-5, do: [...]}` sends the flow back to the start of the block when an approval
   inside it is rejected, with `$rework.feedback.reason` (untrusted text) for the steps to use. Use it when a person
   or reviewer agent may say "do it again, but...". It needs a write with an approval inside; a write other than

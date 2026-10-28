@@ -67,8 +67,8 @@ Serverless Workflow 1.0 so import and export can follow.
 | Part | Meaning |
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
-| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>`, or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
-| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`) or `connection` |
+| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>`, or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `form: {fields, by?}` (a person submits a form, see [Start from a form](#start-from-a-form)), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
+| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`), `web_domain` (only with `workflow_web_reads`) or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
@@ -173,10 +173,12 @@ releases refuse to activate or dispatch it.
 | `linear.create_comment` | write | once | `issue` |
 | `slack.post_message` | write | once | `channel` |
 | `jira.create_issue` (switch `workflow_jira_actions`) | write | once | `project`, a `jira_project` binding only |
+| `phone.call` (switch `workflow_phone_calls`, also needs `voice_calls`) | write | once | `to`, a `phone` binding only; asynchronous: the step finishes when the call's result is published |
 | `artifact.update` | write | keyed | `artifact` |
 | `agent.start` | write | once | `agent`; written as an `agent` step |
 | `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
 | `agnes.search_collection` | read | safe | `collection`, a `collection` binding; needs `workflow_data_reads` |
+| `web.fetch` | read | safe | `domains[]`, `web_domain` bindings; needs `workflow_web_reads` |
 
 Retry classes: `safe` reads may be retried; `keyed` writes carry a key the
 service honours; `once` writes get at most one attempt, and a lost reply is an
@@ -218,6 +220,58 @@ The answer holds `results` (`text`, `filename`, `score`, `source_url`) and `sour
 read source, each pair of source and destination the workflow can reach (a Slack channel, a Linear issue, an
 artifact) needs the owner's acknowledgement at activation. A query whose tables cannot be identified at that moment
 is an unknown source and blocks the destination. With `workflow_email_send` on, data read from tables or a collection may also reach an email recipient, and with `workflow_jira_actions` on a Jira project; a reply read with `email.find_replies` may reach a Slack channel, a Jira project or an artifact. These pairs need the owner's acknowledgement like the others, and the sender's consent digest covers every source that can reach an email.
+
+### Web pages for agents
+
+With the `workflow_web_reads` switch on, the `web.fetch` read contract lets a workflow read public web pages and hand their
+text to an agent step as input, the same way data reads do. There is no web search: a workflow names the pages itself.
+Naming `web.fetch` in an agent step's `tools` is refused at save. It uses `credential_source: owner_service` only so
+that the owner's activation and authority are checked like any other read; it sends no credentials of any kind.
+
+**Domains.** A `web_domain` binding is one exact lowercase ASCII (punycode) host such as `example.com`. There are no
+wildcards: an author lists each host (`example.com` and `www.example.com`), and a value with `*`, a port, a path, a
+trailing dot, an IP address or a non-ASCII name is refused at save. The step's `domains` input lists the bindings it
+may use (`$bindings.x`, never a literal), so one fetch does not inherit every domain of the workflow. Readiness pins each
+step's domain list in `pins["web_domains"]` and the executor compares it again before every send
+(`web_domains_changed`). The policy (exact host matching, limits) carries a revision that is part of the
+contract fingerprint, so a release that changes it shows as contract drift until the workflow is activated again.
+
+**Urls.** `urls` holds one to five entries. Each is either an `https` URL written in the definition (its host must match
+a domain of the step) or exactly `$<step>.output.results[N].links[M].url` of an earlier `web.fetch` step. Nothing else
+can build a URL: not a query result, a mail, the run input or an agent's text, because the address itself would carry
+the data out before any approval. At execution a link reference must be a link that step actually returned in this run
+(`url_not_from_fetch`), checked against its stored output.
+
+**URL policy,** applied to every input URL and to every redirect hop before the request is sent: `https` only, port 443
+only, no user name or password, no IP literal, no control characters, spaces or backslashes, at most 2048 characters, the
+fragment dropped, and the host lowercased (IDNA to A-labels) and matched against the step's domains. Addresses are also
+required to be globally reachable, which excludes private, loopback, link-local and shared (`100.64.0.0/10`) ranges.
+
+**Request.** One fresh client per URL, redirects followed by hand (at most five) from the logical URL so the pinned IP never
+appears in the answer, no cookies, no authorization, no referer, fixed `User-Agent: Agnes-Workflow/1 (+web.fetch)`,
+`Accept-Encoding: identity` (a compressed answer is refused), no read waits more than 2 seconds for a chunk, a charset other than UTF-8, ASCII, ISO-8859-1..15 or Windows-1250..1258 is read as UTF-8, only `text/html`, `text/plain` and `application/json`.
+Each URL has 10 seconds in total across the lookup, connecting, the TLS handshake, the response headers (including any `100 Continue`), redirects and body: the exchange runs in a worker, and every socket operation checks the absolute deadline and a cancel flag, so nothing is sent or read after it, the body is cut at 2 MiB while streaming, and a
+call has 60 seconds. A run reads at most 50 pages across loops, retries and nested runs (`fetch_budget_exhausted`).
+
+**Answer.** `results` has exactly one entry per input URL, in the same order (a repeated URL is read again and counts again toward the run budget): `url`, `final_url` (the logical address after redirects), `status`
+(`ok` or `error` with an `error_code`), `title`, `text` (scripts, styles and embeds removed, `<base>` ignored, at most
+20,000 characters; only the first 256 KB of HTML is parsed and a cut sets `truncated`), `links` (`text`, `url`; the same final host and inside the step's domains, at most 50), `truncated`,
+`fetched_at` and `content_digest`; `sources` is `web:<domain>` for each pinned domain, never read from the page. The whole
+answer is kept under 120 KB. A page that fails is reported in its own entry and never dropped. When every page fails the
+step fails: a refusal by the policy, a 3xx answer that is not followed, a 4xx answer or a body that is too large is permanent and is not retried, a network
+error, a timeout or a 5xx answer is transient and follows the step's `retry`.
+
+**Snapshot and retries.** The successful step output is the snapshot: a resumed run replays it and a new run fetches fresh
+pages. `retry: safe` means a fetch may be repeated, so a crash after the pages were read but before the output was saved
+reads them again. A test run fetches the live pages (only writes are simulated); a step seeded from an earlier run keeps
+its original content and timestamps.
+
+**Disclosure.** `web` is a source kind (`web:<domain>` from the pinned domains). Web pages may reach an artifact, and an
+email when `workflow_email_send` is on, with the owner's acknowledgement like any other source; they may not reach a Slack
+channel, a Linear issue or a Jira project. Because page text can try to steer an agent, a workflow that contains a
+`web.fetch` (or a nested workflow that does) must give every outside write an unconditional `person` approval: `agent` and
+`agent ... or person ...` do not count, including inside nested workflows, switches, forks and loops
+(`web_write_needs_person`). `agent.start` is not an outside write.
 
 ## Contracts of the data model
 
@@ -488,6 +542,19 @@ Decisions worth knowing:
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`; Jira `createJiraIssue`, with `getJiraProjectIssueTypesMetadata` and `getJiraIssueTypeMetaWithFields` for readiness.
 - **Jira (`workflow_jira_actions`).** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation. With the switch off the contract does not exist, so a definition using it or a `jira_project` binding does not validate and an activated workflow that pinned it shows contract drift.
 
+## Start from a form
+
+`trigger: {form: {fields: {...}, by: [$bindings.<person>, ...]}}` starts a live run when a person submits a form. It sits behind the existing `agent_workflows` switch; while the switch is off the form routes, the CLI and the MCP tools answer not found.
+
+- **Fields** are the shorthand field map only, flat: 1 to 20 fields named like bindings, each `string`, `number`, `integer`, `boolean` or a list of allowed words (`[low, high]`); a name ending in `?` is optional. Nested objects, lists and JSON Schema are refused with `invalid_trigger`. The validator compiles the map once; `GET /api/workflows/{id}/form` serves the compiled JSON Schema (strings at most 4000 characters, a required string at least 1) and its digest.
+- **Who may submit** is the owner and the people `by` names. At activation readiness resolves each `by` binding to a user id and pins it with the schema digest in the activation's pins (`pins.form`); submit time never resolves an email again. Every `by` person must be an active account (red otherwise), and at submit time the caller must still be an active account in the pinned list.
+- **Separation of duties**: a person listed in `by` cannot also be a `person($bindings.x)` approver anywhere in the definition, including `agent(...) or person(...)` (`form_submitter_approves`). The owner may submit and receive owner-routed approvals as with a manual run.
+- **Submitting** is `POST /api/workflows/{id}/form-runs {activation_id, input, idempotency_key}` for a person's own credential (an agent or shared-session credential is refused). One transaction under the workflow lock: the active activation must be the one the form was read with (`409 form_changed` otherwise); the caller is rechecked; a run with the same `(activation, form:<caller>:<key>)` is looked up first and returned (`created: false`) when its input digest matches, `409 idempotency_conflict` when it does not; only then the caps apply: per person 3 open and 20 an hour, per workflow 10 open and 60 an hour, counted on live root runs started from the form (`429` with `Retry-After`); then the run is inserted with `trigger_kind = form`, the authenticated caller as initiator and the validated input as `$run.input`, with the budget cap of a manual run. A retry is never refused by a cap. The constants live in `src/workflows/form.py`.
+- **`$run.input` stays untrusted** content, never instructions, and a destination is never taken from it (`destination_from_data`).
+- **Run now is replaced by the form**: `POST /runs`, `agnes workflow run` and `workflow_run` answer `409 form_required` for a workflow whose active version has a form. A fresh test run needs `input` (checked like a submission, owner only); a seeded test run keeps its seed's input and refuses an `input` (`422`).
+- **A submitter sees a receipt, not the run**: `GET /form-runs` returns `{run_id, state, submitted_at, started_at, finished_at}` for the caller's own submissions (the owner sees all). `authorize_run` does not grant the initiator clause for a form run started by anyone but the owner, so run detail, the console and cancel stay with Editors.
+- **Surfaces**: `GET /api/workflows/{id}/form`, `POST` and `GET /api/workflows/{id}/form-runs`, `agnes workflow form show|submit|list`, MCP `workflow_form`, `workflow_form_submit`, `workflow_form_runs`; the web page `/workflows/{id}/form` and a Start form on the workflow page for the owner.
+
 ## Rework loops
 
 Switch `workflow_rework_loops` (default off, needs `agent_workflows`). Off: saving a definition with a `rework` block
@@ -569,6 +636,87 @@ their behavior.
 
 Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalated`, `approver_unavailable`, `escalated_without_person`) and
 `escalated_from`, and the state `escalated`. The TLA+ model is `formal/workflows/WorkflowsRework.tla`.
+
+## Phone calls (`workflow_phone_calls`)
+
+Switch `workflow_phone_calls` (rollout, default off; also needs `agent_workflows` and `voice_calls`). Off: `phone.call`
+is not in the contract list, the validator answers `unknown_action` and readiness is red, and no new call is placed.
+Calls already placed keep working: Twilio status callbacks, cancellation, the sweep, the result job and cost
+settlement do not read the switch, and a step whose call is in flight still observes it to the end.
+
+- Contract `phone.call`: write, retry `once`, `owner_service`, asynchronous. Input: `to` (a `phone` binding, an E.164
+  number, never a literal and never taken from a step), `agent` (a `$bindings.<name>` of kind `agent`: who speaks, its
+  voice and caller ID; its instructions are not used, only the brief), `questions` (1 to 5 texts of at most 300
+  characters), `brief` (at most 2000 characters) and `language` (`cs` or `en`). The output: `call_id`, `outcome`
+  (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `failed`, `unknown`), `provider_status`, `summary`,
+  `quotes` (each `speaker: callee`, `text`, `chunk_id`, `start`, `end`, `label: transcript quote`), `transcript_url`
+  (nullable), `duration_s`, `processing_failed` and `placement_uncertain`. The provider status is kept apart from the
+  conversational outcome. Everything in the output is untrusted content downstream, like any step output.
+- Approval: `requires_person_approval`. The validator refuses a `phone.call` whose approval lacks a stage
+  `person($bindings.<person binding>)`, and `agent(...) or person(...)` is not allowed. The approved payload holds the
+  resolved number, the agent, the represented owner, the questions, the brief, the language, the exact spoken
+  disclosure and the duration and cost limits, so a change to any of them is a different payload. Just before the
+  dial the executor plans again, compares the digest, checks authority and requires a consumed `person` approval of
+  exactly this payload for this attempt; otherwise it dials nothing.
+- Anti-abuse: there is no number list. The protection is the person approval on every call, the rollout switch, the
+  audit trail (`voice.outbound.place`, `.outcome`, `.cancel`, `.quarantine`), a cap on dial attempts per 24 hours
+  (`voice.outbound.max_calls_per_day`, default 20, reserved atomically under an advisory lock, counting unanswered
+  and uncertain attempts); the same number may be rung again right away. A call held back by the cap blocks the run
+  and is retried; a call is never dialled twice.
+- Engine: an action contract with `asynchronous` goes through plan, authorize, approve and dispatch as any write. An
+  accepted dispatch does not finish the step; the step then waits (`StepWaiting` reason `external`), observes the
+  operation on every wake (`kick_run` from the Twilio callbacks and the result job) and on its periodic poll (30
+  seconds, the backstop for a lost wake-up), and finishes only when the result is published. A run cancel reaches
+  the action's `cancel`, which hangs the call up. The record `voice_outbound_calls` is keyed on the root run and
+  invocation key, never on the attempt number, so a retried tick observes the same call.
+- The record (`voice_outbound_calls`, Postgres only): intent and the claim to submit are stored before the Twilio
+  POST. States: `intent`, `submitting`, `placement_unknown`, `queued`, `ringing`, `in_progress`, `ended`,
+  `result_pending`, `done`, `failed`, `cancelled`; a state only moves forward. A lost Twilio response is
+  `placement_unknown`: never redialled; a status callback carrying the opaque correlation id (query `oc`) or the media
+  stream start binds the call SID. A callback with no correlation, another destination or another SID is refused and
+  only its call SID and status reach the audit trail (`voice.outbound.quarantine`). Cancelling during placement is
+  stored first and the call is hung up when its SID arrives.
+- A `phone.call` is refused inside a `rework` block (validator code `phone_in_rework`): a retired round cannot take
+  back a call that is in progress.
+- Deadlines: ringing 30 seconds plus a 60 second queue allowance, then the call is hung up and reported as
+  `no_answer` (only when nobody answered). A hang-up Twilio does not confirm leaves the call in `stop_pending`; the
+  sweep retries it and "ended" is recorded only once the hang-up is confirmed or Twilio reports the call finished. A
+  row still `submitting` after 60 seconds with no SID becomes `placement_unknown` (never redialled); an `intent` that
+  never reached the submit is closed as `not_placed` after 5 minutes, freeing its slot, and an invocation a lost worker
+  left in `outcome_unknown` is settled from the call record by the sweep. Provider data that arrives after the call was
+  closed locally (status, duration) is merged into the record without moving its state; the conversation is the smallest of `voice.max_call_minutes`, the time left in the workflow and what the
+  workflow budget affords, enforced locally and with Twilio `TimeLimit`; the result has two minutes after the call
+  ends, then a degraded result (`processing_failed: true`) is published. The `voice-call-sweep` job covers a missing
+  SID, queued, ringing, active, hang-up pending and result pending calls.
+- Opening and scope: the opening is fixed and played by the telephone system itself (a TwiML `<Say>` in the call's
+  language, before the media stream starts), so no brief and no model can skip it; the model is told it was already
+  played. It says the caller is an AI assistant calling on behalf of the workflow owner and that a written transcript
+  is kept (no audio is recorded). The approved payload holds that exact text; the owner and agent names in it, and
+  the duration and cost limits, are pinned at the first plan of the step so a rename or a config change while the
+  approval is pending does not change the approved payload.
+  The system instruction forbids payments, codes, PINs, transaction authorisation, binding commitments and
+  substantive voicemail messages. The brief and questions are delimited data.
+- A call that finished but left no callee speech in the transcript is `unknown` with `processing_failed`, never
+  `no_answer`. Status callbacks of an outbound call are accepted only through the correlation id in their URL; one
+  without it, or with another destination or SID, is refused and nothing is finalised.
+- Result: one worker job (`workflow-phone-call-result`) per call reads the transcript, asks the extraction model for
+  the outcome, summary and quotes, and keeps a quote only when it is a verbatim substring of one callee chunk
+  (chunk id and offsets kept). It publishes once and wakes the run. The call's transcript still becomes a chat session
+  of the owner through the normal voice path.
+- Budget: before the dial the step reserves (kind `phone_call`) a telephony allowance
+  (`voice.outbound.telephony_usd_per_minute`), a bounded Gemini estimate and a result allowance. After the call the
+  components (Gemini, Twilio with its currency, the result model) are settled once when all are final; an unknown
+  result-model cost keeps the reservation unknown like the others. A missing
+  Twilio price or Gemini usage leaves the reservation `unknown`, also after a cancel, and it is never released as
+  zero; 24 hours after the call ends an estimate is settled.
+- Disclosure: `phone` is a destination kind. A source that can reach a call needs an acknowledged pair, as for email
+  (`linear_project` and, with their switches, `email_reply` and the data sources to `phone`).
+- Readiness: both switches, the Twilio and Gemini secrets, an extraction model, the instance's public URL (it must be https, so status callbacks and the call stream are encrypted; a call is refused otherwise), the owner's
+  right to run the agent, voice turned on for the agent and a caller ID (the agent's own number or
+  `voice.enrolment_from_number`), and a daily cap above zero.
+- Not covered here: the live transcript (the `place_call` chat tool and its approval card) is a separate follow-up.
+  The organisation deploying Agnes decides its recording and retention policy; Twilio and Gemini are third-party
+  processors that its data-protection officer assesses.
 
 ## Email in a person's name (`workflow_email_send`)
 
@@ -707,6 +855,8 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 **Disclosure.** An acknowledgement id (`pair_id`) hashes the resolved source and destination values (project, channel), so changing either invalidates the owner's earlier acknowledgement.
 
 **Activation.** Owner only. The epoch and the current activation are read before the checks and compared when the activation is written, so a consent granted or withdrawn, a handover or another activation in between fails the call with `409`. The record pins action contract fingerprints, agent ids, consents and nested activations, and a snapshot per agent step (agent configuration digest and composed profile).
+
+**Activation note, changes and returning to an earlier version.** Activation takes an optional `note` (normalized, at most 500 characters, written in the same insert as the activation; audit `workflow.activate` carries only `note_chars`). Readiness returns `current_activation_id` and `changes`, computed from the same active row: the steps added, removed or changed against the active version (`src/workflows/changes.py`; child collections are compared by step identity so only a step's own body counts, and `other` lists changed top-level keys, with `do` meaning the root order differs). `expected_active_activation_id` (omitted: no check; `null`: expects nothing active) is compared with the post-time readiness before any lent agent is copied; a mismatch is `409 active_changed`, and the transactional check stays as it was. Returning to an earlier version is activating it. Newer versions stay saved; runs still in progress on the superseded activation stop (refused as replaced) and what already happened is not undone; an armed webhook trigger keeps calling and starts the restored version, an unarmed one stays unarmed; a schedule restarts from the new activation's time; lent agents are copied from the lender's current configuration, not from the old snapshot; a nested workflow's active digest must still match its pin or readiness is red; a contract that changed since the version was saved shows as the existing red reason. A version that needs a new sender consent for email in a person's name cannot be returned to directly, because that consent can only be given for the latest or active version: save the definition again as a new version, then the person consents to it.
 
 **`authorize_operation`** is called right before each claim. It binds one credential subject (the owner, or the consenter when the activation pins a consent for that connection) and intersects that subject's current rights, the consent scope, the activation and the agent limits. The caller cannot choose the operation or connection: they come from the contract, and the step must declare the contract (an agent step only its read tools). `claim_attempt` always runs the same check again inside its transaction, derived from the locked invocation's stored subject, consent and contract: the subject's account, the consent's liveness (`clock_timestamp()`), that a consent pinned for the connection is the one carried, and the subject's current access to the connection (enabled, granted, connected). The permitted subject comes from the activation (the owner, or the consenter pinned for that connection) and the invocation must carry exactly that subject; the connection checked is the one pinned by id at activation, not a lookup by name. An invocation planned without a subject cannot be claimed unless its contract uses the owner's service, and the service contracts re-check their own authority at the claim (the owner's manage level on every artifact an `artifact.update` step can target; every pinned agent still ready, unpaused and unedited). Group-grant visibility and the connection's state are re-read inside the claim transaction; the artifact level check runs just before it opens, so it is not atomic with it. The executor builds the `Operation` with `step` the step name (steps inside `do`, `switch`, `fork` and `for` are found by name), `resources` only the destination values and `outputs` a field to values map.
 

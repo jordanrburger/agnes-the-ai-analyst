@@ -66,6 +66,18 @@ def validate_input(
                 raise ActionRefused(f"{name!r} must be a whole number{bound}", code="invalid_input")
             out[name] = value
             continue
+        if spec.schema == "string_list":
+            cap = (limits or {}).get(name)
+            if (
+                not isinstance(value, list)
+                or not value
+                or (cap is not None and len(value) > cap)
+                or not all(isinstance(item, str) and item.strip() and "\x00" not in item for item in value)
+            ):
+                bound = f" of at most {cap}" if cap is not None else ""
+                raise ActionRefused(f"{name!r} must be a list{bound} of text values", code="invalid_input")
+            out[name] = list(value)
+            continue
         if not isinstance(value, str):
             raise ActionRefused(f"{name!r} must be text", code="invalid_input")
         if "\x00" in value:

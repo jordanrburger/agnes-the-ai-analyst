@@ -751,7 +751,11 @@ agent's notes (`agent_memory.md`) share `memory.rules_budget_tokens`
 `memory.rules_share_personal` and `memory.rules_share_agent` (defaults 0.4,
 0.4, 0.2). A share a part leaves unused goes to the parts that still have
 items, in proportion to their shares; within a part, notes are taken newest
-first. Every key is read per call and editable in `/admin/server-config`; a
+first. Notes drawn from the person's Personal Knowledge Repository, delivered
+only to that person's Private Sessions, take at most
+`memory.rules_share_repository` (default 0.5) of the personal share, and room
+either half leaves unused goes to the other half first; the laptop copy
+(`agnes pull`) never carries them. Every key is read per call and editable in `/admin/server-config`; a
 mistyped value is clamped, never trusted. Paths with only organisation items
 (`GET /api/memory/bundle`, `agnes pull`, the workspace convergence, memory
 check runs) receive the whole budget. The company decisions file keeps its
@@ -1039,7 +1043,13 @@ sandbox can be freed) is not an error. Its position waits 15 seconds and tries
 again, until the tick's time or the budget runs out. The refusal is recorded on
 the attempt, but it does not count toward the two errors that lose a position,
 it does not hold back budget, and the review page does not list it as a failed
-attempt. With `check_parallel_attempts` above the host's sandbox limit, the
+attempt. A turn refused before its chat session exists because the runner
+user is at its concurrent-session cap (`concurrency_cap`) waits the same way:
+no attempt is recorded, nothing is spent, and the worker log names the runner
+user, the check, the arm and the position at warning level. A cap or host that
+never frees therefore pauses the evaluation at the end of every tick rather
+than ending it as `error`; the warning log is the signal.
+With `check_parallel_attempts` above the host's sandbox limit, the
 extra attempts therefore queue rather than fail. When concurrent spawns find
 the host full, they free paused sandboxes one at a time, so each frees a
 different one. A

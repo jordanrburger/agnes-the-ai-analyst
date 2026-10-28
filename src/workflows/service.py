@@ -130,6 +130,8 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     elif "event" in trigger:
         event = trigger["event"]
         trigger_line = f"Jira issue created in `{event['project']}` on `{event['site']}`"
+    elif "form" in trigger:
+        trigger_line = "form"
     else:
         trigger_line = "manual"
     outline = [
@@ -280,6 +282,18 @@ def add_version(
     }
 
 
+def _last_activation_view(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {
+        "activation_id": row["id"],
+        "activated_at": row["activated_at"],
+        "activated_by": row["activated_by"],
+        "note": row["note"],
+        "state": row["state"],
+    }
+
+
 def restore_version(
     *, actor: dict[str, Any], artifact_id: str, version_number: int, base_version: int, artifacts_service: Any
 ) -> dict[str, Any]:
@@ -340,7 +354,9 @@ def undo_target(artifact_id: str) -> int | None:
     return undo_target_in(workflows_repo().restored_from_map(artifact_id))
 
 
-def _version_view(row: dict[str, Any], *, with_definition: bool) -> dict[str, Any]:
+def _version_view(
+    row: dict[str, Any], *, with_definition: bool, last_activation: dict[str, Any] | None = None
+) -> dict[str, Any]:
     drift = contract_registry.detect_drift(row.get("contract_fingerprints") or {})
     out = {
         "version_number": row["version_number"],
@@ -349,6 +365,7 @@ def _version_view(row: dict[str, Any], *, with_definition: bool) -> dict[str, An
         "restored_from": row.get("restored_from"),
         "created_at": row["created_at"],
         "contract_drift": [d.public() for d in drift],
+        "last_activation": _last_activation_view(last_activation),
     }
     if with_definition:
         out["definition"] = row["definition"]
@@ -377,6 +394,10 @@ def show_workflow(
     if version_number is not None and chosen is None:
         raise VersionNotFound(version_number)
     active = workflow_activations_repo().get_active(artifact["id"])
+    numbers = {int(v["version_number"]) for v in versions}
+    if chosen:
+        numbers.add(int(chosen["version_number"]))
+    latest_activations = workflow_activations_repo().latest_for_versions(artifact["id"], sorted(numbers))
     return {
         "artifact_id": artifact["id"],
         "title": artifact.get("title"),
@@ -387,9 +408,18 @@ def show_workflow(
             {"at": workflow["paused_at"], "reason": workflow["paused_reason"]} if workflow["paused_at"] else None
         ),
         "active_version": active["version_number"] if active else None,
-        "versions": [_version_view(v, with_definition=False) for v in versions],
+        "versions": [
+            _version_view(v, with_definition=False, last_activation=latest_activations.get(int(v["version_number"])))
+            for v in versions
+        ],
         "versions_next_before": versions[-1]["version_number"] if len(versions) == versions_limit else None,
-        "version": _version_view(chosen, with_definition=True) if chosen else None,
+        "version": (
+            _version_view(
+                chosen, with_definition=True, last_activation=latest_activations.get(int(chosen["version_number"]))
+            )
+            if chosen
+            else None
+        ),
     }
 
 

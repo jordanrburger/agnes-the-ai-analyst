@@ -94,7 +94,10 @@ What an agent step may and may not do:
   data than the listed tools. Where your administrator has turned it on, a step
   before it can read {{ brand }} tables or a collection and pass the result in as
   input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
-  tables there need full dataset paths, and CTEs are not supported.
+  tables there need full dataset paths, and CTEs are not supported. It has no
+  web tools either, but where your administrator has allowed it a step before
+  it can read public pages from domains you name; see
+  [Web pages for workflow agents](/documentation/workflow-web).
 - It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
   cancelled while the agent works, the settling follows once the agent has
@@ -189,6 +192,18 @@ The run's input, `$run.input`, holds the issue's key, project, type, summary, de
 - At most 60 issues an hour and 3 open runs at once by default; test runs and runs nested in others do not count towards the open runs.
 - A bad signature, or a message older than a day, answers `401`. Handing the workflow over turns it off: the new owner arms it again.
 
+## Start a workflow from a form
+
+A workflow that says `trigger: {form: {fields: {title: string, "level?": [low, high]}, by: [$bindings.requester]}}` is started by filling in a form. Fields are flat: text (`string`), `number`, `integer`, `boolean`, or a list of allowed words; a name ending in `?` is optional (write it in quotes in YAML: `"level?": [low, high]`). The people in `by` (and always the owner) may submit it; the people in `by` are fixed when the owner activates the workflow, so changing someone's email later does not give or take the right. A person who may submit the form cannot also be the person who approves an action of the workflow.
+
+The owner finds a **Start** form on the workflow page instead of **Run now**. Everyone else opens `/workflows/<id>/form` (the owner can send them the link), fills it in and sends it. They see a receipt with the run's state and times, not the run itself, its steps or its output. From the command line: `agnes workflow form show WORKFLOW`, `agnes workflow form submit WORKFLOW --input '{"title": "Laptop"}'` (the command prints a key; sending the same key and answers again returns the same run) and `agnes workflow form list WORKFLOW`.
+
+- What the form collects becomes the run's input, `$run.input`, and is handed to agent steps as content to work on, never as instructions. It can never choose where something is sent.
+- A form is refused when it was opened before the owner activated a newer version: reload it and send again.
+- Each person can have 3 submissions running and send 20 an hour; the whole form takes 10 running and 60 an hour. Over a limit the form answers "too many" and says when to try again. Sending the same submission twice never counts twice.
+- Answers are limited to 16 KB and text fields to 4000 characters. An empty optional field is left out; an empty required text is refused.
+- Starting by hand (`Run now`, `agnes workflow run`) is refused for a workflow that starts from a form; use the form. A test run needs the answers too: `agnes workflow test-run WORKFLOW --input '{"title": "Laptop"}'`.
+
 ## When a run fails
 
 {{ brand }} keeps an eye on the workflows you own. When a run fails, is blocked or stops with an unknown outcome, you get a notice in your inbox for the batch of problems (at most two workflows in each notice, so none is cut off) (the people named as deputies on the workflow get it too). If your personal agent is on, the notice says in plain words what went wrong and what to check; if you have paused it, the notice carries the recorded error only. The agent may also save a draft fix as a new version. A draft is never turned on: you read it, test it and activate it yourself, and it cannot change who the workflow acts for, where it sends, its schedule or budget, or add a new kind of action.
@@ -224,6 +239,12 @@ A workflow reaches a connection such as Linear or Slack through a binding named 
 
 Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
 
+`readiness` also lists what changed against the active version: the steps added, removed or changed. Add `--note "why"` to `activate` (the web page asks for one) to record the reason; everyone who can open the workflow sees it next to the version. `--expected-active <activation id>` (or `none`) makes the activation fail if someone activated something else after you looked.
+
+### Return to an earlier version
+
+Open the Definition tab, choose the version's menu and pick "Activate this version". Newer versions stay saved. Runs still in progress on the current activation stop, and what already happened is not undone. An armed webhook keeps calling and now starts the restored version, and a schedule restarts from now. If the older version needs a new "email in a person's name" consent, save that definition again as a new version and ask the person to consent to it.
+
 ## Consents
 
 When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
@@ -233,6 +254,19 @@ When a workflow uses someone else's connection, the definition names that person
 A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`) and used as a step agent (`agent: $bindings.cos`) or as an approver (`approval: agent($bindings.cos)`). The agent's owner lends it with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation run:<step> --operation approve:<step>`, naming the steps. By agreeing, the owner also agrees that the agent's resolved instructions are copied into runs of that workflow; if they come from an artifact, you must be allowed to hand that artifact out, not only to read it.
 
 When the workflow's owner activates it, {{ brand }} makes a copy of the agent for them. The copy runs under the workflow owner's account and budget, you cannot see its runs, and later edits to your agent do not change an activated workflow; activating again takes the new text. The agent only gives an advisory check as an approver, and mail in a person's name still needs that person's own approval. Withdrawing the consent, letting it expire or deactivating your account stops the next run, approval or action of the workflow; something already sent can still finish. With the switch off, such a workflow is not ready and its approvals and steps stop.
+
+## Phone calls
+
+When an administrator has turned on workflow phone calls, a workflow can have an agent ring a person and ask a few questions with `phone.call`. The step waits for the call and returns what happened.
+
+- The number comes from a `phone` binding written in international form, for example `+420000000000`; it is never typed into the step and never taken from another step's output. `agent` is an `agent` binding: the agent that speaks (its voice and number; its own instructions are not used). `questions` holds one to five questions, `brief` explains what the call is for, and `language` is `cs` or `en`.
+- Every call needs a person's approval. The step's `approval` names a person binding, for example `approval: person($bindings.approver)`. The person approves the exact number, agent, questions, brief, language, the spoken opening and the limits. If any of them changes, the approval no longer applies.
+- The agent always opens by saying it is an AI assistant calling on behalf of the workflow's owner and that a written transcript of the call is kept. The brief cannot change that. The call only gathers information: the agent will not take a payment, ask for a code or PIN, authorise anything or leave a message on a voicemail.
+- The call has one try. If {{ brand }} cannot tell whether the phone company accepted it, it does not ring again; the result says the placement was uncertain. A call is held back, and the run waits, when the instance's limit of calls per day is reached. Cancelling the run hangs the call up.
+- The result has `outcome` (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `failed` or `unknown`), the phone company's own `provider_status`, a short `summary`, `quotes` of what the person said (each marked as a transcript quote, because speech recognition can be wrong), a `transcript_url` that only the workflow owner can open, and `duration_s`. If the summary could not be produced, `processing_failed` is true and the call still happened. All of it is untrusted content: a person on the phone can say anything.
+- The call's cost is reserved in the workflow's budget before it is placed and settled when the phone company reports its price.
+- A `phone.call` cannot be placed inside a `rework` block, because a retired round could not take back a call in progress.
+- Test runs never ring anyone.
 
 ## Email in a person's name
 

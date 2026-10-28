@@ -1,8 +1,9 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { ApiError } from '../../api/errors'
 import {
   ActivityList,
   DateRangeFilter,
@@ -19,7 +20,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
-import { RUNS_KEY, RUNS_PAGE } from './keys'
+import { FORM_KEY, RUNS_KEY, RUNS_PAGE } from './keys'
 import { RunsFilterBar } from './RunsFilterBar'
 import { RunDetail } from './RunDetail'
 import { useNow } from './useNow'
@@ -133,6 +134,13 @@ export function RunsTab({
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
+  const form = useQuery({
+    queryKey: FORM_KEY(id),
+    queryFn: () => client.form(id),
+    enabled: isOwner && show.active_version != null,
+    retry: false,
+  })
+  const hasNoForm = form.error instanceof ApiError && form.error.status === 404
   const start = useMutation({
     mutationFn: () => client.startTestRun(id),
     onSuccess: async (run) => {
@@ -225,8 +233,18 @@ export function RunsTab({
               type="button"
               variant="secondary"
               size="small"
-              disabled={start.isPending}
-              onClick={() => start.mutate()}
+              disabled={start.isPending || form.isPending}
+              onClick={() => {
+                if (form.data) {
+                  void router.navigate({
+                    href: `/workflows/${encodeURIComponent(id)}/form?test=1`,
+                  })
+                } else if (form.isError && !hasNoForm) {
+                  toast.error(workflowError(form.error))
+                } else {
+                  start.mutate()
+                }
+              }}
             >
               {start.isPending ? 'Starting…' : 'Start test run'}
             </Button>

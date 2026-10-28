@@ -1,0 +1,139 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
+import { useEffect, useMemo } from 'react'
+import { ApiError } from '../../api/errors'
+import { workflowsApi } from '../../features/workflows/api'
+import { workflowError } from '../../features/workflows/errors'
+import { FormReceipts } from '../../features/workflows/FormReceipts'
+import { formAnswers, formFields, formValues } from '../../features/workflows/formStart'
+import { FORM_KEY, FORM_RUNS_KEY, RUNS_KEY } from '../../features/workflows/keys'
+import type { WorkflowForm } from '../../features/workflows/types'
+import { Note, StateView } from '../../patterns'
+import { FormPage, type FormValues } from '../../patterns/FormPage'
+import { toast } from '../../patterns/toast'
+
+export const Route = createFileRoute('/workflows/$artifact_id_/form')({
+  validateSearch: (raw: Record<string, unknown>): { test?: true } =>
+    raw.test === '1' || raw.test === 1 || raw.test === true ? { test: true } : {},
+  remountDeps: ({ params }) => params.artifact_id,
+  component: WorkflowFormRoute,
+})
+
+function formChanged(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409) return false
+  const detail = error.detail as { error?: string } | undefined
+  return detail?.error === 'form_changed'
+}
+
+function WorkflowFormRoute() {
+  const { artifact_id: id } = Route.useParams()
+  const { test } = Route.useSearch()
+  const router = useRouter()
+  const { api, bootstrap } = Route.useRouteContext()
+  const client = useMemo(() => workflowsApi(api), [api])
+  const queryClient = useQueryClient()
+  const query = useQuery({ queryKey: FORM_KEY(id), queryFn: () => client.form(id), retry: false })
+  const receipts = useQuery({
+    queryKey: FORM_RUNS_KEY(id),
+    queryFn: () => client.formRuns(id),
+    enabled: query.isSuccess,
+    retry: false,
+  })
+
+  useEffect(() => {
+    document.title = `${query.data?.title ?? 'Workflow form'} — ${bootstrap.instance.name}`
+  }, [query.data?.title, bootstrap.instance.name])
+
+  const submit = async (form: WorkflowForm, values: FormValues) => {
+    const input = formAnswers(form.fields, values)
+    if (test) {
+      const run = await client.startTestRun(id, undefined, input).catch((error: unknown) => {
+        throw new Error(workflowError(error), { cause: error })
+      })
+      toast.success('Test run started')
+      await queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+      void router.navigate({
+        href: `/workflows/${encodeURIComponent(id)}?tab=runs&run=${encodeURIComponent(run.id)}`,
+      })
+      return
+    }
+    const key = crypto.randomUUID()
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const sent = await client.submitForm(id, {
+          activation_id: form.activation_id,
+          input,
+          idempotency_key: key,
+        })
+        toast.success(sent.created ? 'Submitted' : 'That submission was already sent')
+        await queryClient.invalidateQueries({ queryKey: FORM_RUNS_KEY(id) })
+        return
+      } catch (error) {
+        if (error instanceof TypeError && attempt < 2) continue
+        if (formChanged(error)) {
+          await queryClient.invalidateQueries({ queryKey: FORM_KEY(id) })
+          throw new Error(
+            'The form changed while you were filling it in. It has been reloaded: check your answers and send again.',
+            { cause: error },
+          )
+        }
+        throw new Error(workflowError(error), { cause: error })
+      }
+    }
+  }
+
+  return (
+    <FormPage<WorkflowForm>
+      query={query}
+      width="narrow"
+      header={(form) => ({
+        eyebrow: test ? 'Test run' : 'Workflow form',
+        title: form.title?.trim() || form.workflow || 'Start a workflow',
+        subtitle: form.goal ?? undefined,
+        back: { href: `/workflows/${encodeURIComponent(id)}`, label: 'Back to the workflow' },
+      })}
+      notes={(form) =>
+        form.can_submit ? null : (
+          <Note tone="warn" heading="This workflow is paused">
+            It cannot be started until its owner resumes it.
+          </Note>
+        )
+      }
+      sections={(form) => [
+        {
+          id: 'start',
+          title: test ? 'Test run' : 'Start',
+          description:
+            'Your answers start a run with the owner’s rights. You see its result as a receipt, not the run itself.',
+          fields: formFields(form.fields),
+          values: formValues(form.fields),
+          revision: `${form.activation_id}:${receipts.data?.length ?? 0}`,
+          submitLabel: test ? 'Start test run' : 'Submit',
+          submitDisabled: !test && !form.can_submit,
+          onSubmit: (values: FormValues) => submit(form, values),
+        },
+        ...(test
+          ? []
+          : [
+              {
+                id: 'submissions',
+                title: 'Your submissions',
+                body: () => <FormReceipts receipts={receipts.data} failed={receipts.isError} />,
+              },
+            ]),
+      ]}
+      loading="Loading form…"
+      failed={
+        query.error instanceof ApiError &&
+        (query.error.status === 404 || query.error.status === 403) ? (
+          <StateView
+            state="not_found"
+            message="This form does not exist, is not open to you, or its workflow is not active."
+          />
+        ) : (
+          <StateView state="failed" message="Failed to load the form. Reload to try again." />
+        )
+      }
+    />
+  )
+}

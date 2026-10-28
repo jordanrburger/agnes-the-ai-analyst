@@ -13,7 +13,8 @@ from jsonschema import Draft202012Validator
 from app.agent_execution_policy import ExecutionPolicy, ProfileValidationError
 from src.agents_managed import MANAGED_SLUG_PREFIX
 from src.workflows import contracts as contract_registry
-from src.workflows import data_sources
+from src.workflows import data_sources, web_sources
+from src.workflows import form as form_rules
 from src.workflows import rework as rework_rules
 from src.workflows.approval_policy import parse_stage
 from src.workflows.canonical import canonical_json, definition_digest
@@ -51,6 +52,12 @@ _NAME = re.compile(NAME_PATTERN)
 _SLACK_CHANNEL = re.compile(r"^#?[A-Za-z0-9_.\-]{1,80}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _AGENT_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+_PHONE = re.compile(r"^\+[1-9]\d{7,14}$")
+_PERSON_STAGE = re.compile(r"^person\(\$bindings\.[a-z][a-z0-9_]*\)$")
+PHONE_CONTRACT = "phone.call"
+PHONE_MAX_QUESTIONS = 5
+PHONE_MAX_QUESTION_CHARS = 300
+PHONE_MAX_BRIEF_CHARS = 2000
 _SCHEDULE_INTERVAL = re.compile(r"^every (\d+)([mh])$")
 _SCHEDULE_CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
 _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
@@ -77,6 +84,7 @@ SUPPORTED_DISCLOSURE_PAIRS = frozenset(
 MAX_TO = 5
 MAX_CC = 5
 JIRA_DISCLOSURE_PAIRS = frozenset({("linear_project", "jira_project")})
+PHONE_DISCLOSURE_PAIRS = frozenset({("linear_project", "phone")})
 
 
 REPLY_DISCLOSURE_PAIRS = frozenset({("email_reply", "slack_channel"), ("email_reply", "artifact")})
@@ -87,6 +95,13 @@ def reply_disclosure_enabled() -> bool:
     from src.workflows import contracts as contract_registry
 
     return bool(switch_value(contract_registry.EMAIL_SWITCH))
+
+
+def phone_calls_enabled() -> bool:
+    from app.switches import switch_value
+    from src.workflows import contracts as contract_registry
+
+    return bool(switch_value(contract_registry.PHONE_SWITCH)) and bool(switch_value("voice_calls"))
 
 
 def jira_actions_enabled() -> bool:
@@ -103,7 +118,11 @@ def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
         pairs = pairs | REPLY_DISCLOSURE_PAIRS
         if jira_actions_enabled():
             pairs = pairs | {("email_reply", "jira_project")}
-    return pairs | data_sources.data_disclosure_pairs()
+    if phone_calls_enabled():
+        pairs = pairs | PHONE_DISCLOSURE_PAIRS
+        if reply_disclosure_enabled():
+            pairs = pairs | {("email_reply", "phone")}
+    return pairs | data_sources.data_disclosure_pairs() | web_sources.web_disclosure_pairs()
 
 
 @dataclass(frozen=True)
@@ -186,6 +205,27 @@ def _children(body: dict[str, Any]):
         yield from iter_steps(block["do"])
 
 
+def has_person_stage(approval: Any) -> bool:
+    items = approval if isinstance(approval, list) else [approval]
+    for item in items:
+        stage = parse_stage(item)
+        if stage is not None and stage.mode == "person":
+            return True
+    return False
+
+
+def unguarded_writes(definition: dict[str, Any]) -> list[str]:
+    found: list[str] = []
+    for name, body in iter_steps(list(definition.get("do") or [])):
+        if not isinstance(body, dict):
+            continue
+        tool = body.get("call") or body.get("action")
+        contract = contract_registry.get_contract(tool) if isinstance(tool, str) else None
+        if contract is not None and contract.effect == "write" and not has_person_stage(body.get("approval")):
+            found.append(f"{name} ({tool})")
+    return found
+
+
 def nested_references(definition: dict[str, Any]) -> list[tuple[str, str]]:
     found = []
     for _name, body in iter_steps(definition.get("do") or []):
@@ -216,6 +256,10 @@ class _Walk:
         self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.nested_sources: list[dict[str, Any]] = []
         self.rework_stack: list[dict[str, bool]] = []
+        self.form_by: list[str] = []
+        self.person_approvers: set[str] = set()
+        self.write_approvals: list[tuple[str, str, Any]] = []
+        self.nested_unguarded: list[str] = []
 
     def error(self, code: str, path: str, message: str) -> None:
         self.errors.append(Issue(code, path, message))
@@ -329,6 +373,8 @@ class _Walk:
             if not jira_events.project_valid(event["project"]):
                 self.error("invalid_trigger", "trigger.event.project", "the project is a literal Jira project key")
             return {"event": {"jira": event["jira"], "site": event["site"], "project": event["project"]}}
+        if "form" in raw:
+            return self.form_trigger(raw["form"])
         manual = raw["manual"]
         if isinstance(manual, dict):
             unknown = sorted(set(manual) - {"by"})
@@ -336,6 +382,29 @@ class _Walk:
                 self.error("invalid_trigger", "trigger.manual", f"unknown key {unknown[0]!r}; only 'by' is allowed")
             self.check_references(manual, set(), "trigger.manual")
         return {"manual": manual if manual is not False else True}
+
+    def form_trigger(self, raw: dict[str, Any]) -> dict[str, Any]:
+        _schema, problems = form_rules.compile_fields(raw["fields"])
+        for path, message in problems:
+            self.error("invalid_trigger", path, message)
+        out: dict[str, Any] = {"form": {"fields": copy.deepcopy(raw["fields"])}}
+        if "by" in raw:
+            names: list[str] = []
+            for index, ref in enumerate(raw["by"]):
+                path = f"trigger.form.by[{index}]"
+                match = _BINDING_REF.match(ref)
+                if match is None or self.bindings.get(match.group(1)) != "person":
+                    self.error(
+                        "invalid_trigger", path, "who may submit is a list of $bindings.<name> of person bindings"
+                    )
+                elif match.group(1) in names:
+                    self.error("invalid_trigger", path, f"{ref} is listed twice")
+                else:
+                    names.append(match.group(1))
+                    self.used_bindings.add(match.group(1))
+            self.form_by = names
+            out["form"]["by"] = [f"$bindings.{n}" for n in names]
+        return out
 
     def declare_bindings(self, raw: dict[str, Any]) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -359,6 +428,8 @@ class _Walk:
                 )
             if kind == "email" and not _EMAIL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an email address")
+            if kind == "phone" and not (isinstance(value, str) and _PHONE.match(value)):
+                self.error("invalid_binding", path, f"{value!r} is not an E.164 phone number such as +420000000000")
             if kind == "agent" and not _AGENT_SLUG.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an agent slug")
             if kind == "agent" and value.startswith(MANAGED_SLUG_PREFIX):
@@ -367,6 +438,13 @@ class _Walk:
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
             if kind == "collection" and not data_sources.enabled():
                 self.error("invalid_binding", path, "collection bindings are not turned on for this instance")
+            if kind == web_sources.BINDING_KIND:
+                if not web_sources.enabled():
+                    self.error("invalid_binding", path, "web_domain bindings are not turned on for this instance")
+                else:
+                    problem = web_sources.binding_problem(value)
+                    if problem is not None:
+                        self.error("invalid_binding", path, problem)
             self.bindings[name] = kind
             self.binding_values[name] = value
             out[name] = dict(binding)
@@ -584,6 +662,7 @@ class _Walk:
             self.check_destinations(contract, input_value, path)
         self.step_calls[name] = (tool, out["input"])
         self.check_data_read(contract, input_value, path)
+        self.check_web_read(contract, input_value, path)
         if contract.effect == "write":
             for ref in references_in(input_value):
                 if ref.root in self.untyped_agents:
@@ -602,6 +681,8 @@ class _Walk:
             self.check_expression(body["dedupe_by"], scope, f"{path}.dedupe_by")
             out["dedupe_by"] = body["dedupe_by"]
         out["approval"] = self.approval(contract, body.get("approval"), path)
+        if contract.effect == "write":
+            self.write_approvals.append((f"{path}.approval", tool, out["approval"]))
         if self.rework_stack and contract.effect == "write":
             if out["approval"] != "none":
                 self.rework_stack[-1]["approval"] = True
@@ -612,6 +693,15 @@ class _Walk:
                     f"{tool!r} writes outside and cannot be repeated: inside a rework block it needs an approval",
                 )
         self.check_sender_contract(contract, input_value, out["approval"], path)
+        self.check_person_approval(contract, out["approval"], path)
+        if contract.name == PHONE_CONTRACT:
+            self.check_phone_inputs(input_value, path)
+            if self.rework_stack:
+                self.error(
+                    "phone_in_rework",
+                    f"{path}.call",
+                    "phone.call cannot run inside a rework block: a round that is retired cannot take back a call",
+                )
         if "retry" in body:
             if contract.effect == "write":
                 self.error(
@@ -688,6 +778,73 @@ class _Walk:
         problem = data_sources.static_sql_problem(sql)
         if problem is not None:
             self.error("sql_not_select", where, problem)
+
+    def check_web_read(self, contract, input_value: dict[str, Any], path: str) -> None:
+        if contract.name != web_sources.FETCH:
+            return
+        urls = input_value.get("urls")
+        where = f"{path}.input.urls"
+        if not isinstance(urls, list):
+            return
+        if not 1 <= len(urls) <= web_sources.MAX_URLS:
+            self.error("url_count", where, f"a web read takes 1 to {web_sources.MAX_URLS} urls, not {len(urls)}")
+        named = _values_at(input_value, "domains[]") or []
+        if len(named) > web_sources.MAX_DOMAINS:
+            self.error(
+                "domain_count", f"{path}.input.domains", f"a web read names at most {web_sources.MAX_DOMAINS} domains"
+            )
+        scope: list[str] = []
+        for item in named:
+            match = _BINDING_REF.match(item) if isinstance(item, str) else None
+            if match is not None and self.bindings.get(match.group(1)) == web_sources.BINDING_KIND:
+                scope.append(self.binding_values[match.group(1)])
+        for index, item in enumerate(urls):
+            spot = f"{where}[{index}]"
+            if not isinstance(item, str):
+                continue
+            if item.startswith("$"):
+                step = web_sources.link_reference_step(item)
+                called = self.step_calls.get(step) if step else None
+                if called is None or called[0] != web_sources.FETCH:
+                    self.error(
+                        "url_not_fixed",
+                        spot,
+                        "a url is written in the workflow or is $<step>.output.results[N].links[M].url "
+                        "of an earlier web.fetch step, nothing else",
+                    )
+                continue
+            if "$" in item:
+                self.error("url_not_fixed", spot, "a url does not embed references")
+                continue
+            try:
+                _url, host = web_sources.check_url(item)
+            except web_sources.UrlRefused as exc:
+                self.error(exc.code, spot, exc.message)
+                continue
+            if scope and not web_sources.host_in_scope(host, scope):
+                self.error("url_domain_not_bound", spot, f"{host} is not one of the domains bound for this step")
+
+    def check_web_writes(self) -> None:
+        web = web_sources.FETCH in self.read_contracts or any(
+            source.get("kind") == web_sources.SOURCE_KIND for source in self.nested_sources
+        )
+        if not web:
+            return
+        for where, tool, approval in self.write_approvals:
+            if not has_person_stage(approval):
+                self.error(
+                    "web_write_needs_person",
+                    where,
+                    f"{tool} writes outside in a workflow that reads web pages: it needs approval: person "
+                    "(a person's approval, not an agent's or 'agent or person')",
+                )
+        if self.nested_unguarded:
+            self.error(
+                "web_write_needs_person",
+                "do",
+                "a nested workflow writes outside without a person's approval, and web pages are read here: "
+                f"{', '.join(sorted(set(self.nested_unguarded)))}",
+            )
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
         for destination in contract.destinations:
@@ -788,6 +945,44 @@ class _Walk:
                     f"{contract.name} needs the approval of person($bindings.{name}), the person it is sent for",
                 )
 
+    def check_person_approval(self, contract, approval: Any, path: str) -> None:
+        if not contract.requires_person_approval or contract.sender_binding is not None:
+            return
+        stages = approval if isinstance(approval, list) else [approval]
+        if not any(isinstance(stage, str) and _PERSON_STAGE.match(stage) for stage in stages):
+            self.error(
+                "approval_person_required",
+                f"{path}.approval",
+                f"{contract.name} needs the approval of a person: write approval: person($bindings.<a person binding>)",
+            )
+
+    def check_phone_inputs(self, input_value: dict[str, Any], path: str) -> None:
+        agent = input_value.get("agent")
+        match = _BINDING_REF.match(agent) if isinstance(agent, str) else None
+        if match is None or (match.group(1) in self.bindings and self.bindings[match.group(1)] != "agent"):
+            self.error("phone_agent_binding", f"{path}.input.agent", "agent is a $bindings.<name> of kind agent")
+        questions = input_value.get("questions")
+        if isinstance(questions, list):
+            if not 1 <= len(questions) <= PHONE_MAX_QUESTIONS:
+                self.error(
+                    "phone_questions",
+                    f"{path}.input.questions",
+                    f"phone.call asks 1 to {PHONE_MAX_QUESTIONS} questions, not {len(questions)}",
+                )
+            for question in questions:
+                if isinstance(question, str) and (not question.strip() or len(question) > PHONE_MAX_QUESTION_CHARS):
+                    self.error(
+                        "phone_questions",
+                        f"{path}.input.questions",
+                        f"every question is text of at most {PHONE_MAX_QUESTION_CHARS} characters",
+                    )
+        language = input_value.get("language")
+        if isinstance(language, str) and not language.startswith("$") and language not in ("cs", "en"):
+            self.error("phone_language", f"{path}.input.language", "language is cs or en")
+        brief = input_value.get("brief")
+        if isinstance(brief, str) and len(brief) > PHONE_MAX_BRIEF_CHARS:
+            self.error("phone_brief", f"{path}.input.brief", f"brief is at most {PHONE_MAX_BRIEF_CHARS} characters")
+
     def approval(self, contract, raw: Any, path: str) -> str | list[str]:
         where = f"{path}.approval"
         if raw is None:
@@ -813,6 +1008,10 @@ class _Walk:
                 continue
             mode = stage.mode
             entry: dict[str, Any] = {"mode": mode}
+            if mode == "person" and stage.binding is not None:
+                self.person_approvers.add(stage.binding)
+            if stage.or_binding is not None:
+                self.person_approvers.add(stage.or_binding)
             if stage.binding is not None:
                 if mode == "none":
                     self.error("invalid_approval", where, "approval: none takes no approver")
@@ -942,6 +1141,7 @@ class _Walk:
             from src.workflows.actions.disclosure import read_sources_of
 
             self.nested_sources.extend(read_sources_of(resolved.definition))
+            self.nested_unguarded.extend(unguarded_writes(resolved.definition))
             for grand_ref, grand_digest in nested_references(resolved.definition):
                 expand(grand_ref, grand_digest, (*chain, child_ref), depth + 1)
 
@@ -1349,6 +1549,14 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
     normalized = walk.top_level()
     scope: set[str] = set()
     normalized["do"] = walk.steps(raw["do"], "do", scope, 0, 0)
+    for name in walk.form_by:
+        if name in walk.person_approvers:
+            walk.error(
+                "form_submitter_approves",
+                "trigger.form.by",
+                f"{name!r} may submit the form and is also a person approver: a submitter does not approve their own submission",
+            )
+    walk.check_web_writes()
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
     for tool in walk.used_contracts:

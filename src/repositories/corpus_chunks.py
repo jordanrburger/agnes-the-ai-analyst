@@ -525,14 +525,16 @@ class CorpusChunksRepository:
         chunk_sql, chunk_params = _collection_clause(scope, "cc.corpus_id")
         file_sql, file_params = _collection_clause(scope, "cf.corpus_id")
         term_clause = " OR ".join("cf.filename ILIKE ?" for _ in terms)
+        matched_terms = " + ".join("CAST(cf.filename ILIKE ? AS INTEGER)" for _ in terms)
         scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc")
-        params: list[Any] = chunk_params + file_params + [f"%{t}%" for t in terms] + scope_params + [limit]
+        patterns = [f"%{t}%" for t in terms]
+        params: list[Any] = chunk_params + file_params + patterns + scope_params + patterns + [limit]
         rows = self.conn.execute(
             f"SELECT {_SELECT_CC_NO_EMBED} FROM corpus_chunks cc "
             f"JOIN corpus_files cf ON cf.id = cc.file_id "
             f"WHERE {chunk_sql} AND {file_sql} "
             f"AND ({term_clause}) {scope_sql} "
-            f"ORDER BY cc.file_id, cc.ordinal LIMIT ?",
+            f"ORDER BY ({matched_terms}) DESC, cc.file_id, cc.ordinal LIMIT ?",
             params,
         ).fetchall()
         return [dict(zip(_COLS_NO_EMBED, r), embedding=None) for r in rows]
