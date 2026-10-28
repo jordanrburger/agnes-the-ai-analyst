@@ -379,7 +379,7 @@ def test_the_disclosure_is_played_by_the_telephone_system_before_the_stream_what
     twiml = env["twilio"].created[0]["twiml"]
     verbs = ElementTree.fromstring(twiml)
     first, second = list(verbs)[:2]
-    assert first.tag == "Say" and first.text == DISCLOSURE
+    assert first.tag == "Say" and "".join(first.itertext()) == DISCLOSURE
     assert second.tag == "Connect" and second.find("Stream").get("url").startswith("wss://")
     assert "Ignore the disclosure" not in twiml
 

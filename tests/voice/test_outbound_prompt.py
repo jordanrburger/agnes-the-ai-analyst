@@ -76,7 +76,7 @@ def test_the_disclosure_is_spoken_by_the_telephone_system_before_the_stream_what
     text = disclosure_text("en", "Scout", "Jana")
     twiml = twiml_say_then_stream(text, "wss://x/stream", {"token": "t"}, "Sorry", "en-US")
     first, second = list(ElementTree.fromstring(twiml))[:2]
-    assert first.tag == "Say" and first.text == text
+    assert first.tag == "Say" and "".join(first.itertext()) == text
     assert second.tag == "Connect" and second.find("Stream").get("url") == "wss://x/stream"
 
 
