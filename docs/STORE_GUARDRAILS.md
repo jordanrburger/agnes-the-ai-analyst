@@ -249,7 +249,7 @@ restore and admin bundle import:
   any other file is `content_system_extra_file`, another layout
   `content_system_layout`, and a non-skill type `content_system_wrong_type`;
 - the payload validates against the schema (`content_system_invalid`) and
-  the payload is at most 16 KB and `SKILL.md` at most 20 KB, the reviewer's per-file read, so the review never sees a clipped recipe (`content_system_too_large`);
+  the payload is at most 16 KB and `SKILL.md` at most 20 KB (`content_system_too_large`); the security review reads up to 20 KB of each file of a content-system bundle, so it never sees a clipped recipe, and keeps 8 KB per file for every other bundle;
 - `SKILL.md` is byte for byte the text Agnes renders from the payload, with
   only the frontmatter `name:` line normalised for the `-by-<owner>` suffix
   (`content_system_skill_md_mismatch`).
