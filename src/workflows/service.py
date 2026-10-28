@@ -127,6 +127,8 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
         trigger_line = f"schedule `{trigger['schedule']}`"
     elif "webhook" in trigger:
         trigger_line = "webhook"
+    elif "form" in trigger:
+        trigger_line = "form"
     else:
         trigger_line = "manual"
     outline = [
