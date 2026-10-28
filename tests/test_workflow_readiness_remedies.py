@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import ast
-import re
-import shlex
 from pathlib import Path
 
 from src.workflows import readiness_fix as fixes
@@ -189,39 +187,20 @@ def test_a_switch_that_is_off_is_an_admin_matter_with_no_link_for_others():
     assert other["fix_text"] != admin["fix_text"]
 
 
-def _parses_against_the_cli(command: str) -> None:
-    import typer.main
-
-    from cli.commands.workflow_authority import consent_app
-
-    words = shlex.split(command)
-    assert words[:4] == ["agnes", "workflow", "consent", "grant"]
-    grant = typer.main.get_command(consent_app).commands["grant"]
-    grant.make_context("grant", words[4:], resilient_parsing=False)
-
-
 def test_a_person_who_cannot_open_the_workflow_gets_no_link_they_cannot_use():
-    for code in ("consent_missing", "consent_resources", "consent_outputs"):
-        fix = fixes.default_fix(code, "wf-1", "Lena Lender", ("slack", ("slack.post_message", "slack.x")))
+    for code in (
+        "consent_missing",
+        "consent_resources",
+        "consent_outputs",
+        "agent_loan_missing",
+        "sender_consent_missing",
+    ):
+        fix = fixes.default_fix(code, "wf-1", "Lena Lender")
         assert fix is not None and fix.actor == "owner"
         check = Check(code, "red", "local", "m", fix=fix)
         assert check.public(owner=True)["fix_link"] == "/workflows/wf-1?tab=settings"
         theirs = check.public(owner=False)
-        assert theirs["fix_link"] is None and "Lena Lender" in theirs["fix_text"]
-        commands = re.findall(r"`([^`]+)`", theirs["fix_text"])
-        assert len(commands) == 1
-        _parses_against_the_cli(commands[0])
-        assert "wf-1" in commands[0] and "slack.post_message" in commands[0]
-
-
-def test_consents_the_generic_command_cannot_grant_carry_no_command():
-    for code in ("sender_consent_missing", "agent_loan_missing"):
-        fix = fixes.default_fix(code, "wf-1", "Lena Lender", ("agent:chief", ("approve:notify",)))
-        assert fix is not None and fix.actor == "owner" and "Lena Lender" in fix.text and "`" not in fix.text
-    for connection in ("agnes-mail", "agent:chief"):
-        fix = fixes.default_fix("consent_missing", "wf-1", "Lena Lender", (connection, ("email.send",)))
-        assert fix is not None and "`" not in fix.text
-    assert "`" not in fixes.default_fix("consent_missing", "wf-1", "Lena Lender").text
+        assert theirs["fix_link"] is None and "Lena Lender" in theirs["fix_text"] and "`" not in theirs["fix_text"]
 
 
 def test_an_unsupported_egress_setting_is_removed_by_the_owner_not_an_admin():

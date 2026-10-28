@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -165,8 +164,8 @@ def _admin(action: str, link: str | None = SERVER_CONFIG) -> Rule:
 
 
 _SHARE_TAIL = "Agnes does not ask them: share the workflow with {who} so they can grant it from the Settings tab"
-_LENDER_CONSENT = "{who} has to give consent. " + _SHARE_TAIL
-_ASK_TO_LEND = "Someone has to give consent. Agnes does not ask them: share the workflow with them so they can grant it from the Settings tab"
+_LENDER_CONSENT = "{who} has to lend the connection (or widen their existing consent). " + _SHARE_TAIL
+_ASK_TO_LEND = "Someone has to lend the connection (or widen their existing consent). Agnes does not ask them: share the workflow with them so they can grant it from the Settings tab"
 _LENDER_AGENT = _LENDER_CONSENT
 
 DEFAULT_REMEDIES: dict[str, Rule] = {
@@ -305,23 +304,10 @@ def designer_link(workflow_id: str) -> str:
     return DESIGNER.format(wf=quote(workflow_id, safe=""))
 
 
-CONNECTION_CONSENT_CODES = {"consent_missing", "consent_resources", "consent_outputs"}
-
-
-def grant_command(workflow_id: str, connection: str, operations: tuple[str, ...]) -> str | None:
-    if not operations or ":" in connection or connection == "agnes-mail":
-        return None
-    parts = ["agnes", "workflow", "consent", "grant", workflow_id, "--connection", connection]
-    for operation in operations:
-        parts += ["--operation", operation]
-    return " ".join(shlex.quote(part) for part in parts)
-
-
 def default_fix(
     code: str,
     workflow_id: str,
     person: str | None = None,
-    lend: tuple[str, tuple[str, ...]] | None = None,
 ) -> Fix | None:
     rule = DEFAULT_REMEDIES.get(code)
     if rule is None:
@@ -330,9 +316,6 @@ def default_fix(
     link = rule.link.format(wf=encoded) if rule.link else None
     if person and rule.person_text:
         text = rule.person_text.format(who=person)
-        command = grant_command(workflow_id, *lend) if lend and code in CONNECTION_CONSENT_CODES else None
-        if command and rule.person_text == _LENDER_CONSENT:
-            text = f"{text}, or ask them to run `{command}`"
         if rule.person_text == _LENDER_CONSENT:
             return Fix(text=text, actor="owner", link=link, owner_only=True, others_text=text)
         return Fix(text=text, actor=f"person:{person}")

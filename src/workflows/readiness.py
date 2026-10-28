@@ -187,9 +187,8 @@ class _Run:
         kind: CheckKind = "local",
         fix: fixes.Fix | None = None,
         person: str | None = None,
-        lend: tuple[str, tuple[str, ...]] | None = None,
     ):
-        fix = fix or fixes.default_fix(code, self.artifact_id, person, lend)
+        fix = fix or fixes.default_fix(code, self.artifact_id, person)
         self.checks.append(Check(code, "red", kind, message, path, subject, fix))
 
     def unknown(
@@ -958,8 +957,7 @@ def _consent_checks(
                 path=path,
                 subject=req.person_label,
                 person=req.person_label,
-                lend=(req.connection, tuple(req.operations)),
-            )
+                            )
             continue
         wanted = view.destinations_for_connection(definition, req.connection, req.operations)
         scope_resources = match["scope"].get("resources")
@@ -972,8 +970,7 @@ def _consent_checks(
                     path=path,
                     subject=req.person_label,
                     person=req.person_label,
-                    lend=(req.connection, tuple(req.operations)),
-                )
+                                    )
                 continue
         held_outputs = match["scope"].get("outputs")
         if isinstance(held_outputs, dict):
@@ -991,8 +988,7 @@ def _consent_checks(
                     path=path,
                     subject=req.person_label,
                     person=req.person_label,
-                    lend=(req.connection, tuple(req.operations)),
-                )
+                                    )
                 continue
         access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
         if not access.ok:
