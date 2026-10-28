@@ -37972,6 +37972,11 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+            /**
+             * Origins
+             * @description Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.
+             */
+            origins?: components["schemas"]["FieldOriginOut"][] | null;
             /** Owner Routed */
             owner_routed: boolean;
             /** Payload Hash */
@@ -38044,6 +38049,11 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+            /**
+             * Origins
+             * @description Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.
+             */
+            origins?: components["schemas"]["FieldOriginOut"][] | null;
             /** Owner Routed */
             owner_routed: boolean;
             /** Payload Hash */
@@ -49428,6 +49438,28 @@ export interface components {
             /** Resolution Note */
             resolution_note?: string | null;
         };
+        /** FieldOriginOut */
+        FieldOriginOut: {
+            /**
+             * Declared
+             * @description False for a field the action added itself; absent in the run console.
+             */
+            declared?: boolean | null;
+            /** Field */
+            field: string;
+            /**
+             * Sent
+             * @description On an approval, false for a declared field that was left empty and so is not sent.
+             */
+            sent?: boolean | null;
+            /** Sources */
+            sources: components["schemas"]["OriginSourceOut"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
         /**
          * FileEntry
          * @description One file in a plugin / skill / agent bundle. Path is relative to the
@@ -57938,6 +57970,41 @@ export interface components {
             /** Has Value */
             has_value: boolean;
         };
+        /** OriginSourceOut */
+        OriginSourceOut: {
+            /** Alias */
+            alias?: string | null;
+            /** Binding */
+            binding?: string | null;
+            /** Binding Kind */
+            binding_kind?: string | null;
+            /**
+             * By
+             * @description For an added source: email_sender_binding, connection_binding or agnes.
+             */
+            by?: string | null;
+            /**
+             * Kind
+             * @description fixed, binding, step, run_input, run, loop, rework, unknown or added (a value Agnes set itself).
+             */
+            kind: string;
+            /**
+             * Loop
+             * @description For a loop source: item or iteration.
+             */
+            loop?: string | null;
+            /** Path */
+            path?: string[] | null;
+            /**
+             * Producer
+             * @description For a step source: agent, action, person, workflow or other.
+             */
+            producer?: string | null;
+            /** Root */
+            root?: string | null;
+            /** Step */
+            step?: string | null;
+        };
         /** OtlpExportStatus */
         OtlpExportStatus: {
             content_export: components["schemas"]["ContentExportSummary"];
@@ -61738,6 +61805,13 @@ export interface components {
             } | null;
             /** Definition Version */
             definition_version?: number | null;
+            /**
+             * Field Origins
+             * @description Per call step of this run's own pinned definition: where the workflow takes each input from.
+             */
+            field_origins?: {
+                [key: string]: components["schemas"]["FieldOriginOut"][];
+            };
             /** Initiator Name */
             initiator_name?: string | null;
             progress: components["schemas"]["ProgressOut"];
