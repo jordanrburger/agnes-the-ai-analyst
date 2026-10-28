@@ -2662,7 +2662,8 @@ def run() -> None:
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
-    install_client_record(mcp)
+    else:
+        install_client_record(mcp)
     mcp.run()
 
 
