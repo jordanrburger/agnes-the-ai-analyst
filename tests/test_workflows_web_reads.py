@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import threading
 import time
 from types import SimpleNamespace
 
@@ -56,7 +57,15 @@ def _fetch(url: str, scope=SCOPE, seconds: float = 5.0) -> dict:
 
 @pytest.mark.parametrize(
     "value",
-    ["kviff.com", "*.kviff.com", "www.kviff.com", "xn--bcher-kva.example", "a-b.example.org", "*.example.co.uk"],
+    [
+        "kviff.com",
+        "*.kviff.com",
+        "www.kviff.com",
+        "xn--bcher-kva.example",
+        "a-b.example.org",
+        "*.example.co.uk",
+        "*.a.b.de",
+    ],
 )
 def test_a_domain_binding_is_one_lowercase_ascii_host_or_a_wildcard(value):
     assert web_sources.binding_problem(value) is None
@@ -73,6 +82,11 @@ def test_a_domain_binding_is_one_lowercase_ascii_host_or_a_wildcard(value):
         "*kviff.com",
         "*.com",
         "*.co.uk",
+        "*.co.at",
+        "*.com.pl",
+        "*.gob.mx",
+        "*.kviff.cz",
+        "*.biz.pl",
         "*.com.au",
         "*.co.jp",
         "*.com.br",
@@ -866,7 +880,9 @@ def test_a_recovered_web_read_fails_instead_of_finishing_hollow():
     finished: list = []
     walk = _engine_walk(finished)
     plan = EffectPlan("web.fetch", "read", "safe", {}, {})
-    status = walk.finish_recorded("pages", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan)
+    status = walk.finish_recorded(
+        "pages", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan
+    )
     assert status.kind == "failed"
     assert [state for state, _ in finished] == ["failed"]
 
@@ -880,3 +896,36 @@ def test_a_recovered_write_still_carries_the_provider_reference():
     plan = EffectPlan("artifact.update", "write", "keyed", {}, {})
     walk.finish_recorded("publish", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan)
     assert finished == [("succeeded", {"ref": "urls:2"})]
+
+
+def test_a_server_that_trickles_its_headers_is_cut_at_the_deadline(monkeypatch):
+    release = threading.Event()
+
+    def slow(request):
+        release.wait(5)
+        return _html("<p>late</p>")
+
+    _serve(monkeypatch, slow)
+    started = time.monotonic()
+    result = _fetch("https://kviff.com/slow", seconds=0.3)
+    release.set()
+    assert result["status"] == "error" and result["error_code"] == "timeout"
+    assert time.monotonic() - started < 2
+
+
+def test_immediate_retries_never_take_a_run_past_fifty_pages(executor, monkeypatch):
+    pages = [f"https://kviff.com/{i}" for i in range(5)]
+    ctx = _context(pages, pages)
+    requests = _serve(monkeypatch, lambda request: httpx.Response(503))
+    own = _invocation(state="claimed", key="pages#0", step_run="sr_pages", refs=())
+    executor.repo = FakeRepo([_invocation(refs=["urls:45"]), own])
+    plan = executor.executor.plan(ctx)
+    outcomes = []
+    for number in range(3):
+        own["attempts"].append({})
+        result = executor.executor.send(ctx, plan, AttemptRef("i", "a", number + 1, False))
+        own["receipts"].append({"provider_ref": result.provider_ref})
+        outcomes.append(result)
+    assert len(requests) == 5
+    assert outcomes[0].outcome == "rejected" and outcomes[0].permanent is False
+    assert all(o.outcome == "rejected" and o.permanent for o in outcomes[1:])

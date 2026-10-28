@@ -129,7 +129,7 @@ def _urls(ctx: StepContext, content: Mapping[str, Any], scope: list[str]) -> lis
     return out
 
 
-def _spent(ctx: StepContext) -> tuple[int, bool]:
+def _spent(ctx: StepContext, *, claimed: bool = False) -> tuple[int, bool]:
     from src.repositories import workflow_engine_repo
 
     spent = 0
@@ -144,7 +144,8 @@ def _spent(ctx: StepContext) -> tuple[int, bool]:
             ref = str(receipt.get("provider_ref") or "")
             if ref.startswith("urls:") and ref[5:].isdigit():
                 counted += int(ref[5:])
-        unreceipted = max(len(inv["attempts"]) - len(inv["receipts"]), 0)
+        in_flight = 1 if claimed and inv["invocation_key"] == ctx.invocation_key else 0
+        unreceipted = max(len(inv["attempts"]) - len(inv["receipts"]) - in_flight, 0)
         spent += counted + unreceipted * web_sources.MAX_URLS
     return spent, own_done
 
@@ -190,6 +191,14 @@ class WebFetch:
             return SendResult("rejected", error=exc.message, permanent=True)
         urls = [str(url) for url in plan.payload["input"]["urls"]]
         domains = [str(item) for item in plan.destination["domains"]]
+        used, _ = _spent(ctx, claimed=True)
+        if used + len(urls) > web_sources.RUN_URL_BUDGET:
+            return SendResult(
+                "rejected",
+                error=f"a run reads at most {web_sources.RUN_URL_BUDGET} web pages",
+                permanent=True,
+                provider_ref="urls:0",
+            )
         results = web_sources.fetch_all(urls, domains)
         spent = f"urls:{len(urls)}"
         failed, permanent = web_sources.all_failed(results)

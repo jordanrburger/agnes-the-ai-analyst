@@ -13,7 +13,7 @@ pages.
 ## Allow a domain
 
 A `web_domain` binding names a site the workflow may read. It is a plain lowercase host, `kviff.com`, or `*.kviff.com`
-for its subdomains (not the bare domain). A wildcard over a public suffix such as `*.co.uk` is refused; write `*.example.co.uk`. The `web.fetch` step lists the bindings it may use:
+for its subdomains (not the bare domain). A wildcard that could cover a whole registry, such as `*.co.uk`, `*.co.at` or `*.example.cz`, is refused; write `*.example.co.uk` or the exact host. The `web.fetch` step lists the bindings it may use:
 
 ```yaml
 bindings:

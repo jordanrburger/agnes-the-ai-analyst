@@ -65,65 +65,27 @@ PERMANENT_CODES = frozenset(
         "call_deadline",
     }
 )
-PUBLIC_SUFFIXES = frozenset(
+REGISTRY_LABELS = frozenset(
     {
-        "co.uk",
-        "org.uk",
-        "ac.uk",
-        "gov.uk",
-        "me.uk",
-        "ltd.uk",
-        "plc.uk",
-        "net.uk",
-        "sch.uk",
-        "com.au",
-        "net.au",
-        "org.au",
-        "edu.au",
-        "gov.au",
-        "co.jp",
-        "ne.jp",
-        "or.jp",
-        "ac.jp",
-        "go.jp",
-        "com.br",
-        "net.br",
-        "org.br",
-        "gov.br",
-        "co.nz",
-        "org.nz",
-        "net.nz",
-        "govt.nz",
-        "ac.nz",
-        "com.cn",
-        "net.cn",
-        "org.cn",
-        "gov.cn",
-        "co.in",
-        "net.in",
-        "org.in",
-        "gov.in",
-        "ac.in",
-        "co.za",
-        "org.za",
-        "com.mx",
-        "co.kr",
-        "or.kr",
-        "com.tr",
-        "com.sg",
-        "com.hk",
-        "com.tw",
-        "co.il",
-        "com.ar",
-        "com.co",
-        "co.id",
-        "com.my",
-        "com.ph",
-        "com.pl",
-        "com.ua",
-        "com.ru",
-        "co.th",
-        "com.vn",
+        "co",
+        "com",
+        "net",
+        "org",
+        "gov",
+        "edu",
+        "ac",
+        "or",
+        "ne",
+        "go",
+        "gob",
+        "mil",
+        "nic",
+        "ltd",
+        "plc",
+        "sch",
+        "gen",
+        "biz",
+        "info",
     }
 )
 TRANSIENT_STATUSES = frozenset({408, 425, 429})
@@ -228,8 +190,10 @@ def binding_problem(value: Any) -> str | None:
     host = value.removeprefix("*.")
     if canonical_host(host, allow_unicode=False) != host:
         return message
-    if value.startswith("*.") and host in PUBLIC_SUFFIXES:
-        return f"*.{host} would cover every site under a public suffix; name the site, such as *.example.{host}"
+    if value.startswith("*."):
+        labels = host.split(".")
+        if len(labels) == 2 and (labels[0] in REGISTRY_LABELS or len(labels[1]) == 2):
+            return f"*.{host} could cover every site under a public suffix; name the site with a third label, such as *.example.{host}"
     return None
 
 
@@ -598,7 +562,6 @@ def _refusal_code(reason: str) -> str:
 
 def fetch_one(requested: str, scope: Iterable[str], deadline_at: float) -> dict[str, Any]:
     scope = list(scope)
-    logical = requested
     try:
         logical, host = check_url(requested)
     except UrlRefused as exc:
@@ -606,6 +569,32 @@ def fetch_one(requested: str, scope: Iterable[str], deadline_at: float) -> dict[
     if not host_in_scope(host, scope):
         return failure(requested, logical, "domain_not_allowed")
     client = _client(make_transport(deadline_at))
+    progress: dict[str, Any] = {"logical": logical}
+
+    def work() -> None:
+        progress["result"] = _exchange(requested, scope, deadline_at, client, progress, host)
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(max(deadline_at - time.monotonic(), 0))
+    if worker.is_alive():
+        try:
+            client.close()
+        except (httpx.HTTPError, OSError, RuntimeError):
+            pass
+        return failure(requested, progress["logical"], "timeout")
+    return progress.get("result") or failure(requested, progress["logical"], "network_error")
+
+
+def _exchange(
+    requested: str,
+    scope: list[str],
+    deadline_at: float,
+    client: httpx.Client,
+    progress: dict[str, Any],
+    host: str,
+) -> dict[str, Any]:
+    logical = progress["logical"]
     try:
         for hop in range(MAX_REDIRECTS + 1):
             remaining = deadline_at - time.monotonic()
@@ -636,6 +625,7 @@ def fetch_one(requested: str, scope: Iterable[str], deadline_at: float) -> dict[
                     if not host_in_scope(target_host, scope):
                         return failure(requested, logical, "redirect_refused")
                     logical, host = target, target_host
+                    progress["logical"] = logical
                     continue
                 if not 200 <= response.status_code < 300:
                     return failure(requested, logical, f"http_{response.status_code}")
