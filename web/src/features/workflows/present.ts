@@ -1,3 +1,4 @@
+import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { Definition, WorkflowCheck, WorkflowConsent, WorkflowStateKind, Viewer } from './types'
@@ -104,11 +105,19 @@ export type StepKind =
   | 'rework'
   | 'group'
 
+export interface StepDetail {
+  label: string
+  text: string
+  lines?: string[]
+  code?: boolean
+}
+
 export interface StepSummary {
   path: string
   kind: StepKind
   text: string
   exact: string
+  details: StepDetail[]
 }
 
 export function stepKind(body: Obj): StepKind {
@@ -136,16 +145,27 @@ function describe(
       const who = resolve(definition, body.agent)
       return task ? `Agent ${who} works on: ${task}` : `Agent ${who} works on this step`
     }
-    case 'call':
-      return `Calls ${str(body.call) || str(body.action)}, ${approvalText(body.approval)}`
+    case 'call': {
+      const call = str(body.call) || str(body.action)
+      const input = isObj(body.input) ? body.input : {}
+      if (call === 'agnes.query')
+        return `Runs a read-only data query, ${approvalText(body.approval)}`
+      if (call === 'agnes.search_collection') {
+        const collection = resolve(definition, input.collection)
+        const query = clip(describeReferences(str(input.query), loops), 80)
+        const top = typeof input.top_k === 'number' ? `, top ${input.top_k}` : ''
+        return `Searches ${collection ? `the collection ${collection}` : 'a collection'}${query ? ` for "${query}"` : ''}${top}, ${approvalText(body.approval)}`
+      }
+      return `Calls ${call}, ${approvalText(body.approval)}`
+    }
     case 'human':
-      return `Waits for ${resolve(definition, body.human)} to answer`
+      return `Asks ${resolve(definition, body.human)} a question and waits for the answer`
     case 'workflow':
       return `Runs the workflow ${str(body.workflow)}`
     case 'dedupe':
       return `Skips repeats of the same ${clip(str(body.by).replace(/^\$/, ''), 60)}`
     case 'switch':
-      return `Chooses between ${list(body.switch).length} cases`
+      return 'Follows the first case below whose condition is met'
     case 'fork': {
       const names = Object.keys(isObj(body.fork) ? body.fork : {})
       return `Runs ${names.length} branches at the same time: ${names.map(humanize).join(', ')}`
@@ -161,6 +181,111 @@ function describe(
     default:
       return 'Runs its steps in order'
   }
+}
+
+function stepNames(steps: unknown): string {
+  const names = items(steps).map(([name]) => humanize(name))
+  return names.length > 0 ? names.join(', then ') : 'nothing'
+}
+
+function answerFields(schema: unknown): string {
+  if (!isObj(schema)) return ''
+  const fields = Object.entries(schema).map(([key, type]) => {
+    const optional = key.endsWith('?')
+    const name = optional ? key.slice(0, -1) : key
+    let shape = ''
+    if (Array.isArray(type)) shape = type.map(String).join(' or ')
+    else if (typeof type === 'string' && type !== 'string') shape = type
+    const head = `${name}${optional ? ' (optional)' : ''}`
+    return { optional, text: shape ? `${head}: ${shape}` : head }
+  })
+  return [...fields.filter((f) => !f.optional), ...fields.filter((f) => f.optional)]
+    .map((f) => f.text)
+    .join('; ')
+}
+
+function inputText(
+  definition: Definition,
+  input: Obj,
+  loops: ReadonlySet<string>,
+): string {
+  const parts: string[] = []
+  for (const [key, value] of Object.entries(input)) {
+    if (typeof value === 'string')
+      parts.push(`${humanize(key).toLowerCase()}: ${clip(describeReferences(resolve(definition, value), loops), 60)}`)
+    else if (typeof value === 'number' || typeof value === 'boolean')
+      parts.push(`${humanize(key).toLowerCase()}: ${String(value)}`)
+  }
+  const joined = parts.join('; ')
+  return joined.length <= 160 ? joined : ''
+}
+
+function details(
+  definition: Definition,
+  kind: StepKind,
+  body: Obj,
+  loops: ReadonlySet<string>,
+): StepDetail[] {
+  const out: StepDetail[] = []
+  if (kind === 'human') {
+    const task = describeReferences(str(body.task), loops).trim()
+    if (task) out.push({ label: 'Asks', text: task })
+    out.push({
+      label: 'Who answers',
+      text: `${resolve(definition, body.human)}, as an Agnes user`,
+    })
+    out.push({
+      label: 'Where',
+      text: 'In their Agnes Inbox under Needs you, not by email',
+    })
+    const fields = answerFields(body.output_schema)
+    if (fields) out.push({ label: 'Answer', text: fields })
+  } else if (kind === 'call') {
+    const call = str(body.call) || str(body.action)
+    const input = isObj(body.input) ? body.input : {}
+    if (call === 'agnes.query') {
+      const sql = str(input.sql).trim()
+      if (sql) out.push({ label: 'Query', text: sql, code: true })
+    } else if (call === 'agnes.search_collection') {
+      const collection = resolve(definition, input.collection)
+      const query = describeReferences(str(input.query), loops)
+      if (collection) out.push({ label: 'Collection', text: collection })
+      if (query) out.push({ label: 'Search for', text: query })
+      if (typeof input.top_k === 'number')
+        out.push({ label: 'Results', text: `The top ${input.top_k} matches` })
+    } else {
+      const given = inputText(definition, input, loops)
+      if (given) out.push({ label: 'Input', text: given })
+    }
+  } else if (kind === 'switch') {
+    const lines: string[] = []
+    let hasDefault = false
+    for (const [index, entry] of list(body.switch).entries()) {
+      if (!isObj(entry)) continue
+      if (Array.isArray(entry.do)) {
+        const said =
+          typeof entry.when === 'string'
+            ? describeCondition(entry.when).text
+            : typeof entry.when === 'boolean'
+              ? entry.when
+                ? 'always'
+                : 'never'
+              : `option ${index + 1}`
+        lines.push(`If ${said} → ${stepNames(entry.do)}`)
+      }
+      if ('default' in entry) {
+        hasDefault = true
+        lines.push(
+          Array.isArray(entry.default)
+            ? `Otherwise → ${stepNames(entry.default)}`
+            : 'Otherwise → the run ends',
+        )
+      }
+    }
+    if (!hasDefault) lines.push('Otherwise → the run ends')
+    out.push({ label: 'Cases', text: lines.join('\n'), lines })
+  }
+  return out
 }
 
 export function items(steps: unknown): [string, Obj][] {
@@ -200,7 +325,13 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
         const exact = [str(body.task), describeApproval(body.approval)?.exact ?? '']
           .filter(Boolean)
           .join(' | ')
-        out.push({ path, kind, text: describe(definition, kind, body, loops), exact })
+        out.push({
+          path,
+          kind,
+          text: describe(definition, kind, body, loops),
+          exact,
+          details: details(definition, kind, body, loops),
+        })
       }
       const inner = isObj(body.for) ? loopScope(loops, body.for) : loops
       for (const [, nested] of children(body)) visit(nested, path, inner)

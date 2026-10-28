@@ -61,6 +61,11 @@ function serviceOf(call: string): string {
   return head ? humanize(head) : ''
 }
 
+const CALL_LABELS: Record<string, string> = {
+  'agnes.query': 'Data query',
+  'agnes.search_collection': 'Collection search',
+}
+
 export function stepAnchor(path: string): string {
   let out = 'workflow-step-'
   for (const byte of new TextEncoder().encode(path)) {
@@ -279,7 +284,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             shape: 'card',
             tone: 'action',
             glyph: 'action',
-            kindLabel: service || 'Action',
+            kindLabel: CALL_LABELS[callName] ?? (service || 'Action'),
             lane: 'actions',
             logo: service || undefined,
             title,
