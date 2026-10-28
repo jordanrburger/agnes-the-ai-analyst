@@ -36293,6 +36293,24 @@
         "title": "DeckSlide",
         "type": "object"
       },
+      "DeclaredJiraEvent": {
+        "properties": {
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "site": {
+            "title": "Site",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "project"
+        ],
+        "title": "DeclaredJiraEvent",
+        "type": "object"
+      },
       "DeclinedShareOut": {
         "properties": {
           "decided_at": {
@@ -106205,9 +106223,20 @@
           },
           "declared": {
             "default": false,
-            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "description": "True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
             "title": "Declared",
             "type": "boolean"
+          },
+          "declared_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest version starts on, when it declares an event trigger."
           },
           "fire_url": {
             "anyOf": [
@@ -106298,11 +106327,12 @@
           },
           "provider": {
             "default": "agnes",
-            "description": "How deliveries are signed: agnes, github or linear.",
+            "description": "How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.",
             "enum": [
               "agnes",
               "github",
-              "linear"
+              "linear",
+              "jira"
             ],
             "title": "Provider",
             "type": "string"
@@ -106324,7 +106354,7 @@
                 "type": "null"
               }
             ],
-            "description": "The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.",
+            "description": "The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.",
             "title": "Secret"
           }
         },
@@ -106375,9 +106405,20 @@
           },
           "declared": {
             "default": false,
-            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "description": "True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
             "title": "Declared",
             "type": "boolean"
+          },
+          "declared_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest version starts on, when it declares an event trigger."
           },
           "fire_url": {
             "anyOf": [

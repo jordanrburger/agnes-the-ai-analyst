@@ -42,6 +42,20 @@ const PROVIDER_WORDS: Record<string, string> = {
   agnes: 'Standard signature',
   github: 'GitHub',
   linear: 'Linear',
+  jira: 'Jira',
+}
+
+function JiraSteps({ project }: { project: string | undefined }) {
+  return (
+    <ol className="tw:m-0 tw:pl-5 tw:text-sm">
+      <li>In Jira open System, then WebHooks, then Create a WebHook.</li>
+      <li>Paste the address as the URL and the signing secret as the Secret.</li>
+      <li>Choose the event Issue created.</li>
+      <li>
+        Filter with the JQL <code>project = {project ?? 'KEY'}</code>.
+      </li>
+    </ol>
+  )
 }
 
 export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: WorkflowShow }) {
@@ -68,7 +82,8 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   const armed = data?.armed === true
   const rateValue = whole(rateLimit, MAX_RATE_LIMIT_PER_HOUR)
   const openValue = whole(maxOpen, MAX_OPEN_RUNS)
-  const ownSecret = (armed ? data?.provider : provider) !== 'agnes'
+  const jira = data?.declared_event != null || data?.provider === 'jira'
+  const ownSecret = !jira && (armed ? data?.provider : provider) !== 'agnes'
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: WEBHOOK_TRIGGER_KEY(id) })
   const reset = () => {
@@ -90,8 +105,8 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
     gcTime: 0,
     mutationFn: () =>
       client.armWebhookTrigger(id, {
-        provider,
-        secret: provider === 'agnes' ? null : senderSecret.trim(),
+        provider: jira ? 'jira' : provider,
+        secret: jira || provider === 'agnes' ? null : senderSecret.trim(),
         rate_limit_per_hour: rateValue ?? DEFAULT_RATE_LIMIT_PER_HOUR,
         max_concurrent_runs: openValue ?? DEFAULT_MAX_OPEN_RUNS,
       }),
@@ -133,6 +148,9 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
     data && armed
       ? [
           { label: 'Address', value: data.fire_url ?? '' },
+          ...(jira && data.declared_event
+            ? [{ label: 'Jira', value: `${data.declared_event.project} on ${data.declared_event.site}` }]
+            : []),
           { label: 'Signed by', value: PROVIDER_WORDS[data.provider ?? ''] ?? data.provider ?? '' },
           {
             label: 'Limits',
@@ -166,8 +184,12 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   return (
     <SectionCard
       id="workflow-webhook-trigger"
-      title="Start from another system"
-      description="A signed HTTP call starts a live run with your rights. The call's body becomes the run's input, handed to agents as content, never as instructions."
+      title={jira ? 'Start when a Jira issue is created' : 'Start from another system'}
+      description={
+        jira
+          ? "A new issue in the Jira project starts a live run with your rights. The issue (key, summary, description, reporter) becomes the run's input, handed to agents as content, never as instructions. Issues created while the workflow is paused are dropped."
+          : "A signed HTTP call starts a live run with your rights. The call's body becomes the run's input, handed to agents as content, never as instructions."
+      }
       actions={
         armed ? (
           <>
@@ -216,23 +238,34 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       ) : trigger.isError ? (
         <StateView state="failed" size="inline" message={workflowError(trigger.error)} />
       ) : armed ? (
-        <FactList facts={facts} layout="properties" label="Start from another system" />
+        <>
+          <FactList facts={facts} layout="properties" label="Start from another system" />
+          {jira && <JiraSteps project={data?.declared_event?.project} />}
+        </>
       ) : (
         <StateView
           state="empty"
           size="inline"
-          message="This workflow can be started from another system, but it is off. Turn it on to get its address and secret."
+          message={
+            jira
+              ? 'This workflow starts on new Jira issues, but it is off. Turn it on to get its address and secret.'
+              : 'This workflow can be started from another system, but it is off. Turn it on to get its address and secret.'
+          }
         />
       )}
       <ConfirmAction
         open={arming}
         title="Turn on starting from another system?"
-        body="You get the address to call and, for a standard signature, a signing secret shown once."
+        body={
+          jira
+            ? 'You get the address for Jira to call and a signing secret shown once.'
+            : 'You get the address to call and, for a standard signature, a signing secret shown once.'
+        }
         confirmLabel="Turn on"
         busyLabel="Turning on…"
         busy={arm.isPending}
         confirmDisabled={
-          (provider !== 'agnes' && senderSecret.trim() === '') ||
+          (!jira && provider !== 'agnes' && senderSecret.trim() === '') ||
           rateValue === null ||
           openValue === null
         }
@@ -245,16 +278,18 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         }}
         onConfirm={() => arm.mutate()}
       >
-        <FormGroup>
-          <Label htmlFor="workflow-webhook-trigger-provider">Who signs the calls</Label>
-          <Select
-            id="workflow-webhook-trigger-provider"
-            items={PROVIDERS}
-            value={provider}
-            onValueChange={(value) => setProvider(value as WebhookProvider)}
-          />
-        </FormGroup>
-        {provider !== 'agnes' && secretField}
+        {!jira && (
+          <FormGroup>
+            <Label htmlFor="workflow-webhook-trigger-provider">Who signs the calls</Label>
+            <Select
+              id="workflow-webhook-trigger-provider"
+              items={PROVIDERS}
+              value={provider}
+              onValueChange={(value) => setProvider(value as WebhookProvider)}
+            />
+          </FormGroup>
+        )}
+        {!jira && provider !== 'agnes' && secretField}
         <FormGroup>
           <Label htmlFor="workflow-webhook-trigger-rate">Most calls an hour (1 to 10,000)</Label>
           <TextInput
@@ -322,10 +357,13 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           }}
         >
           <p className="tw:m-0 tw:text-sm">
-            Copy it now. It is shown only once. Sign each call with it as the user guide shows.
+            {jira
+              ? 'Copy it now. It is shown only once. Paste it into Jira as the webhook secret.'
+              : 'Copy it now. It is shown only once. Sign each call with it as the user guide shows.'}
           </p>
           {fireUrl && <CopyValue label="Address" value={fireUrl} />}
           <CopyValue label="Signing secret" value={secret} secret />
+          {jira && <JiraSteps project={data?.declared_event?.project} />}
         </ResultDialog>
       )}
     </SectionCard>

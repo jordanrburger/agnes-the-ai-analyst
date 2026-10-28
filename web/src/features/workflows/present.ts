@@ -64,6 +64,8 @@ export function triggerText(definition: Definition | null | undefined): string {
       : `Runs ${schedule}`
   }
   if (trigger.webhook === true) return 'Starts when its webhook is called'
+  if (isObj(trigger.event) && typeof trigger.event.project === 'string')
+    return `Starts when a Jira issue is created in ${trigger.event.project}`
   return 'Starts when someone runs it'
 }
 

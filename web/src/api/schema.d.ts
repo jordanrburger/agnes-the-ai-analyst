@@ -46712,6 +46712,13 @@ export interface components {
             /** Width */
             width: number;
         };
+        /** DeclaredJiraEvent */
+        DeclaredJiraEvent: {
+            /** Project */
+            project: string;
+            /** Site */
+            site: string;
+        };
         /** DeclinedShareOut */
         DeclinedShareOut: {
             /** Decided At */
@@ -70780,10 +70787,12 @@ export interface components {
             armed_at?: string | null;
             /**
              * Declared
-             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @description True when the latest version declares `trigger: {webhook: true}` or an event trigger.
              * @default false
              */
             declared: boolean;
+            /** @description The Jira site and project the latest version starts on, when it declares an event trigger. */
+            declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
             /**
@@ -70819,11 +70828,11 @@ export interface components {
             max_concurrent_runs: number;
             /**
              * Provider
-             * @description How deliveries are signed: agnes, github or linear.
+             * @description How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.
              * @default agnes
              * @enum {string}
              */
-            provider: "agnes" | "github" | "linear";
+            provider: "agnes" | "github" | "linear" | "jira";
             /**
              * Rate Limit Per Hour
              * @default 60
@@ -70831,7 +70840,7 @@ export interface components {
             rate_limit_per_hour: number;
             /**
              * Secret
-             * @description The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.
+             * @description The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.
              */
             secret?: string | null;
         };
@@ -70856,10 +70865,12 @@ export interface components {
             armed_at?: string | null;
             /**
              * Declared
-             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @description True when the latest version declares `trigger: {webhook: true}` or an event trigger.
              * @default false
              */
             declared: boolean;
+            /** @description The Jira site and project the latest version starts on, when it declares an event trigger. */
+            declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
             /**
