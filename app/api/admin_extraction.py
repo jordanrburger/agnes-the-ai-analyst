@@ -2628,16 +2628,6 @@ class CrawlConfigPatch(BaseModel):
 
 
 def _crawl_schedule_next_run_at(connection: Dict[str, Any], *, now: datetime) -> Optional[str]:
-    """The Crawl schedule panel's "next run" hint (D.16) — best-effort,
-    DISPLAY ONLY, mirroring :func:`src.scheduler.next_due_at`'s own "not the
-    source of truth" posture. ``None`` when this connection's own cadence
-    resolves to ``off``, when every drive of it is content-managed (the sweep
-    skips it), when the INSTANCE-WIDE sweep itself has no schedule
-    configured (the sweep never runs at all, regardless of any per-
-    connection override — see ``app/api/admin_sharepoint.py::
-    run_due_extraction``), or when neither cadence has a well-defined next
-    occurrence (a ``cron`` schedule — see ``next_due_at``).
-    """
     from connectors.sharepoint.access.gates import all_drives_content_managed
     from connectors.sharepoint.crawler import CRAWL_SCHEDULE_INSTANCE, CRAWL_SCHEDULE_OFF, resolve_crawl_schedule
     from src.scheduler import next_due_at
