@@ -46,3 +46,15 @@ def library_read_bound(what: str) -> Iterator[None]:
             "if it keeps timing out, an admin can raise `graph.library_read_timeout_s` in the server configuration.",
             reason="graph_library_timeout",
         ) from exc
+
+
+@contextlib.contextmanager
+def read_timeout_hint(what: str, reason: str) -> Iterator[None]:
+    from src.repositories.graph_pg import _STATEMENT_TIMEOUT_MS, GraphQueryTimeout, _read_timeout_message
+
+    try:
+        yield
+    except sa.exc.DBAPIError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        raise GraphQueryTimeout(_read_timeout_message(what, _STATEMENT_TIMEOUT_MS), reason=reason) from exc

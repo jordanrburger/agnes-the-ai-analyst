@@ -215,6 +215,29 @@ def test_rendered_ontology_keeps_attributes_and_folded_conventions():
     assert "conventions.id: <type>:<kebab-slug>" in rendered
 
 
+def test_facts_outside_the_ontology_are_dropped_before_ingest():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary
+
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "engagement:rollout", "type": "engagement"},
+            {"id": "vendor:acme", "type": "vendor"},
+            {"id": "for_client:acme", "type": "client"},
+        ],
+        edges=[
+            {"src": "engagement:rollout", "type": "for_client", "dst": "client:acme"},
+            {"src": "engagement:rollout", "type": "supplied_by", "dst": "client:acme"},
+            {"src": "engagement:rollout", "type": "for_client", "dst": "for_client:acme"},
+        ],
+    )
+
+    assert drop_off_ontology(result, ontology_vocabulary([ONTOLOGY_MODEL])) == 4
+    assert [n["id"] for n in result.nodes] == ["engagement:rollout"]
+    assert [e["dst"] for e in result.edges] == ["client:acme"]
+
+
 def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
     """A semantic model may hold ordinary datasets beside its node types;
     only the ontology-marked ones are entity types."""
