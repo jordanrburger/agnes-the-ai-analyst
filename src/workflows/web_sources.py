@@ -69,11 +69,8 @@ _LINK_REFERENCE = re.compile(r"^\$([a-z][a-z0-9_]*)\.output\.results\[\d+\]\.lin
 _PATH_SAFE = "/?&=%:@!$'()*+,;~-._[]"
 _SKIPPED_CONTENT = frozenset({"script", "style", "noscript", "template", "iframe", "object", "svg", "math"})
 _BLOCKS = frozenset(
-    {
-        "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "header",
-        "footer", "ul", "ol", "table", "blockquote", "pre", "hr", "nav", "main", "aside", "dd", "dt",
-    }
-)  # fmt: skip
+    "p div br li tr h1 h2 h3 h4 h5 h6 section article header footer ul ol table blockquote pre hr nav main aside dd dt".split()
+)
 
 
 class UrlRefused(ValueError):
@@ -402,6 +399,10 @@ def _read(response: httpx.Response, deadline_at: float) -> bytes:
     declared = response.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
         raise _Failed("too_large")
+    if response.is_stream_consumed:
+        if len(response.content) > MAX_BODY_BYTES:
+            raise _Failed("too_large")
+        return response.content
     body = bytearray()
     for chunk in response.iter_raw():
         if time.monotonic() >= deadline_at:

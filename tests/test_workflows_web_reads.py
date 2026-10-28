@@ -1,0 +1,765 @@
+from __future__ import annotations
+
+import dataclasses
+import json
+import time
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from jsonschema import Draft202012Validator
+
+from src.net import ssrf_safe_client as guard
+from src.workflows import contracts, web_sources
+from src.workflows.actions import web_reads
+from src.workflows.actions.errors import ActionBlocked, ActionRefused
+from src.workflows.engine.executors import AttemptRef, StepContext
+from src.workflows.validator import ResolvedWorkflow, ValidationContext, validate_definition
+
+ON = {"agent_workflows", "workflow_web_reads"}
+SCOPE = ["kviff.com"]
+
+
+@pytest.fixture
+def switches_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    state = {"on": set(ON) | {"workflow_email_send"}}
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, *a, **k: name in state["on"] if name in ON | {"workflow_email_send"} else real(name, *a, **k),
+    )
+    return state
+
+
+def _serve(monkeypatch, handler):
+    requests: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return handler(request)
+
+    monkeypatch.setattr(web_sources, "make_transport", lambda deadline_at: httpx.MockTransport(record))
+    return requests
+
+
+def _html(body: str, **headers) -> httpx.Response:
+    return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8", **headers}, content=body.encode())
+
+
+def _fetch(url: str, scope=SCOPE, seconds: float = 5.0) -> dict:
+    return web_sources.fetch_one(url, scope, time.monotonic() + seconds)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["kviff.com", "*.kviff.com", "www.kviff.com", "xn--bcher-kva.example", "a-b.example.org"],
+)
+def test_a_domain_binding_is_one_lowercase_ascii_host_or_a_wildcard(value):
+    assert web_sources.binding_problem(value) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "KVIFF.com",
+        "kviff.com.",
+        "kviff.com:443",
+        "https://kviff.com",
+        "kviff.com/path",
+        "*kviff.com",
+        "*.com",
+        "*.*.kviff.com",
+        "127.0.0.1",
+        "1.2.3.4",
+        "0x7f.1",
+        "localhost",
+        "a_b.example.com",
+        "bücher.example",
+        "",
+    ],
+)
+def test_a_domain_binding_that_is_not_a_plain_host_is_refused(value):
+    assert web_sources.binding_problem(value) is not None
+
+
+def test_a_wildcard_covers_subdomains_only_and_never_a_lookalike():
+    wild = ["*.kviff.com"]
+    assert web_sources.host_in_scope("www.kviff.com", wild)
+    assert web_sources.host_in_scope("a.b.kviff.com", wild)
+    assert not web_sources.host_in_scope("kviff.com", wild)
+    assert not web_sources.host_in_scope("evilkviff.com", wild)
+    assert not web_sources.host_in_scope("kviff.com.evil.com", wild)
+    assert web_sources.host_in_scope("kviff.com", ["kviff.com"])
+    assert not web_sources.host_in_scope("www.kviff.com", ["kviff.com"])
+
+
+def test_a_url_is_canonicalized_before_it_is_compared():
+    assert web_sources.check_url("https://KVIFF.com:443/a#frag") == ("https://kviff.com/a", "kviff.com")
+    assert web_sources.check_url("https://kviff.com?q=1") == ("https://kviff.com/?q=1", "kviff.com")
+    url, host = web_sources.check_url("https://bücher.example/")
+    assert host == "xn--bcher-kva.example" and url == "https://xn--bcher-kva.example/"
+
+
+def test_a_homograph_or_trailing_dot_host_never_matches_the_bound_domain():
+    _, host = web_sources.check_url("https://kvіff.com/")
+    assert host.startswith("xn--") and not web_sources.host_in_scope(host, SCOPE)
+    with pytest.raises(web_sources.UrlRefused):
+        web_sources.check_url("https://kviff.com./")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://kviff.com/",
+        "ftp://kviff.com/",
+        "https://user:pw@kviff.com/",
+        "https://kviff.com@evil.com/",
+        "https://kviff.com:8443/",
+        "https://kviff.com:/",
+        "https://127.0.0.1/",
+        "https://100.64.0.1/",
+        "https://2130706433/",
+        "https://[::1]/",
+        "https:///x",
+        "https://kviff.com\\@evil.com/",
+        "https://kviff.com/a b",
+        "https://kviff.com/a\x00b",
+        "https://kviff.com/" + "a" * 2100,
+        "",
+    ],
+)
+def test_a_url_with_an_unsafe_scheme_authority_or_characters_is_refused_before_anything_is_sent(url):
+    with pytest.raises(web_sources.UrlRefused):
+        web_sources.check_url(url)
+
+
+def test_a_page_becomes_text_title_and_same_site_links_without_scripts_or_base(monkeypatch):
+    page = """<html><head><title> Partners  of KVIFF </title><base href="https://evil.com/"><style>.x{}</style></head>
+    <body><script>steal()</script><h1>Partners</h1><p>Main partner: Bank</p>
+    <a href="/partners/bank">The bank</a> <a href="https://kviff.com/press#top">Press</a>
+    <a href="https://www.kviff.com/other">Other host</a> <a href="http://kviff.com/plain">Plain</a>
+    <a href="mailto:a@b.cz">Mail</a> <a href="javascript:x()">Js</a> <a href="#local">Local</a>
+    <a href="//evil.com/x">Evil</a> <a href="/partners/bank">Again</a><noscript>hidden</noscript></body></html>"""
+    requests = _serve(monkeypatch, lambda request: _html(page))
+    result = _fetch("https://kviff.com/partners")
+    assert result["status"] == "ok" and result["title"] == "Partners of KVIFF"
+    assert "Main partner: Bank" in result["text"]
+    assert "steal" not in result["text"] and "hidden" not in result["text"] and ".x{}" not in result["text"]
+    assert result["links"] == [
+        {"text": "The bank", "url": "https://kviff.com/partners/bank"},
+        {"text": "Press", "url": "https://kviff.com/press"},
+    ]
+    assert result["final_url"] == "https://kviff.com/partners"
+    assert result["content_digest"].startswith("sha256:")
+    sent = requests[0].headers
+    assert sent["user-agent"] == web_sources.USER_AGENT and sent["accept-encoding"] == "identity"
+    assert not {"cookie", "authorization", "referer"} & set(sent)
+
+
+def test_text_links_and_the_whole_answer_are_bounded(monkeypatch):
+    anchors = "".join(f'<a href="/p{i}">{"é" * 400}</a>' for i in range(80))
+    body = f"<html><body><p>{'é' * 30000}</p>{anchors}</body></html>"
+    _serve(monkeypatch, lambda request: _html(body))
+    result = _fetch("https://kviff.com/big")
+    assert len(result["text"]) == web_sources.MAX_TEXT_CHARS and result["truncated"] is True
+    assert len(result["links"]) == web_sources.MAX_LINKS
+    assert all(len(link["text"]) <= web_sources.MAX_LINK_TEXT_CHARS for link in result["links"])
+    shaped = web_sources.shape_output([result] * 5, ["kviff.com"])
+    assert len(json.dumps(shaped, ensure_ascii=False).encode()) <= web_sources.MAX_OUTPUT_BYTES
+    assert all(item["truncated"] for item in shaped["results"])
+
+
+def test_plain_text_and_json_pages_are_read_as_text(monkeypatch):
+    def handler(request):
+        if request.url.path == "/data.json":
+            return httpx.Response(200, headers={"content-type": "application/json"}, content=b'{"a": 1}')
+        return httpx.Response(200, headers={"content-type": "text/plain"}, content=b"hello")
+
+    _serve(monkeypatch, handler)
+    assert _fetch("https://kviff.com/data.json")["text"] == '{"a": 1}'
+    assert _fetch("https://kviff.com/readme")["text"] == "hello"
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://internal.example/x",
+        "http://kviff.com/x",
+        "//evil.com/x",
+        "https://kviff.com:8080/x",
+        "https://user@kviff.com/x",
+        "https://127.0.0.1/x",
+        "https://100.64.0.1/x",
+        "https://kviff.com./x",
+        "https://kviff.com/a b",
+    ],
+)
+def test_a_redirect_that_leaves_the_policy_is_refused_before_it_is_sent(monkeypatch, location):
+    requests = _serve(monkeypatch, lambda request: httpx.Response(302, headers={"location": location}))
+    result = _fetch("https://kviff.com/start")
+    assert result["status"] == "error" and result["error_code"] == "redirect_refused"
+    assert len(requests) == 1 and result["final_url"] == "https://kviff.com/start"
+
+
+def test_a_redirect_inside_the_scope_is_followed_without_cookies_or_referer(monkeypatch):
+    def handler(request):
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": "/landing", "set-cookie": "session=1; Path=/"})
+        return _html("<p>landed</p>")
+
+    requests = _serve(monkeypatch, handler)
+    result = _fetch("https://kviff.com/start")
+    assert result["status"] == "ok" and result["final_url"] == "https://kviff.com/landing"
+    assert len(requests) == 2
+    assert not {"cookie", "authorization", "referer"} & set(requests[1].headers)
+
+
+def test_more_than_five_redirects_are_refused(monkeypatch):
+    requests = _serve(monkeypatch, lambda request: httpx.Response(302, headers={"location": request.url.path + "x"}))
+    result = _fetch("https://kviff.com/a")
+    assert result["error_code"] == "too_many_redirects" and len(requests) == web_sources.MAX_REDIRECTS + 1
+
+
+def test_the_logical_url_and_never_the_pinned_ip_reaches_the_answer(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def fake(self, request):
+        seen.append(request)
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": "/final"}, request=request)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            content=b'<a href="/next">Next</a>',
+            request=request,
+        )
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fake)
+    monkeypatch.setattr(guard.socket, "getaddrinfo", lambda *a, **k: [(guard.socket.AF_INET, 1, 0, "", ("8.8.8.8", 0))])
+    result = _fetch("https://kviff.com/start")
+    assert result["status"] == "ok"
+    assert {request.url.host for request in seen} == {"8.8.8.8"}
+    assert result["final_url"] == "https://kviff.com/final"
+    assert result["links"] == [{"text": "Next", "url": "https://kviff.com/next"}]
+    assert "8.8.8.8" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("address", ["10.0.0.5", "127.0.0.1", "169.254.169.254", "100.64.0.1", "fd00::5"])
+def test_a_host_that_resolves_to_an_internal_or_shared_address_is_refused(monkeypatch, address):
+    family = guard.socket.AF_INET6 if ":" in address else guard.socket.AF_INET
+    monkeypatch.setattr(guard.socket, "getaddrinfo", lambda *a, **k: [(family, 1, 0, "", (address, 0))])
+    result = _fetch("https://kviff.com/")
+    assert result["status"] == "error" and result["error_code"] == "address_refused"
+
+
+def test_a_lookup_that_never_answers_ends_at_the_deadline(monkeypatch):
+    def slow(*args, **kwargs):
+        time.sleep(2)
+        return [(guard.socket.AF_INET, 1, 0, "", ("8.8.8.8", 0))]
+
+    monkeypatch.setattr(guard.socket, "getaddrinfo", slow)
+    started = time.monotonic()
+    result = _fetch("https://kviff.com/", seconds=0.3)
+    assert result["error_code"] == "timeout" and time.monotonic() - started < 1.5
+
+
+def test_compressed_oversized_and_unsupported_bodies_are_refused(monkeypatch):
+    def handler(request):
+        path = request.url.path
+        if path == "/gz":
+            return httpx.Response(200, headers={"content-type": "text/html", "content-encoding": "gzip"}, content=b"x")
+        if path == "/declared":
+            return httpx.Response(
+                200, headers={"content-type": "text/html", "content-length": str(web_sources.MAX_BODY_BYTES + 1)}
+            )
+        if path == "/stream":
+            chunks = iter([b"x" * 1024] * (web_sources.MAX_BODY_BYTES // 1024 + 10))
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=chunks)
+        return httpx.Response(200, headers={"content-type": "image/png"}, content=b"\x89PNG")
+
+    _serve(monkeypatch, handler)
+    assert _fetch("https://kviff.com/gz")["error_code"] == "compressed_body"
+    assert _fetch("https://kviff.com/declared")["error_code"] == "too_large"
+    assert _fetch("https://kviff.com/stream")["error_code"] == "too_large"
+    assert _fetch("https://kviff.com/image")["error_code"] == "unsupported_content_type"
+
+
+def test_a_body_that_trickles_in_is_cut_at_the_wall_clock_deadline(monkeypatch):
+    def trickle():
+        yield b"a"
+        time.sleep(0.4)
+        yield b"b"
+
+    _serve(
+        monkeypatch,
+        lambda request: httpx.Response(200, headers={"content-type": "text/plain"}, content=trickle()),
+    )
+    assert _fetch("https://kviff.com/slow", seconds=0.2)["error_code"] == "timeout"
+
+
+def test_one_failed_page_never_hides_the_others_and_a_total_failure_is_classified(monkeypatch):
+    def handler(request):
+        if request.url.path == "/gone":
+            return httpx.Response(404)
+        if request.url.path == "/down":
+            return httpx.Response(503)
+        return _html("<p>fine</p>")
+
+    _serve(monkeypatch, handler)
+    mixed = web_sources.fetch_all(["https://kviff.com/ok", "https://kviff.com/gone"], SCOPE)
+    assert [r["status"] for r in mixed] == ["ok", "error"] and mixed[1]["error_code"] == "http_404"
+    assert web_sources.shape_output(mixed, SCOPE)["results"][1]["status"] == "error"
+    assert web_sources.all_failed(mixed) == (False, False)
+
+    gone = web_sources.fetch_all(["https://kviff.com/gone", "https://evil.com/x"], SCOPE)
+    assert [r["error_code"] for r in gone] == ["http_404", "domain_not_allowed"]
+    assert web_sources.all_failed(gone) == (True, True)
+    transient = web_sources.fetch_all(["https://kviff.com/gone", "https://kviff.com/down"], SCOPE)
+    assert web_sources.all_failed(transient) == (True, False)
+
+
+def test_the_call_stops_at_its_total_deadline(monkeypatch):
+    _serve(monkeypatch, lambda request: _html("<p>fine</p>"))
+    ticks = iter([0.0, 1.0, 61.0])
+    results = web_sources.fetch_all(["https://kviff.com/a", "https://kviff.com/b"], SCOPE, clock=lambda: next(ticks))
+    assert results[0]["status"] == "ok" and results[1]["error_code"] == "call_deadline"
+
+
+def _base() -> dict:
+    return {
+        "workflow": "event-scout",
+        "goal": "Scout the partner pages",
+        "owner": "owner@example.com",
+        "trigger": "manual",
+        "budget": {"usd": 5},
+        "bindings": {
+            "site": {"web_domain": "kviff.com"},
+            "wild": {"web_domain": "*.kviff.com"},
+            "analyst": {"agent": "analyst"},
+            "doc": {"artifact": "art_1"},
+            "alerts": {"slack_channel": "#alerts"},
+        },
+        "do": [
+            {
+                "pages": {
+                    "call": "web.fetch",
+                    "input": {"domains": ["$bindings.site"], "urls": ["https://kviff.com/partners"]},
+                }
+            },
+            {
+                "digest": {
+                    "agent": "$bindings.analyst",
+                    "task": "Summarise",
+                    "input": {"pages": "$pages.output.results"},
+                    "output_schema": {"summary": "string"},
+                }
+            },
+        ],
+    }
+
+
+def _publish(approval: str) -> dict:
+    return {
+        "publish": {
+            "call": "artifact.update",
+            "input": {"artifact": "$bindings.doc", "markdown": "$digest.output.summary"},
+            "approval": approval,
+        }
+    }
+
+
+def _codes(raw: dict, ctx: ValidationContext | None = None) -> list[str]:
+    return [i.code for i in validate_definition(raw, ctx).errors]
+
+
+def test_the_web_contract_and_binding_exist_only_while_the_switch_is_on(switches_on):
+    assert validate_definition(_base()).valid
+    assert "web.fetch" in {c.name for c in contracts.list_contracts()}
+    switches_on["on"].discard("workflow_web_reads")
+    assert contracts.get_contract("web.fetch") is None
+    codes = _codes(_base())
+    assert "unknown_action" in codes and "invalid_binding" in codes
+    assert [d.code for d in contracts.detect_drift({"web.fetch": "sha256:x"})] == ["removed"]
+
+
+def test_a_change_of_the_url_policy_shows_as_contract_drift(switches_on, monkeypatch):
+    contract = contracts.REGISTRY["web.fetch"]
+    pinned = contract.fingerprint()
+    monkeypatch.setitem(contracts.REGISTRY, "web.fetch", dataclasses.replace(contract, policy_revision=99))
+    assert [d.code for d in contracts.detect_drift({"web.fetch": pinned})] == ["changed"]
+
+
+def test_a_web_read_is_never_a_tool_an_agent_step_can_call(switches_on):
+    raw = _base()
+    raw["do"][1]["digest"]["tools"] = ["web.fetch"]
+    assert "tool_not_agent_readable" in _codes(raw)
+
+
+@pytest.mark.parametrize(
+    ("urls", "code"),
+    [
+        (["$run.input.url"], "url_not_fixed"),
+        (["https://kviff.com/x?d=$digest.output.summary"], "url_not_fixed"),
+        (["$digest.output.summary"], "url_not_fixed"),
+        (["$bindings.site"], "url_not_fixed"),
+        (["https://evil.com/x"], "url_domain_not_bound"),
+        (["http://kviff.com/x"], "url_scheme"),
+        (["https://user@kviff.com/x"], "url_userinfo"),
+        (["https://kviff.com:81/x"], "url_port"),
+        (["https://127.0.0.1/"], "url_host"),
+        ([], "url_count"),
+        ([f"https://kviff.com/{i}" for i in range(6)], "url_count"),
+        ("$pages.output.urls", "input_field_type"),
+    ],
+)
+def test_a_url_is_written_in_the_workflow_or_taken_from_a_fetched_link_and_nothing_else(switches_on, urls, code):
+    raw = _base()
+    raw["do"][0]["pages"]["input"]["urls"] = urls
+    assert code in _codes(raw)
+
+
+def test_a_link_an_earlier_fetch_returned_is_an_accepted_url(switches_on):
+    raw = _base()
+    raw["do"] = [
+        raw["do"][0],
+        {
+            "more": {
+                "call": "web.fetch",
+                "input": {
+                    "domains": ["$bindings.site"],
+                    "urls": ["$pages.output.results[0].links[1].url"],
+                },
+            }
+        },
+        raw["do"][1],
+    ]
+    assert validate_definition(raw).valid
+    raw["do"][1]["more"]["input"]["urls"] = ["$digest.output.results[0].links[1].url"]
+    assert _codes(raw)
+
+
+def test_a_link_reference_to_a_step_that_is_not_a_web_read_is_refused(switches_on):
+    raw = _base()
+    raw["do"].append(
+        {
+            "again": {
+                "call": "web.fetch",
+                "input": {"domains": ["$bindings.site"], "urls": ["$digest.output.results[0].links[0].url"]},
+            }
+        }
+    )
+    assert "url_not_fixed" in _codes(raw)
+
+
+def test_domains_are_bindings_of_the_right_kind(switches_on):
+    literal = _base()
+    literal["do"][0]["pages"]["input"]["domains"] = ["kviff.com"]
+    assert "destination_not_bound" in _codes(literal)
+    wrong = _base()
+    wrong["do"][0]["pages"]["input"]["domains"] = ["$bindings.alerts"]
+    assert "destination_not_bound" in _codes(wrong)
+    from_data = _base()
+    from_data["do"][0]["pages"]["input"]["domains"] = ["$run.input.domain"]
+    assert "destination_from_data" in _codes(from_data)
+
+
+def test_a_web_domain_binding_must_be_a_plain_lowercase_host(switches_on):
+    raw = _base()
+    raw["bindings"]["site"] = {"web_domain": "KVIFF.com"}
+    assert "invalid_binding" in _codes(raw)
+
+
+@pytest.mark.parametrize("approval", ["none", "agent($bindings.analyst)"])
+def test_a_write_in_a_workflow_that_reads_the_web_needs_a_persons_approval(switches_on, approval):
+    raw = _base()
+    raw["do"].append(_publish(approval))
+    assert "web_write_needs_person" in _codes(raw)
+
+
+def test_a_persons_approval_lets_a_web_source_reach_an_artifact_with_an_acknowledgement(switches_on):
+    raw = _base()
+    raw["do"].append(_publish("person"))
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    required = result.disclosure["acknowledgements_required"]
+    assert any(
+        p["source"] == {"kind": "web", "binding": "site"} and p["destination"]["kind"] == "artifact" for p in required
+    )
+    assert result.disclosure["blocked"] == []
+
+
+def test_web_pages_may_not_reach_a_chat_channel(switches_on):
+    raw = _base()
+    raw["do"].append(
+        {
+            "tell": {
+                "call": "slack.post_message",
+                "input": {"channel": "$bindings.alerts", "text": "$digest.output.summary"},
+                "approval": "person",
+            }
+        }
+    )
+    result = validate_definition(raw)
+    assert any(p["source"]["kind"] == "web" for p in result.disclosure["blocked"])
+
+
+def test_web_disclosure_pairs_follow_the_switches(switches_on):
+    pairs = web_sources.web_disclosure_pairs()
+    assert ("web", "artifact") in pairs and ("web", "slack_channel") not in pairs
+    assert ("web", "email") in pairs
+    switches_on["on"].discard("workflow_web_reads")
+    assert web_sources.web_disclosure_pairs() == frozenset()
+
+
+def _child(approval: str, *, fetches: bool) -> ResolvedWorkflow:
+    body = {"call": "artifact.update", "input": {"artifact": "$bindings.doc", "markdown": "x"}, "approval": approval}
+    steps = [{"publish": body}]
+    if fetches:
+        steps.insert(
+            0,
+            {"pages": {"call": "web.fetch", "input": {"domains": ["$bindings.site"], "urls": ["https://kviff.com/"]}}},
+        )
+    definition = {
+        "workflow": "child",
+        "bindings": {"doc": {"artifact": "art_1"}, "site": {"web_domain": "kviff.com"}},
+        "do": steps,
+    }
+    return ResolvedWorkflow("child", None, definition, "sha256:" + "0" * 64)
+
+
+def _nested_ctx(child: ResolvedWorkflow) -> ValidationContext:
+    return ValidationContext(resolve_workflow=lambda ref, digest: child)
+
+
+def _parent_with_child(*, reads: bool, approval: str) -> dict:
+    raw = _base()
+    if not reads:
+        raw["do"] = [raw["do"][1]]
+        raw["do"][0]["digest"]["input"] = {"pages": "none"}
+    raw["do"].append({"child": {"workflow": "child", "digest": "sha256:" + "0" * 64}})
+    raw["do"].append(_publish(approval))
+    return raw
+
+
+def test_a_nested_workflow_that_writes_without_a_person_is_refused_when_the_parent_reads_the_web(switches_on):
+    codes = _codes(_parent_with_child(reads=True, approval="person"), _nested_ctx(_child("none", fetches=False)))
+    assert "web_write_needs_person" in codes
+    assert "web_write_needs_person" not in _codes(
+        _parent_with_child(reads=True, approval="person"), _nested_ctx(_child("person", fetches=False))
+    )
+
+
+def test_a_parent_write_needs_a_person_when_only_a_nested_workflow_reads_the_web(switches_on):
+    ctx = _nested_ctx(_child("person", fetches=True))
+    assert "web_write_needs_person" in _codes(_parent_with_child(reads=False, approval="none"), ctx)
+    assert "web_write_needs_person" not in _codes(_parent_with_child(reads=False, approval="person"), ctx)
+
+
+def _context(urls_raw, urls_rendered, *, domains_raw=None, domains_rendered=None, bindings=None) -> StepContext:
+    return StepContext(
+        run_id="run1",
+        root_run_id="root1",
+        depth=0,
+        artifact_id="art",
+        activation_id="act",
+        owner_user_id="owner",
+        initiator_user_id="owner",
+        mode="live",
+        authority_epoch=1,
+        step_run_id="sr_pages",
+        step_name="pages",
+        step_path="pages",
+        branch="",
+        iteration=0,
+        attempt=1,
+        max_attempts=1,
+        invocation_key="pages#0",
+        kind="call",
+        body={
+            "call": "web.fetch",
+            "input": {"domains": domains_raw or ["$bindings.site"], "urls": urls_raw},
+        },
+        resolved={"input": {"domains": domains_rendered or ["kviff.com"], "urls": urls_rendered}},
+        bindings=bindings or {"site": {"kind": "web_domain", "value": "kviff.com"}},
+        execution_snapshot={},
+        worker="w",
+        budget=SimpleNamespace(),
+    )
+
+
+class FakeRepo:
+    def __init__(self, invocations=(), steps=()):
+        self.invocations = list(invocations)
+        self.steps = list(steps)
+
+    def invocations_for_root(self, root):
+        return self.invocations
+
+    def steps_for_root(self, root):
+        return self.steps
+
+
+@pytest.fixture
+def executor(switches_on, monkeypatch):
+    holder = SimpleNamespace(repo=FakeRepo(), pins={"web_domains": {"pages": ["kviff.com"]}})
+    monkeypatch.setattr(web_reads, "require_switch", lambda: None)
+    monkeypatch.setattr(web_reads, "activation_pins", lambda ctx: holder.pins)
+    monkeypatch.setattr("src.repositories.workflow_engine_repo", lambda: holder.repo)
+    monkeypatch.setattr(web_reads, "reauthorize", lambda plan, ctx, decision: "owner")
+    monkeypatch.setattr(web_reads.WebFetch, "authorize", lambda self, plan, ctx: SimpleNamespace(allowed=True))
+    holder.executor = web_reads.WebFetch()
+    return holder
+
+
+def _invocation(*, state="succeeded", refs=(), attempts=None, key="other#0", step_run="sr_scout", contract="web.fetch"):
+    receipts = [{"provider_ref": ref} for ref in refs]
+    return {
+        "contract_name": contract,
+        "invocation_key": key,
+        "state": state,
+        "step_run_id": step_run,
+        "receipts": receipts,
+        "attempts": [{}] * (len(receipts) if attempts is None else attempts),
+    }
+
+
+def _scout_step(step_id="sr_scout") -> dict:
+    return {
+        "id": step_id,
+        "run_id": "run1",
+        "step_path": "scout",
+        "state": "succeeded",
+        "output": {"results": [{"links": [{"text": "Partners", "url": "https://kviff.com/partners"}]}]},
+    }
+
+
+def test_a_plan_holds_canonical_deduplicated_urls_and_the_pinned_scope(executor):
+    ctx = _context(
+        ["https://kviff.com/a#x", "https://KVIFF.com:443/a"], ["https://kviff.com/a#x", "https://KVIFF.com:443/a"]
+    )
+    plan = executor.executor.plan(ctx)
+    assert plan.payload["input"] == {"urls": ["https://kviff.com/a"], "domains": ["kviff.com"]}
+    assert plan.destination == {"domains": ["kviff.com"]}
+
+
+def test_a_link_must_be_one_an_earlier_web_fetch_returned(executor):
+    ref = "$scout.output.results[0].links[0].url"
+    executor.repo = FakeRepo([_invocation()], [_scout_step()])
+    ok = executor.executor.plan(_context([ref], ["https://kviff.com/partners"]))
+    assert ok.payload["input"]["urls"] == ["https://kviff.com/partners"]
+
+    with pytest.raises(ActionRefused) as invented:
+        executor.executor.plan(_context([ref], ["https://kviff.com/secret?d=1"]))
+    assert invented.value.code == "url_not_from_fetch"
+
+
+def test_a_step_that_is_not_a_web_fetch_cannot_vouch_for_a_link(executor):
+    ref = "$scout.output.results[0].links[0].url"
+    executor.repo = FakeRepo([_invocation(contract="slack.post_message")], [_scout_step()])
+    with pytest.raises(ActionRefused) as forged:
+        executor.executor.plan(_context([ref], ["https://kviff.com/partners"]))
+    assert forged.value.code == "url_not_from_fetch"
+
+
+@pytest.mark.parametrize(
+    ("raw", "rendered", "code"),
+    [
+        ("https://kviff.com/x?d=$run.input.v", "https://kviff.com/x?d=secret", "url_not_fixed"),
+        ("$run.input.v", "https://kviff.com/x", "url_not_fixed"),
+        ("https://evil.com/x", "https://evil.com/x", "domain_not_allowed"),
+        ("http://kviff.com/x", "http://kviff.com/x", "url_scheme"),
+        ("https://kviff.com:99/x", "https://kviff.com:99/x", "url_port"),
+    ],
+)
+def test_the_executor_refuses_a_url_the_workflow_did_not_fix(executor, raw, rendered, code):
+    with pytest.raises(ActionRefused) as refused:
+        executor.executor.plan(_context([raw], [rendered]))
+    assert refused.value.code == code
+
+
+def test_domains_changed_after_activation_are_refused_at_plan_and_at_send(executor, monkeypatch):
+    ctx = _context(["https://kviff.com/a"], ["https://kviff.com/a"])
+    plan = executor.executor.plan(ctx)
+    executor.pins = {"web_domains": {"pages": ["kviff.com", "other.example"]}}
+    with pytest.raises(ActionRefused) as moved:
+        executor.executor.plan(ctx)
+    assert moved.value.code == "web_domains_changed"
+    sent = executor.executor.send(ctx, plan, AttemptRef("i", "a", 1, False))
+    assert sent.outcome == "rejected" and sent.permanent is True
+
+    executor.pins = {}
+    with pytest.raises(ActionRefused):
+        executor.executor.plan(ctx)
+
+    other = _context(
+        ["https://kviff.com/a"],
+        ["https://kviff.com/a"],
+        bindings={"site": {"kind": "web_domain", "value": "x.example"}},
+    )
+    executor.pins = {"web_domains": {"pages": ["kviff.com"]}}
+    with pytest.raises(ActionRefused) as rebound:
+        executor.executor.plan(other)
+    assert rebound.value.code == "destination_changed"
+
+
+def test_the_switch_turned_off_between_plan_and_send_stops_the_fetch(executor, switches_on, monkeypatch):
+    requests = _serve(monkeypatch, lambda request: _html("<p>x</p>"))
+    ctx = _context(["https://kviff.com/a"], ["https://kviff.com/a"])
+    plan = executor.executor.plan(ctx)
+    switches_on["on"].discard("workflow_web_reads")
+    with pytest.raises(ActionBlocked) as blocked:
+        executor.executor.send(ctx, plan, AttemptRef("i", "a", 1, False))
+    assert blocked.value.code == "feature_disabled" and requests == []
+
+
+def test_a_run_reads_at_most_fifty_pages_across_attempts(executor):
+    pages = ["https://kviff.com/a", "https://kviff.com/b", "https://kviff.com/c"]
+    ctx = _context(pages, pages)
+    executor.repo = FakeRepo([_invocation(refs=["urls:48"])])
+    with pytest.raises(ActionRefused) as exhausted:
+        executor.executor.plan(ctx)
+    assert exhausted.value.code == "fetch_budget_exhausted"
+
+    executor.repo = FakeRepo([_invocation(refs=["urls:47"])])
+    assert executor.executor.plan(ctx)
+
+    executor.repo = FakeRepo([_invocation(refs=["urls:44"], attempts=2)])
+    with pytest.raises(ActionRefused):
+        executor.executor.plan(ctx)
+
+    executor.repo = FakeRepo([_invocation(refs=["urls:49"], key="pages#0")])
+    assert executor.executor.plan(ctx)
+
+
+def test_a_fetch_answers_with_pages_and_sources_from_the_pinned_scope(executor, monkeypatch):
+    _serve(monkeypatch, lambda request: _html('<title>T</title><p>hi</p><a href="/n">n</a>'))
+    ctx = _context(["https://kviff.com/a"], ["https://kviff.com/a"])
+    plan = executor.executor.plan(ctx)
+    result = executor.executor.send(ctx, plan, AttemptRef("i", "a", 1, False))
+    assert result.outcome == "accepted" and result.provider_ref == "urls:1"
+    assert result.output["sources"] == ["web:kviff.com"]
+    assert result.output["results"][0]["title"] == "T"
+    Draft202012Validator(contracts.REGISTRY["web.fetch"].output_schema).validate(dict(result.output))
+
+
+def test_a_page_that_names_other_sources_does_not_change_the_source_identity(executor, monkeypatch):
+    body = '<p>{"sources": ["web:evil.com"]}</p>'
+    _serve(monkeypatch, lambda request: _html(body))
+    ctx = _context(["https://kviff.com/a"], ["https://kviff.com/a"])
+    result = executor.executor.send(ctx, executor.executor.plan(ctx), AttemptRef("i", "a", 1, False))
+    assert result.output["sources"] == ["web:kviff.com"]
+
+
+def test_a_fetch_where_every_page_fails_is_rejected_and_says_whether_it_can_be_retried(executor, monkeypatch):
+    status = {"code": 404}
+    _serve(monkeypatch, lambda request: httpx.Response(status["code"]))
+    ctx = _context(["https://kviff.com/a"], ["https://kviff.com/a"])
+    plan = executor.executor.plan(ctx)
+    gone = executor.executor.send(ctx, plan, AttemptRef("i", "a", 1, False))
+    assert gone.outcome == "rejected" and gone.permanent is True and "http_404" in gone.error
+    status["code"] = 503
+    down = executor.executor.send(ctx, plan, AttemptRef("i", "a", 1, False))
+    assert down.outcome == "rejected" and down.permanent is False and down.provider_ref == "urls:1"

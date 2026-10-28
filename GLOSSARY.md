@@ -1363,6 +1363,14 @@ _Avoid_: Connector, integration, tool schema
 A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches an agent step only as its input. An agent step never calls it as a tool.
 _Avoid_: Data tool, data access step
 
+**Web Domain**:
+A host a Workflow may read public pages from, fixed as a `web_domain` binding (`example.com`, or `*.example.com` for its subdomains) and pinned when the Workflow is activated. A step names which of them it may use.
+_Avoid_: Allowlist, whitelist, site
+
+**Web Page Read**:
+A call step (`web.fetch`) that reads up to five public pages from a Workflow's Web Domains, without sign-in or cookies, and hands their text and same-site links to an agent step as its input. Page text is untrusted, so every outside write in a Workflow that reads pages needs a person's approval. Distinct from a Workflow Data Read, which reads Agnes's own data, and from web search, which Agnes does not offer.
+_Avoid_: Web search, scraping, crawler
+
 **Validation Check**:
 The deterministic check of a Workflow definition before it is saved: its structure, references, destinations, approvals, loops, nesting and step profiles. Every problem comes back with a code and a place. Distinct from a rule inside a step that checks that step's output.
 _Avoid_: Lint, preflight
