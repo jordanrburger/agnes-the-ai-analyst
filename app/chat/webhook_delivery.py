@@ -295,6 +295,8 @@ def post_signed_once(
     propagate, so the caller can say which of the two happened.
     """
     pinned_ip = validate_and_resolve(url)
+    if timeout_s is None:
+        return _post_status_to_pinned_ip(url, secret, pinned_ip, payload, extra_headers)
     return _post_status_to_pinned_ip(url, secret, pinned_ip, payload, extra_headers, timeout_s=timeout_s)
 
 
