@@ -231,7 +231,7 @@ describe('/admin/improvement', () => {
             return json({ detail: { error: 'not_a_curator' } }, 403)
           const first = !params.get('cursor')
           return json({
-            proposals: first ? applied(0, 100) : applied(100, 130),
+            proposals: first ? applied(0, 3) : applied(3, 5),
             next_cursor: first ? 'c1' : null,
             status_counts: counts,
           })
@@ -243,9 +243,9 @@ describe('/admin/improvement', () => {
     await screen.findByRole('link', { name: 'Applied 0' })
     expect(screen.getByRole('link', { name: /Applied\s*130/ })).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Load more' }))
-    await screen.findByRole('link', { name: 'Applied 129' })
+    await screen.findByRole('link', { name: 'Applied 4' })
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
-  }, 20_000)
+  })
 
   it('lists the findings a metric owner may decide, who is not an admin or a curator', async () => {
     const finding = proposal({

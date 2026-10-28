@@ -1,3 +1,4 @@
+import { waitFor } from '@testing-library/react'
 import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serializeBody } from '../document'
@@ -71,7 +72,7 @@ describe('the summary preview shows its emphasis', () => {
     const editor = open('Why we do this.\n')
     const { ctx, store } = harness(editor, [turn('Costs of the **steam engine** and *its* fuel.')])
     await store.sendSummary(ctx)
-    await vi.waitFor(() => expect(summaryShown(editor)).toBe(true))
+    await waitFor(() => expect(summaryShown(editor)).toBe(true))
     const box = editor.view.dom.querySelector('[data-assistant-summary]') as HTMLElement
     expect(box.querySelector('strong')?.textContent).toBe('steam engine')
     expect(box.querySelector('em')?.textContent).toBe('its')
@@ -82,7 +83,7 @@ describe('the summary preview shows its emphasis', () => {
     const editor = open('Why we do this.\n')
     const { ctx, store } = harness(editor, [turn('A <b>x</b> summary.')])
     await store.sendSummary(ctx)
-    await vi.waitFor(() => expect(summaryShown(editor)).toBe(true))
+    await waitFor(() => expect(summaryShown(editor)).toBe(true))
     const box = editor.view.dom.querySelector('[data-assistant-summary]') as HTMLElement
     expect(box.querySelector('b')).toBeNull()
     expect(box.textContent).toContain('<b>x</b>')
@@ -373,7 +374,7 @@ describe('proposing and accepting a summary', () => {
     const { ctx, store, assistSummary, assistOutcome } = harness(editor)
     store.sendSummary(ctx)
     expect(store.get().phase).toBe('pending')
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     expect(assistSummary).toHaveBeenCalledTimes(1)
     const [, body] = assistSummary.mock.calls[0] as unknown as [string, { markdown: string }]
     expect(body.markdown).toContain('Why we do this.')
@@ -397,7 +398,7 @@ describe('proposing and accepting a summary', () => {
     const before = serializeBody(editor)
     const { ctx, store, assistOutcome } = harness(editor)
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     store.reject(ctx)
     expect(store.get().phase).toBe('idle')
     expect(summaryShown(editor)).toBe(false)
@@ -412,11 +413,11 @@ describe('proposing and accepting a summary', () => {
       { ...turn('Costs stayed flat.', 'Shorter.'), turn_id: 't2' },
     ])
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
 
     store.followUpSummary(ctx, { message: 'Make it shorter' })
     expect(store.get().phase).toBe('pending')
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     expect(assistSummary).toHaveBeenCalledTimes(2)
     const [, second] = assistSummary.mock.calls[1] as unknown as [
       string,
@@ -443,9 +444,9 @@ describe('proposing and accepting a summary', () => {
     const editor = open('# Plan\n\nWhy.\n')
     const { ctx, store } = harness(editor, [turn(SUMMARY), turn('', 'It is already short.')])
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     store.followUpSummary(ctx, { message: 'Shorter' })
-    await vi.waitFor(() => expect(store.get().answer).toBe('It is already short.'))
+    await waitFor(() => expect(store.get().answer).toBe('It is already short.'))
     expect(store.get().phase).toBe('summary')
     expect(store.get().proposal).toBe(SUMMARY)
     expect(summaryPreview(editor)?.text).toBe(SUMMARY)
@@ -458,7 +459,7 @@ describe('proposing and accepting a summary', () => {
       turn('', 'The document already opens with a summary.'),
     ])
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('reply'))
+    await waitFor(() => expect(store.get().phase).toBe('reply'))
     expect(store.get().reply).toBe('The document already opens with a summary.')
     expect(summaryShown(editor)).toBe(false)
     expect(serializeBody(editor)).toBe(before)
@@ -475,7 +476,7 @@ describe('when the document changes', () => {
       return turn(SUMMARY)
     })
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     expect(store.get().canApply).toBe(false)
     expect(summaryShown(editor)).toBe(false)
     const typed = serializeBody(editor)
@@ -487,7 +488,7 @@ describe('when the document changes', () => {
     const editor = open('# Plan\n\nWhy.\n')
     const { ctx, store, assistOutcome } = harness(editor)
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     editor.commands.insertContentAt(editor.state.doc.content.size, '<p>late edit</p>')
     const typed = serializeBody(editor)
     expect(summaryShown(editor)).toBe(false)
@@ -504,10 +505,10 @@ describe('when the document changes', () => {
       revision: () => revision,
     })
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     revision = 4
     store.followUpSummary(ctx, { message: 'shorter' })
-    await vi.waitFor(() => expect(assistSummary).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(assistSummary).toHaveBeenCalledTimes(2))
     const body = (assistSummary.mock.calls[1] as unknown[])[1] as { base_revision: number }
     expect(body.base_revision).toBe(4)
   })
@@ -517,7 +518,7 @@ describe('when the document changes', () => {
     const before = serializeBody(editor)
     const { ctx, store, assistOutcome } = harness(editor, [turn(SUMMARY)], { insert: 'refused' })
     store.sendSummary(ctx)
-    await vi.waitFor(() => expect(store.get().phase).toBe('summary'))
+    await waitFor(() => expect(store.get().phase).toBe('summary'))
     store.accept(ctx)
     expect(store.get().canApply).toBe(false)
     expect(store.get().applyNote).toContain('Nothing was changed')
