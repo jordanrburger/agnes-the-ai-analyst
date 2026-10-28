@@ -1,13 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect } from 'react'
 import type { ApiClient } from '../../api/client'
-import { IconButton, Note } from '../../patterns'
+import { IconButton } from '../../patterns'
 import type { BuilderShellProps } from '../../patterns/BuilderShell'
 import type { StatusTone } from '../../patterns/statusWords'
 import { DesignerChat } from './DesignerChat'
 import { DiagramTab } from './DiagramTab'
 import { UndoControl } from './UndoControl'
-import { headVersion, versionLine } from './designer'
+import { versionLine } from './designer'
 import { ALL_OF, SHOW_KEY } from './keys'
 import type { WorkflowShow } from './types'
 
@@ -35,14 +35,6 @@ export function useDesignerShell({
     if (enabled) refresh()
   }, [enabled, refresh])
 
-  const head = show ? headVersion(show) : null
-  const seen = useRef(head)
-  const [saved, setSaved] = useState<number | null>(null)
-  useEffect(() => {
-    if (enabled && head !== null && seen.current !== null && head !== seen.current) setSaved(head)
-    seen.current = head
-  }, [enabled, head])
-
   if (!enabled || !show || !id) return null
   return {
     header: {
@@ -52,7 +44,7 @@ export function useDesignerShell({
       status,
       primaryAction: (
         <IconButton
-          variant="primary"
+          variant="secondary"
           label="Close the designer and go back to the workflow"
           onClick={onDone}
         >
@@ -66,11 +58,6 @@ export function useDesignerShell({
     configHint: versionLine(show),
     config: (
       <div className="tw:flex tw:flex-col tw:gap-4">
-        {saved !== null && (
-          <div role="status">
-            <Note tone="neutral">Version {saved} saved</Note>
-          </div>
-        )}
         <UndoControl api={api} show={show} />
         <DiagramTab show={show} api={api} panel />
       </div>

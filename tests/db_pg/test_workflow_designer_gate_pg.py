@@ -84,20 +84,22 @@ def test_only_an_editor_of_a_live_workflow_gets_a_designer_while_the_switch_is_o
 
 
 @pytest.mark.pg_only
-def test_a_deputy_gets_no_designer(state_backend, seeded_app_both, switch):
+def test_a_deputy_with_read_access_still_gets_no_designer(state_backend, seeded_app_both, switch):
     from src.workflows import operators
 
     c, owner, wf = _world(seeded_app_both)
     _other_user(state_backend)
     other = _user("other@test.com")
     me = _user("analyst@test.com")
+    shared = c.patch(f"/api/artifacts/{wf}", json={"instance_audience": "everyone"}, headers=owner)
+    assert shared.status_code == 200, shared.text
     operators.set_deputy(
         owner_user_id=me["id"],
         artifact_id=wf,
         deputy_user_id=other["id"],
         ends_at=datetime.now(UTC) + timedelta(hours=2),
     )
-    assert _refusal(wf, other) == ("artifact_not_found", 404)
+    assert _refusal(wf, other) == ("workflow_editor_required", 403)
 
 
 @pytest.mark.pg_only
@@ -149,3 +151,76 @@ def test_each_editor_resumes_only_their_own_session_for_this_workflow(state_back
     assert repo.find_profile_session("other@test.com", "workflow-designer", wf).id == theirs.id
     assert repo.find_profile_session("analyst@test.com", "workflow-designer", "wf-other").id == elsewhere.id
     assert repo.find_profile_session("analyst@test.com", "workflow-designer", "nope") is None
+
+
+@pytest.mark.pg_only
+def test_the_session_routes_gate_the_designer_and_never_cross_users(state_backend, seeded_app_both, switch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.api.chat import require_chat_access
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from app.chat.workdir import WorkdirManager
+
+    c, owner, wf = _world(seeded_app_both)
+    _other_user(state_backend)
+    me, other = _user("analyst@test.com"), _user("other@test.com")
+    who = {"user": me}
+    app_obj = c.app
+    app_obj.dependency_overrides[require_chat_access] = lambda: who["user"]
+    repo = ChatRepository(None)
+    workdir = MagicMock(spec=WorkdirManager)
+    workdir.prepare_session_dir = MagicMock(return_value="/tmp/fake")
+    app_obj.state.chat_manager = ChatManager(
+        provider=MagicMock(spawn=AsyncMock()),
+        workdir_mgr=workdir,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
+    )
+    app_obj.state.chat_repo = repo
+    body = {"surface": "web", "profile": "workflow-designer", "profile_context": {"artifact_id": wf}}
+    try:
+        who["user"] = other
+        assert c.post("/api/chat/sessions", json=body).status_code == 404
+        assert c.patch(f"/api/artifacts/{wf}", json={"instance_audience": "everyone"}, headers=owner).status_code == 200
+        assert c.post("/api/chat/sessions", json=body).status_code == 403
+        assert c.get(f"/api/chat/sessions?profile=workflow-designer&subject={wf}").status_code == 403
+
+        who["user"] = me
+        made = c.post("/api/chat/sessions", json=body)
+        assert made.status_code == 201, made.text
+        theirs = repo.create_session(
+            user_email="other@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
+        )
+        found = c.get(f"/api/chat/sessions?profile=workflow-designer&subject={wf}").json()
+        assert [row["id"] for row in found] == [made.json()["id"]]
+        assert theirs.id not in {row["id"] for row in found}
+
+        switch["on"] = False
+        invite = c.post(f"/api/chat/{made.json()['id']}/invite", json={"invitee_email": "other@test.com"})
+        assert (invite.status_code, invite.json()["detail"]["error"]) == (409, "companion_session")
+    finally:
+        app_obj.dependency_overrides.pop(require_chat_access, None)
+
+
+@pytest.mark.pg_only
+def test_an_unattended_approval_is_refused_once_the_editor_lost_access(state_backend, seeded_app_both, switch):
+    from types import SimpleNamespace
+
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+
+    c, owner, wf = _world(seeded_app_both)
+    repo = ChatRepository(None)
+    session = repo.create_session(
+        user_email="analyst@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
+    )
+    manager = ChatManager.__new__(ChatManager)
+    manager._repo = repo
+    live = SimpleNamespace(chat_id=session.id)
+    assert asyncio.run(manager._designer_still_allowed(live)) is True
+    assert c.delete(f"/api/artifacts/{wf}", headers=owner).status_code == 204
+    assert asyncio.run(manager._designer_still_allowed(live)) is False

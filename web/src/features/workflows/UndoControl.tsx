@@ -41,7 +41,7 @@ export function UndoControl({ api, show }: { api: ApiClient; show: WorkflowShow 
       client.restore(id, version, base),
     onSuccess: (saved) => {
       setNotice(null)
-      toast.success(`Saved as version ${saved.version_number}`)
+      toast.success(`Version ${saved.restored_from} restored as version ${saved.version_number}`)
       refetch()
     },
     onError: (error: unknown) => {
@@ -74,7 +74,7 @@ export function UndoControl({ api, show }: { api: ApiClient; show: WorkflowShow 
             restore.mutate({ version: target, base: head })
           }}
         >
-          {restore.isPending ? 'Going back…' : `Back to version ${target}`}
+          {restore.isPending ? 'Restoring…' : `Restore version ${target}`}
         </IconButton>
       </div>
       {notice && (

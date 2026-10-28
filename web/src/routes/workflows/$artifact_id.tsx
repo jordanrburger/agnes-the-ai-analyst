@@ -83,7 +83,9 @@ function WorkflowRoute() {
     queryKey: SHOW_KEY(id),
     queryFn: () => client.show(id),
     refetchInterval: (current) =>
-      wantsDesigner && !isGone(current.state.error) ? DESIGNER_POLL_MS : false,
+      wantsDesigner && canDesign(current.state.data) && !isGone(current.state.error)
+        ? DESIGNER_POLL_MS
+        : false,
   })
   const show = query.data
   const openDesigner = useCallback(() => {
@@ -134,6 +136,12 @@ function WorkflowRoute() {
   }, [show, bootstrap.instance.name])
 
   const latest = show?.versions[0]?.version_number ?? null
+  const strayDesigner = wantsDesigner && show !== undefined && !canDesign(show)
+  useEffect(() => {
+    if (!strayDesigner) return
+    const { pathname, searchStr: current } = router.state.location
+    void router.navigate({ href: withDesigner(pathname, current, false), replace: true })
+  }, [strayDesigner, router])
   const designerOpen =
     wantsDesigner && show !== undefined && canDesign(show) && !isGone(query.error)
   const designer = useDesignerShell({

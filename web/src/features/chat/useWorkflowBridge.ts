@@ -15,7 +15,7 @@ function tell(message: Record<string, unknown>) {
 }
 
 export function useWorkflowBridge(artifactId: string | null | undefined) {
-  const calls = useRef(new Set<string>())
+  const calls = useRef(new Map<string, unknown>())
   const sent = useRef(new Set<string>())
 
   useEffect(() => {
@@ -30,15 +30,17 @@ export function useWorkflowBridge(artifactId: string | null | undefined) {
       if (!artifactId) return
       if (frame.type === 'tool_call') {
         if (frame.tool_use_id && bareToolName(frame.tool ?? '') === UPDATE_TOOL) {
-          calls.current.add(frame.tool_use_id)
+          calls.current.set(frame.tool_use_id, frame.args?.artifact_id)
         }
         return
       }
       if (frame.type !== 'tool_result') return
       const id = frame.tool_use_id
-      if (!id || !calls.current.delete(id) || sent.current.has(id)) return
+      if (!id || !calls.current.has(id) || sent.current.has(id)) return
+      const target = calls.current.get(id)
+      calls.current.delete(id)
       sent.current.add(id)
-      if (frame.is_error) return
+      if (frame.is_error || target !== artifactId) return
       tell({ type: WORKFLOW_SAVED_MESSAGE, artifactId })
     },
     [artifactId],

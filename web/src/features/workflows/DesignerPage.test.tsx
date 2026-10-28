@@ -64,11 +64,12 @@ describe('Designer entry', () => {
     ['a deputy', { deputy_view: true, can_manage: false, version: null, versions: [] }],
     ['a trashed workflow', { artifact_status: 'trashed' }],
   ])('is hidden for %s, even through a forged address', async (_name, patch) => {
-    renderAt(`/workflows/${WF_ID}?designer=1`, {
+    const view = renderAt(`/workflows/${WF_ID}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, ...patch }),
     })
     await screen.findAllByText(/Support watch|Readiness/)
     expect(entry()).toHaveLength(0)
+    await waitFor(() => expect(view.router.state.location.searchStr).not.toContain('designer'))
     expect(screen.queryByRole('region', { name: 'Designer chat' })).toBeNull()
   })
 
@@ -76,7 +77,7 @@ describe('Designer entry', () => {
     renderAt(`/workflows/${WF_ID}?designer=1`)
     const chat = await screen.findByRole('region', { name: 'Designer chat' })
     expect(chat.querySelector('iframe')?.getAttribute('src')).toContain(`workflow=${WF_ID}`)
-    expect(screen.getByText('Version 2 (draft) · version 1 is active')).toBeTruthy()
+    expect(screen.getByText('Version 2, not active · version 1 is active')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
   })
 })
@@ -85,12 +86,12 @@ describe('versionLine', () => {
   it('separates the drawn version from the active one', () => {
     expect(versionLine({ ...SHOW, active_version: 2 })).toBe('Version 2 · active')
     expect(versionLine({ ...SHOW, active_version: null })).toBe(
-      'Version 2 (draft) · no version is active',
+      'Version 2, not active',
     )
   })
 })
 
-describe('Back to version K', () => {
+describe('Restore version K', () => {
   const RESTORE = `/api/workflows/${WF_ID}/versions/1/restore`
   const withTarget = () => json({ ...SHOW, undo_target: 1 })
 
@@ -99,7 +100,7 @@ describe('Back to version K', () => {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () => json({ detail: { error: 'stale_revision' } }, 409),
     })
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to version 1' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }))
     expect(
       await screen.findByText('Someone saved a newer version; look at it before going back.'),
     ).toBeTruthy()
@@ -110,6 +111,6 @@ describe('Back to version K', () => {
   it('is not offered when there is nothing to go back to', async () => {
     renderAt(`/workflows/${WF_ID}?designer=1`)
     await screen.findByRole('region', { name: 'Designer chat' })
-    expect(screen.queryByRole('button', { name: /Back to version/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Restore version/ })).toBeNull()
   })
 })

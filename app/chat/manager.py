@@ -111,6 +111,7 @@ from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.chat.workflow_designer import check_session as check_designer_session
+from app.chat.workflow_designer import resolve_session as resolve_designer_session
 from app.chat.workflow_designer import is_designer_session
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -5533,6 +5534,12 @@ class ChatManager:
         agent_row = None
         if is_artifact_bound(session):
             companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
+        elif is_designer_session(session):
+            try:
+                companion_prof = await asyncio.to_thread(resolve_designer_session, session)
+            except CompanionRefused as refused:
+                self._audit_companion_denied(session, refused.reason, stage="resume")
+                raise
         elif (
             not session.is_co_session
             and not is_action_mode_session(session)
@@ -8844,6 +8851,8 @@ class ChatManager:
         """
         if not live.agent_id or frame.get("plan") or is_action_mode_session(live):
             return False
+        if is_designer_session(live) and not await self._designer_still_allowed(live):
+            return False
         if is_artifact_profile(live.profile):
             # B4: a companion's writes always show a card — and so do an
             # artifact Discuss conversation's, bound or not (#2983, PM
@@ -8883,6 +8892,16 @@ class ChatManager:
             },
         )
         await self._deliver_local_approval(live, request_id, "allow")
+        return True
+
+    async def _designer_still_allowed(self, live: LiveSession) -> bool:
+        session = self._repo.get_session(live.chat_id)
+        if session is None:
+            return False
+        try:
+            await asyncio.to_thread(check_designer_session, session)
+        except CompanionRefused:
+            return False
         return True
 
     async def _artifact_states(self, live: LiveSession) -> list[tuple[str, str, str]]:

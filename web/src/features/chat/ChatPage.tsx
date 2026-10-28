@@ -561,9 +561,10 @@ export const ChatPage = ({
   })
 
   const startNewChat = useCallback(() => {
+    if (workflow) return
     journeys.start('chat_new')
     onNewChat()
-  }, [journeys, onNewChat])
+  }, [journeys, onNewChat, workflow])
 
   const shortcuts = useComposerShortcuts({
     textareaRef,

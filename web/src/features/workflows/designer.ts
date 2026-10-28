@@ -47,7 +47,6 @@ export function versionLine(show: WorkflowShow): string {
   if (head === null) return 'No version saved yet'
   const active = show.active_version
   if (active === head) return `Version ${head} · active`
-  if (active === null || active === undefined)
-    return `Version ${head} (draft) · no version is active`
-  return `Version ${head} (draft) · version ${active} is active`
+  if (active === null || active === undefined) return `Version ${head}, not active`
+  return `Version ${head}, not active · version ${active} is active`
 }
