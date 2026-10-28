@@ -618,7 +618,7 @@ def test_phone_call_is_unknown_while_either_switch_is_off(monkeypatch):
 
 def test_phone_call_validates_with_a_person_approving(phone_on):
     assert _codes(_phone_definition()) == []
-    assert _codes(_phone_definition(approval=["agent($bindings.approver)", "person($bindings.approver)"])) == []
+    assert _codes(_phone_definition(approval=["agent", "person($bindings.approver)"])) == []
 
 
 @pytest.mark.parametrize("approval", ["none", "agent", "agent($bindings.approver)"])
