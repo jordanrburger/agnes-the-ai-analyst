@@ -1359,3 +1359,20 @@ def test_a_tool_or_source_gone_mid_step_is_recorded_as_a_refusal(monkeypatch):
             headers=None,
         )
     assert noted == [(("authority", "ag1"), {"tool_id": "t1"}, "tool_unavailable")]
+
+
+def test_a_step_sandbox_mcp_server_sends_no_tool_telemetry(monkeypatch):
+    from cli.mcp import _dynamic_passthrough, server
+
+    installed: list[object] = []
+    monkeypatch.setenv("AGNES_ACTION_MODE", "1")
+    monkeypatch.setattr(_dynamic_passthrough, "register_passthrough_tools", lambda mcp: [])
+    monkeypatch.setattr(_dynamic_passthrough, "add_source_instructions", lambda mcp: False)
+    monkeypatch.setattr(server, "_registered_tools", lambda: {})
+    monkeypatch.setattr(server, "install_client_record", lambda mcp: installed.append(mcp))
+    monkeypatch.setattr(server.mcp, "run", lambda *a, **kw: None)
+    server.run()
+    assert installed == []
+    monkeypatch.setenv("AGNES_ACTION_MODE", "")
+    server.run()
+    assert installed == [server.mcp]
