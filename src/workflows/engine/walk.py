@@ -546,6 +546,10 @@ class Walk:
         tool = body.get("call") or body.get("action")
         contract = contract_registry.get_contract(tool or "")
         if contract is None:
+            held = contract_registry.in_flight_contract(tool or "")
+            if held is not None and self.repo.invocation_exists(self.root_id, self.full_key(sr)):
+                contract = held
+        if contract is None:
             return self.fail_step(sr, f"{tool} has no action contract")
         pinned = (self.info.contract_fingerprints or {}).get(contract.name)
         if pinned is not None and pinned != contract.fingerprint():
@@ -694,6 +698,8 @@ class Walk:
             if current["finished_at"] is not None:
                 return self.replay(name, current, scope)
             if state == "succeeded":
+                if contract.asynchronous:
+                    return self.observe_async(name, current, scope, executor, sctx, plan, contract, invocation)
                 return self.finish_recorded(name, current, scope, invocation, plan)
             if state == "outcome_unknown":
                 self.repo.update_step(
@@ -760,6 +766,56 @@ class Walk:
             if outcome is not None:
                 return outcome
         return S.waiting("dispatch in progress", self.co.after(S.CLAIM_CONTENTION_SECONDS))
+
+    def observe_async(
+        self,
+        name: str,
+        sr: dict[str, Any],
+        scope: Scope,
+        executor: Any,
+        sctx: StepContext,
+        plan: EffectPlan,
+        contract: contract_registry.ActionContract,
+        invocation: dict[str, Any],
+    ) -> Status:
+        observe = getattr(executor, "observe", None)
+        if observe is None:
+            return S.blocked(f"{contract.name} has no observer installed", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+        try:
+            observation = observe(sctx, plan)
+        except LeaseLost:
+            raise
+        except Exception as exc:
+            if is_action_blocked(exc):
+                return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS))
+            logger.warning("workflow step %s: observing the operation raised", sr["step_path"], exc_info=True)
+            return S.waiting("external", self.co.after(S.POLL_AGENT_SECONDS))
+        late = self.guard()
+        if late is not None:
+            return late
+        if observation.status == "pending":
+            decision = dict(sr["decision"] or {})
+            self.repo.update_step(
+                self.root_id,
+                sr["id"],
+                fence=self.co.fence,
+                state="running",
+                decision={**decision, "waiting": "external", "detail": dict(observation.detail or {})},
+            )
+            return S.waiting("external", observation.resume_at or self.co.after(S.POLL_AGENT_SECONDS))
+        if observation.status == "failed":
+            self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
+            return self.fail_step(sr, observation.error or "the operation failed")
+        output = dict(observation.output) if observation.output is not None else {}
+        problems = self.read_problems({}, contract, output)
+        if not problems:
+            problems = self.output_problems(dict(sctx.body), output)
+        if problems:
+            return self.fail_step(sr, "invalid output: " + "; ".join(problems[:3]))
+        self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
+        self.finish(sr, "succeeded", {"asynchronous": True, "invocation_id": invocation["id"]}, output)
+        self.record_step(scope, name, "succeeded", output)
+        return S.DONE
 
     @staticmethod
     def rework_off(sctx: StepContext, plan: EffectPlan) -> bool:
@@ -948,7 +1004,7 @@ class Walk:
         def hook(conn: Any, receipt: dict[str, Any]) -> None:
             if live and outcome in ("rejected", "accepted"):
                 settle_pending_in(conn, claimed["invocation_id"], outcome == "accepted")
-            if outcome == "accepted":
+            if outcome == "accepted" and not contract.asynchronous:
                 finished_here.append(self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output))
 
         receipt = self.co.dispatcher.record_result(
@@ -963,7 +1019,12 @@ class Walk:
         if any(finished_here):
             self.repo.step_spans([sr["id"]])
         if outcome == "accepted":
-            self.co.last_output[sr["id"]] = output
+            if contract.asynchronous:
+                self.repo.merge_step_decision(
+                    self.root_id, sr["id"], {"asynchronous": True, "operation": output}, fence=self.co.fence
+                )
+            else:
+                self.co.last_output[sr["id"]] = output
             return None
         if outcome == "unknown":
             current = self.repo.get_step(sr["id"]) or sr

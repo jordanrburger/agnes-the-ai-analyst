@@ -167,6 +167,23 @@ class SendResult:
     cost_usd: Decimal | None = None
 
 
+@dataclass(frozen=True)
+class AsyncObservation:
+    status: Literal["pending", "done", "failed"]
+    output: Mapping[str, Any] | None = None
+    error: str | None = None
+    resume_at: datetime | None = None
+    detail: Mapping[str, Any] | None = None
+
+
+class AsyncActionExecutor(Protocol):
+    def observe(self, ctx: StepContext, plan: EffectPlan) -> AsyncObservation: ...
+
+    def cancel(self, ctx: StepContext) -> bool: ...
+
+    def confirm_stopped(self, ctx: StepContext) -> bool: ...
+
+
 @runtime_checkable
 class ActionExecutor(Protocol):
     def plan(self, ctx: StepContext) -> EffectPlan: ...

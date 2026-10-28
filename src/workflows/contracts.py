@@ -51,6 +51,7 @@ class ActionContract:
     requires_person_approval: bool = False
     switch: str | None = None
     derived_sources: bool = False
+    asynchronous: bool = False
 
     def definition(self) -> dict[str, Any]:
         body = self._base_definition()
@@ -60,6 +61,8 @@ class ActionContract:
             body["requires_person_approval"] = True
         if self.derived_sources:
             body["derived_sources"] = True
+        if self.asynchronous:
+            body["asynchronous"] = True
         return body
 
     def _base_definition(self) -> dict[str, Any]:
@@ -419,6 +422,11 @@ def _available(name: str) -> bool:
 
 def get_contract(name: str) -> ActionContract | None:
     return REGISTRY.get(name) if _available(name) else None
+
+
+def in_flight_contract(name: str) -> ActionContract | None:
+    contract = REGISTRY.get(name)
+    return contract if contract is not None and contract.asynchronous else None
 
 
 def available_contract(name: str) -> ActionContract | None:
