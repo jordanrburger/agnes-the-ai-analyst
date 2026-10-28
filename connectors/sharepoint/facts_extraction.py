@@ -6295,7 +6295,8 @@ def count_pending_documents(connection_id: str) -> int:
         if isinstance(entry, dict) and entry.get("status") in _TERMINAL_SKIP_STATUSES:
             continue
         sha256 = str(row.get("sha256") or "")
-        if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint):
+        dated = document_date(row.get("path"), row.get("filename"), row.get("source_modified_at"))
+        if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, document_date=dated):
             continue
         pending += 1
     return pending

@@ -211,7 +211,8 @@ class CorpusFileSourcesPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT cf.id AS file_id, cf.sha256 AS sha256 "
+                        "SELECT cf.id AS file_id, cf.sha256 AS sha256, cf.path AS path, cf.filename AS filename, "
+                        "cfs.source_modified_at AS source_modified_at "
                         "FROM corpus_files cf "
                         "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                         "WHERE cf.corpus_id = ANY(:corpus_ids) "

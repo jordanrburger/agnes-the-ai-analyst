@@ -2727,3 +2727,23 @@ def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_secon
     with pg_env.connect() as conn:
         dates = dict(conn.execute(sa.text("SELECT corpus_file_id, document_date::text FROM claims")).all())
     assert dates == {"cf_dated": "2026-05-01", "cf_plain": "2025-07-14"}
+
+    from connectors.sharepoint.facts_extraction import count_pending_documents
+
+    assert count_pending_documents(CONNECTION_ID) == 0
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE corpus_file_sources SET source_modified_at = '2025-09-02T08:00:00+00:00' "
+                "WHERE corpus_file_id = 'cf_plain'"
+            )
+        )
+    assert count_pending_documents(CONNECTION_ID) == 1
+
+    _run(StubExtractor([_stream(plain)]))
+    with pg_env.connect() as conn:
+        redated = conn.execute(
+            sa.text("SELECT document_date::text FROM claims WHERE corpus_file_id = 'cf_plain'")
+        ).scalar_one()
+    assert redated == "2025-09-02"
+    assert count_pending_documents(CONNECTION_ID) == 0
