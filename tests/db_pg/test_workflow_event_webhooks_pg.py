@@ -391,6 +391,7 @@ def test_a_handover_removes_the_address_and_the_old_owner_can_no_longer_change_i
     from src.workflows import lifecycle
 
     aid, root = _world(svc)
+    before = _hooks().get(aid)["generation"]
     _engine().set_run_state(root, root, ("queued",), "running")
     with pg_engine.begin() as conn:
         lifecycle.handover_in(conn, aid, OTHER, OWNER)
@@ -398,7 +399,7 @@ def test_a_handover_removes_the_address_and_the_old_owner_can_no_longer_change_i
     with pytest.raises(NotWorkflowOwner):
         _arm(aid)
     _arm(aid, owner=OTHER)
-    assert _hooks().get(aid)["generation"] == 1
+    assert _hooks().get(aid)["generation"] > before
 
 
 def test_a_rotation_during_an_attempt_still_lets_it_settle_and_a_recreated_address_gets_a_new_generation(svc, switch):
