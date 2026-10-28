@@ -609,3 +609,85 @@ class TestDryRunNeverRevealsPolicySql:
         assert real.status_code == 403, real.text
         assert dry.status_code == real.status_code
         assert dry.json() == real.json()
+
+
+class TestPushedDownStatementKeepsItsBigQuerySyntax:
+    @pytest.fixture
+    def archive(self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch):
+        import pyarrow as pa
+
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+        from tests.conftest import grant_table_via_package
+
+        conn = get_system_db()
+        try:
+            TableRegistryRepository(conn).register(
+                id="bq.archive.invoices",
+                name="old_invoices",
+                source_type="bigquery",
+                bucket="archive",
+                source_table="invoices",
+                query_mode="remote",
+            )
+            grant_table_via_package(conn, "bq.archive.invoices", "u_team_a", group_name="TeamA")
+        finally:
+            conn.close()
+        executed = []
+
+        def _run(bq, sql, **kwargs):
+            executed.append(sql)
+            return pa.table({"id": [1]}), {}
+
+        monkeypatch.setattr("app.api.query.run_bq_query_to_arrow", _run, raising=False)
+        monkeypatch.setattr("app.api.query.bq_references.assert_service_statement", lambda *a, **k: None)
+        return executed
+
+    @pytest.mark.parametrize(
+        "old", ["`test-data-prj.archive.invoices`", 'bq."archive"."invoices"'], ids=["backtick", "bq-path"]
+    )
+    def test_a_path_beside_a_policied_table_runs_with_only_the_policied_name_substituted(
+        self, policied_bq_invoices, archive, old
+    ):
+        r = policied_bq_invoices["client"].post(
+            "/api/query",
+            json={"sql": f"SELECT DATE_TRUNC(i.d, MONTH) AS m FROM invoices AS i JOIN {old} AS o ON o.id = i.id"},
+            headers=_auth(policied_bq_invoices["team_a_token"]),
+        )
+
+        assert r.status_code == 200, r.text
+        assert archive == [
+            (
+                "SELECT * FROM (SELECT DATE_TRUNC(i.d, MONTH) AS m FROM (SELECT * FROM `test-data-prj.fin.invoices` "
+                "WHERE EXISTS(SELECT 1 FROM UNNEST(@user_groups) AS _col WHERE _col = unit)) AS i "
+                "JOIN `test-data-prj.archive.invoices` AS o ON o.id = i.id\n) AS _bqq_policy_outer LIMIT 1001"
+            )
+        ]
+
+    def test_a_policied_read_bigquery_would_take_for_a_comment_is_denied(self, policied_bq_invoices, archive):
+        r = policied_bq_invoices["client"].post(
+            "/api/query",
+            json={"sql": "SELECT o.id, #1, (SELECT max(unit) FROM invoices) AS leak\nFROM old_invoices AS o"},
+            headers=_auth(policied_bq_invoices["team_a_token"]),
+        )
+
+        assert r.status_code == 500, r.text
+        assert r.json()["detail"] == {"reason": "policy_error", "table": "bq.fin.invoices"}
+        assert archive == []
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT id FROM `test-data-prj.fin.invoices`",
+            "SELECT i.id FROM invoices AS i JOIN `test-data-prj.fin.invoices` AS p USING (id)",
+        ],
+        ids=["path-only", "beside-its-name"],
+    )
+    def test_a_backtick_path_to_the_policied_table_is_refused(self, policied_bq_invoices, archive, sql):
+        r = policied_bq_invoices["client"].post(
+            "/api/query", json={"sql": sql}, headers=_auth(policied_bq_invoices["team_a_token"])
+        )
+
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["reason"] == "bq_path_policied"
+        assert archive == []

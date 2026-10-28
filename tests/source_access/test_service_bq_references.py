@@ -1449,3 +1449,76 @@ def test_any_other_forbidden_dry_run_points_the_admin_at_the_server_log(message,
     assert "bigquery_error" not in detail
     assert "p:ops" not in str(detail)
     assert any(message in rec.getMessage() for rec in caplog.records)
+
+
+@pytest.fixture
+def policied_svc(mixed, monkeypatch):
+    from app.auth.jwt import create_access_token
+    from src.db import get_system_db
+    from src.repositories.table_registry import TableRegistryRepository
+    from src.repositories.users import UserRepository
+    from tests.conftest import grant_table_via_package
+
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    conn = get_system_db()
+    try:
+        TableRegistryRepository(conn).set_access_policy(
+            "bq.ops.svc",
+            sql="SELECT * FROM svc WHERE list_contains($user_groups, unit)",
+            note="unit filter",
+            updated_by="admin",
+        )
+        UserRepository(conn).create(id="u_team_a", email="team-a@example.com", name="Team A")
+        grant_table_via_package(conn, "bq.ops.svc", "u_team_a", group_name="TeamA")
+    finally:
+        conn.close()
+    mixed.analyst_token = create_access_token("u_team_a", "team-a@example.com")
+    return mixed
+
+
+_SVC_POLICY = (
+    "(SELECT * FROM `test-data-prj.ops.svc_src` "
+    "WHERE EXISTS(SELECT 1 FROM UNNEST(@user_groups) AS _col WHERE _col = unit))"
+)
+
+
+def _policied_svc_statement(sql):
+    import re
+
+    rendered = re.sub(r"DATE '([^']*)'", r"CAST('\1' AS DATE)", sql)
+    spliced = re.sub(r"FROM svc(?: AS (\w+))?", lambda m: f"FROM {_SVC_POLICY} AS {m.group(1) or 'svc'}", rendered)
+    return f"SELECT * FROM ({spliced}\n) AS _bqq_policy_outer LIMIT 1001"
+
+
+def _anchors_statement(count):
+    structs = ", ".join(
+        f"STRUCT('anchor-slug-{i:05d}-abcdefghijkl' AS slug, DATE '2024-03-{1 + i % 28:02d}' AS anchor)"
+        for i in range(count)
+    )
+    return (
+        f"WITH anchors AS (SELECT * FROM UNNEST([{structs}])) "
+        "SELECT a.slug, a.anchor, s.c FROM svc AS s JOIN anchors AS a ON a.slug = s.slug"
+    )
+
+
+_BIGQUERY_ONLY_SHAPES = {
+    "cast-string": "SELECT CAST(c AS STRING) AS c FROM svc",
+    "rand": "SELECT c, RAND() AS r FROM svc",
+    "ignore-nulls-cte": "WITH firsts AS (SELECT id, ARRAY_AGG(x IGNORE NULLS ORDER BY a, b LIMIT 1)[SAFE_OFFSET(0)] AS x "
+    "FROM svc GROUP BY id), joined AS (SELECT s.id, f.x FROM svc AS s JOIN firsts AS f USING (id)) SELECT * FROM joined",
+    "pivot": "SELECT * FROM svc PIVOT(SUM(amount) FOR unit IN ('a', 'b'))",
+    "struct-unnest": _anchors_statement(2),
+    "struct-unnest-126kb": _anchors_statement(1600),
+}
+
+
+@pytest.mark.parametrize("sql", list(_BIGQUERY_ONLY_SHAPES.values()), ids=list(_BIGQUERY_ONLY_SHAPES))
+def test_policied_service_statement_reaches_bigquery_as_written(policied_svc, monkeypatch, sql):
+    seen = fake_service_dry_run(monkeypatch)
+
+    r = policied_svc.client.post("/api/query", json={"sql": sql}, headers=_auth(policied_svc.analyst_token))
+
+    assert r.status_code == 200, r.text
+    expected = _policied_svc_statement(sql)
+    assert seen == [expected]
+    assert [c["sql"] for c in policied_svc.service.client().calls] == [expected]
