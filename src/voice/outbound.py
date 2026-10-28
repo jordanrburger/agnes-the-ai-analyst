@@ -231,7 +231,7 @@ def place(req: PlacementRequest, budget: Any) -> dict[str, Any]:
         raise OutboundRefusal("no_time_or_budget", "too little time or budget is left for a call", transient=False)
     ceiling = approved_cost_ceiling(req.plan)
     if ceiling is not None:
-        within = affordable_seconds(config.model, ceiling, Decimal(0), math.ceil(limit / 60))
+        within = affordable_seconds(config.model, ceiling, Decimal(0), math.ceil(limit / 60)) or 0
         if within < MIN_CONVERSATION_S:
             raise OutboundRefusal(
                 "cost_ceiling", "the call would cost more than the person approved at current prices", transient=False
