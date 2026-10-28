@@ -95,7 +95,9 @@ def status(as_json: bool = typer.Option(False, "--json")):
 
 @admin_ops_export_app.command("run")
 def run(
-    days: int | None = typer.Option(None, "--days", min=1, max=90, help="Days of the daily tables to re-send."),
+    days: int | None = typer.Option(
+        None, "--days", min=1, max=90, help="Days of the daily tables and recent rows to re-send."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Queue an export run now, ahead of its schedule.

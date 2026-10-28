@@ -179,6 +179,63 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     assert repointed["tables"] == {} and repointed["consecutive_failures"] == 0
 
 
+RECENT_CALLS_TABLE = {
+    "columns": [
+        "instance",
+        "captured_at",
+        "id",
+        "created_at",
+        "workload",
+        "purpose",
+        "model",
+        "status",
+        "error_type",
+        "latency_ms",
+        "cost_usd",
+        "input_tokens",
+        "output_tokens",
+        "trace_id",
+        "span_id",
+        "turn_id",
+        "session_id",
+        "job_id",
+    ],
+    "primaryKey": ["instance", "id"],
+}
+
+
+def test_recent_rows_follow_the_export_window_and_widen_with_days(env, monkeypatch):
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.repositories import llm_calls_repo
+
+    def call(days_ago: int) -> dict:
+        return build_record(
+            kind="completion",
+            context=LlmCallContext(user_id="admin1", workload="chat", purpose="chat_turn"),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested="claude-sonnet-5",
+            model_response=None,
+            usage={"input_tokens": 1, "output_tokens": 1},
+            latency_ms=1,
+            status="ok",
+            error_type=None,
+            created_at=datetime.now(UTC) - timedelta(days=days_ago),
+        ).to_row()
+
+    monkeypatch.setitem(TABLES, "llm_calls_recent", RECENT_CALLS_TABLE)
+    llm_calls_repo().insert_batch([call(1), call(20)])
+    assert _provision(env).status_code == 200
+
+    assert runner.tick(force=True)["status"] == "ok"
+    assert len(env.storage.of("import", "llm_calls_recent")[0]["csv"]) - 1 == 1
+    assert env.storage.of("delete", "llm_calls_recent") == []
+
+    assert runner.tick(force=True, days=30)["status"] == "ok"
+    assert len(env.storage.of("import", "llm_calls_recent")[1]["csv"]) - 1 == 2
+
+
 @pytest.mark.parametrize(
     ("overrides", "headers", "expected"),
     [

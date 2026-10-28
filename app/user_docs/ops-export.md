@@ -22,7 +22,9 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   `agnes admin ops-export run --days`.
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
-  checks. An administrator can turn the lists off and send totals only.
+  checks. They cover the same last days as the totals, so the first run sends a
+  week of rows too, not the whole retention. An administrator can turn the lists
+  off with `include_recent` and send totals only.
 - **One row of state per day**: the {{ brand }} version and build, whether the
   instance reports itself healthy, and counts of accounts and active people.
 - **The name of this instance**, on every row, so rows of different instances
