@@ -1,5 +1,7 @@
 import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { CodeBlock, ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
+import { fieldOriginFacts, ORIGINS_LABEL, ORIGINS_UNAVAILABLE } from './present'
+import { SectionCard } from '../../patterns/SectionCard'
 import type { Choice, useApprovalDecision } from './useApprovalDecision'
 import type { WorkflowApproval } from './types'
 
@@ -38,6 +40,19 @@ export function ApprovalDetail({
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <FactList facts={facts} layout="properties" label="About this approval" />
+      {content && approval.origins?.length !== 0 && (
+        <SectionCard id={`approval-origins-${approval.id}`} title={ORIGINS_LABEL}>
+          <FactList
+            facts={
+              approval.origins
+                ? fieldOriginFacts(approval.origins)
+                : [{ label: 'All fields', value: ORIGINS_UNAVAILABLE }]
+            }
+            layout="properties"
+            label={ORIGINS_LABEL}
+          />
+        </SectionCard>
+      )}
       {!content && (
         <Note tone="warn" heading="The content cannot be shown">
           What would be sent could not be checked against this approval, so it cannot be approved

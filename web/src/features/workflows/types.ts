@@ -79,6 +79,8 @@ export type WorkflowReconcileOutcome = 'accepted' | 'not_sent'
 export type WorkflowReconcile = components['schemas']['ReconcileOut']
 
 export type WorkflowApproval = components['schemas']['ApprovalItem']
+export type FieldOrigin = components['schemas']['FieldOriginOut']
+export type OriginSource = components['schemas']['OriginSourceOut']
 export type WorkflowApprovalDetail = components['schemas']['ApprovalDetail']
 export type WorkflowApprovalDecision =
   components['schemas']['app__api__workflow_approvals__DecisionOut']

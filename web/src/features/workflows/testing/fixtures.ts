@@ -354,6 +354,20 @@ export const APPROVAL = {
     payload: { text: 'Two customers cannot log in' },
     evidence: {},
   },
+  origins: [
+    {
+      field: 'channel',
+      declared: true,
+      truncated: false,
+      sources: [{ kind: 'binding', binding: 'channel', binding_kind: 'slack_channel' }],
+    },
+    {
+      field: 'text',
+      declared: true,
+      truncated: false,
+      sources: [{ kind: 'step', step: 'assess', path: ['output'], producer: 'agent' }],
+    },
+  ],
 }
 
 export const APPROVAL_DETAIL = {

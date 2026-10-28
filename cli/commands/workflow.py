@@ -266,6 +266,27 @@ def workflow_update(
     _issues("warning", body["warnings"])
 
 
+@workflow_app.command("restore", rich_help_panel="Write")
+def workflow_restore(
+    artifact_id: str = typer.Argument(
+        ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
+    ),
+    version: int = typer.Argument(..., min=1, help="The version whose definition to save again."),
+    base_version: int = typer.Option(..., "--base-version", min=1, help="The head version you looked at."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Save an older version again as a new one (Editors); activation is unchanged."""
+    resp = api_post(f"/api/workflows/{artifact_id}/versions/{version}/restore", json={"base_version": base_version})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Saved v{body['version_number']} of {body['artifact_id']} from v{body['restored_from']}")
+    _issues("warning", body["warnings"])
+
+
 @workflow_app.command("tasks", rich_help_panel="Run and own")
 def workflow_tasks(
     as_json: bool = typer.Option(False, "--json"),
