@@ -79,7 +79,11 @@ function WorkflowApproval({ id }: { id: string }) {
         facts: [
           {
             label: 'Step',
-            value: approval.step ? <span title={approval.step}>{humanize(approval.step)}</span> : '—',
+            value: approval.step ? (
+              <span title={approval.step}>{humanize(approval.step)}</span>
+            ) : (
+              '—'
+            ),
           },
           { label: 'Action', value: approval.contract ?? '—' },
         ],
