@@ -136,7 +136,7 @@ export function diagramModel(definition: Definition): DiagramModel {
           if (Array.isArray(entry.do)) {
             const said =
               typeof entry.when === 'string'
-                ? describeCondition(entry.when)
+                ? describeCondition(entry.when, loops)
                 : typeof entry.when === 'boolean'
                   ? { text: entry.when ? 'Always' : 'Never', exact: String(entry.when) }
                   : { text: `Option ${index + 1}`, exact: '' }

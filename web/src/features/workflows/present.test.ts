@@ -69,6 +69,63 @@ describe('step explanations', () => {
     expect(search.text).toContain('top 3')
   })
 
+  it('describes a nested answer shape the way the shorthand compiler reads it', () => {
+    const nested = summarizeSteps({
+      do: [
+        {
+          ask: {
+            human: 'a@b.c',
+            output_schema: {
+              customer: { name: 'string' },
+              items: [{ sku: 'string', 'qty?': 'int' }],
+              tags: ['string'],
+              verdict: ['yes', 'no'],
+              'note?': 'string',
+            },
+          },
+        },
+      ],
+    } as never)[0]!
+    expect(nested.details.find((d) => d.label === 'Answer')!.text).toBe(
+      'customer: {name}; items: list of {sku, qty (optional): whole number}; tags: list of text; verdict: yes or no; note (optional)',
+    )
+  })
+
+  it('keeps every input of a call, clipping each long one', () => {
+    const long = 'x'.repeat(200)
+    const call = summarizeSteps({
+      do: [{ send: { call: 'slack.post_message', input: { channel: '#a', text: long, more: long } } }],
+    } as never)[0]!
+    const input = call.details.find((d) => d.label === 'Input')!.text
+    expect(input).toContain('channel: #a')
+    expect(input).toContain('more:')
+    expect(input.length).toBeLessThan(200)
+  })
+
+  it('gives the step list a one-line summary that carries the cases of a switch', () => {
+    const route = find('Route')
+    expect(route.line).toContain('If Ask: verdict is yes → Both')
+    expect(route.line).toContain('Otherwise → the run ends')
+    expect(find('Ask').line).toBe(find('Ask').text)
+  })
+
+  it('reads a loop item in a switch condition as the current item', () => {
+    const looped = summarizeSteps({
+      do: [
+        {
+          each: {
+            for: {
+              as: 'item',
+              in: '$run.input.rows',
+              do: [{ pick: { switch: [{ when: '$item.active == true', do: [] }] } }],
+            },
+          },
+        },
+      ],
+    } as never).find((s) => s.path === 'Each › Pick')!
+    expect(looped.details[0]!.lines![0]).toContain('Current item')
+  })
+
   it('lists the cases of a switch with their conditions and where they go', () => {
     const cases = find('Route').details[0]!
     expect(cases.lines).toEqual(['If Ask: verdict is yes → Both', 'Otherwise → the run ends'])

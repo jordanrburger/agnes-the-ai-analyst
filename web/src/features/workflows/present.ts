@@ -116,6 +116,7 @@ export interface StepSummary {
   path: string
   kind: StepKind
   text: string
+  line: string
   exact: string
   details: StepDetail[]
 }
@@ -188,20 +189,51 @@ function stepNames(steps: unknown): string {
   return names.length > 0 ? names.join(', then ') : 'nothing'
 }
 
-function answerFields(schema: unknown): string {
-  if (!isObj(schema)) return ''
+const TYPE_WORDS: Record<string, string> = {
+  int: 'whole number',
+  integer: 'whole number',
+  number: 'number',
+  bool: 'true or false',
+  boolean: 'true or false',
+  any: 'anything',
+  string: 'text',
+}
+
+const MAX_SHAPE_DEPTH = 6
+
+function isTypeToken(value: unknown): boolean {
+  return typeof value === 'string' && value.trim() in TYPE_WORDS
+}
+
+function shapeText(spec: unknown, depth: number): string {
+  if (depth > MAX_SHAPE_DEPTH) return '…'
+  if (typeof spec === 'string') return TYPE_WORDS[spec.trim()] ?? spec
+  if (Array.isArray(spec)) {
+    const [first] = spec
+    if (spec.length === 1 && (isObj(first) || Array.isArray(first) || isTypeToken(first)))
+      return `list of ${shapeText(first, depth + 1)}`
+    return spec.map(String).join(' or ')
+  }
+  if (isObj(spec)) return `{${fieldsText(spec, depth + 1, ', ')}}`
+  return ''
+}
+
+function fieldsText(schema: Obj, depth: number, separator: string): string {
   const fields = Object.entries(schema).map(([key, type]) => {
     const optional = key.endsWith('?')
     const name = optional ? key.slice(0, -1) : key
-    let shape = ''
-    if (Array.isArray(type)) shape = type.map(String).join(' or ')
-    else if (typeof type === 'string' && type !== 'string') shape = type
+    const plainText = type === 'string' && depth === 0
+    const shape = plainText ? '' : shapeText(type, depth)
     const head = `${name}${optional ? ' (optional)' : ''}`
-    return { optional, text: shape ? `${head}: ${shape}` : head }
+    return { optional, text: shape && shape !== 'text' ? `${head}: ${shape}` : head }
   })
   return [...fields.filter((f) => !f.optional), ...fields.filter((f) => f.optional)]
     .map((f) => f.text)
-    .join('; ')
+    .join(separator)
+}
+
+function answerFields(schema: unknown): string {
+  return isObj(schema) ? fieldsText(schema, 0, '; ') : ''
 }
 
 function inputText(definition: Definition, input: Obj, loops: ReadonlySet<string>): string {
@@ -214,8 +246,7 @@ function inputText(definition: Definition, input: Obj, loops: ReadonlySet<string
     else if (typeof value === 'number' || typeof value === 'boolean')
       parts.push(`${humanize(key).toLowerCase()}: ${String(value)}`)
   }
-  const joined = parts.join('; ')
-  return joined.length <= 160 ? joined : ''
+  return parts.join('; ')
 }
 
 function details(
@@ -263,7 +294,7 @@ function details(
       if (Array.isArray(entry.do)) {
         const said =
           typeof entry.when === 'string'
-            ? describeCondition(entry.when).text
+            ? describeCondition(entry.when, loops).text
             : typeof entry.when === 'boolean'
               ? entry.when
                 ? 'always'
@@ -323,12 +354,16 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
         const exact = [str(body.task), describeApproval(body.approval)?.exact ?? '']
           .filter(Boolean)
           .join(' | ')
+        const text = describe(definition, kind, body, loops)
+        const found = details(definition, kind, body, loops)
+        const cases = found.find((detail) => detail.lines)?.lines
         out.push({
           path,
           kind,
-          text: describe(definition, kind, body, loops),
+          text,
+          line: cases ? clip(`Chooses the first matching case: ${cases.join('; ')}`, 240) : text,
           exact,
-          details: details(definition, kind, body, loops),
+          details: found,
         })
       }
       const inner = isObj(body.for) ? loopScope(loops, body.for) : loops

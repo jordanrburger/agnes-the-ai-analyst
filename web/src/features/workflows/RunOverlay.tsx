@@ -1,7 +1,7 @@
 import { Label, Select } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
@@ -85,11 +85,12 @@ export function stepFacts(does: { text: string; details: StepDetail[] } | undefi
       value: detail.code ? (
         <CodeBlock code={detail.text} label={detail.label} wrap />
       ) : detail.lines ? (
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          {detail.lines.map((line) => (
-            <div key={line}>{line}</div>
-          ))}
-        </div>
+        detail.lines.map((line, index) => (
+          <Fragment key={line}>
+            {index > 0 && <br />}
+            {line}
+          </Fragment>
+        ))
       ) : (
         detail.text
       ),
