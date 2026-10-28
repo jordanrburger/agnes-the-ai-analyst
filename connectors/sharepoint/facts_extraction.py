@@ -134,6 +134,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from connectors.sharepoint.document_dates import document_date
+from connectors.sharepoint.document_dates import now_iso as _now_iso
 from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
 
 logger = logging.getLogger(__name__)
@@ -3106,10 +3108,6 @@ def _document_text(file_id: str) -> Tuple[List[str], str]:
 # --------------------------------------------------------------------------
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 class _Report:
     """The pass's counters. Every document this pass did NOT turn into
     facts is counted under exactly one reason — the same "nothing goes
@@ -3720,6 +3718,7 @@ def _fold_accepted_result(
             "path": work.path,
             "name": work.filename,
             "sha256": work.mapping.get("source_sha256") or work.sha256,
+            "modified": document_date(work.path, work.filename, work.mapping.get("source_modified_at")),
         },
         nodes=result.nodes,
         edges=result.edges,

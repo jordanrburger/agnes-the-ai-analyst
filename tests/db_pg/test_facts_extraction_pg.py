@@ -2692,3 +2692,38 @@ def test_prune_leaves_a_collection_another_connection_shares(pg_env, monkeypatch
     dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
     assert dry["shared_collections_skipped"] == 1
     assert dry["files_excluded"] == 0
+
+
+def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_second(pg_env):
+    _seed_collection()
+    _seed_connection()
+    _seed_ontology()
+    _seed_document(
+        file_id="cf_dated", doc_id="doc_dated", text="The Northwind rollout began in March.", path="Acme/202605_Rollout/a.md"
+    )
+    _seed_document(file_id="cf_plain", doc_id="doc_plain", text="Contoso renewed in May.", path="Acme/Notes/b.md")
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE corpus_file_sources SET source_modified_at = '2025-07-14T10:00:00+00:00' "
+                "WHERE corpus_file_id IN ('cf_dated', 'cf_plain')"
+            )
+        )
+
+    dated = {
+        "id": "engagement:northwind-rollout",
+        "type": "engagement",
+        "attrs": {},
+        "evidence": [{"doc_id": "doc_dated", "quote": "rollout began in March"}],
+    }
+    plain = {
+        "id": "client:contoso",
+        "type": "client",
+        "attrs": {},
+        "evidence": [{"doc_id": "doc_plain", "quote": "Contoso renewed in May"}],
+    }
+    assert _run(StubExtractor([_stream(dated), _stream(plain)]))["docs_extracted"] == 2
+
+    with pg_env.connect() as conn:
+        dates = dict(conn.execute(sa.text("SELECT corpus_file_id, document_date::text FROM claims")).all())
+    assert dates == {"cf_dated": "2026-05-01", "cf_plain": "2025-07-14"}

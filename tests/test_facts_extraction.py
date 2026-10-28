@@ -215,6 +215,18 @@ def test_rendered_ontology_keeps_attributes_and_folded_conventions():
     assert "conventions.id: <type>:<kebab-slug>" in rendered
 
 
+def test_a_document_date_comes_from_the_nearest_dated_path_segment():
+    from datetime import date
+
+    from connectors.sharepoint.document_dates import path_date
+
+    assert path_date("Clients/202605_Project Titan/Deliverables/plan.md", "plan.md") == date(2026, 5, 1)
+    assert path_date("Clients/202605_Project Titan/report_2026-06-12.md", "report_2026-06-12.md") == date(2026, 6, 12)
+    assert path_date("Clients/Archive - 2023-2025 Projects/plan.md", "plan.md") is None
+    assert path_date("Tax/2022 1099s/form.md", "form.md") is None
+    assert path_date("Ledger/20240231_close.md", "20240231_close.md") is None
+
+
 def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
     """A semantic model may hold ordinary datasets beside its node types;
     only the ontology-marked ones are entity types."""

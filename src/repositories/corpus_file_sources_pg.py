@@ -76,6 +76,13 @@ class CorpusFileSourcesPgRepository:
             ).all()
         return {row[0]: row[1] for row in rows}
 
+    def set_source_modified_at(self, corpus_file_id: str, modified_at: datetime | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE corpus_file_sources SET source_modified_at = :at WHERE corpus_file_id = :id"),
+                {"at": modified_at, "id": corpus_file_id},
+            )
+
     def set_source_url(self, corpus_file_id: str, source_url: str | None) -> None:
         with self._engine.begin() as conn:
             conn.execute(
