@@ -14287,7 +14287,7 @@ def register_foundation_tools(
             "get", f"/api/workflows/{_path_segment(artifact_id)}/runs?{urlencode(query, doseq=True)}"
         )
 
-    @tool(read_only=True, title="Summarize Workflow Runs")
+    @tool(read_only=True, title="Show A Workflow Runs Summary")
     async def workflow_runs_summary(
         artifact_id: str,
         since: str | None = None,

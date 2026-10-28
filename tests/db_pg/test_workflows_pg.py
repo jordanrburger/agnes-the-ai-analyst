@@ -1278,7 +1278,7 @@ def _add_reservation(pg_engine, root_id: str, n: int, state: str, reserved: str,
         conn.execute(
             sa.text(
                 "INSERT INTO workflow_budget_reservations (id, root_run_id, run_id, kind, reserved_usd, actual_usd, state) "
-                "VALUES (:id, :root, :root, 'agent', :reserved, :actual, :state)"
+                "VALUES (:id, :root, :root, 'model_call', :reserved, :actual, :state)"
             ),
             {"id": f"wfb_{root_id}_{n}", "root": root_id, "reserved": reserved, "actual": actual, "state": state},
         )
