@@ -61,7 +61,8 @@ class Scripted:
 
     def plan(self, ctx: StepContext) -> EffectPlan:
         self.calls.append(("plan", ctx.step_name, ctx.attempt))
-        contract = contract_registry.get_contract(ctx.body.get("call") or ctx.body.get("action") or "")
+        name = ctx.body.get("call") or ctx.body.get("action") or ""
+        contract = contract_registry.get_contract(name) or contract_registry.in_flight_contract(name)
         assert contract is not None
         payload = dict(ctx.resolved.get("input") or {})
         return EffectPlan(

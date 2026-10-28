@@ -5601,12 +5601,13 @@ enforced both ways: `content_system` takes only a document type and
 `writing_style` only a writing style, and a wrong-kind ref is a `422` whose
 `hint` names the right field. The reader-host `/meta` carries `writing_style`
 beside `content_system`.
-`require_head: true`
-(opt-in, also `agnes artifact update --require-head` and MCP
-`artifact_update(require_head=True)`) refuses the publish with `409
-base_not_head` when `base_version` is no longer the latest version, for
-edits built on an earlier read that must not overwrite a publish that
-landed meanwhile; without it a non-head base is accepted as before. Every response that returns an
+`require_head`
+(default `true`; `agnes artifact update --require-head/--no-require-head`,
+on by default, and MCP `artifact_update(require_head=True)`) refuses the
+publish with `409 base_not_head` when `base_version` is no longer the
+latest live version (not the pinned head), so an edit built on an earlier
+read never overwrites a publish that landed meanwhile; `require_head:
+false` publishes from an older base on purpose. Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH
@@ -5643,7 +5644,7 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `content_system_unavailable` 409, `writing_style_invalid` 422,
 `writing_style_unavailable` 409, `invalid_content` 400,
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
-`require_head: true` and a `base_version` that is no longer the latest;
+`require_head` left at its default `true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
 `storage_unavailable` 503 (the object store cannot be reached or read right
 now; nothing changed),

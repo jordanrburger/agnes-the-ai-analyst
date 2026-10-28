@@ -2119,6 +2119,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
         "fixed by the workflow. Needs agentic workflows. Off by default.",
     },
+    "features.workflow_phone_calls": {
+        "label": "Workflow phone calls",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow have an agent ring a number and ask fixed questions, after a person approves "
+        "the exact call. Needs agentic workflows and voice calls. Off by default.",
+    },
     "features.desktop_app_download": {
         "label": "macOS app download",
         "area": "look",
@@ -3036,6 +3044,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
+    "memory.rules_share_repository": {
+        "label": "Repository part of the personal share",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
+        "to 1. The rest stays for the notes they saved themselves.",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",
@@ -3133,6 +3149,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
+    },
+    "features.store_review_gates": {
+        "label": "Fairer AI check of large uploads",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "The AI check reads up to 256 KB of an upload, sends an upload it could not read in full to an "
+        "admin, gets a second opinion before blocking for security, and tells the uploader which check stopped "
+        "it. Off by default.",
     },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",
@@ -3914,6 +3939,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The phone number (in international format, e.g. +15551234567) that calls people to verify their number. Empty turns phone verification off.",
     },
+    "voice.outbound.max_calls_per_day": {
+        "label": "Workflow calls per day",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "calls",
+        "help": "The most calls workflows may start in 24 hours, counting unanswered ones.",
+    },
+    "voice.outbound.telephony_usd_per_minute": {
+        "label": "Telephony allowance per minute",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "What a workflow call reserves per minute for the phone line before it is placed; the real price "
+        "replaces it once the phone provider reports it.",
+    },
     "voice.connect_timeout_s": {
         "label": "Wait for the voice service",
         "area": "server",
@@ -4292,6 +4334,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
         "place, a laptop or a run in Agnes, may take it over.",
+    },
+    "features.knowledge_repository_capture": {
+        "label": "Deliver notes drawn from repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Delivers personal notes drawn from a person's repository only to their own private conversations "
+        "on their default agent or an agent they own. Needs repository hosting and chat user memory. Off by default.",
+        "control": "toggle",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",

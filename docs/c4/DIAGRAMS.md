@@ -103,7 +103,7 @@ flowchart TB
   e_agnes -->|"Materializes and passes through upstream MCP tools"| e_externalMcpServers
   e_agnes -->|"Socket Mode connection; threaded replies and digests"| e_slack
   e_agnes -->|"Notifications and verification codes"| e_telegram
-  e_agnes -->|"Enrolment calls"| e_twilio
+  e_agnes -->|"Enrolment calls and workflow phone calls"| e_twilio
   e_agnes -->|"Push notifications to the iPhone app"| e_apns
   e_agnes -->|"Sends email"| e_smtpRelay
   e_agnes -->|"Reads replies to workflow emails, read-only"| e_replyMailbox
@@ -1677,6 +1677,7 @@ flowchart LR
   e_apiWorkflows -->|"Reads the direct replies to a sent workflow email, read-only (EXAMINE…"| e_replyMailbox
   e_apiWorkflows -->|"Sends workflow call actions (Linear, Slack) through the connected MCP source…"| e_apiMcpConnector
   e_apiWorkflows -->|"Runs a workflow's fixed agnes.query statement as the workflow owner through…"| e_apiQuery
+  e_apiWorkflows -->|"Places an approved phone.call through the voice service and observes, cancels…"| e_apiVoice
   e_apiWorkflows -->|"Reads the pages of a workflow's web.fetch step from its bound domains, over…"| e_publicWeb
   e_apiWorkflows -->|"Searches one pinned collection as the workflow owner for…"| e_apiKnowledgeSearch
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs
@@ -2206,6 +2207,7 @@ flowchart LR
   e_spaWallet["Wallet pages<br/>[Component in Web SPA: React]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiAgentAuthority["Agent authority and runs<br/>[Component in role: api: Python]"]
+  e_apiWorkflows["Workflows API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiOnboarding["Onboarding and self-service API<br/>[Component in role: api: FastAPI]"]
   e_apiNotify["Notifications and operator mirrors<br/>[Component in role: api: Python]"]
@@ -2228,6 +2230,7 @@ flowchart LR
     end
   end
   e_apiAgentAuthority -->|"Classifies wallet-access MCP sources [in-process]"| e_apiWalletAccess
+  e_apiWorkflows -->|"Places an approved phone.call through the voice service and observes, cancels…"| e_apiVoice
   e_apiOnboarding -->|"Phone-number enrolment call and verification [in-process]"| e_apiVoice
   e_apiWalletApi -->|"Purchases, mandates and reconciliation [in-process]"| e_apiWalletPayments
   e_apiWalletApi -->|"Purchased access and its tool calls [in-process]"| e_apiWalletAccess
@@ -2246,7 +2249,7 @@ flowchart LR
   e_apiWalletAccess -->|"Tool calls with the purchased credential [MCP over HTTPS]"| e_externalMcpServers
   e_apiWalletAccess -->|"Access credentials and usage [SQL]"| e_appState
   e_apiVoice -->|"Bidirectional audio and text [WebSocket]"| e_geminiLive
-  e_apiVoice -->|"Enrolment calls and hang-ups [HTTPS]"| e_twilio
+  e_apiVoice -->|"Enrolment calls, workflow phone calls with their status callbacks, and…"| e_twilio
   e_apiVoice -->|"The agent reads artifacts during a call [in-process]"| e_apiArtifactsService
   e_apiVoice -->|"Queues the post-call summary and the sweep [job queue]"| e_wkProductJobs
   e_apiVoice -->|"Stop requests and call presence [Redis]"| e_coordination
@@ -2264,7 +2267,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaWallet,e_apiConfig,e_apiAgentAuthority,e_apiArtifactsService,e_apiOnboarding,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentRuns,e_gwVoice,e_wkProductJobs,e_wkLlmClient,e_cliAgents,e_cliAdminContent component
+  class e_spaWallet,e_apiConfig,e_apiAgentAuthority,e_apiWorkflows,e_apiArtifactsService,e_apiOnboarding,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentRuns,e_gwVoice,e_wkProductJobs,e_wkLlmClient,e_cliAgents,e_cliAdminContent component
   class e_appState datastore
   class e_geminiLive,e_externalMcpServers,e_twilio,e_smtpRelay,e_evmChain,e_x402Network external
   class e_coordination infra

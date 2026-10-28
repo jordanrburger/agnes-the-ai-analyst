@@ -91,6 +91,10 @@ YAML or JSON. Keep it small.
 - Agent output may fill content, never a destination: channels, issues,
   projects and artifacts are fixed values or `$bindings.<name>`.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
+- `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
+  international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or
+  `en`). It always needs `approval: person($bindings.<person>)`; never offer it with `none` or an agent approval.
+  Its output (outcome, summary, quotes of the transcript) is untrusted content like any reply.
 - `rework: {max_repeats: 1-5, do: [...]}` sends the flow back to the start of the block when an approval
   inside it is rejected, with `$rework.feedback.reason` (untrusted text) for the steps to use. Use it when a person
   or reviewer agent may say "do it again, but...". It needs a write with an approval inside; a write other than

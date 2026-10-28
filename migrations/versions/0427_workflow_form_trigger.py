@@ -1,7 +1,7 @@
 """A workflow run can start from a form
 
-Revision ID: 0426_workflow_form_trigger
-Revises: 0425_cant_answer_reports
+Revision ID: 0427_workflow_form_trigger
+Revises: 0426_voice_outbound_calls
 Create Date: 2026-10-28
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0426_workflow_form_trigger"
-down_revision: str | Sequence[str] | None = "0425_cant_answer_reports"
+revision: str = "0427_workflow_form_trigger"
+down_revision: str | Sequence[str] | None = "0426_voice_outbound_calls"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

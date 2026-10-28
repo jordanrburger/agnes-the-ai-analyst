@@ -365,6 +365,7 @@ __all__ = [
     "session_failure_issues_repo",
     "session_topic_findings_repo",
     "voice_calls_repo",
+    "voice_outbound_calls_repo",
     "user_phone_numbers_repo",
     "push_devices_repo",
     "push_deliveries_repo",
@@ -1376,6 +1377,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "voice_calls": {
         PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
+    },
+    "voice_outbound_calls": {
+        PG: ("src.repositories.voice_outbound_calls_pg", "VoiceOutboundCallsPgRepository"),
     },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
@@ -2521,6 +2525,10 @@ def session_topic_findings_repo() -> Any:
 
 def voice_calls_repo() -> Any:
     return _build("voice_calls")
+
+
+def voice_outbound_calls_repo() -> Any:
+    return _build("voice_outbound_calls")
 
 
 def user_phone_numbers_repo() -> Any:

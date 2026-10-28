@@ -52,6 +52,12 @@ _NAME = re.compile(NAME_PATTERN)
 _SLACK_CHANNEL = re.compile(r"^#?[A-Za-z0-9_.\-]{1,80}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _AGENT_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+_PHONE = re.compile(r"^\+[1-9]\d{7,14}$")
+_PERSON_STAGE = re.compile(r"^person\(\$bindings\.[a-z][a-z0-9_]*\)$")
+PHONE_CONTRACT = "phone.call"
+PHONE_MAX_QUESTIONS = 5
+PHONE_MAX_QUESTION_CHARS = 300
+PHONE_MAX_BRIEF_CHARS = 2000
 _SCHEDULE_INTERVAL = re.compile(r"^every (\d+)([mh])$")
 _SCHEDULE_CRON = re.compile(r"^cron ((?:\S+\s+){4}\S+)$")
 _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
@@ -78,6 +84,7 @@ SUPPORTED_DISCLOSURE_PAIRS = frozenset(
 MAX_TO = 5
 MAX_CC = 5
 JIRA_DISCLOSURE_PAIRS = frozenset({("linear_project", "jira_project")})
+PHONE_DISCLOSURE_PAIRS = frozenset({("linear_project", "phone")})
 
 
 REPLY_DISCLOSURE_PAIRS = frozenset({("email_reply", "slack_channel"), ("email_reply", "artifact")})
@@ -88,6 +95,13 @@ def reply_disclosure_enabled() -> bool:
     from src.workflows import contracts as contract_registry
 
     return bool(switch_value(contract_registry.EMAIL_SWITCH))
+
+
+def phone_calls_enabled() -> bool:
+    from app.switches import switch_value
+    from src.workflows import contracts as contract_registry
+
+    return bool(switch_value(contract_registry.PHONE_SWITCH)) and bool(switch_value("voice_calls"))
 
 
 def jira_actions_enabled() -> bool:
@@ -104,6 +118,10 @@ def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
         pairs = pairs | REPLY_DISCLOSURE_PAIRS
         if jira_actions_enabled():
             pairs = pairs | {("email_reply", "jira_project")}
+    if phone_calls_enabled():
+        pairs = pairs | PHONE_DISCLOSURE_PAIRS
+        if reply_disclosure_enabled():
+            pairs = pairs | {("email_reply", "phone")}
     return pairs | data_sources.data_disclosure_pairs() | web_sources.web_disclosure_pairs()
 
 
@@ -410,6 +428,8 @@ class _Walk:
                 )
             if kind == "email" and not _EMAIL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an email address")
+            if kind == "phone" and not (isinstance(value, str) and _PHONE.match(value)):
+                self.error("invalid_binding", path, f"{value!r} is not an E.164 phone number such as +420000000000")
             if kind == "agent" and not _AGENT_SLUG.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an agent slug")
             if kind == "agent" and value.startswith(MANAGED_SLUG_PREFIX):
@@ -673,6 +693,15 @@ class _Walk:
                     f"{tool!r} writes outside and cannot be repeated: inside a rework block it needs an approval",
                 )
         self.check_sender_contract(contract, input_value, out["approval"], path)
+        self.check_person_approval(contract, out["approval"], path)
+        if contract.name == PHONE_CONTRACT:
+            self.check_phone_inputs(input_value, path)
+            if self.rework_stack:
+                self.error(
+                    "phone_in_rework",
+                    f"{path}.call",
+                    "phone.call cannot run inside a rework block: a round that is retired cannot take back a call",
+                )
         if "retry" in body:
             if contract.effect == "write":
                 self.error(
@@ -915,6 +944,44 @@ class _Walk:
                     f"{path}.approval",
                     f"{contract.name} needs the approval of person($bindings.{name}), the person it is sent for",
                 )
+
+    def check_person_approval(self, contract, approval: Any, path: str) -> None:
+        if not contract.requires_person_approval or contract.sender_binding is not None:
+            return
+        stages = approval if isinstance(approval, list) else [approval]
+        if not any(isinstance(stage, str) and _PERSON_STAGE.match(stage) for stage in stages):
+            self.error(
+                "approval_person_required",
+                f"{path}.approval",
+                f"{contract.name} needs the approval of a person: write approval: person($bindings.<a person binding>)",
+            )
+
+    def check_phone_inputs(self, input_value: dict[str, Any], path: str) -> None:
+        agent = input_value.get("agent")
+        match = _BINDING_REF.match(agent) if isinstance(agent, str) else None
+        if match is None or (match.group(1) in self.bindings and self.bindings[match.group(1)] != "agent"):
+            self.error("phone_agent_binding", f"{path}.input.agent", "agent is a $bindings.<name> of kind agent")
+        questions = input_value.get("questions")
+        if isinstance(questions, list):
+            if not 1 <= len(questions) <= PHONE_MAX_QUESTIONS:
+                self.error(
+                    "phone_questions",
+                    f"{path}.input.questions",
+                    f"phone.call asks 1 to {PHONE_MAX_QUESTIONS} questions, not {len(questions)}",
+                )
+            for question in questions:
+                if isinstance(question, str) and (not question.strip() or len(question) > PHONE_MAX_QUESTION_CHARS):
+                    self.error(
+                        "phone_questions",
+                        f"{path}.input.questions",
+                        f"every question is text of at most {PHONE_MAX_QUESTION_CHARS} characters",
+                    )
+        language = input_value.get("language")
+        if isinstance(language, str) and not language.startswith("$") and language not in ("cs", "en"):
+            self.error("phone_language", f"{path}.input.language", "language is cs or en")
+        brief = input_value.get("brief")
+        if isinstance(brief, str) and len(brief) > PHONE_MAX_BRIEF_CHARS:
+            self.error("phone_brief", f"{path}.input.brief", f"brief is at most {PHONE_MAX_BRIEF_CHARS} characters")
 
     def approval(self, contract, raw: Any, path: str) -> str | list[str]:
         where = f"{path}.approval"
