@@ -20,6 +20,7 @@ from src.workflows.service import undo_target_in
         ({1: None, 2: None, 3: None, 4: 4}, 3),
         ({1: None, 2: 3, 3: 2}, 1),
         ({1: None, 2: None, 3: None, 4: None, 5: 4}, 3),
+        ({1: None, **{n: n - 1 for n in range(2, 2001)}}, None),
     ],
 )
 def test_undo_target_walks_the_lineage_over_gaps(lineage, expected):

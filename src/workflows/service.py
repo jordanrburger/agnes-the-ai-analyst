@@ -302,18 +302,20 @@ def restore_version(
 def undo_target_in(lineage: dict[int, int | None]) -> int | None:
     if not lineage:
         return None
+    from bisect import bisect_left
+
     numbers = sorted(lineage)
-
-    def prev(number: int, seen: frozenset[int]) -> int | None:
-        if number in seen:
-            return None
-        origin = lineage.get(number)
-        if origin is not None and origin < number:
-            return prev(origin, seen | {number})
-        lower = [n for n in numbers if n < number]
-        return lower[-1] if lower else None
-
-    return prev(numbers[-1], frozenset())
+    current = numbers[-1]
+    seen: set[int] = set()
+    while current not in seen:
+        seen.add(current)
+        origin = lineage.get(current)
+        if origin is not None and origin < current:
+            current = origin
+            continue
+        below = bisect_left(numbers, current)
+        return numbers[below - 1] if below else None
+    return None
 
 
 def undo_target(artifact_id: str) -> int | None:
