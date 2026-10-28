@@ -415,7 +415,7 @@ export function overlayFor(
       if (mine.some((s) => WAITING_FOR_PERSON.has(s.state)))
         status = { ...stepMark({ state: 'waiting_for_approval' }) }
       else if (mine.some(refused)) status = { ...stepMark({ state: 'rejected' }) }
-      else if (mine.some((s) => DECIDED.has(s.state)))
+      else if (mine.some((s) => DECIDED.has(stepState(s))))
         status = { tone: 'stopped', label: FINISHED_WORD, finished: true }
     } else {
       const sent = meta.gated ? mine.filter((s) => !NOT_SENT.has(s.state) && !refused(s)) : mine

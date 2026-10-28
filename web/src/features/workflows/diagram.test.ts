@@ -212,6 +212,14 @@ describe('overlayFor', () => {
     expect(marks[idOf('Ask')]).toMatchObject({ tone: 'stopped' })
   })
 
+  it('does not call an approval finished when the run stopped its step', () => {
+    const marks = overlayFor(g, [
+      { step_path: 'notify', state: 'failed', decision: { cancelled: true, waiting: 'approval' } },
+    ])
+    expect(marks[idOf('Person approves')]).toBeUndefined()
+    expect(marks[idOf('Notify')]).toMatchObject({ tone: 'stopped' })
+  })
+
   it('takes the worst state when a step ran several times', () => {
     const marks = run(['read', 'succeeded'], ['read', 'failed'], ['read', 'succeeded'])
     expect(marks[idOf('Read')]).toMatchObject({ tone: 'failed' })
