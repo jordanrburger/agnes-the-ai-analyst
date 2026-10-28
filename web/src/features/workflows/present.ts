@@ -143,7 +143,7 @@ function describe(
 ): string {
   switch (kind) {
     case 'agent': {
-      const task = clip(describeReferences(str(body.task), loops), 140)
+      const task = describeReferences(str(body.task), loops).replace(/\s+/g, ' ').trim()
       const who = resolve(definition, body.agent)
       return task ? `Agent ${who} works on: ${task}` : `Agent ${who} works on this step`
     }
@@ -375,7 +375,11 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
           path,
           kind,
           text,
-          line: cases ? `Chooses the first matching case: ${cases.join('; ')}` : text,
+          line: cases
+            ? `Chooses the first matching case: ${cases.join('; ')}`
+            : kind === 'agent'
+              ? clip(text, 160)
+              : text,
           exact,
           details: found,
         })
