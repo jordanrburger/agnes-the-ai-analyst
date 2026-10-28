@@ -19,7 +19,14 @@ export const TableWithTag: Story = {
     layout: 'table',
     items: [
       { id: 'r1', tone: 'ready', title: 'Live run', when: 'Today 09:12', onOpen: () => {} },
-      { id: 'r2', tone: 'ready', title: 'Test run', tag: 'Test', when: 'Yesterday', onOpen: () => {} },
+      {
+        id: 'r2',
+        tone: 'ready',
+        title: 'Test run',
+        tag: 'Test',
+        when: 'Yesterday',
+        onOpen: () => {},
+      },
     ],
   },
 }

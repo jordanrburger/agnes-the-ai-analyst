@@ -226,7 +226,7 @@ export function workflowsApi(api: ApiClient) {
           api.GET('/api/workflows/{artifact_id}/runs', {
             params: {
               path: { artifact_id: id },
-              query: { limit: RUNS_PAGE, ...(before ? { before } : {}), ...(filter ?? {}) },
+              query: { limit: RUNS_PAGE, ...(before ? { before } : {}), ...filter },
             },
           }),
         )
@@ -236,7 +236,7 @@ export function workflowsApi(api: ApiClient) {
         api.GET('/api/workflows/{artifact_id}/runs', {
           params: {
             path: { artifact_id: id },
-            query: { limit: RUNS_PAGE, ...(filter ?? {}) },
+            query: { limit: RUNS_PAGE, ...filter },
           },
         }),
       )
