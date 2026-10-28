@@ -33,7 +33,7 @@ def language_of(language: str) -> str:
 
 def clean_name(value: str) -> str:
     text = "".join(" " if unicodedata.category(ch)[0] == "C" else ch for ch in str(value))
-    text = text.replace("<", "").replace(">", "").replace('"', "'")
+    text = text.replace("<", "").replace(">", "").replace("#", "").replace('"', "'")
     return " ".join(text.split())[:MAX_NAME_CHARS]
 
 
@@ -44,7 +44,7 @@ def disclosure_text(language: str, agent_name: str, owner_name: str) -> str:
 def _defang(text: str) -> str:
     plain = "".join(" " if unicodedata.category(ch)[0] == "C" else ch for ch in str(text))
     plain = _DELIMITER_TAG.sub(lambda m: m.group(0).replace("<", "‹").replace(">", "›"), plain)
-    plain = _HEADING.sub(" ", plain).replace("`", "'")
+    plain = _HEADING.sub(" ", plain).replace("`", "'").replace("#", "")
     return " ".join(plain.split())
 
 
