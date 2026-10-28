@@ -19,7 +19,7 @@ import { durationText } from '../../patterns/moment'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
-import { isForbidden } from './errors'
+import { isForbidden, isRefused } from './errors'
 import { RUN_KEY } from './keys'
 import { summarizeSteps, type StepDetail } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
@@ -77,15 +77,16 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
   })
 }
 
-function CollectionName({ api, id }: { api: ApiClient; id: string }) {
+export function CollectionName({ api, id }: { api: ApiClient; id: string }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const named = useQuery({
     queryKey: ['collections', id, 'name'],
     queryFn: () => client.collectionName(id),
-    retry: false,
+    retry: (count, error) => !isRefused(error) && count < 2,
     staleTime: 60_000,
   })
-  if (named.isPending) return <ResourceChip kind="collection" name="Collection" size="sm" />
+  if (named.isPending || (named.isError && !isRefused(named.error)))
+    return <ResourceChip kind="collection" name="Collection" size="sm" title={id} />
   if (named.isError || !named.data)
     return (
       <ResourceChip
