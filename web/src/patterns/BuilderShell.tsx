@@ -33,7 +33,7 @@ export type {
 export { builderErrorText, useBuilderConversation } from './builder'
 
 const BUILDER_STACK_QUERY = '(max-width: 960px)'
-export const BUILDER_STACK_WIDTH = 720
+const BUILDER_STACK_WIDTH = 720
 
 function useStacked(ref: RefObject<HTMLElement | null>): boolean {
   const viewportNarrow = useNarrow(BUILDER_STACK_QUERY)
