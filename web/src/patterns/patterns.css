@@ -5708,7 +5708,6 @@ button.resource-chip:active {
 .builder-shell--pinned {
   --builder-shell-inset: 16px;
   height: calc(100dvh - var(--app-header-height, 0px) - var(--builder-shell-inset));
-  min-height: 360px;
 }
 
 .builder-shell--pinned > .builder-shell__body {
@@ -5717,7 +5716,7 @@ button.resource-chip:active {
 }
 
 .builder-shell--pinned .builder-shell__panes {
-  min-height: 0;
+  min-height: 400px;
 }
 
 .builder-shell__config {
