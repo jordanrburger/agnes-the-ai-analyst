@@ -41,6 +41,7 @@ BINDING_KINDS = (
     "artifact",
     "collection",
     "connection",
+    "web_domain",
 )
 
 RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")

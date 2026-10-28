@@ -713,7 +713,7 @@ class Walk:
                 self.repo.settle_pending(invocation["id"], False, fence=self.co.fence)
                 if self.marked_not_sent(invocation):
                     return self.fail_step(sr, "a person marked it as not sent")
-                if int(current["attempts"]) >= int(current["max_attempts"]):
+                if int(current["attempts"]) >= int(current["max_attempts"]) or decision.get("permanent"):
                     return self.fail_step(sr, decision.get("last_error") or "the action was refused")
                 retry_after = parse_time(decision.get("retry_after"))
                 if retry_after is not None and self.now() < retry_after:
@@ -938,7 +938,7 @@ class Walk:
                     outcome, error = "rejected", "invalid output: " + "; ".join(problems[:3])
             elif reject_unstorable(output):
                 output = {}
-            if outcome == "accepted" and result.provider_ref and "ref" not in output:
+            if outcome == "accepted" and result.provider_ref and contract.effect == "write" and "ref" not in output:
                 output = {**output, "ref": result.provider_ref}
         elif outcome not in ("rejected", "unknown"):
             outcome, error = "unknown", f"the executor returned an unknown outcome {result.outcome!r}"
@@ -989,7 +989,12 @@ class Walk:
             self.root_id,
             sr["id"],
             fence=self.co.fence,
-            decision={**(current["decision"] or {}), "last_error": error, "retry_after": retry_at.isoformat()},
+            decision={
+                **(current["decision"] or {}),
+                "last_error": error,
+                "retry_after": retry_at.isoformat(),
+                "permanent": bool(result.permanent),
+            },
         )
         return None
 
