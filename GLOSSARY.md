@@ -1335,6 +1335,10 @@ _Avoid_: Task, node, stage
 One of the horizontal bands a Workflow's diagram is drawn in, grouping its steps by who or what kind of work does them: People (a manual start, person steps, person-only approvals), Agents (agent steps), Checks (switches, dedupe steps and agent or mixed approvals) and Actions (calls and nested workflows). A scheduled start and End sit between the lanes. It describes the drawing only; it never changes how a Workflow runs.
 _Avoid_: Swimlane (in user-facing text), column, track
 
+**Run Event**:
+A signed message Agnes sends to the one HTTPS address a Workflow's owner has set, when a root run starts, opens a new wait for a person or finishes. It carries ids, states, times and counts, never workflow text, and may arrive more than once or late, so a receiver dedupes on its event id and orders by its sequence.
+_Avoid_: Callback, notification, hook
+
 **Rework Block**:
 A part of a Workflow that starts again from its first step when an approval inside it is rejected, with the rejection reason handed to its steps, up to a declared number of repeats. Writes it already sent are not sent again. Distinct from a loop, which repeats by its own rule rather than by a rejection.
 _Avoid_: Retry, redo, feedback loop
