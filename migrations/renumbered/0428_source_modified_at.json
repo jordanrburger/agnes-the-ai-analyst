@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0428_usage_turn_prompts"
+    "0428_usage_turn_prompts",
+    "0429_workflow_activation_note"
   ],
-  "stamp": "0429_source_modified_at"
+  "stamp": "0430_source_modified_at"
 }
