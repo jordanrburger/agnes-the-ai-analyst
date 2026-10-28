@@ -909,12 +909,13 @@ def _issue_triage_sweep_schedule() -> "str | None":
         from app.switches import switch_value
         from src.repositories import use_pg
 
-        if not use_pg() or not switch_value("issue_triage"):
+        if not use_pg():
             return None
+        triage_on = bool(switch_value("issue_triage"))
     except Exception:
         logger.exception("scheduler: failed to read the issue_triage switch")
         return None
-    return "every 10m"
+    return "every 10m" if triage_on else "every 1h"
 
 
 def _session_topic_findings_schedule() -> "str | None":
