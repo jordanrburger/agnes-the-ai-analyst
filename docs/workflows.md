@@ -27,6 +27,7 @@ makes it run or activates it.
 | `POST /api/workflows/bpmn-drafts`, `agnes workflow import-bpmn`, `workflow_import_bpmn` | Converts a BPMN 2.0 file into a draft and a report of what each element became; saves nothing |
 | `POST /api/workflows`, `agnes workflow create`, `workflow_create` | Saves a new workflow as an Artifact (a person or their agent) |
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
+| `POST /api/workflows/{id}/versions/{k}/restore`, `agnes workflow restore`, `workflow_restore` | Saves version k's definition as a new version (an Editor), after checking it again under today's rules; a stale `base_version` is `409`, a definition that no longer passes is `422` and nothing is saved |
 | `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
 | `GET /api/workflows/{id}`, `agnes workflow show`, `workflow_show` | Versions, pause state, one version's definition and any contract drift |
 
@@ -36,6 +37,19 @@ interview, write, validate and save a draft; it is listed only while the switch
 is on, and its trigger description carries the offer ("Shall I make this a
 workflow?"). An agent never saves without the user's yes and never
 activates.
+
+### Restoring a version
+
+"Back to version k" never rewinds history and never touches activation: it
+validates version k of the same workflow under the current contracts and saves
+its definition as the next version, only if `base_version` is still the head
+(otherwise `409`, never retried). The new version records `restored_from = k`
+in the same transaction that writes it. `GET /api/workflows/{id}` returns
+`undo_target` for the head, computed on the server whatever the page of
+versions: `prev(v) = prev(v.restored_from)` when `v` was a restore, else `v - 1`,
+and none for version 1. With v1, v2, v3 and v4 = restore of v2, the target of v4
+is v1 and the target of v3 is v2, so an undo never redoes an edit that was
+discarded. A trashed workflow refuses a restore.
 
 While the switch is off every route answers `404 feature_disabled`, the CLI says
 workflows are not turned on, and the MCP tools are hidden from the tool list.
