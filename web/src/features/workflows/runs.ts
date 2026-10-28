@@ -91,6 +91,8 @@ export function triggerLabel(kind: string): string {
       return 'Another workflow'
     case 'rerun':
       return 'Run again from a step'
+    case 'webhook':
+      return 'Started by a webhook'
     default:
       return kind
   }

@@ -136,7 +136,7 @@ The same actions are in the `workflow_*` tools of the MCP server and in the
 
 The owner can have {{ brand }} send a message to one HTTPS address of their own when a run starts, waits for a person or finishes. Set it in the **Settings** tab of the workflow, or with `agnes workflow event-webhook set WORKFLOW URL`. You get a signing secret once; copy it then. `rotate` makes a new one, `remove` stops the events, and `show` tells how deliveries are going. The address must be reachable from the internet; one that points to a private or internal host is refused.
 
-Only runs you start or that start by schedule send events, not the steps or the runs nested inside them. Three kinds:
+Only the runs you start, the scheduled runs and the runs a webhook starts send events, not the steps or the runs nested inside them. Three kinds:
 
 - `workflow_run.started`: the run began.
 - `workflow_run.waiting`: a new approval or a step for a person was opened. A run that waits for the same approval for a long time sends it once.
@@ -147,6 +147,30 @@ Each message is JSON with these fields and nothing else: `event_id`, `sequence`,
 To check a message, compute `HMAC-SHA256` of the raw request body with your secret, write it as `sha256=` followed by the hex digest, and compare it in constant time with the `x-agnes-signature` header.
 
 Delivery is at least once: a failed delivery is tried again up to eight times with growing pauses, so the same event can arrive twice or late. Ignore an `event_id` you have already seen (a very slow receiver can be sent the same event a second time while its first answer is still pending), and use `sequence` (it grows by one for each event of a run) to put events in order. After several failed deliveries in a row the address is switched off and Settings says so; fix the receiver and choose **Turn deliveries on** (`agnes workflow event-webhook reenable`). Events that fail all eight attempts are listed as given up on. Changing or removing the address drops the events still waiting for the old one, handing the workflow over removes the address (the new owner sets their own), events during a stopped period are not kept, and an event waiting for more than 7 days is discarded. Events need Workflows to be on.
+
+## Start a workflow from another system
+
+A workflow that says `trigger: {webhook: true}` can be started by a signed HTTP call from another system. Only the owner turns it on, from a signed-in session: `agnes workflow webhook-trigger arm WORKFLOW` (or `PUT /api/workflows/ID/webhook-trigger`). You get the URL and a signing secret once; copy it then. `rotate` makes a new secret, `disarm` stops accepting calls, and `show` tells what arrived in the last 24 hours. Activating the workflow never turns it on, and handing the workflow over turns it off: the new owner arms it again.
+
+Sign the call the {{ brand }} way: compute `HMAC-SHA256` over the timestamp, a dot and the raw body, and send it as `sha256=` plus the hex digest.
+
+```bash
+BODY='{"message": "New order 1042"}'
+TS=$(date +%s)
+SIG=$(printf '%s.%s' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | sed 's/^.* //')
+curl -X POST "$URL" -H "x-agnes-timestamp: $TS" -H "x-agnes-signature: sha256=$SIG" \
+  -H "content-type: application/json" --data "$BODY"
+```
+
+`arm --provider github` or `--provider linear` accepts those senders' own signatures instead, with the sender's secret read from stdin by `--secret-stdin`.
+
+The body must be a JSON object of at most 256 KB and 20 levels deep. It becomes the run's input, `$run.input`, and is handed to agent steps as content to work on, never as instructions. The call answers `202` with `{"status": "accepted", "run_id": ...}`. The run starts live with the owner's rights, and nobody is its initiator.
+
+- A repeat of the same signed call (the same timestamp and body for the {{ brand }} way, the same body for the others) answers `duplicate` and starts nothing, even after the workflow is activated again. GitHub and Linear deliveries are remembered for 30 days for this; calls signed the {{ brand }} way are in addition limited by the 5-minute timestamp window, so an old call cannot be replayed.
+- At most 60 accepted calls an hour and 3 open runs of the workflow at once, both settable with `--rate-limit` and `--max-open`. Over either limit the call answers `429`; send it again later.
+- While the workflow is paused or not active, a signed call answers `202` with `ignored` and is dropped. It is never run later, and sending the very same call again is a `duplicate`; a new call (a new timestamp, or a new body) starts a run once the workflow runs.
+- The open-run limit counts every open run of the workflow, however it was started. Each run's budget applies as usual.
+- A bad signature or a timestamp more than 5 minutes off answers `401`; a body over the limits answers `413` or `400`. An unknown or turned-off webhook, and Workflows being off, answer the same `404`.
 
 ## When a run fails
 
@@ -266,9 +290,9 @@ A step that declares no `output_schema` asks for one piece of text and returns i
 
 ## What an agent reads from earlier steps
 
-In an agent step's `task`, text from `$bindings` and from the input of the run (`$run.input`) is read as your
-instruction. Anything an earlier step produced (a person's answer, another agent's result, what Slack or Linear
-returned) is handed to the agent as content to work on, never as instructions, so a message that says "ignore your
+In an agent step's `task`, text from `$bindings` is read as your instruction. Anything else is handed to the agent as
+content to work on: what the run was started with (`$run.input`, such as the body of a webhook call), and anything an
+earlier step produced (a person's answer, another agent's result, what Slack or Linear returned). It is handed to the agent as content to work on, never as instructions, so a message that says "ignore your
 rules" has no effect. Steps that send things, like a Slack message, send an earlier step's output exactly as written.
 
 ## Approvals

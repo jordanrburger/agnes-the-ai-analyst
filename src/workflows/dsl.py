@@ -219,10 +219,11 @@ def workflow_json_schema() -> dict[str, Any]:
                         "type": "object",
                         "minProperties": 1,
                         "maxProperties": 1,
-                        "propertyNames": {"enum": ["manual", "schedule"]},
+                        "propertyNames": {"enum": ["manual", "schedule", "webhook"]},
                         "properties": {
                             "manual": {"type": ["boolean", "object"]},
                             "schedule": _string(100),
+                            "webhook": {"const": True},
                         },
                     },
                 ]

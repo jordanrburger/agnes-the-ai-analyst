@@ -1195,6 +1195,10 @@ POSTURE: dict[str, str] = {
     "DELETE /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.remove",
     "POST /api/workflows/{artifact_id}/event-webhook/rotate-secret": "workflow.event_webhook.rotate",
     "POST /api/workflows/{artifact_id}/event-webhook/reenable": "workflow.event_webhook.reenable",
+    "PUT /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.arm",
+    "DELETE /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.disarm",
+    "POST /api/workflows/{artifact_id}/webhook-trigger/rotate-secret": "workflow.webhook_trigger.rotate",
+    "POST /api/v1/workflow-triggers/{artifact_id}/fire": "workflow_trigger.fire",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -2553,6 +2557,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflows/{artifact_id}/consents": "artifact.read",
     "GET /api/workflows/{artifact_id}/deputies": "artifact.read",
     "GET /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.read",
+    "GET /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).

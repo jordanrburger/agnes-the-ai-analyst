@@ -307,7 +307,10 @@ from src.models.workflows import (
     WorkflowReceiptEvent,
     WorkflowRun,
     WorkflowRunEventSequence,
+    WorkflowRunInput,
     WorkflowStepRun,
+    WorkflowTrigger,
+    WorkflowTriggerDelivery,
     WorkflowVersion,
 )
 from src.models.ui_preview_feedback import UiPreviewFeedback
@@ -331,7 +334,10 @@ __all__ = [
     "WorkflowReceiptEvent",
     "WorkflowRun",
     "WorkflowRunEventSequence",
+    "WorkflowRunInput",
     "WorkflowStepRun",
+    "WorkflowTrigger",
+    "WorkflowTriggerDelivery",
     "WorkflowVersion",
     "AgentInstructionRevision",
     "AccessCredential",

@@ -73,6 +73,9 @@ def handover_in(
     from src.repositories.workflow_event_webhooks_pg import drop_for_handover_in
 
     drop_for_handover_in(conn, artifact_id)
+    from src.repositories.workflow_triggers_pg import drop_for_handover_in as drop_trigger_in
+
+    drop_trigger_in(conn, artifact_id)
     return {
         "authority_epoch": epoch,
         "approvals_voided": authority.void_open_approvals_in(conn, artifact_id, roots),
