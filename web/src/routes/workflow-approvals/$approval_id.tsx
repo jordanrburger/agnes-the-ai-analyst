@@ -83,11 +83,7 @@ function WorkflowApprovalRoute() {
           body:
             approval.state === 'pending' ? (
               <>
-                <ApprovalDetail
-                  approval={approval}
-                  onDecide={decision.choose}
-                  showAction={false}
-                />
+                <ApprovalDetail approval={approval} onDecide={decision.choose} showAction={false} />
                 <ApprovalConfirm decision={decision} open={approval.state === 'pending'} />
               </>
             ) : (

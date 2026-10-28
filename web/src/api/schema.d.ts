@@ -37945,15 +37945,6 @@ export interface components {
              */
             decision?: string | null;
         };
-        /** ApprovalFinding */
-        ApprovalFinding: {
-            /** Code */
-            code: string;
-            /** Message */
-            message: string;
-            /** Path */
-            path: string;
-        };
         /** ApprovalDetail */
         ApprovalDetail: {
             /** Artifact Id */
@@ -38016,6 +38007,15 @@ export interface components {
              * @description Where the reader may open the workflow; null when they have no access to it.
              */
             workflow_url?: string | null;
+        };
+        /** ApprovalFinding */
+        ApprovalFinding: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Path */
+            path: string;
         };
         /** ApprovalItem */
         ApprovalItem: {

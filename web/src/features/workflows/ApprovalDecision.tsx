@@ -1,12 +1,5 @@
 import { Button, FormGroup, Label, Textarea } from '@keboola/design'
-import {
-  CodeBlock,
-  ConfirmAction,
-  FactList,
-  Note,
-  Timestamp,
-  type Fact,
-} from '../../patterns'
+import { CodeBlock, ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
 import type { Choice, useApprovalDecision } from './useApprovalDecision'
 import type { WorkflowApproval } from './types'
 

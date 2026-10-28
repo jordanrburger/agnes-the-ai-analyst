@@ -1,12 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
-import {
-  CollapsibleList,
-  Note,
-  StateView,
-  type CollapsibleListItem,
-} from '../../patterns'
+import { CollapsibleList, Note, StateView, type CollapsibleListItem } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { ApprovalConfirm, ApprovalDetail } from './ApprovalDecision'

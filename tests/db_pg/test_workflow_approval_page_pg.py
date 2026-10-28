@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
 
 from src.workflows import approvals as A
+from src.workflows.actions.common import digest_of
 from src.workflows.engine.executors import ApprovalSpec
 from src.workflows.errors import ApprovalClosed, NotEligible
 from tests.db_pg.test_workflow_actions_pg import (
@@ -44,10 +46,30 @@ PAYLOAD = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
 
 
 def _open_approval(run: dict, specs: tuple[ApprovalSpec, ...]) -> dict:
-    from src.repositories import workflow_approvals_repo
+    from src.db_pg import get_engine
+    from src.repositories import workflow_approvals_repo, workflow_dispatch_repo, workflow_runs_repo
 
-    invocation = _invocation(run, 1, PAYLOAD)
-    A.WorkflowApprovalGate().evaluate(_ctx(run, bindings=_bindings()), invocation, _plan(PAYLOAD, specs))
+    step = workflow_runs_repo().ensure_step_run(run["id"], "do[0].notify")
+    invocation, _ = workflow_dispatch_repo().plan_invocation(
+        root_run_id=run["root_run_id"],
+        run_id=run["id"],
+        invocation_key="do[0].notify#0",
+        contract_name=CONTRACT,
+        effect="write",
+        retry="once",
+        payload_hash=digest_of(PAYLOAD),
+        destination_digest="d",
+        approvals_required=1,
+        evidence_digest=digest_of({"e": 1}),
+        policy_digest=digest_of({"p": 1}),
+        step_run_id=step["id"],
+    )
+    state = A.WorkflowApprovalGate().evaluate(_ctx(run, bindings=_bindings()), invocation, _plan(PAYLOAD, specs))
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_step_runs SET decision = CAST(:decision AS jsonb) WHERE id = :id"),
+            {"decision": json.dumps({"detail": state.detail}, default=str), "id": step["id"]},
+        )
     return workflow_approvals_repo().for_invocation(invocation["id"])[0]
 
 
