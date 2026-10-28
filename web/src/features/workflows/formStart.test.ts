@@ -45,4 +45,13 @@ describe('formStart', () => {
       'whole number',
     )
   })
+
+  it('keeps a chosen option even when it reads as blank text', () => {
+    const schema = {
+      type: 'object',
+      properties: { mark: { type: 'string', enum: ['\uFEFF', 'normal'] } },
+      required: ['mark'],
+    }
+    expect(formAnswers(schema, { mark: '\uFEFF' })).toEqual({ mark: '\uFEFF' })
+  })
 })

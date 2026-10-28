@@ -106,6 +106,10 @@ export function formAnswers(
       answers[name] = parsed
     } else {
       const text = typeof raw === 'string' ? raw : ''
+      if (Array.isArray(spec.enum) && text !== '' && spec.enum.includes(text)) {
+        answers[name] = text
+        continue
+      }
       if (text.trim() === '') {
         if (required.has(name)) throw new Error(`${label} needs an answer.`)
         continue
