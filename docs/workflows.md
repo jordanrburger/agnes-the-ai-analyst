@@ -385,8 +385,11 @@ canonical action, destination, evidence digests and policy, treats the payload a
 or deny with a reason; anything malformed or failed denies. A denial stops the action and tells the owner.
 `person` approvals are decided in the web app by the named person, or by the owner or an active deputy when
 the approval is owner-routed; the decision names the `payload_hash` the person reviewed. A stage opens only
-after the previous one approved. The Inbox item is a projection of pending approval rows, with the exact
-content taken from the waiting step. Approving and rejecting are interactive-session only on purpose.
+after the previous one approved. When a `person` stage opens, the named person (or, owner-routed, the owner and
+every active deputy) gets a `workflow_approval` notification in "Needs you" linking to the workflow's Waiting for
+you tab; a decision resolves it at once and the sweep resolves the rest once the row is no longer pending or has
+expired. The approval itself shows the exact content taken from the waiting step. Approving and rejecting are
+interactive-session only on purpose.
 
 Human tasks: a `human` step is run by `HumanStepExecutor` (`src/workflows/human_tasks.py`), installed next to
 the agent executor in the `workflow-run` job. The first pass opens one row in `workflow_human_tasks` for the

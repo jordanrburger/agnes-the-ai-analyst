@@ -49,6 +49,15 @@ APPROVER_FRAMING_TOKENS = 2000
 MAX_AGENT_POLICY_CHARS = 4000
 VERDICT_KEY = "workflow_approval"
 MAX_REASON_CHARS = 500
+APPROVAL_KIND = "workflow_approval"
+APPROVAL_TARGET = "workflow_approval"
+NOTICE_RESOLUTIONS = {
+    "approved": "Approved",
+    "consumed": "Approved",
+    "denied": "Rejected",
+    "rejected": "Rejected",
+    "cancelled": "Cancelled",
+}
 
 _VERDICT_SCHEMA = {
     "type": "object",
@@ -270,6 +279,65 @@ def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, r
         logger.warning("the owner could not be told about a denied approval", exc_info=True)
 
 
+def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
+    from app.notifications import coordination, inbox_envelope, notify_channel
+    from src.repositories import workflow_approvals_repo, workflow_authority_repo
+
+    if row.get("assignee_user_id"):
+        recipients = [str(row["assignee_user_id"])]
+    else:
+        try:
+            deputies = workflow_authority_repo().active_deputies(ctx.artifact_id, _now())
+        except Exception:
+            logger.warning(
+                "the deputies of %s could not be read for an approval notice", ctx.artifact_id, exc_info=True
+            )
+            return
+        recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
+    payload = {
+        "kind": APPROVAL_KIND,
+        "title": "A workflow action waits for your approval",
+        "body": f"Step {ctx.step_name}",
+        "url": f"/workflows/{ctx.artifact_id}?tab=approvals",
+        "event_key": f"workflow-approval:{row['id']}:open",
+        "target_type": APPROVAL_TARGET,
+        "target_id": str(row["id"]),
+    }
+    notice = inbox_envelope(payload)
+    if notice is None:
+        return
+    try:
+        added = workflow_approvals_repo().sync_notices(
+            str(row["id"]), list(dict.fromkeys(recipients)), notice, _now(), "No longer yours to approve"
+        )
+    except Exception:
+        logger.warning("the notices of workflow approval %s could not be updated", row["id"], exc_info=True)
+        return
+    if not added or (workflow_approvals_repo().get(str(row["id"])) or {}).get("state") != "pending":
+        return
+    for user in added:
+        try:
+            coordination().publish(notify_channel(user), json.dumps(payload))
+        except Exception:
+            logger.warning("approval notice for %s stored but not pushed live", user, exc_info=True)
+
+
+def resolve_approval_notices(approval_ids: list[str], resolution: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    for approval_id in approval_ids:
+        resolve_target_notifications(APPROVAL_KIND, APPROVAL_TARGET, approval_id, resolution)
+
+
+def close_stale_approval_notices(limit: int = 200) -> int:
+    from src.repositories import workflow_approvals_repo
+
+    closed = workflow_approvals_repo().closed_with_open_notice(_now(), limit)
+    for state, ids in closed.items():
+        resolve_approval_notices(ids, NOTICE_RESOLUTIONS.get(state, "Expired"))
+    return sum(len(ids) for ids in closed.values())
+
+
 def _pick(rows: list[dict[str, Any]], stage: int) -> dict[str, Any] | None:
     mine = [r for r in rows if r["stage"] == stage]
     for state in ("consumed", "approved", "pending"):
@@ -347,6 +415,8 @@ class WorkflowApprovalGate:
             if state in ("expired", "cancelled") or (state in ("pending", "approved") and row["expires_at"] <= now):
                 return ApprovalState("expired", detail={"approval_id": row["id"], "stage": stage})
             if state == "pending":
+                if row["policy"] == "person":
+                    notify_approvers(ctx, row)
                 return ApprovalState(
                     "pending",
                     approval_ids=tuple(ids),
@@ -787,6 +857,7 @@ def decide_by_person(
         in_txn=record,
         reason=cleaned or None,
     )
+    resolve_approval_notices([approval_id], "Approved" if approve else "Rejected")
     if deputy and events:
         from src.workflows.operators import Operator, notify_deputy_action
 
