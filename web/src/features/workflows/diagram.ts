@@ -415,6 +415,8 @@ export function overlayFor(
       if (mine.some((s) => WAITING_FOR_PERSON.has(s.state)))
         status = { ...stepMark({ state: 'waiting_for_approval' }) }
       else if (mine.some(refused)) status = { ...stepMark({ state: 'rejected' }) }
+      else if (mine.some((s) => stepState(s) === 'cancelled'))
+        status = { ...stepMark({ state: 'cancelled' }) }
       else if (mine.some((s) => DECIDED.has(stepState(s))))
         status = { tone: 'stopped', label: FINISHED_WORD, finished: true }
     } else {
