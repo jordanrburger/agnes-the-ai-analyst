@@ -5692,19 +5692,30 @@ button.resource-chip:active {
   padding: 0;
 }
 
-.builder-shell__chat--framed > iframe {
+.builder-shell--chat {
+  --builder-chat-stack-height: 70dvh;
+}
+
+.builder-shell--chat .builder-shell__chat--framed > iframe {
   flex: 1;
   min-height: 0;
 }
 
-.builder-shell--chat .builder-shell__panes {
-  height: calc(100dvh - var(--app-header-height, 0px) - 11rem);
-  min-height: 480px;
+.builder-shell--chat .builder-shell__stack > .builder-shell__chat--framed {
+  height: var(--builder-chat-stack-height);
 }
 
-.builder-shell--chat .builder-shell__stack > .builder-shell__chat--framed {
-  height: 75dvh;
-  min-height: 480px;
+.builder-shell--pinned {
+  height: calc(100dvh - var(--app-header-height, 0px));
+}
+
+.builder-shell--pinned > .builder-shell__body {
+  flex: 1;
+  min-height: 0;
+}
+
+.builder-shell--pinned .builder-shell__panes {
+  min-height: 0;
 }
 
 .builder-shell__config {

@@ -372,9 +372,7 @@ function toFlow(
 ): { nodes: Node[]; edges: Edge[] } {
   const ordered = layout.nodes
     .filter((placed) => placed.anchor || specs.has(placed.id))
-    .sort(
-    (a, b) => Number(a.parent !== undefined) - Number(b.parent !== undefined),
-  )
+    .sort((a, b) => Number(a.parent !== undefined) - Number(b.parent !== undefined))
   const tracked = props.statuses !== undefined
   const names = new Map((props.lanes ?? []).map((lane) => [lane.id, lane.label]))
   const banded = layout.lanes !== undefined
@@ -610,7 +608,6 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
     edges: FlowDiagramProps['edges']
     lanes: FlowDiagramProps['lanes']
   } | null>(null)
-  const layout = drawn?.layout ?? null
   const [failed, setFailed] = useState(false)
   const row = useRef<RowMemo | null>(null)
   const tooBig = nodes.length > MAX_FLOW_NODES
@@ -660,18 +657,19 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
         message="The diagram could not be drawn. The list below has every step."
       />
     )
-  } else if (!layout) {
+  } else if (!drawn) {
     content = <StateView state="loading" message="Drawing the workflow…" />
   } else {
+    const { layout } = drawn
     const height = frameHeight(layout, width, narrow)
     content = (
       <Frame height={height}>
         <Canvas
           key={`${layout.vertical}:${layout.width}:${layout.height}:${height}`}
           label={label}
-          nodes={drawn!.nodes}
-          edges={drawn!.edges}
-          lanes={drawn!.lanes}
+          nodes={drawn.nodes}
+          edges={drawn.edges}
+          lanes={drawn.lanes}
           statuses={statuses}
           selectedId={selectedId}
           onOpen={onOpen}

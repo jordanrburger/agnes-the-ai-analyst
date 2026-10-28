@@ -412,27 +412,28 @@ export function BuilderShell(props: BuilderShellProps) {
       {config}
     </Pane>
   )
+  const chatVariant = props.chatLabel !== undefined
+  const body = stacked ? (
+    <div className="builder-shell__stack">
+      {lead}
+      {pane}
+    </div>
+  ) : (
+    <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
+      <ResizablePanel defaultSize="42" minSize="28">
+        {lead}
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel minSize="30">{pane}</ResizablePanel>
+    </ResizablePanelGroup>
+  )
+  const classes = ['builder-shell']
+  if (chatVariant) classes.push('builder-shell--chat')
+  if (chatVariant && !stacked) classes.push('builder-shell--pinned')
   return (
-    <div
-      className={
-        props.chatLabel !== undefined ? 'builder-shell builder-shell--chat' : 'builder-shell'
-      }
-    >
+    <div className={classes.join(' ')}>
       <PageHeader {...header} />
-      {stacked ? (
-        <div className="builder-shell__stack">
-          {lead}
-          {pane}
-        </div>
-      ) : (
-        <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
-          <ResizablePanel defaultSize="42" minSize="28">
-            {lead}
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel minSize="30">{pane}</ResizablePanel>
-        </ResizablePanelGroup>
-      )}
+      {chatVariant ? <div className="builder-shell__body">{body}</div> : body}
       <LeaveGuard dirty={dirty} tabParam={tabParam} />
     </div>
   )
