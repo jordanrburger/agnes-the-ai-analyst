@@ -62,4 +62,24 @@ describe('FlowDiagram', () => {
     await act(async () => {})
     expect(screen.queryByText('Something went wrong!')).toBeNull()
   })
+
+  it('shows changed titles and details of the same steps without waiting for a new layout', async () => {
+    const view = render(
+      <FlowDiagram label="Flow" nodes={[spec('a')]} edges={[]} lanes={undefined} />,
+    )
+    await act(async () => {})
+    expect(screen.getByText('Step a')).toBeTruthy()
+    await act(async () => {
+      view.rerender(
+        <FlowDiagram
+          label="Flow"
+          nodes={[{ ...spec('a'), title: 'Renamed', detail: 'ran 2 times' }]}
+          edges={[]}
+          lanes={undefined}
+        />,
+      )
+    })
+    expect(screen.getByText('Renamed')).toBeTruthy()
+    expect(screen.getByText('ran 2 times')).toBeTruthy()
+  })
 })
