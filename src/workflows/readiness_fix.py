@@ -173,21 +173,24 @@ _ASK_TO_LEND = (
     "workflow with them so they can lend it from the Settings tab; a narrower consent is withdrawn there first"
 )
 _LENDER_AGENT = (
-    "{who} has to lend their agent to this workflow for the steps named above, with the command agnes workflow "
-    "consent grant and the agent as the connection. Agnes does not ask them"
+    "{who} has to lend their agent to this workflow with the command agnes workflow consent grant, the agent as "
+    "the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above. Agnes "
+    "does not ask them"
 )
 _ASK_AGENT = (
-    "The agent's owner has to lend it to this workflow for the steps named above, with the command agnes workflow "
-    "consent grant and the agent as the connection. Agnes does not ask them"
+    "The agent's owner has to lend it to this workflow with the command agnes workflow consent grant, the agent as "
+    "the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above. Agnes "
+    "does not ask them"
 )
 _SENDER_CONSENT = (
-    "{who} has to approve sending email as them, with the command agnes workflow consent grant and the connection "
-    "agnes-mail, giving the recipients, digest, fingerprint and version this check lists. Agnes does not ask them"
+    "{who} has to approve sending email as them with the command agnes workflow consent grant --connection "
+    "agnes-mail --operation email.send, giving the recipients, digest, fingerprint and version this check lists. "
+    "Agnes does not ask them"
 )
 _ASK_SENDER = (
-    "The sender has to approve sending email as them, with the command agnes workflow consent grant and the "
-    "connection agnes-mail, giving the recipients, digest, fingerprint and version this check lists. Agnes does "
-    "not ask them"
+    "The sender has to approve sending email as them with the command agnes workflow consent grant --connection "
+    "agnes-mail --operation email.send, giving the recipients, digest, fingerprint and version this check lists. "
+    "Agnes does not ask them"
 )
 _OWNER_RELAYED = (_LENDER_CONSENT, _LENDER_AGENT, _SENDER_CONSENT)
 

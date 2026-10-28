@@ -216,3 +216,4 @@ def test_each_kind_of_consent_names_its_own_action():
     assert "withdrawn" in lend.text and "Settings tab" in lend.text
     assert "agent" in agent.text and "agnes workflow consent grant" in agent.text and "Settings tab" not in agent.text
     assert "agnes-mail" in sender.text and "Settings tab" not in sender.text
+    assert "--operation email.send" in sender.text and "--operation run:<step>" in agent.text
