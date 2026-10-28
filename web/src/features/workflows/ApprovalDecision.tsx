@@ -1,5 +1,6 @@
 import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { CodeBlock, ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
+import { OriginLines, ORIGINS_LABEL } from './OriginLines'
 import type { Choice, useApprovalDecision } from './useApprovalDecision'
 import type { WorkflowApproval } from './types'
 
@@ -32,6 +33,18 @@ export function ApprovalDetail({
             label: 'Exactly what is sent',
             value: <CodeBlock code={asText(content.payload)} label="Exactly what is sent" />,
           },
+          ...(approval.origins?.length === 0
+            ? []
+            : [
+                {
+                  label: ORIGINS_LABEL,
+                  value: approval.origins ? (
+                    <OriginLines origins={approval.origins} />
+                  ) : (
+                    'could not be determined'
+                  ),
+                },
+              ]),
         ]
       : []),
   ]

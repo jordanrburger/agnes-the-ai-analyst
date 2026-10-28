@@ -6,6 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.api.workflow_approvals import FieldOriginOut
 from app.api.workflows import require_workflows_enabled
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
@@ -107,6 +108,10 @@ class RunConsoleDetailOut(BaseModel):
     budget: RunBudgetOut
     definition_version: int | None = None
     definition: dict[str, Any] | None = None
+    field_origins: dict[str, list[FieldOriginOut]] = Field(
+        default_factory=dict,
+        description="Per call step of this run's own pinned definition: where the workflow takes each input from.",
+    )
 
 
 class RunDetailOut(BaseModel):

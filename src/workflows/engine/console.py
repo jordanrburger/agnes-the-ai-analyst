@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.workflows.engine.jobs import latest_slot, next_slot
+from src.workflows.field_origins import console_origins
 
 ACTIVITY_CAP = 500
 CURRENT_STATES = ("running", "waiting_for_approval", "blocked", "outcome_unknown")
@@ -216,4 +217,5 @@ def detail_view(
         "budget": budget_view(snapshot.get("budget")),
         "definition_version": definition.get("version_number"),
         "definition": definition.get("definition"),
+        "field_origins": console_origins(definition.get("definition") or {}),
     }

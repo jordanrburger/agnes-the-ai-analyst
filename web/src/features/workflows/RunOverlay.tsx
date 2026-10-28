@@ -21,9 +21,17 @@ import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { isForbidden, isRefused } from './errors'
 import { RUN_KEY } from './keys'
+import { OriginLines, ORIGINS_LABEL } from './OriginLines'
 import { summarizeSteps, type StepDetail } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
-import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
+import type {
+  Definition,
+  FieldOrigin,
+  RunInvocation,
+  RunStep,
+  WorkflowRunDetail,
+  WorkflowShow,
+} from './types'
 import { useNow } from './useNow'
 import { useRuns } from './useRuns'
 
@@ -103,8 +111,13 @@ export function CollectionName({ api, id }: { api: ApiClient; id: string }) {
 export function stepFacts(
   does: { text: string; details: StepDetail[] } | undefined,
   api: ApiClient,
+  origins?: readonly FieldOrigin[],
 ): Fact[] {
   if (!does) return [{ label: 'What it does', value: '—' }]
+  const where: Fact[] =
+    origins && origins.length > 0
+      ? [{ label: ORIGINS_LABEL, value: <OriginLines origins={origins} /> }]
+      : []
   return [
     { label: 'What it does', value: does.text },
     ...does.details.map((detail) => ({
@@ -124,6 +137,7 @@ export function stepFacts(
         detail.text
       ),
     })),
+    ...where,
   ]
 }
 
@@ -284,7 +298,15 @@ export function RunOverlayDiagram({
         closeLabel="Close step"
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
-          <FactList layout="properties" label="What this step does" facts={stepFacts(does, api)} />
+          <FactList
+            layout="properties"
+            label="What this step does"
+            facts={stepFacts(
+              does,
+              api,
+              info?.stepKey ? pinned?.field_origins?.[info.stepKey] : undefined,
+            )}
+          />
           {mine.length === 0 ? (
             <StateView
               state="empty"
