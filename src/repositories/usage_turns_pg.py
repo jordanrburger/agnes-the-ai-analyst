@@ -54,6 +54,7 @@ _INSERT_COLUMNS: Sequence[str] = (
     "processor_version",
     "agent",
     "long_prompt",
+    "prompts",
 )
 
 CLAUDE_CODE_SURFACE = "claude_code"
@@ -74,11 +75,19 @@ _INSERT_DEFAULTS: dict[str, Any] = {
     "occurred_at": None,
     "processor_version": 0,
     "agent": None,
+    "prompts": None,
 }
 
 _INSERT_SQL = sa.text(
     f"INSERT INTO usage_turns ({', '.join(_INSERT_COLUMNS)}) "
     f"VALUES ({', '.join(f':{c}' for c in _INSERT_COLUMNS)}) ON CONFLICT (session_file, turn_uuid) DO NOTHING"
+)
+
+_PROMPTS_UPDATE_SQL = sa.text(
+    "UPDATE usage_turns u SET prompts = v.prompts "
+    "FROM unnest(CAST(:files AS text[]), CAST(:turn_uuids AS text[]), CAST(:prompts AS integer[])) "
+    "AS v(session_file, turn_uuid, prompts) "
+    "WHERE u.session_file = v.session_file AND u.turn_uuid = v.turn_uuid AND u.prompts IS DISTINCT FROM v.prompts"
 )
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
@@ -104,11 +113,12 @@ TURN_DAY_AGGREGATES = (
     + ", ".join(f"SUM({c}) AS {c}" for c in _TOKEN_COLUMNS)
     + ", "
     + LONG_PROMPT_AGGREGATES
+    + ", CASE WHEN COUNT(prompts) = COUNT(*) THEN SUM(prompts) END AS prompts"
 )
 
 _TURN_DAYS_INSERT_SQL = sa.text(
     "INSERT INTO usage_turn_days (session_file, user_id, model, day, turns, placed, "
-    f"{', '.join(_TOKEN_COLUMNS + LONG_PROMPT_TOKEN_COLUMNS)}) "
+    f"{', '.join(_TOKEN_COLUMNS + LONG_PROMPT_TOKEN_COLUMNS)}, prompts) "
     f"SELECT session_file, user_id, COALESCE(model, ''), {TURN_DAY_AGGREGATES} "
     "FROM usage_turns WHERE session_file = ANY(CAST(:files AS text[])) GROUP BY 1, 2, 3, 4"
 )
@@ -342,7 +352,24 @@ class UsageTurnsPgRepository:
             params.append({column: values[column] for column in _INSERT_COLUMNS})
         if not params:
             return 0
-        return conn.execute(_INSERT_SQL, params).rowcount
+        inserted = conn.execute(_INSERT_SQL, params).rowcount
+        if inserted == len(params):
+            return inserted
+        counted = {
+            (row["session_file"], row["turn_uuid"]): row["prompts"]
+            for row in reversed(params)
+            if row["prompts"] is not None
+        }
+        if counted:
+            conn.execute(
+                _PROMPTS_UPDATE_SQL,
+                {
+                    "files": [key[0] for key in counted],
+                    "turn_uuids": [key[1] for key in counted],
+                    "prompts": list(counted.values()),
+                },
+            )
+        return inserted
 
     def delete_for_session_files(self, session_files: Sequence[str]) -> int:
         wanted = [f for f in dict.fromkeys(session_files) if f]
