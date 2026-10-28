@@ -58,6 +58,7 @@ class ReadinessReport:
     ready: bool
     authority_epoch: int | None
     current_activation_id: str | None = None
+    changes: dict[str, Any] | None = None
     checks: list[Check] = field(default_factory=list)
     disclosure: dict[str, Any] = field(default_factory=lambda: {"acknowledgements_required": [], "blocked": []})
     pins: dict[str, Any] = field(default_factory=dict)
@@ -72,6 +73,8 @@ class ReadinessReport:
             "digest": self.digest,
             "ready": self.ready,
             "authority_epoch": self.authority_epoch,
+            "current_activation_id": self.current_activation_id,
+            "changes": self.changes,
             "checks": [c.public() for c in self.checks],
             "disclosure": self.disclosure,
             "duration_ms": self.duration_ms,
@@ -237,6 +240,7 @@ def _evaluate(
     report.version_number = int(version["version_number"])
     report.digest = version["digest"]
     definition = version["definition"]
+    report.changes = _changes_against(run.artifact_id, active, version)
 
     if workflow["paused_at"] is not None:
         run.red("workflow_paused", f"the workflow is paused ({workflow['paused_reason']})")
@@ -278,6 +282,21 @@ def _evaluate(
         report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner, loans, loaned_agents)
     if probe:
         _probe_checks(run, report, connection_sources, prober)
+
+
+def _changes_against(artifact_id: str, active: dict[str, Any] | None, version: dict[str, Any]) -> dict[str, Any]:
+    from src.repositories import workflows_repo
+    from src.workflows.changes import step_changes
+
+    if active is None:
+        return {"against_version": None, "against_activation_id": None, **step_changes(None, version["definition"])}
+    base_number = int(active["version_number"])
+    if base_number == int(version["version_number"]):
+        diff: dict[str, Any] = {"steps": [], "other": []}
+    else:
+        base = workflows_repo().get_version(artifact_id, base_number)
+        diff = step_changes(base["definition"] if base else None, version["definition"])
+    return {"against_version": base_number, "against_activation_id": active["id"], **diff}
 
 
 def _definition_checks(run: _Run, version: dict[str, Any], owner: str) -> Any:

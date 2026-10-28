@@ -72,6 +72,18 @@ def workflow_readiness(
 def _echo_readiness(body: dict[str, Any]) -> None:
     verdict = "READY" if body["ready"] else "NOT READY"
     typer.echo(f"{verdict}: v{body['version_number']} {body['digest']} ({body['duration_ms']} ms)")
+    changes = body.get("changes")
+    if changes is not None:
+        if changes["against_version"] is None:
+            typer.echo("  First activation: nothing is active yet.")
+        elif not changes["steps"] and not changes["other"]:
+            typer.echo(f"  No step changes against the active v{changes['against_version']}.")
+        else:
+            typer.echo(f"  Changes against the active v{changes['against_version']}:")
+            for item in changes["steps"]:
+                typer.echo(f"    {item['change']}: {item['name']}")
+            if changes["other"]:
+                typer.echo(f"    other settings changed: {', '.join(changes['other'])}")
     for check in body["checks"]:
         if check["status"] != "ok":
             where = f" {check['path']}" if check["path"] else ""
@@ -89,12 +101,24 @@ def workflow_activate(
     acknowledge: list[str] = typer.Option(
         [], "--acknowledge", help="pair_id of a disclosure to acknowledge; repeatable."
     ),
+    note: str | None = typer.Option(
+        None, "--note", help="Why this version is activated (at most 500 characters; visible to readers)."
+    ),
+    expected_active: str | None = typer.Option(
+        None,
+        "--expected-active",
+        help="The current_activation_id readiness showed, or 'none' if nothing was active; refused if it moved.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Activate a version (owner only). The readiness check has to be green."""
+    """Activate a version (owner only), or return to an earlier one. The readiness check has to be green."""
     payload: dict[str, Any] = {"acknowledged": list(acknowledge)}
     if version is not None:
         payload["version"] = version
+    if note is not None:
+        payload["note"] = note
+    if expected_active is not None:
+        payload["expected_active_activation_id"] = None if expected_active.lower() == "none" else expected_active
     resp = api_post(f"/api/workflows/{artifact_id}/activation", json=payload)
     if (
         resp.status_code == 422

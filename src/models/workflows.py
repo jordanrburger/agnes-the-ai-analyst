@@ -176,6 +176,7 @@ class WorkflowActivation(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -188,6 +189,7 @@ class WorkflowActivation(Base):
             ["artifact_id"], ["workflows.artifact_id"], ondelete="RESTRICT", name="fk_workflow_activations_workflow"
         ),
         CheckConstraint(_in("state", ACTIVATION_STATES), name="ck_workflow_activations_state"),
+        CheckConstraint("char_length(note) <= 500", name="ck_workflow_activations_note_length"),
         CheckConstraint("(state = 'active') = (retired_at IS NULL)", name="ck_workflow_activations_retired"),
         Index(
             "uq_workflow_activations_active",

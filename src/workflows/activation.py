@@ -24,6 +24,31 @@ class FeatureOff(WorkflowError):
     code = "feature_disabled"
 
 
+class ActiveChanged(WorkflowError):
+    code = "active_changed"
+
+
+class InvalidNote(WorkflowError):
+    code = "invalid_note"
+
+
+NO_PRECONDITION: Any = object()
+NOTE_MAX_CHARS = 500
+
+
+def normalize_note(note: str | None) -> str | None:
+    if note is None:
+        return None
+    text = note.strip()
+    if not text:
+        return None
+    if len(text) > NOTE_MAX_CHARS:
+        raise InvalidNote(f"the note is longer than {NOTE_MAX_CHARS} characters")
+    if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 or 0x80 <= ord(c) < 0xA0 for c in text):
+        raise InvalidNote("the note contains control characters")
+    return text
+
+
 def _json_safe(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str))
 
@@ -58,17 +83,25 @@ def activate(
     acknowledged: Collection[str] = (),
     prober: Prober | None = None,
     now: datetime | None = None,
+    note: str | None = None,
+    expected_active_activation_id: Any = NO_PRECONDITION,
 ) -> dict[str, Any]:
     from app.instance_config import get_agent_workflows_enabled
     from src.repositories import workflow_activations_repo, workflows_repo
 
     _require_owner(user_id, artifact_id)
+    clean_note = normalize_note(note)
     if version_number is None:
         latest = workflows_repo().latest_version(artifact_id)
         if latest is None:
             raise WorkflowError("the workflow has no version")
         version_number = int(latest["version_number"])
     report = readiness(artifact_id, version_number, acknowledged=set(acknowledged), probe=True, prober=prober)
+    if (
+        expected_active_activation_id is not NO_PRECONDITION
+        and expected_active_activation_id != report.current_activation_id
+    ):
+        raise ActiveChanged("the active version changed since you reviewed it; review the changes again")
     if not report.ready or report.digest is None or report.authority_epoch is None:
         raise NotReady(report)
     if not get_agent_workflows_enabled():
@@ -96,6 +129,7 @@ def activate(
         pins=_json_safe(report.pins),
         execution_snapshot=_json_safe(report.execution_snapshot),
         acknowledgements=_json_safe(acknowledgements),
+        note=clean_note,
     )
     _tell_lenders(report.pins.get("borrowed_agents") or {}, activation["id"], artifact_id)
     logger.info(
