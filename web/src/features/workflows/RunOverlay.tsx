@@ -76,7 +76,21 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
   })
 }
 
-export function stepFacts(does: { text: string; details: StepDetail[] } | undefined): Fact[] {
+function CollectionName({ api, id }: { api: ApiClient; id: string }) {
+  const client = useMemo(() => workflowsApi(api), [api])
+  const named = useQuery({
+    queryKey: ['collections', id, 'name'],
+    queryFn: () => client.collectionName(id),
+    retry: false,
+    staleTime: 60_000,
+  })
+  return <span title={id}>{named.data ?? id}</span>
+}
+
+export function stepFacts(
+  does: { text: string; details: StepDetail[] } | undefined,
+  api: ApiClient,
+): Fact[] {
   if (!does) return [{ label: 'What it does', value: '—' }]
   return [
     { label: 'What it does', value: does.text },
@@ -84,6 +98,8 @@ export function stepFacts(does: { text: string; details: StepDetail[] } | undefi
       label: detail.label,
       value: detail.code ? (
         <CodeBlock code={detail.text} label={detail.label} wrap />
+      ) : detail.collection ? (
+        <CollectionName api={api} id={detail.collection} />
       ) : detail.lines ? (
         detail.lines.map((line, index) => (
           <Fragment key={line}>
@@ -255,7 +271,7 @@ export function RunOverlayDiagram({
         closeLabel="Close step"
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
-          <FactList layout="properties" label="What this step does" facts={stepFacts(does)} />
+          <FactList layout="properties" label="What this step does" facts={stepFacts(does, api)} />
           {mine.length === 0 ? (
             <StateView
               state="empty"
