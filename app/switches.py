@@ -3118,10 +3118,10 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Personal notes drawn from a person's Personal Knowledge Repository reach only conversations that "
             "are theirs alone, on their default agent or an agent they own, whose origin is the person's own "
-            "chat, own token or own schedule. The first such note a conversation would receive makes it "
+            "chat or own token. The first such note a conversation would receive makes it "
             "private, as a repository read does, so it is withheld from admin transcript routes and kept out of "
-            "OTLP content export; a conversation that cannot be made private, a Slack direct message, a shared "
-            "agent and an agent's own notes receive none, and the laptop copy (`agnes pull`) never carries one. "
+            "OTLP content export; a conversation that cannot be made private, a Slack direct message, a scheduled run, "
+            "a shared agent and an agent's own notes receive none, and the laptop copy (`agnes pull`) never carries one. "
             "They get their own part of the person's share of the memory budget, `memory.rules_share_repository`, "
             "plus whatever the person's typed notes leave unused, so they never crowd out what the person typed. Needs "
             "`knowledge_repository` and chat user memory. Off: no such note is delivered anywhere; notes already "

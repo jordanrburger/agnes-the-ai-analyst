@@ -584,6 +584,7 @@ def test_a_repository_derived_note_reaches_only_a_private_session_on_the_persons
             owner,
         ),
         "an agent-to-agent thread": (open_session("analyst@test.com", world.agent["id"], origin="cos_thread"), owner),
+        "a scheduled run": (open_session("analyst@test.com", NAMED_AGENT, origin="schedule"), owner),
         "another person on the owner's agent": (open_session("outsider@test.com", NAMED_AGENT), outsider),
     }
     for case, (session, person) in refused.items():
