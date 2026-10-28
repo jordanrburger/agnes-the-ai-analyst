@@ -44,7 +44,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `externalMcpServers` Upstream MCP servers — Materializes and passes through upstream MCP tools
   - → `slack` Slack — Socket Mode connection; threaded replies and digests
   - → `telegram` Telegram — Notifications and verification codes
-  - → `twilio` Twilio — Enrolment calls
+  - → `twilio` Twilio — Enrolment calls and workflow phone calls
   - → `apns` Apple Push Notification service — Push notifications to the iPhone app
   - → `smtpRelay` SMTP relay — Sends email
   - → `replyMailbox` Reply mailbox — Reads replies to workflow emails, read-only
@@ -1200,6 +1200,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `replyMailbox` Reply mailbox — Reads the direct replies to a sent workflow email, read-only (EXAMINE, BODY.PEEK) [IMAP]
   - → `apiMcpConnector` Universal MCP connector — Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names [in-process]
   - → `apiQuery` Query API — Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation [in-process]
+  - → `apiVoice` Voice calls — Places an approved phone.call through the voice service and observes, cancels and settles it until its result is published [in-process]
   - → `apiKnowledgeSearch` Knowledge search — Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope [in-process]
 - Used by:
   - ← `clientApp` Client application — Signed webhook deliveries that start a live workflow run [HTTPS + HMAC]
@@ -1815,17 +1816,18 @@ Buys and provisions prepaid access credentials through access adapters and execu
 
 *Component · Python*
 
-Phone and browser voice sessions with an agent: bridges resampled audio to the Gemini Live API, admits a call against instance, per-agent and per-minute limits and holds a per-call lease on its voice_calls row, verifies Twilio signatures, stores calls and transcripts and reads the Gemini and Twilio secrets from the vault on every call.
+Phone and browser voice sessions with an agent: bridges resampled audio to the Gemini Live API, admits a call against instance, per-agent and per-minute limits and holds a per-call lease on its voice_calls row, verifies Twilio signatures, stores calls and transcripts and reads the Gemini and Twilio secrets from the vault on every call. Behind workflow_phone_calls it also places the calls of workflow phone.call steps: one voice_outbound_calls record per call keeps the intent before the Twilio request, binds the call SID from the correlated status callback or the stream start, enforces the daily cap, the per-number cooldown and the ringing, conversation and result deadlines, and the workflow-phone-call-result job turns the transcript into the outcome, summary and quotes.
 
 - Uses:
   - → `geminiLive` Gemini Live API — Bidirectional audio and text [WebSocket]
-  - → `twilio` Twilio — Enrolment calls and hang-ups [HTTPS]
+  - → `twilio` Twilio — Enrolment calls, workflow phone calls with their status callbacks, and hang-ups [HTTPS]
   - → `apiArtifactsService` Artifacts service — The agent reads artifacts during a call [in-process]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — Queues the post-call summary and the sweep [job queue]
   - → `coordination` Coordination backend — Stop requests and call presence [Redis]
   - → `appState` App state — voice_calls, phone numbers and vault secrets [SQL]
   - → `apiNotify` Notifications and operator mirrors — Call presence notifications [in-process]
 - Used by:
+  - ← `apiWorkflows` Workflows API — Places an approved phone.call through the voice service and observes, cancels and settles it until its result is published [in-process]
   - ← `apiOnboarding` Onboarding and self-service API — Phone-number enrolment call and verification [in-process]
   - ← `gwVoice` Voice call endpoints — Bridges the call to a voice session [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Voice-call lifecycle, transcript and sweep [in-process]
@@ -2292,7 +2294,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
 
 *Component · Python*
 
-Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); agent-notify-sweep, which sends the Slack direct message with a conversation title and link that an unattended agent post queued in the same transaction, from a claim-fenced outbox, retrying once and leaving a note in the conversation when the send fails or Slack is not set up; agent-task-sweep, which settles the agent tasks whose run ended (a confirmed failure is retried a bounded number of times, an unknown outcome never, a run stopped by a pause goes back to the queue without a failure), starts the next queued task of each agent in a new durable run created with its claim in one transaction, and reminds and then expires an unanswered agent question after working days in the addressee's time zone (the owner is told and the task continues without the answer); support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries; wallet-reconcile and wallet-catalog-sync.
+Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); agent-notify-sweep, which sends the Slack direct message with a conversation title and link that an unattended agent post queued in the same transaction, from a claim-fenced outbox, retrying once and leaving a note in the conversation when the send fails or Slack is not set up; agent-task-sweep, which settles the agent tasks whose run ended (a confirmed failure is retried a bounded number of times, an unknown outcome never, a run stopped by a pause goes back to the queue without a failure), starts the next queued task of each agent in a new durable run created with its claim in one transaction, and reminds and then expires an unanswered agent question after working days in the addressee's time zone (the owner is told and the task continues without the answer); support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries, which also reconcile workflow phone calls, and workflow-phone-call-result, which publishes the outcome, summary and quotes of one workflow phone call; wallet-reconcile and wallet-catalog-sync.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs the agent turn on the live ChatManager [in-process]
@@ -3681,7 +3683,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
-- **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
+- **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
 - **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `apiWorkflows`, `wkDeliveries`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
