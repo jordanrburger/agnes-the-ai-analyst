@@ -97,7 +97,9 @@ function WorkflowApprovalRoute() {
                 <ApprovalDetail approval={approval} onDecide={decision.choose} showAction={false} />
                 <ApprovalConfirm
                   decision={decision}
-                  open={approval.state === 'pending' && decision.choice?.approval.id === approval.id}
+                  open={
+                    approval.state === 'pending' && decision.choice?.approval.id === approval.id
+                  }
                 />
               </>
             ) : (
