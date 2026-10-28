@@ -280,11 +280,9 @@ def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, r
 
 
 def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
-    from app.notifications import resolve_target_notifications
-    from src.repositories import notifications_inbox_repo, workflow_authority_repo
-    from src.workflows.notify import deliver
+    from app.notifications import coordination, inbox_envelope, notify_channel
+    from src.repositories import workflow_approvals_repo, workflow_authority_repo
 
-    complete = True
     if row.get("assignee_user_id"):
         recipients = [str(row["assignee_user_id"])]
     else:
@@ -294,36 +292,32 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
             logger.warning(
                 "the deputies of %s could not be read for an approval notice", ctx.artifact_id, exc_info=True
             )
-            deputies = []
-            complete = False
+            return
         recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
-    keep = list(dict.fromkeys(recipients))
-    for user in keep:
-        if not deliver(
-            user,
-            {
-                "kind": APPROVAL_KIND,
-                "title": "A workflow action waits for your approval",
-                "body": f"Step {ctx.step_name}",
-                "url": f"/workflows/{ctx.artifact_id}?tab=approvals",
-                "event_key": f"workflow-approval:{row['id']}:open",
-                "target_type": APPROVAL_TARGET,
-                "target_id": str(row["id"]),
-            },
-        ):
-            logger.warning("%s could not be told about workflow approval %s", user, row["id"])
-    if not complete:
+    payload = {
+        "kind": APPROVAL_KIND,
+        "title": "A workflow action waits for your approval",
+        "body": f"Step {ctx.step_name}",
+        "url": f"/workflows/{ctx.artifact_id}?tab=approvals",
+        "event_key": f"workflow-approval:{row['id']}:open",
+        "target_type": APPROVAL_TARGET,
+        "target_id": str(row["id"]),
+    }
+    notice = inbox_envelope(payload)
+    if notice is None:
         return
     try:
-        open_rows = notifications_inbox_repo().open_target_rows(APPROVAL_KIND, APPROVAL_TARGET)
+        added = workflow_approvals_repo().sync_notices(
+            str(row["id"]), list(dict.fromkeys(recipients)), notice, _now(), "No longer yours to approve"
+        )
     except Exception:
-        logger.warning("the notices of workflow approval %s could not be read", row["id"], exc_info=True)
+        logger.warning("the notices of workflow approval %s could not be updated", row["id"], exc_info=True)
         return
-    for notice in open_rows:
-        if notice["target_id"] == str(row["id"]) and notice["user_id"] not in keep:
-            resolve_target_notifications(
-                APPROVAL_KIND, APPROVAL_TARGET, str(row["id"]), "No longer yours to approve", user_id=notice["user_id"]
-            )
+    for user in added or []:
+        try:
+            coordination().publish(notify_channel(user), json.dumps(payload))
+        except Exception:
+            logger.warning("approval notice for %s stored but not pushed live", user, exc_info=True)
 
 
 def resolve_approval_notices(approval_ids: list[str], resolution: str) -> None:

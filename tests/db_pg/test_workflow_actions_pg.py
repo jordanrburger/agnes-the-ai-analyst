@@ -279,12 +279,28 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
 
     assert [user for user, _ in open_notices()] == [THIRD]
     assert open_notices()[0][1].endswith("?tab=approvals")
+    notice = {
+        "kind": A.APPROVAL_KIND,
+        "title": "t",
+        "event_key": f"workflow-approval:{row['id']}:open",
+        "body": None,
+        "url": None,
+        "target_type": A.APPROVAL_TARGET,
+        "target_id": row["id"],
+    }
+    repo = workflow_approvals_repo()
+    assert repo.sync_notices(row["id"], [OTHER], notice, A._now(), "gone") == [OTHER]
+    assert [user for user, _ in open_notices()] == [OTHER]
+    assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") == []
+    assert [user for user, _ in open_notices()] == [THIRD]
     with pytest.raises(PayloadConflict):
         A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash="sha256:other")
     with pytest.raises(NotEligible):
         A.decide_by_person(approval_id=row["id"], user_id=OTHER, approve=True, payload_hash=row["payload_hash"])
     decided = A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"])
     assert decided["state"] == "approved" and decided["decided_via"] == "person"
+    assert open_notices() == []
+    assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") is None
     assert open_notices() == []
 
 

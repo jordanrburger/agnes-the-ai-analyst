@@ -176,6 +176,48 @@ class WorkflowApprovalsPgRepository:
             raise ApprovalClosed("this approval was already used")
         return dict(row), inserted is not None
 
+    def sync_notices(
+        self, approval_id: str, recipients: list[str], notice: dict[str, Any], now: datetime, departed_resolution: str
+    ) -> list[str] | None:
+        from src.repositories import notifications_inbox_repo
+
+        inbox = notifications_inbox_repo()
+        with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                return None
+            lock_root(conn, root)
+            live = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_approvals WHERE id = :id AND state = 'pending' AND expires_at > :now "
+                    "FOR UPDATE"
+                ),
+                {"id": approval_id, "now": now},
+            ).first()
+            if live is None:
+                return None
+            added = [user for user in recipients if inbox.add_on(conn, user_id=user, **notice)]
+            target = {"kind": notice["kind"], "tt": notice["target_type"], "tid": approval_id, "keep": recipients}
+            conn.execute(
+                sa.text(
+                    "UPDATE notifications SET resolved_at = NULL, resolution = NULL, resolved_by = NULL "
+                    "WHERE kind = :kind AND target_type = :tt AND target_id = :tid AND resolved_at IS NOT NULL "
+                    "AND user_id = ANY(CAST(:keep AS text[]))"
+                ),
+                target,
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
+                    "WHERE kind = :kind AND target_type = :tt AND target_id = :tid AND resolved_at IS NULL "
+                    "AND NOT (user_id = ANY(CAST(:keep AS text[])))"
+                ),
+                {**target, "res": departed_resolution},
+            )
+        return added
+
     def closed_with_open_notice(self, now: datetime, limit: int = 200) -> dict[str, list[str]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
