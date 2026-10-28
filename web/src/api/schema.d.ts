@@ -71890,6 +71890,21 @@ export interface components {
         WorkflowCheckOut: {
             /** Code */
             code: string;
+            /**
+             * Fix Actor
+             * @description Who has to act: owner, admin, person:<name> or none.
+             */
+            fix_actor?: string | null;
+            /**
+             * Fix Link
+             * @description An internal Agnes path where it can be done; only given to someone who may open that page.
+             */
+            fix_link?: string | null;
+            /**
+             * Fix Text
+             * @description Plain text saying what to do about this check.
+             */
+            fix_text?: string | null;
             /** Kind */
             kind: string;
             /** Message */
@@ -71901,6 +71916,11 @@ export interface components {
             path: string;
             /** Status */
             status: string;
+            /**
+             * Steps
+             * @description The workflow steps this check affects.
+             */
+            steps?: components["schemas"]["WorkflowStepRefOut"][];
             /** Subject */
             subject?: string | null;
         };
@@ -72138,6 +72158,11 @@ export interface components {
             artifact_id: string;
             /** Authority Epoch */
             authority_epoch?: number | null;
+            /**
+             * Blocking Count
+             * @description Checks that block activation, not counting disclosures to confirm.
+             */
+            blocking_count: number;
             changes?: components["schemas"]["WorkflowChangesOut"] | null;
             /** Checks */
             checks: components["schemas"]["WorkflowCheckOut"][];
@@ -72151,10 +72176,21 @@ export interface components {
             };
             /** Duration Ms */
             duration_ms: number;
+            /**
+             * Probe Scope
+             * @description local: connections were not checked live; live: they were asked.
+             * @enum {string}
+             */
+            probe_scope: "local" | "live";
             /** Probed Connections */
             probed_connections: number;
             /** Ready */
             ready: boolean;
+            /**
+             * To Confirm Count
+             * @description Disclosures the owner confirms in the activation dialog.
+             */
+            to_confirm_count: number;
             /** Version Number */
             version_number?: number | null;
         };
@@ -72240,6 +72276,13 @@ export interface components {
             change: "added" | "removed" | "changed";
             /** Name */
             name: string;
+        };
+        /** WorkflowStepRefOut */
+        WorkflowStepRefOut: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
         };
         /** WorkflowTaskAnswerBody */
         WorkflowTaskAnswerBody: {
