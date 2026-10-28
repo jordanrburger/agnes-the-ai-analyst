@@ -228,6 +228,31 @@ def test_the_runs_list_bounds_the_version_filter(state_backend, seeded_app_both,
 
 
 @pytest.mark.pg_only
+def test_the_version_filter_and_field_only_exist_while_the_switch_is_on(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()
+    path = f"/api/workflows/{wf['artifact_id']}/runs"
+    seen: list[int | None] = []
+
+    def fake(**kwargs):
+        seen.append(kwargs["definition_version"])
+        return [{"id": "r1", "artifact_id": wf["artifact_id"], "activation_id": "a", "mode": "live",
+                 "state": "succeeded", "trigger_kind": "manual", "owner_user_id": "u", "definition_version": 3,
+                 "created_at": "2026-10-27T08:00:00Z"}]
+
+    monkeypatch.setattr("app.api.workflow_runs.engine_runs.list_runs", fake)
+    on = c.get(f"{path}?definition_version=3", headers=owner).json()["data"][0]
+    assert (seen[-1], on["definition_version"]) == (3, 3)
+
+    switch["on"] = False
+    off = c.get(f"{path}?definition_version=3", headers=owner)
+    assert off.status_code == 200
+    assert (seen[-1], off.json()["data"][0]["definition_version"]) == (None, None)
+
+
+@pytest.mark.pg_only
 def test_a_summary_that_hits_the_statement_timeout_is_a_503_and_other_errors_are_not(
     state_backend, seeded_app_both, switch, monkeypatch
 ):

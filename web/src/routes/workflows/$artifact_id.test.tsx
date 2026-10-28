@@ -1,6 +1,6 @@
 import { focusManager } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   CONSENT,
@@ -386,8 +386,7 @@ describe('Workflow detail', () => {
     expect(requestsTo('POST', `/api/workflows/${WF_ID}/activation`)).toHaveLength(0)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(rendered.router.state.location.searchStr).not.toContain('activate')
   })
 
   it('says a linked version does not exist instead of opening another one', async () => {
@@ -639,17 +638,77 @@ describe('Workflow detail', () => {
   })
 
   it('does not let an unrelated local refresh clear a refusal', async () => {
-    renderAt(PAGE, { [`POST /api/workflows/${WF_ID}/activation`]: refusal })
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let held = false
+    let answered = 0
+    renderAt(PAGE, {
+      [`POST /api/workflows/${WF_ID}/activation`]: refusal,
+      [`GET /api/workflows/${WF_ID}/readiness`]: async () => {
+        if (held) {
+          await gate
+          answered += 1
+        }
+        return json(READINESS_RED)
+      },
+    })
     const { dialog, confirm } = await refuseOnce()
-    const before = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).length
+    held = true
     focusManager.setFocused(false)
     focusManager.setFocused(true)
-    await waitFor(() =>
-      expect(requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).length).toBeGreaterThan(before),
-    )
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    await waitFor(() => expect(answered).toBeGreaterThan(0))
+    await act(async () => {})
     expect(within(dialog).getByText('Slack did not answer')).toBeInTheDocument()
     expect(confirm).toBeDisabled()
+  })
+
+  it('lets a successful live recheck stand in for a failed local refresh', async () => {
+    let localDown = false
+    renderAt(`${PAGE}?activate=2`, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: (req) =>
+        new URL(req.url).searchParams.get('probe') === 'false' && localDown
+          ? json({ detail: 'down' }, 500)
+          : json(READINESS_RED),
+    })
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    localDown = true
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Check again' })).toBeEnabled(),
+    )
+    fireEvent.click(await within(dialog).findByRole('checkbox'))
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Activate version 2' })).toBeEnabled(),
+    )
+  })
+
+  it('keeps the run picker within six options when an older run is shown', async () => {
+    const runs = Array.from({ length: 8 }, (_, i) => ({
+      ...RUN_LIVE,
+      id: `run-${i + 1}`,
+      definition_version: 2,
+      created_at: `2026-10-${String(28 - i).padStart(2, '0')}T08:00:00Z`,
+    }))
+    renderAt(`${PAGE}?run=run-8`, {
+      [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
+      [`GET /api/workflows/${WF_ID}/runs`]: () => json({ data: runs }),
+      [`GET /api/workflow-runs/run-8`]: () =>
+        json({
+          ...RUN_LIVE_DETAIL,
+          run: runs[7],
+          reduced: false,
+          console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
+        }),
+    })
+    const user = userEvent.setup()
+    await waitFor(() => expect(requestsTo('GET', '/api/workflow-runs/run-8').length).toBeGreaterThan(0))
+    await user.click(await screen.findByLabelText('Run shown'))
+    expect(await screen.findAllByRole('option')).toHaveLength(6)
   })
 
   it('keeps a manually picked run when the tab switches to that run’s version', async () => {
@@ -685,7 +744,9 @@ describe('Workflow detail', () => {
     await user.click(await screen.findByLabelText('Run shown'))
     const options = await screen.findAllByRole('option')
     await user.click(options[2]!)
-    expect(await screen.findByText(/This run used version 2, so the diagram/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Show version 2' })).toHaveLength(2),
+    )
     await user.click(screen.getAllByRole('button', { name: 'Show version 2' })[1]!)
     await screen.findByText('Version 2, the version this run used')
     await waitFor(() =>
@@ -766,7 +827,9 @@ describe('Workflow detail', () => {
           console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
         }),
     })
-    expect(await screen.findByText(/This run used version 2, so the diagram/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Show version 2' })).toHaveLength(2),
+    )
     fireEvent.click(screen.getAllByRole('button', { name: 'Show version 2' })[0]!)
     await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('run='))
   })
