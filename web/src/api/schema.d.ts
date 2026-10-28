@@ -70778,6 +70778,8 @@ export interface components {
              * @default 0
              */
             accepted_24h: number;
+            /** @description The kind of start the active version declares. */
+            active_start?: "webhook" | "jira" | null;
             /**
              * Armed
              * @description False when this workflow has no webhook trigger; the other fields are empty.
@@ -70802,6 +70804,8 @@ export interface components {
             ignored_24h: number;
             /** Last Delivery At */
             last_delivery_at?: string | null;
+            /** @description The kind of start the latest saved version declares. */
+            latest_start?: "webhook" | "jira" | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
             /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
@@ -70858,6 +70862,8 @@ export interface components {
              * @default 0
              */
             accepted_24h: number;
+            /** @description The kind of start the active version declares. */
+            active_start?: "webhook" | "jira" | null;
             /**
              * Armed
              * @description False when this workflow has no webhook trigger; the other fields are empty.
@@ -70882,6 +70888,8 @@ export interface components {
             ignored_24h: number;
             /** Last Delivery At */
             last_delivery_at?: string | null;
+            /** @description The kind of start the latest saved version declares. */
+            latest_start?: "webhook" | "jira" | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
             /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */

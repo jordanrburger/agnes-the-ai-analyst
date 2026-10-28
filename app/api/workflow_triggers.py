@@ -102,6 +102,12 @@ class WebhookTriggerOut(BaseModel):
         default=None,
         description="The Jira site and project the latest saved version starts on, when that differs from the active version's.",
     )
+    latest_start: Literal["webhook", "jira"] | None = Field(
+        default=None, description="The kind of start the latest saved version declares."
+    )
+    active_start: Literal["webhook", "jira"] | None = Field(
+        default=None, description="The kind of start the active version declares."
+    )
     fire_url: str | None = None
     provider: str | None = None
     rate_limit_per_hour: int | None = None
@@ -173,20 +179,37 @@ def _event_view(definition: Any) -> dict[str, str] | None:
     return {"site": event["site"], "project": event["project"]} if event is not None else None
 
 
-def _declaration(artifact_id: str) -> tuple[bool, dict[str, str] | None, dict[str, str] | None]:
-    from src.repositories import workflow_activations_repo, workflows_repo
+def _start_kind(definition: Any, event: dict[str, str] | None) -> str | None:
     from src.repositories.workflow_triggers_pg import declares_webhook
+
+    if event is not None:
+        return "jira"
+    return "webhook" if declares_webhook(definition) else None
+
+
+def _declaration(artifact_id: str) -> dict[str, Any]:
+    from src.repositories import workflow_activations_repo, workflows_repo
 
     latest = (workflows_repo().latest_version(artifact_id) or {}).get("definition")
     latest_event = _event_view(latest)
-    declared = declares_webhook(latest) or latest_event is not None
+    latest_start = _start_kind(latest, latest_event)
+    out: dict[str, Any] = {
+        "declared": latest_start is not None,
+        "declared_event": latest_event,
+        "pending_event": None,
+        "latest_start": latest_start,
+        "active_start": None,
+    }
     active = workflow_activations_repo().get_active(artifact_id)
     if active is None:
-        return declared, latest_event, None
+        return out
     version = workflows_repo().get_version(artifact_id, active["version_number"])
-    active_event = _event_view((version or {}).get("definition"))
-    pending = latest_event if latest_event is not None and latest_event != active_event else None
-    return declared, active_event, pending
+    definition = (version or {}).get("definition")
+    active_event = _event_view(definition)
+    out["declared_event"] = active_event
+    out["active_start"] = _start_kind(definition, active_event)
+    out["pending_event"] = latest_event if latest_event is not None and latest_event != active_event else None
+    return out
 
 
 def _view(artifact_id: str, request: Request) -> dict[str, Any]:
@@ -194,19 +217,12 @@ def _view(artifact_id: str, request: Request) -> dict[str, Any]:
 
     repo = workflow_triggers_repo()
     row = repo.get(artifact_id)
-    declared, declared_event, pending_event = _declaration(artifact_id)
+    declaration = _declaration(artifact_id)
     if row is None:
-        return {
-            "armed": False,
-            "declared": declared,
-            "declared_event": declared_event,
-            "pending_event": pending_event,
-        }
+        return {"armed": False, **declaration}
     return {
         "armed": True,
-        "declared": declared,
-        "declared_event": declared_event,
-        "pending_event": pending_event,
+        **declaration,
         "fire_url": f"{public_base_url(request=request)}/api/v1/workflow-triggers/{artifact_id}/fire",
         "provider": row["provider"],
         "rate_limit_per_hour": row["rate_limit_per_hour"],

@@ -106204,6 +106204,22 @@
             "title": "Accepted 24H",
             "type": "integer"
           },
+          "active_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the active version declares.",
+            "title": "Active Start"
+          },
           "armed": {
             "description": "False when this workflow has no webhook trigger; the other fields are empty.",
             "title": "Armed",
@@ -106265,6 +106281,22 @@
               }
             ],
             "title": "Last Delivery At"
+          },
+          "latest_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the latest saved version declares.",
+            "title": "Latest Start"
           },
           "max_concurrent_runs": {
             "anyOf": [
@@ -106397,6 +106429,22 @@
             "title": "Accepted 24H",
             "type": "integer"
           },
+          "active_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the active version declares.",
+            "title": "Active Start"
+          },
           "armed": {
             "description": "False when this workflow has no webhook trigger; the other fields are empty.",
             "title": "Armed",
@@ -106458,6 +106506,22 @@
               }
             ],
             "title": "Last Delivery At"
+          },
+          "latest_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the latest saved version declares.",
+            "title": "Latest Start"
           },
           "max_concurrent_runs": {
             "anyOf": [

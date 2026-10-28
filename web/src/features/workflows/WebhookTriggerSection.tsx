@@ -17,6 +17,7 @@ import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
 import { WEBHOOK_TRIGGER_KEY } from './keys'
+import { startState } from './startState'
 import type { WebhookProvider, WebhookTrigger, WorkflowShow } from './types'
 
 const PROVIDERS: { value: WebhookProvider; label: string }[] = [
@@ -82,9 +83,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   const armed = data?.armed === true
   const rateValue = whole(rateLimit, MAX_RATE_LIMIT_PER_HOUR)
   const openValue = whole(maxOpen, MAX_OPEN_RUNS)
-  const shownEvent = data?.declared_event ?? data?.pending_event ?? null
-  const jira = armed ? data?.provider === 'jira' : shownEvent != null
-  const startChanged = armed && (shownEvent != null) !== jira
+  const { armJira, jira, shownEvent, pendingNote, rearmNote } = startState(data)
   const ownSecret = !jira && (armed ? data?.provider : provider) !== 'agnes'
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: WEBHOOK_TRIGGER_KEY(id) })
@@ -107,8 +106,8 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
     gcTime: 0,
     mutationFn: () =>
       client.armWebhookTrigger(id, {
-        provider: jira ? 'jira' : provider,
-        secret: jira || provider === 'agnes' ? null : senderSecret.trim(),
+        provider: armJira ? 'jira' : provider,
+        secret: armJira || provider === 'agnes' ? null : senderSecret.trim(),
         rate_limit_per_hour: rateValue ?? DEFAULT_RATE_LIMIT_PER_HOUR,
         max_concurrent_runs: openValue ?? DEFAULT_MAX_OPEN_RUNS,
       }),
@@ -240,13 +239,8 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         ) : undefined
       }
     >
-      {data?.pending_event && (
-        <Note tone="neutral">
-          The saved version starts on {data.pending_event.project} on {data.pending_event.site}.
-          Activate it to switch.
-        </Note>
-      )}
-      {startChanged && (
+      {pendingNote && <Note tone="neutral">{pendingNote}</Note>}
+      {rearmNote && (
         <Note tone="warn">
           This workflow now starts differently from how it was turned on. Turn it off and on again
           to use the new start.

@@ -619,7 +619,9 @@ def test_the_settings_view_reads_the_active_event_and_names_a_different_saved_on
     saved, _ = _save(svc, JIRA_FLOW)
     aid = saved["artifact_id"]
     site = "acme.atlassian.net"
-    assert _declaration(aid) == (True, {"site": site, "project": "SUP"}, None)
+    first = _declaration(aid)
+    assert (first["declared_event"], first["pending_event"]) == ({"site": site, "project": "SUP"}, None)
+    assert (first["latest_start"], first["active_start"]) == ("jira", "jira")
     workflow_service.add_version(
         actor={"id": OWNER},
         artifact_id=aid,
@@ -628,4 +630,21 @@ def test_the_settings_view_reads_the_active_event_and_names_a_different_saved_on
         note=None,
         artifacts_service=svc,
     )
-    assert _declaration(aid) == (True, {"site": site, "project": "SUP"}, {"site": site, "project": "OPS"})
+    second = _declaration(aid)
+    assert second["declared_event"] == {"site": site, "project": "SUP"}
+    assert second["pending_event"] == {"site": site, "project": "OPS"}
+    workflow_service.add_version(
+        actor={"id": OWNER},
+        artifact_id=aid,
+        raw=parse_definition_text(
+            JIRA_FLOW.replace(
+                "trigger: {event: {jira: issue_created, site: acme.atlassian.net, project: SUP}}",
+                "trigger: {webhook: true}",
+            )
+        ),
+        base_version=2,
+        note=None,
+        artifacts_service=svc,
+    )
+    third = _declaration(aid)
+    assert (third["latest_start"], third["active_start"], third["pending_event"]) == ("webhook", "jira", None)
