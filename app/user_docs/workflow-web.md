@@ -12,8 +12,8 @@ pages.
 
 ## Allow a domain
 
-A `web_domain` binding names one site the workflow may read. It is a plain lowercase host such as `kviff.com`. There
-are no wildcards: list `kviff.com` and `www.kviff.com` as two bindings if you need both. The `web.fetch` step lists the bindings it may use:
+A `web_domain` binding names one site the workflow may read. It is a plain lowercase host such as `example.com`. There
+are no wildcards: list `example.com` and `www.example.com` as two bindings if you need both. The `web.fetch` step lists the bindings it may use:
 
 ```yaml
 bindings:

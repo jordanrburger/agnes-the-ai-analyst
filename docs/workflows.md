@@ -252,7 +252,7 @@ appears in the answer, no cookies, no authorization, no referer, fixed `User-Age
 Each URL has 10 seconds in total across the lookup, connecting, the TLS handshake, the response headers (including any `100 Continue`), redirects and body: the exchange runs in a worker, and every socket operation checks the absolute deadline and a cancel flag, so nothing is sent or read after it, the body is cut at 2 MiB while streaming, and a
 call has 60 seconds. A run reads at most 50 pages across loops, retries and nested runs (`fetch_budget_exhausted`).
 
-**Answer.** `results` has one entry per URL, in order: `url`, `final_url` (the logical address after redirects), `status`
+**Answer.** `results` has exactly one entry per input URL, in the same order (a repeated URL is read again and counts again toward the run budget): `url`, `final_url` (the logical address after redirects), `status`
 (`ok` or `error` with an `error_code`), `title`, `text` (scripts, styles and embeds removed, `<base>` ignored, at most
 20,000 characters; only the first 256 KB of HTML is parsed and a cut sets `truncated`), `links` (`text`, `url`; the same final host and inside the step's domains, at most 50), `truncated`,
 `fetched_at` and `content_digest`; `sources` is `web:<domain>` for each pinned domain, never read from the page. The whole

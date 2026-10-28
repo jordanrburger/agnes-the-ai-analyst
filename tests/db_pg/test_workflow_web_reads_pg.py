@@ -20,7 +20,7 @@ pytestmark = pytest.mark.pg_only
 
 ON = {"agent_workflows", "workflow_web_reads"}
 ATTEMPT = AttemptRef("inv", "att", 1, False)
-URL = "https://kviff.com/partners"
+URL = "https://example.com/partners"
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def state(monkeypatch):
     return holder
 
 
-def _definition(domain: str = "kviff.com") -> dict:
+def _definition(domain: str = "example.com") -> dict:
     return {
         "workflow": "event-scout",
         "goal": "Scout the partner pages",
@@ -87,8 +87,8 @@ def _ctx(run: dict) -> StepContext:
         invocation_key="pages#0",
         kind="call",
         body={"call": "web.fetch", "input": {"domains": ["$bindings.site"], "urls": [URL]}},
-        resolved={"input": {"domains": ["kviff.com"], "urls": [URL]}},
-        bindings={"site": {"kind": "web_domain", "value": "kviff.com"}},
+        resolved={"input": {"domains": ["example.com"], "urls": [URL]}},
+        bindings={"site": {"kind": "web_domain", "value": "example.com"}},
         execution_snapshot={},
         worker="w",
         budget=FakeBudget(),
@@ -107,56 +107,6 @@ def served(monkeypatch):
     return requests
 
 
-def test_readiness_pins_the_domains_each_step_may_read(world):
-    artifact_id = _save(world)
-    report = readiness(artifact_id, 1, probe=False)
-    assert report.ready, [c.code for c in report.checks if c.status == "red"]
-    assert report.pins["web_domains"] == {"pages": ["kviff.com"]}
-
-
-def test_a_fetch_runs_through_the_owners_authority_and_the_activation_pins(world, served):
-    artifact_id = _save(world)
-    run = _running_run(
-        act.activate(user_id=OWNER, artifact_id=artifact_id, version_number=1, acknowledged=[], prober=None)
-    )
-    ctx = _ctx(run)
-    executor = web_reads.WebFetch()
-    plan = executor.plan(ctx)
-    result = executor.send(ctx, plan, ATTEMPT)
-    assert result.outcome == "accepted" and result.output["sources"] == ["web:kviff.com"]
-    assert [request.url.host for request in served] == ["kviff.com"]
-
-
-def test_the_switch_turned_off_after_planning_stops_the_fetch_before_any_request(world, served, state):
-    artifact_id = _save(world)
-    run = _running_run(
-        act.activate(user_id=OWNER, artifact_id=artifact_id, version_number=1, acknowledged=[], prober=None)
-    )
-    ctx = _ctx(run)
-    executor = web_reads.WebFetch()
-    plan = executor.plan(ctx)
-    state["on"].discard("workflow_web_reads")
-    with pytest.raises(ActionBlocked):
-        executor.send(ctx, plan, ATTEMPT)
-    assert served == []
-
-
-def test_domains_that_differ_from_the_activation_pins_are_refused(world, served):
-    from src.repositories import workflow_activations_repo
-
-    artifact_id = _save(world)
-    activation = act.activate(user_id=OWNER, artifact_id=artifact_id, version_number=1, acknowledged=[], prober=None)
-    run = _running_run(activation)
-    pins = workflow_activations_repo().get(run["activation_id"])["pins"]
-    assert pins["web_domains"] == {"pages": ["kviff.com"]}
-    ctx = _ctx(run)
-    other = dataclasses.replace(ctx, bindings={"site": {"kind": "web_domain", "value": "other.example"}})
-    with pytest.raises(ActionRefused) as refused:
-        web_reads.WebFetch().plan(other)
-    assert refused.value.code == "destination_changed"
-    assert served == []
-
-
 def _chained_definition() -> dict:
     raw = _definition()
     raw["do"].append(
@@ -170,7 +120,7 @@ def _chained_definition() -> dict:
     return raw
 
 
-def _more_ctx(run: dict, link: str) -> StepContext:
+def _more_ctx(run: dict, link: str, source: str = "pages") -> StepContext:
     base = _ctx(run)
     return dataclasses.replace(
         base,
@@ -179,42 +129,63 @@ def _more_ctx(run: dict, link: str) -> StepContext:
         invocation_key="more#0",
         body={
             "call": "web.fetch",
-            "input": {"domains": ["$bindings.site"], "urls": ["$pages.output.results[0].links[0].url"]},
+            "input": {
+                "domains": ["$bindings.site"],
+                "urls": [f"${source}.output.results[0].links[0].url"],
+            },
         },
-        resolved={"input": {"domains": ["kviff.com"], "urls": [link]}},
+        resolved={"input": {"domains": ["example.com"], "urls": [link]}},
     )
 
 
-def _seed_pages(run: dict, *, seeded: bool) -> None:
+def _finish_step(run: dict, name: str, *, seeded: bool) -> None:
     from src.repositories import workflow_engine_repo
 
     repo = workflow_engine_repo()
-    step = repo.ensure_step(run["root_run_id"], run["id"], "pages", "", 0, 1, fence=None)
-    output = {"results": [{"links": [{"text": "Bank", "url": "https://kviff.com/partners/bank"}]}], "sources": []}
+    step = repo.ensure_step(run["root_run_id"], run["id"], name, "", 0, 1, fence=None)
+    output = {"results": [{"links": [{"text": "Bank", "url": "https://example.com/partners/bank"}]}], "sources": []}
     decision = {"seeded": True, "from_run": "earlier"} if seeded else {"recovered": True}
     assert repo.finish_step(run["root_run_id"], step["id"], "succeeded", decision, output, fence=None)
 
 
-def test_a_link_in_a_seeded_web_fetch_output_is_accepted_and_an_invented_one_is_not(world):
+def test_a_web_read_is_pinned_authorized_fetched_and_chained_through_seeded_links(world, served, state):
     artifact_id = _save(world, _chained_definition())
+    report = readiness(artifact_id, 1, probe=False)
+    assert report.ready, [c.code for c in report.checks if c.status == "red"]
+    assert report.pins["web_domains"] == {"pages": ["example.com"], "more": ["example.com"]}
+
     run = _running_run(
         act.activate(user_id=OWNER, artifact_id=artifact_id, version_number=1, acknowledged=[], prober=None)
     )
-    _seed_pages(run, seeded=True)
     executor = web_reads.WebFetch()
-    plan = executor.plan(_more_ctx(run, "https://kviff.com/partners/bank"))
-    assert plan.payload["input"]["urls"] == ["https://kviff.com/partners/bank"]
+    ctx = _ctx(run)
+    plan = executor.plan(ctx)
+    result = executor.send(ctx, plan, ATTEMPT)
+    assert result.outcome == "accepted" and result.output["sources"] == ["web:example.com"]
+    assert [request.url.host for request in served] == ["example.com"]
+
+    other = dataclasses.replace(ctx, bindings={"site": {"kind": "web_domain", "value": "other.example"}})
+    with pytest.raises(ActionRefused) as rebound:
+        executor.plan(other)
+    assert rebound.value.code == "destination_changed"
+
+    _finish_step(run, "pages", seeded=True)
+    link = "https://example.com/partners/bank"
+    chained = executor.plan(_more_ctx(run, link))
+    assert chained.payload["input"]["urls"] == [link]
     with pytest.raises(ActionRefused) as invented:
-        executor.plan(_more_ctx(run, "https://kviff.com/secret"))
+        executor.plan(_more_ctx(run, "https://example.com/secret"))
     assert invented.value.code == "url_not_from_fetch"
 
+    _finish_step(run, "ghost", seeded=True)
+    _finish_step(run, "plain", seeded=False)
+    for source in ("ghost", "plain"):
+        with pytest.raises(ActionRefused) as forged:
+            executor.plan(_more_ctx(run, link, source))
+        assert forged.value.code == "url_not_from_fetch"
 
-def test_a_step_output_that_is_neither_fetched_nor_seeded_vouches_for_no_link(world):
-    artifact_id = _save(world, _chained_definition())
-    run = _running_run(
-        act.activate(user_id=OWNER, artifact_id=artifact_id, version_number=1, acknowledged=[], prober=None)
-    )
-    _seed_pages(run, seeded=False)
-    with pytest.raises(ActionRefused) as forged:
-        web_reads.WebFetch().plan(_more_ctx(run, "https://kviff.com/partners/bank"))
-    assert forged.value.code == "url_not_from_fetch"
+    served.clear()
+    state["on"].discard("workflow_web_reads")
+    with pytest.raises(ActionBlocked):
+        executor.send(ctx, plan, ATTEMPT)
+    assert served == []

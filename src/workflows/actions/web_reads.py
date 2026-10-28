@@ -124,8 +124,7 @@ def _urls(ctx: StepContext, content: Mapping[str, Any], scope: list[str]) -> lis
             raise ActionRefused(exc.message, code=exc.code) from exc
         if not web_sources.host_in_scope(host, scope):
             raise ActionRefused(f"{host} is not one of the domains this step may read", code="domain_not_allowed")
-        if url not in out:
-            out.append(url)
+        out.append(url)
     return out
 
 
