@@ -718,6 +718,23 @@ def test_activation_note_baseline_precondition_and_return_to_an_earlier_version(
     assert by_version[1]["note"] == "😀" * 500 and by_version[1]["state"] == "active"
     assert by_version[2]["activation_id"] == active_two and by_version[2]["state"] == "superseded"
 
+    pairs = [p["pair_id"] for p in ready(2)["disclosure"]["acknowledgements_required"]]
+    real = act.readiness
+
+    def raced(*args, **kwargs):
+        report = real(*args, **kwargs)
+        monkeypatch.setattr(act, "readiness", real)
+        act.activate(user_id=OWNER, artifact_id=aid, version_number=2, acknowledged=pairs)
+        return report
+
+    monkeypatch.setattr(act, "readiness", raced)
+    lost = c.post(
+        f"{path}/activation",
+        json={"version": 2, "acknowledged": pairs, "expected_active_activation_id": back.json()["id"]},
+        headers=owner,
+    )
+    assert (lost.status_code, lost.json()["detail"]["error"]) == (409, "active_changed")
+
 
 def _pending_approval(run: dict) -> dict:
     from src.repositories import workflow_approvals_repo, workflow_dispatch_repo

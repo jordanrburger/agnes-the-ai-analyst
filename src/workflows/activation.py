@@ -6,7 +6,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
-from src.workflows.errors import NotEligible, WorkflowError
+from src.workflows.errors import ActivationConflict, NotEligible, WorkflowError
 from src.workflows.readiness import Prober, ReadinessReport, readiness
 
 logger = logging.getLogger(__name__)
@@ -119,18 +119,26 @@ def activate(
         }
         for pair in report.disclosure["acknowledgements_required"]
     ]
-    activation = workflow_activations_repo().activate(
-        artifact_id=artifact_id,
-        version_number=int(report.version_number or version_number),
-        expected_digest=report.digest,
-        activated_by=user_id,
-        expected_epoch=report.authority_epoch,
-        expect_current=report.current_activation_id,
-        pins=_json_safe(report.pins),
-        execution_snapshot=_json_safe(report.execution_snapshot),
-        acknowledgements=_json_safe(acknowledgements),
-        note=clean_note,
-    )
+    try:
+        activation = workflow_activations_repo().activate(
+            artifact_id=artifact_id,
+            version_number=int(report.version_number or version_number),
+            expected_digest=report.digest,
+            activated_by=user_id,
+            expected_epoch=report.authority_epoch,
+            expect_current=report.current_activation_id,
+            pins=_json_safe(report.pins),
+            execution_snapshot=_json_safe(report.execution_snapshot),
+            acknowledgements=_json_safe(acknowledgements),
+            note=clean_note,
+        )
+    except ActivationConflict as exc:
+        if expected_active_activation_id is NO_PRECONDITION:
+            raise
+        active = workflow_activations_repo().get_active(artifact_id)
+        if (active["id"] if active else None) != expected_active_activation_id:
+            raise ActiveChanged("the active version changed since you reviewed it; review the changes again") from exc
+        raise
     _tell_lenders(report.pins.get("borrowed_agents") or {}, activation["id"], artifact_id)
     logger.info(
         "workflow activated artifact=%s version=%s activation=%s epoch=%s",
