@@ -380,7 +380,10 @@ def _echo_new_secret(body: dict[str, Any]) -> None:
 
 @event_webhook_app.command("show")
 def event_webhook_show(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
-    """Show the address that receives run events and how its deliveries are going (owner only)."""
+    """Show where run events go and how delivery is going.
+
+    Only the workflow owner can see it.
+    """
     resp = api_get(f"/api/workflows/{artifact_id}/event-webhook")
     if resp.status_code != 200:
         _fail(resp)
@@ -395,7 +398,11 @@ def event_webhook_set(
     url: str = typer.Argument(..., metavar="URL", help="An HTTPS address that resolves to a public host."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set the address (owner only). You get a new signing secret, shown once; events queued for the old address are dropped."""
+    """Set the address that receives run events.
+
+    Only the workflow owner can set it. You get a new signing secret, shown once;
+    events queued for the old address are dropped.
+    """
     resp = api_put(f"/api/workflows/{artifact_id}/event-webhook", json={"url": url})
     if resp.status_code != 200:
         _fail(resp)
