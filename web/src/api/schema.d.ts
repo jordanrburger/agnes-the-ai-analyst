@@ -39332,8 +39332,6 @@ export interface components {
             author_user_id?: string | null;
             /** Base Version */
             base_version?: number | null;
-            /** Created At */
-            created_at?: string | null;
             /** Finalized At */
             finalized_at?: string | null;
             /** Note */
