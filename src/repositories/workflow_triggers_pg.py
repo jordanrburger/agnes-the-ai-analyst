@@ -246,7 +246,7 @@ class WorkflowTriggersPgRepository:
                 return {"outcome": RATE_LIMITED, "run_id": None, "limit": trigger["rate_limit_per_hour"]}
             open_runs = conn.execute(
                 sa.text(
-                    "SELECT count(*) FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL AND state = ANY(CAST(:states AS VARCHAR[]))"
+                    "SELECT count(*) FROM workflow_runs WHERE artifact_id = :a AND state = ANY(CAST(:states AS VARCHAR[]))"
                 ),
                 {"a": artifact_id, "states": list(OPEN_RUN_STATES)},
             ).scalar_one()

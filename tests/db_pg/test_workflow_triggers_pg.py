@@ -99,7 +99,7 @@ def _admit(aid: str, key: str, payload: dict | None = None, generation: int | No
         dedupe_key=key,
         size_bytes=10,
         payload=payload or {"message": "hello"},
-        generation=_triggers().get(aid)["generation"] if generation is None else generation,
+        generation=(_triggers().get(aid) or {"generation": 0})["generation"] if generation is None else generation,
     )
 
 
