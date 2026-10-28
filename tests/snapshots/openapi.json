@@ -2550,6 +2550,63 @@
         "title": "ActivityNextCursor",
         "type": "object"
       },
+      "ActivityOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "step_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Path"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "run_id"
+        ],
+        "title": "ActivityOut",
+        "type": "object"
+      },
       "ActivityPrompts": {
         "properties": {
           "per_session": {
@@ -42025,6 +42082,20 @@
             ],
             "title": "Cache User Turn"
           },
+          "exclude_paths": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Paths"
+          },
           "provider": {
             "anyOf": [
               {
@@ -42107,6 +42178,177 @@
           }
         },
         "title": "FactsExtractionRunOptions",
+        "type": "object"
+      },
+      "FactsPruneExcludedRequest": {
+        "description": "Body for ``POST \u2026/facts/prune-excluded``. ``dry_run`` counts without\nwriting; ``max_files`` bounds how many files' claims one call deletes;\n``sweep_limit`` bounds how many orphaned edges and nodes one call\nremoves once no excluded file has claims left.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "max_files": {
+            "default": 2000,
+            "maximum": 20000.0,
+            "minimum": 1.0,
+            "title": "Max Files",
+            "type": "integer"
+          },
+          "sweep_limit": {
+            "default": 20000,
+            "maximum": 200000.0,
+            "minimum": 1.0,
+            "title": "Sweep Limit",
+            "type": "integer"
+          }
+        },
+        "title": "FactsPruneExcludedRequest",
+        "type": "object"
+      },
+      "FactsPruneExcludedResult": {
+        "description": "What one ``POST \u2026/facts/prune-excluded`` call found and did. A dry\nrun reports ``files_excluded``, ``files_with_claims`` and ``claims``; a\nreal call reports what it deleted and swept and whether it is ``done``.\n``shared_collections_skipped`` counts collections another connection\nalso routes into, which a prune leaves alone.",
+        "properties": {
+          "claims": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claims"
+          },
+          "claims_deleted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claims Deleted"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "done": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Done"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "edges_swept": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edges Swept"
+          },
+          "files_excluded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Excluded"
+          },
+          "files_pruned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Pruned"
+          },
+          "files_with_claims": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files With Claims"
+          },
+          "more_files": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More Files"
+          },
+          "nodes_swept": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nodes Swept"
+          },
+          "patterns": {
+            "title": "Patterns",
+            "type": "integer"
+          },
+          "shared_collections_skipped": {
+            "default": 0,
+            "title": "Shared Collections Skipped",
+            "type": "integer"
+          },
+          "sweep_skipped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sweep Skipped"
+          }
+        },
+        "required": [
+          "dry_run",
+          "patterns"
+        ],
+        "title": "FactsPruneExcludedResult",
         "type": "object"
       },
       "FactsResetNoClaimsRequest": {
@@ -71360,6 +71602,35 @@
         "title": "ProfileTelegram",
         "type": "object"
       },
+      "ProgressOut": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "current": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Current",
+            "type": "array"
+          },
+          "finished": {
+            "title": "Finished",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finished",
+          "counts",
+          "current"
+        ],
+        "title": "ProgressOut",
+        "type": "object"
+      },
       "ProjectionMapRequest": {
         "description": "Which materialized columns carry a linked app's id / url / name.\n\nA separate endpoint from ``PUT /mcp-tools/{id}`` on purpose: the admin\npicks these AFTER a fetch, against the columns the tool actually emitted,\nand clearing the mapping has to be expressible \u2014 which the tool-update\npath cannot do (its upsert preserves the mapping precisely so a reclassify\ndoes not wipe it).",
         "properties": {
@@ -76854,6 +77125,34 @@
         "title": "RuleItem",
         "type": "object"
       },
+      "RunBudgetOut": {
+        "properties": {
+          "accounted_usd": {
+            "title": "Accounted Usd",
+            "type": "string"
+          },
+          "includes_reserved": {
+            "title": "Includes Reserved",
+            "type": "boolean"
+          },
+          "reserved_usd": {
+            "title": "Reserved Usd",
+            "type": "string"
+          },
+          "settled_usd": {
+            "title": "Settled Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accounted_usd",
+          "settled_usd",
+          "reserved_usd",
+          "includes_reserved"
+        ],
+        "title": "RunBudgetOut",
+        "type": "object"
+      },
       "RunCard": {
         "properties": {
           "body": {
@@ -77219,6 +77518,219 @@
         "title": "RunCardTask",
         "type": "object"
       },
+      "RunConsoleDetailOut": {
+        "properties": {
+          "activity": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityOut"
+            },
+            "title": "Activity",
+            "type": "array"
+          },
+          "activity_truncated": {
+            "default": false,
+            "title": "Activity Truncated",
+            "type": "boolean"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/RunBudgetOut"
+          },
+          "definition": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Version"
+          },
+          "initiator_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator Name"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ProgressOut"
+          }
+        },
+        "required": [
+          "progress",
+          "activity",
+          "budget"
+        ],
+        "title": "RunConsoleDetailOut",
+        "type": "object"
+      },
+      "RunConsoleOut": {
+        "properties": {
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunBudgetOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initiator_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator Name"
+          },
+          "initiator_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator User Id"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "seeded_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeded From Run Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "activation_id",
+          "mode",
+          "state",
+          "trigger_kind",
+          "owner_user_id",
+          "created_at"
+        ],
+        "title": "RunConsoleOut",
+        "type": "object"
+      },
       "RunConversationResponse": {
         "properties": {
           "live": {
@@ -77273,8 +77785,18 @@
         "title": "RunCorpusDetail",
         "type": "object"
       },
-      "RunDetailOut": {
+      "RunDetailConsoleOut": {
         "properties": {
+          "console": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunConsoleDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "invocations": {
             "items": {
               "additionalProperties": true,
@@ -77321,7 +77843,7 @@
           "invocations",
           "paths"
         ],
-        "title": "RunDetailOut",
+        "title": "RunDetailConsoleOut",
         "type": "object"
       },
       "RunFixOut": {
@@ -77361,20 +77883,62 @@
         "title": "RunFixOut",
         "type": "object"
       },
-      "RunListOut": {
+      "RunListConsoleOut": {
         "properties": {
           "data": {
             "items": {
-              "$ref": "#/components/schemas/RunOut"
+              "$ref": "#/components/schemas/RunConsoleOut"
             },
             "title": "Data",
             "type": "array"
+          },
+          "next_schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunNextScheduleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "data"
         ],
-        "title": "RunListOut",
+        "title": "RunListConsoleOut",
+        "type": "object"
+      },
+      "RunNextScheduleOut": {
+        "properties": {
+          "next_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next At"
+          },
+          "status": {
+            "enum": [
+              "scheduled",
+              "due",
+              "paused",
+              "inactive",
+              "previous_open"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "RunNextScheduleOut",
         "type": "object"
       },
       "RunNowOut": {
@@ -106139,6 +106703,11 @@
             "title": "Authority Epoch",
             "type": "integer"
           },
+          "can_manage": {
+            "default": false,
+            "title": "Can Manage",
+            "type": "boolean"
+          },
           "deputy_view": {
             "default": false,
             "title": "Deputy View",
@@ -108122,7 +108691,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.43.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -137947,6 +138516,88 @@
           }
         },
         "summary": "Facts Graph Counts",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": {
+      "post": {
+        "description": "Remove the fact-graph evidence of documents this connection's\n``exclude_paths`` now keeps out of fact extraction, in bounded chunks.\n\nEach call deletes the claims of up to ``max_files`` excluded files that\nstill carry claims. Once none are left, each call instead removes up to\n``sweep_limit`` edges and nodes left with no evidence, using the same\nrule and 15-minute grace period as the end-of-pass orphan sweep. Call it\nrepeatedly until ``done`` is true; ``agnes admin sharepoint\nfacts-prune-excluded`` does that loop. ``dry_run`` returns the counts\n(``files_excluded``, ``files_with_claims``, ``claims``) and writes\nnothing. A collection another SharePoint connection also routes into is\nleft alone, because its claims may come from that connection's passes.\n\n``404`` when the ``facts_exclude_paths`` switch is off or the connection\nis unknown; ``409 facts_exclude_paths_empty`` when the connection has no\n``exclude_paths``; ``409 facts_extraction_running`` while a\nfacts-extraction pass runs for it and ``409 facts_batch_in_flight`` while\nany of its documents sit in a submitted batch, so no extraction result\ncan land after the prune.",
+        "operationId": "prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FactsPruneExcludedRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactsPruneExcludedResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prune Excluded Facts",
         "tags": [
           "admin"
         ]
@@ -207759,7 +208410,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunDetailOut"
+                  "$ref": "#/components/schemas/RunDetailConsoleOut"
                 }
               }
             },
@@ -209526,7 +210177,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunListOut"
+                  "$ref": "#/components/schemas/RunListConsoleOut"
                 }
               }
             },

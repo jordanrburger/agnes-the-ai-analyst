@@ -53,7 +53,7 @@ def in_process_agent(agent_id: str | None) -> dict[str, Any] | None:
         return None
     from src.repositories import agents_repo
 
-    agent = agents_repo().get_by_id(agent_id)
+    agent = agents_repo().get_by_id(agent_id, include_managed=True)
     if agent is None or agent.get("deleted_at") is not None or stored_runtime(agent) != RUNTIME_TOOLS:
         return None
     return agent

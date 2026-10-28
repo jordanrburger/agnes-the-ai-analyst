@@ -260,6 +260,22 @@ class TestPipelineTruncationMarker:
         # The old anonymous marker must be gone.
         assert "[... truncated" not in prompt
 
+    def test_only_a_content_system_bundle_gets_the_longer_file_read(self, plugin_dir):
+        from src.store_guardrails.prompts import (
+            CONTENT_SYSTEM_FILE_HEAD_BYTES,
+            PER_FILE_HEAD_BYTES,
+            PIPELINE_TRUNCATION_PREFIX,
+            build_review_prompt,
+        )
+
+        body = "x" * (PER_FILE_HEAD_BYTES + 100)
+        (plugin_dir / "SKILL.md").write_text("---\nname: probe\ndescription: probe\n---\n" + body)
+        args = dict(type_="skill", name="probe", version="1.0.0", description="probe")
+        assert build_review_prompt(plugin_dir, **args).count(PIPELINE_TRUNCATION_PREFIX) == 1
+        (plugin_dir / "content-system.json").write_text("{}")
+        assert CONTENT_SYSTEM_FILE_HEAD_BYTES > PER_FILE_HEAD_BYTES + 100
+        assert PIPELINE_TRUNCATION_PREFIX not in build_review_prompt(plugin_dir, **args)
+
     def test_system_prompt_declares_marker_benign(self):
         """Coupling contract: the marker prefix the builder emits must
         be the one the system prompt tells the model to ignore —

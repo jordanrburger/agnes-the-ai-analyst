@@ -1305,6 +1305,39 @@ below. It is governed by `observability.content_export` in `instance.yaml`,
 never by an environment variable; the old `AGNES_OTEL_CAPTURE_CONTENT`
 switch is no longer read.
 
+**Workflow spans.** With the `agent_workflows` switch on, the same export
+carries two more span names, both created when the work reaches a terminal
+state and backdated to the database times (`started_at` to `finished_at`;
+a run that never started, such as one cancelled while queued, is a
+zero-length span at its finish time):
+
+- `workflow.run` for a run in `succeeded`, `failed`, `rejected` or
+  `cancelled`; `workflow.step` for a step that finished (a step closed by a
+  cancel included).
+- Attributes, a strict allowlist: `agnes.kind`, `agnes.workflow.artifact_id`,
+  `.version`, `.run_id`, `.root_run_id`, `.parent_run_id`, `.depth`,
+  `.trigger_kind`, `.mode`, `.state`, `.duration_ms` (`.parent_run_id` and
+  `.depth` are structural ids, never content), and for a step also
+  `.step_path` and `.attempts`. Never a goal, label, error, output,
+  destination, approval reason, name or email. The status is ERROR for
+  `failed` and `rejected`, with no description.
+- `duration_ms` is elapsed wall time, so a wait for an approval or a person
+  counts. A nested workflow's run is its own span; `.parent_run_id` and
+  `.root_run_id` join them. A step that only holds other steps (`do`,
+  `fork`, `switch`, a nested workflow) records no start of its own, so its
+  span is zero-length at its finish; the steps inside it carry the timing.
+- A step that ran an agent carries a link (not a parent) to the agent
+  session's first model-call span, read from `llm_calls`, not to the turn
+  span (the turn's ids are not stored); without a recorded span there is no
+  link.
+- Spans are emitted after the state change has committed and are best
+  effort: an exporter or collector failure is logged and swallowed and never
+  fails or retries the run, and nothing is emitted while the
+  `agent_workflows` switch is off (a cancellation finalised then exports
+  nothing). A crash between the commit and the emit loses
+  that span; nothing replays it. Nothing is read or emitted while no
+  collector is configured.
+
 **A change needs no restart.** Every process that carries the OpenTelemetry
 SDK (the app, the scheduler, a collector — they share one logging entrypoint)
 installs a tracer provider at start, whether or not a collector is

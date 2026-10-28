@@ -11,6 +11,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from app.agent_execution_policy import ExecutionPolicy, ProfileValidationError
+from src.agents_managed import MANAGED_SLUG_PREFIX
 from src.workflows import contracts as contract_registry
 from src.workflows import data_sources
 from src.workflows import rework as rework_rules
@@ -78,6 +79,16 @@ MAX_CC = 5
 JIRA_DISCLOSURE_PAIRS = frozenset({("linear_project", "jira_project")})
 
 
+REPLY_DISCLOSURE_PAIRS = frozenset({("email_reply", "slack_channel"), ("email_reply", "artifact")})
+
+
+def reply_disclosure_enabled() -> bool:
+    from app.switches import switch_value
+    from src.workflows import contracts as contract_registry
+
+    return bool(switch_value(contract_registry.EMAIL_SWITCH))
+
+
 def jira_actions_enabled() -> bool:
     from app.instance_config import get_workflow_jira_actions_enabled
 
@@ -88,6 +99,10 @@ def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
     pairs = SUPPORTED_DISCLOSURE_PAIRS
     if jira_actions_enabled():
         pairs = pairs | JIRA_DISCLOSURE_PAIRS
+    if reply_disclosure_enabled():
+        pairs = pairs | REPLY_DISCLOSURE_PAIRS
+        if jira_actions_enabled():
+            pairs = pairs | {("email_reply", "jira_project")}
     return pairs | data_sources.data_disclosure_pairs()
 
 
@@ -113,7 +128,7 @@ class ResolvedWorkflow:
 class ValidationContext:
     policy: ExecutionPolicy | None = None
     resolve_workflow: Callable[[str, str], ResolvedWorkflow | None] | None = None
-    resolve_agent_profile: Callable[[str], dict[str, Any] | None] | None = None
+    resolve_agent_profile: Callable[..., dict[str, Any] | None] | None = None
     owner_user_id: str | None = None
     artifact_id: str | None = None
 
@@ -187,6 +202,7 @@ class _Walk:
         self.warnings: list[Issue] = []
         self.bindings: dict[str, str] = {}
         self.binding_values: dict[str, str] = {}
+        self.binding_owners: dict[str, str] = {}
         self.names: set[str] = set()
         self.step_count = 0
         self.used_bindings: set[str] = set()
@@ -334,6 +350,8 @@ class _Walk:
                 self.error("invalid_binding", path, f"{value!r} is not an email address")
             if kind == "agent" and not _AGENT_SLUG.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an agent slug")
+            if kind == "agent" and value.startswith(MANAGED_SLUG_PREFIX):
+                self.error("managed_agent", path, f"{value!r} is a copy made for a workflow and cannot be named")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
             if kind == "collection" and not data_sources.enabled():
@@ -349,6 +367,7 @@ class _Walk:
                     self.error("invalid_binding", f"bindings.{name}.owner", "an agent's owner is a $bindings.<person>")
                 else:
                     self.used_bindings.add(match.group(1))
+                    self.binding_owners[name] = self.binding_values[match.group(1)]
         return out
 
     def consents(self, raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -455,11 +474,19 @@ class _Walk:
         if not _AGENT_SLUG.match(value):
             self.error("invalid_agent", path, f"{value!r} is not an agent slug")
             return None
+        if value.startswith(MANAGED_SLUG_PREFIX):
+            self.error("managed_agent", path, f"{value!r} is a copy made for a workflow and cannot be named")
+            return None
         return value
+
+    def agent_owner_email(self, value: str) -> str | None:
+        match = _BINDING_REF.match(value) if isinstance(value, str) else None
+        return self.binding_owners.get(match.group(1)) if match else None
 
     def kind_agent(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         out: dict[str, Any] = {"agent": body["agent"]}
         slug = self.agent_ref(body["agent"], f"{path}.agent")
+        owner_email = self.agent_owner_email(body["agent"])
         self.used_contracts.add("agent.start")
         if "output_schema" not in body:
             self.untyped_agents.add(name)
@@ -497,11 +524,13 @@ class _Walk:
         if "retry" in body:
             out["retry"] = {"max_attempts": 1, "backoff_seconds": 0, **body["retry"]}
         if "profile" in body:
-            self.profile(body["profile"], slug, path, out)
+            self.profile(body["profile"], slug, path, out, owner_email)
         self.common(body, out, path, scope)
         return out
 
-    def profile(self, raw: Any, slug: str | None, path: str, out: dict[str, Any]) -> None:
+    def profile(
+        self, raw: Any, slug: str | None, path: str, out: dict[str, Any], owner_email: str | None = None
+    ) -> None:
         policy = self.ctx.policy or ExecutionPolicy()
         try:
             checked = check_step_profile(raw, policy)
@@ -513,7 +542,8 @@ class _Walk:
             kept["egress_allow"] = checked["egress_allow"]
         out["profile"] = kept
         if slug is not None and self.ctx.resolve_agent_profile is not None:
-            held = self.ctx.resolve_agent_profile(slug)
+            resolve = self.ctx.resolve_agent_profile
+            held = resolve(slug, owner_email) if owner_email else resolve(slug)
             for problem in widening(held, checked):
                 self.error("profile_widens_agent", f"{path}.profile", f"a step profile only narrows: {problem}")
 

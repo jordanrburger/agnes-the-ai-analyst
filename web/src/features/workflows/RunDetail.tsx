@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
+  AppLink,
   CodeBlock,
   CollapsibleList,
   ConfirmAction,
@@ -18,6 +19,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, isNothingToSettle, workflowError } from './errors'
+import { RunConsoleView } from './RunConsole'
 import { ALL_OF, RUNS_KEY, RUN_KEY } from './keys'
 import {
   attemptWord,
@@ -442,15 +444,28 @@ export function RunDetail({
         id="workflow-run"
         title={modeLabel(run)}
         actions={
-          canCancel(run) ? (
-            <Button type="button" variant="danger" size="small" onClick={() => setCancelling(true)}>
-              Cancel run
-            </Button>
-          ) : undefined
+          <>
+            <AppLink
+              href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
+            >
+              Show on diagram
+            </AppLink>
+            {canCancel(run) && (
+              <Button
+                type="button"
+                variant="danger"
+                size="small"
+                onClick={() => setCancelling(true)}
+              >
+                Cancel run
+              </Button>
+            )}
+          </>
         }
       >
         <FactList facts={runFacts(run, onOpen)} layout="properties" label="About this run" />
       </SectionCard>
+      {detail.console && <RunConsoleView data={detail.console} run={run} />}
       {run.mode === 'test' && (
         <SectionCard
           id="workflow-run-paths"

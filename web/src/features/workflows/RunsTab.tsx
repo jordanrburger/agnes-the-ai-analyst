@@ -1,19 +1,38 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ActivityList, dateTime, Note, StateView, type ActivityItem } from '../../patterns'
+import {
+  ActivityList,
+  dateTime,
+  FactList,
+  Note,
+  StateView,
+  Timestamp,
+  type ActivityItem,
+} from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { RUNS_KEY, RUNS_PAGE } from './keys'
 import { RunDetail } from './RunDetail'
-import { isOpen, modeLabel, runMark, triggerLabel } from './runs'
-import type { WorkflowRun, WorkflowShow } from './types'
+import { useNow } from './useNow'
+import { useRuns } from './useRuns'
+import { budgetText, modeLabel, runElapsed, scheduleNote, runMark, startedBy } from './runs'
+import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
 
-const POLL_MS = 10000
+function scheduleValue(schedule: NextSchedule) {
+  const note = scheduleNote(schedule)
+  if (!schedule.next_at) return note ?? '—'
+  return (
+    <>
+      <Timestamp value={schedule.next_at} />
+      {note ? ` · ${note}` : ''}
+    </>
+  )
+}
 const COLUMNS = ['Run', 'Result', 'Started'] as const
 
 export function RunsTab({
@@ -45,18 +64,10 @@ export function RunsTab({
       resetScroll: false,
     })
   }
-  const runs = useQuery({
-    queryKey: RUNS_KEY(id),
-    queryFn: () => client.runs(id),
-    retry: false,
-    refetchInterval: (state) => {
-      if (state.state.status === 'error') return false
-      const data = state.state.data as WorkflowRun[] | undefined
-      return data?.some(isOpen) ? POLL_MS : false
-    },
-  })
+  const runs = useRuns(client, id, true)
+  const now = useNow()
   const [foreign, setForeign] = useState(false)
-  const newestKey = (runs.data ?? []).map((run) => run.id).join(',')
+  const newestKey = (runs.data?.rows ?? []).map((run) => run.id).join(',')
   const [loaded, setLoaded] = useState<{ key: string; rows: WorkflowRun[]; more: boolean } | null>(
     null,
   )
@@ -112,7 +123,8 @@ export function RunsTab({
   if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
 
   const canStart = isOwner && show.active_version != null
-  const newest = runs.data ?? []
+  const newest = runs.data?.rows ?? []
+  const schedule = runs.data?.schedule ?? null
   const known = new Set(newest.map((run) => run.id))
   const shown = [...newest, ...(older?.rows ?? []).filter((run) => !known.has(run.id))]
   const hasMore = older?.more ?? newest.length >= RUNS_PAGE
@@ -123,7 +135,8 @@ export function RunsTab({
       id: run.id,
       tone: mark.tone,
       title: modeLabel(run),
-      context: triggerLabel(run.trigger_kind),
+      context: startedBy(run),
+      detail: [runElapsed(run, now), budgetText(run.budget)].filter(Boolean).join(' · '),
       when: dateTime(run.started_at ?? run.created_at),
       outcome: mark.label,
       onOpen: () => setSelected(run.id),
@@ -149,6 +162,13 @@ export function RunsTab({
         ) : undefined
       }
     >
+      {schedule && (
+        <FactList
+          layout="properties"
+          label="Schedule"
+          facts={[{ label: 'Next scheduled opportunity', value: scheduleValue(schedule) }]}
+        />
+      )}
       {foreign && (
         <Note tone="warn" heading="That run belongs to another workflow">
           Open it from that workflow.

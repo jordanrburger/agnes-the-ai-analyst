@@ -198,8 +198,10 @@ def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]
 
 def list_runs(*, artifact_id: str, limit: int = 50, before: str | None = None) -> list[dict[str, Any]]:
     from src.repositories import workflow_runs_repo
+    from src.workflows.engine import console
 
-    return [_summary(r) for r in workflow_runs_repo().list_for_artifact(artifact_id, limit, before)]
+    rows = workflow_runs_repo().list_for_artifact(artifact_id, limit, before)
+    return console.enrich_list([_summary(r) for r in rows])
 
 
 def _summary(run: dict[str, Any]) -> dict[str, Any]:
@@ -304,7 +306,9 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     authorize_run(user, run, caller_user_id)
     root_id = run["root_run_id"]
     engine = workflow_engine_repo()
-    snapshot = engine.snapshot(root_id)
+    from src.workflows.engine import console
+
+    snapshot = engine.snapshot(root_id, console=True)
     tree = snapshot["tree"]
     seen = {r["id"] for r in tree}
     for artifact_id in {r["artifact_id"] for r in tree} - {tree[0]["artifact_id"]}:
@@ -326,13 +330,16 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
             else engine.definition_for(tree_run["activation_id"])
         )
         definitions[tree_run["id"]] = (row or {}).get("definition") or {}
-    return {
+    shown = [s for s in steps if not _internal(s["step_path"])]
+    result: dict[str, Any] = {
         "run": _summary(tree[0]),
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
-        "steps": [_step_view(s) for s in steps if not _internal(s["step_path"])],
+        "steps": [_step_view(s) for s in shown],
         "invocations": invocations,
         "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
+    result["console"] = console.detail_view(snapshot, shown, invocations)
+    return result
 
 
 def _internal(step_path: str) -> bool:

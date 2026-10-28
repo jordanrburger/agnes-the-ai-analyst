@@ -5935,8 +5935,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Who applies a memory proposal. review (default): a person decides every one. "
                 "Under auto, a create or update proposal is applied without a person only when "
                 "its memory check verified it, at least min_distinct_users people support it, it "
-                "names one domain and its audience is not narrower than everyone. Retirements and "
-                "conflicts always wait for a person."
+                "names one domain and its audience is not narrower than everyone. A conflict applies without "
+                "a reviewer only when a decision owner of every domain it touches wrote and confirmed the "
+                "newer statement themselves, its memory check verified it, it names one domain and it reaches "
+                "everyone; every other conflict and every retirement waits for a person."
             ),
         },
         "min_distinct_users": {
@@ -7010,6 +7012,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "configured mail relay. OFF by default. Off: the email actions do not exist."
             ),
         },
+        "workflow_shared_agents": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_shared_agents", False),
+            "hint": (
+                "Other people's agents in workflows: a person can lend an agent to run or approve named steps "
+                "of one workflow; activation copies it into an agent of the workflow's owner. Needs "
+                "agent_workflows. OFF by default. Off: such workflows are not ready and their steps and "
+                "approvals stop. Read on every call."
+            ),
+        },
         "workflow_data_reads": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_data_reads", False),
@@ -7123,6 +7135,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stdio server only. Codex is unaffected by this switch. The CLI "
                 "learns the value from the X-Agnes-Accepts header on its next "
                 "agnes update."
+            ),
+        },
+        "facts_exclude_paths": {
+            "kind": "bool",
+            "default": _flag_default("features", "facts_exclude_paths", False),
+            "hint": (
+                "Let admins keep SharePoint paths (globs per connection) out of fact extraction and prune "
+                "the claims those paths already contributed. OFF by default."
             ),
         },
         "memory_curator_tools": {

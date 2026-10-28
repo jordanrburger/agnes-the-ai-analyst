@@ -8,7 +8,7 @@ from typing import Any
 
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
-from src.workflows import rights
+from src.workflows import rights, shared_agents
 from src.workflows.errors import NotEligible, WorkflowError
 
 logger = logging.getLogger(__name__)
@@ -189,11 +189,22 @@ def grant_consent(
         raise WorkflowError("no such workflow")
     if workflow["owner_user_id"] is None:
         raise WorkflowError("the workflow has no owner; an administrator has to assign one first")
-    connection = rights.norm_connection(connection)
     if not operations:
         raise ConsentInvalid("name at least one operation")
     if resources is not None and len(resources) > MAX_RESOURCES:
         raise ConsentInvalid(f"at most {MAX_RESOURCES} resources")
+    if shared_agents.is_agent_connection(connection):
+        return _grant_lent_agent(
+            person_user_id=person_user_id,
+            workflow=workflow,
+            artifact_id=artifact_id,
+            slug=shared_agents.slug_of(connection),
+            operations=operations,
+            expires_at=expires_at,
+            succession_allowed=succession_allowed,
+            clock=clock,
+        )
+    connection = rights.norm_connection(connection)
     match: ConsentRequirement | None = None
     for definition in _candidate_definitions(artifact_id):
         for req in required_consents(definition):
@@ -248,6 +259,69 @@ def grant_consent(
         "consent_granted",
         f"granted {row['id']}",
     )
+    row["reactivation_required"] = _has_active(artifact_id)
+    return row
+
+
+def _grant_lent_agent(
+    *,
+    person_user_id: str,
+    workflow: dict[str, Any],
+    artifact_id: str,
+    slug: str,
+    operations: list[str],
+    expires_at: datetime | None,
+    succession_allowed: bool,
+    clock: datetime,
+) -> dict[str, Any]:
+    from src.repositories import workflow_authority_repo
+
+    if not shared_agents.enabled():
+        raise ConsentNotRequested("lending an agent to a workflow is switched off")
+    asked: tuple[str, ...] = ()
+    for definition in _candidate_definitions(artifact_id):
+        found = [
+            req
+            for req in shared_agents.lent_requirements(definition, workflow["owner_user_id"])
+            if req.person_user_id == person_user_id and req.slug == slug
+        ]
+        if found:
+            asked = tuple(sorted({op for req in found for op in req.operations}))
+            break
+    if not asked:
+        raise ConsentNotRequested("this workflow does not ask you to lend that agent")
+    for op in operations:
+        if not shared_agents.covers(asked, op):
+            raise ConsentInvalid(f"the workflow does not ask to use the agent for {op}")
+    result, agent = rights.agent_rights(person_user_id, slug)
+    if not result.ok or agent is None:
+        raise ConsentConnectionUnavailable(result.message)
+    try:
+        shared_agents.build_spec(agent, person_user_id)
+    except shared_agents.SpecRefused as exc:
+        raise ConsentConnectionUnavailable(str(exc)) from exc
+    expiry = expires_at
+    if expiry is not None and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=UTC)
+    if expiry is not None and expiry <= clock:
+        raise ConsentInvalid("the consent would already be expired")
+    scope = {
+        "kind": shared_agents.CONSENT_KIND,
+        "operations": list(operations),
+        "agent_id": agent["id"],
+        "discloses_instructions": True,
+        "disclosure": shared_agents.DISCLOSURE,
+    }
+    row = workflow_authority_repo().grant_consent(
+        artifact_id=artifact_id,
+        person_user_id=person_user_id,
+        connection_ref=shared_agents.agent_connection(slug),
+        scope=scope,
+        expires_at=expiry,
+        succession_allowed=succession_allowed,
+        expected_owner=workflow["owner_user_id"],
+    )
+    _notify_owner(workflow["owner_user_id"], person_user_id, artifact_id, "consent_granted", f"granted {row['id']}")
     row["reactivation_required"] = _has_active(artifact_id)
     return row
 

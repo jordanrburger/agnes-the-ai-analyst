@@ -9836,6 +9836,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prune Excluded Facts
+         * @description Remove the fact-graph evidence of documents this connection's
+         *     ``exclude_paths`` now keeps out of fact extraction, in bounded chunks.
+         *
+         *     Each call deletes the claims of up to ``max_files`` excluded files that
+         *     still carry claims. Once none are left, each call instead removes up to
+         *     ``sweep_limit`` edges and nodes left with no evidence, using the same
+         *     rule and 15-minute grace period as the end-of-pass orphan sweep. Call it
+         *     repeatedly until ``done`` is true; ``agnes admin sharepoint
+         *     facts-prune-excluded`` does that loop. ``dry_run`` returns the counts
+         *     (``files_excluded``, ``files_with_claims``, ``claims``) and writes
+         *     nothing. A collection another SharePoint connection also routes into is
+         *     left alone, because its claims may come from that connection's passes.
+         *
+         *     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
+         *     is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
+         *     ``exclude_paths``; ``409 facts_extraction_running`` while a
+         *     facts-extraction pass runs for it and ``409 facts_batch_in_flight`` while
+         *     any of its documents sit in a submitted batch, so no extraction result
+         *     can land after the prune.
+         */
+        post: operations["prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims": {
         parameters: {
             query?: never;
@@ -35513,6 +35551,24 @@ export interface components {
             /** Ts */
             ts: string;
         };
+        /** ActivityOut */
+        ActivityOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Attempts */
+            attempts?: number | null;
+            /** Kind */
+            kind: string;
+            /** Run Id */
+            run_id: string;
+            /** State */
+            state?: string | null;
+            /** Step Path */
+            step_path?: string | null;
+        };
         /** ActivityPrompts */
         ActivityPrompts: {
             /** Per Session */
@@ -48421,6 +48477,8 @@ export interface components {
         FactsConfigPatch: {
             /** Cache User Turn */
             cache_user_turn?: boolean | null;
+            /** Exclude Paths */
+            exclude_paths?: string[] | null;
             /** Provider */
             provider?: string | null;
             /** Retry Mode */
@@ -48448,6 +48506,71 @@ export interface components {
              * @description Hard ceiling for this one run, seconds (0 = unbounded). Its OWN budget — see connectors.sharepoint.facts_extraction.run_standalone_facts_extraction's docstring for why this is never the crawl's extraction.timeout_s.
              */
             timeout_s?: number | null;
+        };
+        /**
+         * FactsPruneExcludedRequest
+         * @description Body for ``POST …/facts/prune-excluded``. ``dry_run`` counts without
+         *     writing; ``max_files`` bounds how many files' claims one call deletes;
+         *     ``sweep_limit`` bounds how many orphaned edges and nodes one call
+         *     removes once no excluded file has claims left.
+         */
+        FactsPruneExcludedRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Max Files
+             * @default 2000
+             */
+            max_files: number;
+            /**
+             * Sweep Limit
+             * @default 20000
+             */
+            sweep_limit: number;
+        };
+        /**
+         * FactsPruneExcludedResult
+         * @description What one ``POST …/facts/prune-excluded`` call found and did. A dry
+         *     run reports ``files_excluded``, ``files_with_claims`` and ``claims``; a
+         *     real call reports what it deleted and swept and whether it is ``done``.
+         *     ``shared_collections_skipped`` counts collections another connection
+         *     also routes into, which a prune leaves alone.
+         */
+        FactsPruneExcludedResult: {
+            /** Claims */
+            claims?: number | null;
+            /** Claims Deleted */
+            claims_deleted?: number | null;
+            /** Connection Id */
+            connection_id?: string | null;
+            /** Done */
+            done?: boolean | null;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Edges Swept */
+            edges_swept?: number | null;
+            /** Files Excluded */
+            files_excluded?: number | null;
+            /** Files Pruned */
+            files_pruned?: number | null;
+            /** Files With Claims */
+            files_with_claims?: number | null;
+            /** More Files */
+            more_files?: boolean | null;
+            /** Nodes Swept */
+            nodes_swept?: number | null;
+            /** Patterns */
+            patterns: number;
+            /**
+             * Shared Collections Skipped
+             * @default 0
+             */
+            shared_collections_skipped: number;
+            /** Sweep Skipped */
+            sweep_skipped?: boolean | null;
         };
         /**
          * FactsResetNoClaimsRequest
@@ -59066,6 +59189,17 @@ export interface components {
             /** Linked */
             linked: boolean;
         };
+        /** ProgressOut */
+        ProgressOut: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Current */
+            current: string[];
+            /** Finished */
+            finished: number;
+        };
         /**
          * ProjectionMapRequest
          * @description Which materialized columns carry a linked app's id / url / name.
@@ -61003,6 +61137,17 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** RunBudgetOut */
+        RunBudgetOut: {
+            /** Accounted Usd */
+            accounted_usd: string;
+            /** Includes Reserved */
+            includes_reserved: boolean;
+            /** Reserved Usd */
+            reserved_usd: string;
+            /** Settled Usd */
+            settled_usd: string;
+        };
         /** RunCard */
         RunCard: {
             /** Body */
@@ -61100,6 +61245,65 @@ export interface components {
             /** Topic Title */
             topic_title?: string | null;
         };
+        /** RunConsoleDetailOut */
+        RunConsoleDetailOut: {
+            /** Activity */
+            activity: components["schemas"]["ActivityOut"][];
+            /**
+             * Activity Truncated
+             * @default false
+             */
+            activity_truncated: boolean;
+            budget: components["schemas"]["RunBudgetOut"];
+            /** Definition */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Definition Version */
+            definition_version?: number | null;
+            /** Initiator Name */
+            initiator_name?: string | null;
+            progress: components["schemas"]["ProgressOut"];
+        };
+        /** RunConsoleOut */
+        RunConsoleOut: {
+            /** Activation Id */
+            activation_id: string;
+            /** Artifact Id */
+            artifact_id: string;
+            budget?: components["schemas"]["RunBudgetOut"] | null;
+            /** Cancel Requested At */
+            cancel_requested_at?: string | null;
+            /** Created */
+            created?: boolean | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Initiator Name */
+            initiator_name?: string | null;
+            /** Initiator User Id */
+            initiator_user_id?: string | null;
+            /** Mode */
+            mode: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Seeded From Run Id */
+            seeded_from_run_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state: string;
+            /** Trigger Kind */
+            trigger_kind: string;
+        };
         /** RunConversationResponse */
         RunConversationResponse: {
             /** Live */
@@ -61118,8 +61322,9 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
-        /** RunDetailOut */
-        RunDetailOut: {
+        /** RunDetailConsoleOut */
+        RunDetailConsoleOut: {
+            console?: components["schemas"]["RunConsoleDetailOut"] | null;
             /** Invocations */
             invocations: {
                 [key: string]: unknown;
@@ -61159,10 +61364,21 @@ export interface components {
             /** Label */
             label: string;
         };
-        /** RunListOut */
-        RunListOut: {
+        /** RunListConsoleOut */
+        RunListConsoleOut: {
             /** Data */
-            data: components["schemas"]["RunOut"][];
+            data: components["schemas"]["RunConsoleOut"][];
+            next_schedule?: components["schemas"]["RunNextScheduleOut"] | null;
+        };
+        /** RunNextScheduleOut */
+        RunNextScheduleOut: {
+            /** Next At */
+            next_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "due" | "paused" | "inactive" | "previous_open";
         };
         /**
          * RunNowOut
@@ -70453,6 +70669,11 @@ export interface components {
             artifact_status?: string | null;
             /** Authority Epoch */
             authority_epoch: number;
+            /**
+             * Can Manage
+             * @default false
+             */
+            can_manage: boolean;
             /**
              * Deputy View
              * @default false
@@ -91507,6 +91728,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FactsPruneExcludedRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactsPruneExcludedResult"];
                 };
             };
             /** @description Not authenticated */
@@ -138677,7 +138949,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunDetailOut"];
+                    "application/json": components["schemas"]["RunDetailConsoleOut"];
                 };
             };
             /** @description Not authenticated */
@@ -139846,7 +140118,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunListOut"];
+                    "application/json": components["schemas"]["RunListConsoleOut"];
                 };
             };
             /** @description Not authenticated */
