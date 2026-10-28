@@ -292,6 +292,25 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   call fails, the agent is told that the connection to that source in Agnes
   failed, not the service behind it. The last check needs Postgres; on an
   instance still on the older storage it reads **Unavailable**.
+  An MCP server can send **instructions** when Agnes connects to it, for
+  example "ask which deal this chat is about before calling anything else".
+  With **MCP Source instructions** turned on in
+  [Instance settings](/admin/server-config), Agnes keeps the latest text each
+  source sends and shows it in the **Instructions** section of the source's
+  page (run **Test connection** to read it the first time). Nothing reaches the
+  model until you **Approve** that exact text. From then on the model gets it,
+  marked as coming from that source and applying only to its tools, wherever
+  the person or agent can use the source's tools: Claude Desktop, Claude Code
+  or claude.ai connected to Agnes, web chat and agent runs. A Per-user MCP
+  Source's text is whatever its server sent to the last person who connected,
+  so read it before approving. When the source starts sending different text,
+  the page marks what changed and the earlier approved text stays in use until
+  you approve the new one; **Stop delivering** withdraws it. Pointing the
+  source at another server drops its instructions, approval included. Agnes keeps the
+  first 4000 characters of each source's text. A client reads the instructions
+  when it connects, so people see a change after they reconnect or start a new
+  chat. From the command line: `agnes admin mcp source instructions
+  show|approve|revoke <source>`. Needs Postgres.
   From the command line, `agnes admin mcp source add <name>` takes a name of
   letters, digits and underscores that does not start with a digit, at most
   64 characters (`crm_internal`, not `crm-internal`). To register one tool

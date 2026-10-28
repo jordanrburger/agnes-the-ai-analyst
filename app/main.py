@@ -653,6 +653,7 @@ from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.admin_mcp import router as admin_mcp_router
 from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
+from app.api.admin_mcp_source_instructions import router as admin_mcp_source_instructions_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
@@ -3874,6 +3875,7 @@ def create_app() -> FastAPI:
     app.include_router(data_packages_router)
     app.include_router(admin_mcp_router)
     app.include_router(admin_mcp_member_access_router)
+    app.include_router(admin_mcp_source_instructions_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_wallet_secrets_router)

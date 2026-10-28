@@ -1139,6 +1139,10 @@ _Avoid_: MCP integration, connector, data source
 An MCP Source whose tools run with each person's own credential instead of one shared credential; each person connects it under My connections. Once it has enabled tools, the admin list shows its status as *Per user*, because whether it is connected depends on the person, not on the source.
 _Avoid_: personal source, user-scoped connection
 
+**MCP Source instructions**:
+The text an MCP Source's server sends Agnes when Agnes connects, telling the model how to use that server's tools. Agnes keeps the latest text and delivers it only once an admin has approved that exact text, labelled as coming from the source, and only to people and agents who can use the source's tools. A change upstream waits for a new approval while the approved text stays in use.
+_Avoid_: server instructions, source prompt, upstream instructions
+
 **Member Access**:
 An admin's standing rule on one MCP Source: these groups get every tool it offers, including tools found later when one of them connects their account. Write tools are included only when the admin allows them. Members of those groups can connect to the source before any of its tools are known.
 _Avoid_: Auto-grant, enablement, source policy

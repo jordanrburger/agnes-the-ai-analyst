@@ -2787,6 +2787,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_source_instructions",
+        purpose="rollout",
+        issue=5623,
+        introduced="2026-10-26",
+        config_keys=("features", "mcp_source_instructions"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "MCP Source instructions: Agnes keeps the instructions an MCP Source's server sends when Agnes "
+            "connects to it, and shows them on the source's admin page. Once an admin approves that text for "
+            "a source, the model receives it, labelled as coming from that source, wherever the caller can "
+            "see the source's tools: the Agnes MCP server (Claude Desktop, Claude Code, claude.ai), web chat "
+            "and agent runs. Off: nothing is kept or delivered and `PUT "
+            "/api/admin/mcp-sources/{source_id}/instructions` answers 404. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="telemetry_health",
         purpose="rollout",
         issue=5705,

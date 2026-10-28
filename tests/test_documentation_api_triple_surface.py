@@ -3465,6 +3465,19 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
+    "/api/admin/mcp-sources/{source_id}/instructions": (
+        "shows the instructions an MCP source's server sent and approves or revokes "
+        "their delivery to the model. Reachable via `agnes admin mcp source "
+        "instructions show|approve|revoke`; never MCP-exposed, because approving "
+        "text that is then sent to models is a decision for a person, not for a "
+        "model holding an admin token"
+    ),
+    "/api/mcp/passthrough/instructions": (
+        "read by the stdio MCP server (`agnes mcp`, cli/mcp/_dynamic_passthrough.py) "
+        "at startup and added to its own server instructions; the Agnes MCP "
+        "server delivers the same block in its initialize reply, so there is no "
+        "tool or CLI command for a person to call"
+    ),
     "/api/admin/mcp-sources/{source_id}/member-access": (
         "enables an MCP source for groups and grants them every tool it offers, "
         "now and as members connect — an RBAC widening write. Reachable via "

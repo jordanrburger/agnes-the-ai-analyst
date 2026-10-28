@@ -8929,6 +8929,21 @@
         "title": "ApprovalPreview",
         "type": "object"
       },
+      "ApproveInstructionsRequest": {
+        "properties": {
+          "received_sha": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Received Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "received_sha"
+        ],
+        "title": "ApproveInstructionsRequest",
+        "type": "object"
+      },
       "ArchiveSessionBody": {
         "properties": {
           "archived": {
@@ -54335,6 +54350,16 @@
             "title": "Id",
             "type": "string"
           },
+          "instructions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceInstructions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "last_check": {
             "$ref": "#/components/schemas/MCPSourceLastCheck"
           },
@@ -54526,6 +54551,119 @@
           "skipped_disabled"
         ],
         "title": "MCPSourceGrantResult",
+        "type": "object"
+      },
+      "MCPSourceInstructions": {
+        "description": "What an MCP Source's server sent as its instructions at the last connection that changed them, and which\ntext an admin approved for delivery to the model.",
+        "properties": {
+          "approved": {
+            "default": false,
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "approved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "approved_is_current": {
+            "default": false,
+            "title": "Approved Is Current",
+            "type": "boolean"
+          },
+          "approved_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Text"
+          },
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "limit_chars": {
+            "default": 0,
+            "title": "Limit Chars",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "received": {
+            "default": false,
+            "title": "Received",
+            "type": "boolean"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "received_chars": {
+            "default": 0,
+            "title": "Received Chars",
+            "type": "integer"
+          },
+          "received_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Sha"
+          },
+          "received_text": {
+            "default": "",
+            "title": "Received Text",
+            "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "title": "MCPSourceInstructions",
         "type": "object"
       },
       "MCPSourceIntrospection": {
@@ -68058,6 +68196,18 @@
           "name"
         ],
         "title": "PanelChannel",
+        "type": "object"
+      },
+      "PassthroughInstructionsDTO": {
+        "description": "The approved MCP Source instructions for the sources whose tools the caller sees, composed.",
+        "properties": {
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
+          }
+        },
+        "title": "PassthroughInstructionsDTO",
         "type": "object"
       },
       "PassthroughToolDTO": {
@@ -122095,6 +122245,200 @@
         ]
       }
     },
+    "/api/admin/mcp-sources/{source_id}/instructions": {
+      "delete": {
+        "description": "Stop delivering this MCP Source's instructions to the model. The received text stays on record.",
+        "operationId": "revoke_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Mcp Source Instructions",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
+      "get": {
+        "description": "The instructions this MCP Source's server sent when Agnes last connected, and the approved text the model\nreceives. Nothing is delivered until an admin approves it; a change upstream is kept here and waits for a new\napproval while the approved text stays in use.",
+        "operationId": "get_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceInstructions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Source Instructions",
+        "tags": [
+          "admin-mcp"
+        ]
+      },
+      "put": {
+        "description": "Approve the instructions this MCP Source sent, so the model receives them wherever the caller sees the\nsource's tools. `received_sha` must name the text you reviewed; 409 when the source has sent different text\nsince.",
+        "operationId": "approve_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveInstructionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceInstructions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Mcp Source Instructions",
+        "tags": [
+          "admin-mcp"
+        ]
+      }
+    },
     "/api/admin/mcp-sources/{source_id}/introspect": {
       "post": {
         "description": "Live-connect to the source and list its tools verbatim.",
@@ -173583,6 +173927,62 @@
         "summary": "Oauth Connect Callback",
         "tags": [
           "mcp-oauth-connect"
+        ]
+      }
+    },
+    "/api/mcp/passthrough/instructions": {
+      "get": {
+        "description": "The instructions admins approved for the MCP Sources whose tools ``GET /tools`` lists to this caller, as\none block the stdio MCP server (``agnes mcp``) adds to its own server instructions.",
+        "operationId": "list_passthrough_instructions_api_mcp_passthrough_instructions_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassthroughInstructionsDTO"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Passthrough Instructions",
+        "tags": [
+          "mcp-passthrough"
         ]
       }
     },

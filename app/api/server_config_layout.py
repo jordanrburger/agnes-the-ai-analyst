@@ -2467,6 +2467,15 @@ FIELDS: dict[str, _Field] = {
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
         "control": "toggle",
     },
+    "features.mcp_source_instructions": {
+        "label": "Send MCP Source instructions to the model",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Keeps the instructions each MCP Source's server sends and shows them on the source's page. "
+        "Once an admin approves the text, the model receives it with that source's tools.",
+        "control": "toggle",
+    },
     "features.agnes_private_everywhere": {
         "label": "Mark sessions private in any folder",
         "area": "privacy",
