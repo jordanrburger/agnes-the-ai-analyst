@@ -5446,8 +5446,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflow-tasks — `GET` the workflow steps waiting for the caller's answer: `{data: [{id, artifact_id, run_id, step, task, answer_schema, test_run, expires_at, created_at}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit; `?q=` keeps the tasks whose step name or question holds every word, any case, also before the limit). A task belongs to the person a `human` step names in its bindings, and to nobody else: not the owner, not a deputy. `answer_schema` is the JSON Schema the answer must fit (always an object); `task` is untrusted text written by the workflow's author. A test run gives the task to the person who started the test (`test_run` is true). Needs the `agent_workflows` switch. CLI `agnes workflow tasks`, MCP `workflow_tasks`.
 - /api/workflow-tasks/{task_id} — `GET` one task for the person it was given to, with the workflow's title: the same fields as the list plus `workflow_title` and `state`. It needs no access to the workflow itself; anyone else gets `404`. The Inbox item links to the web page that uses it, `/workflow-tasks/<id>`.
 - /api/workflow-tasks/{task_id}/answer — `POST {answer: {...}}` answers one task. Interactive web session only (a PAT, agent or chat credential gets `403`); `403 not_eligible` for anyone but the named person; `409 task_closed` when the task was already answered, expired or cancelled; `422 invalid_answer` when the answer does not fit `answer_schema` (the task stays open). The run continues within a moment. Audited as `workflow.task.answer`; the answer itself is not recorded in the audit log. No CLI command or MCP tool answers.
-- /api/workflows/{artifact_id}/readiness — `GET ?version=&probe=&acknowledged=` (owner or an active deputy; `404` for anyone else who cannot open the workflow): the readiness check, `{ready, version_number, digest, authority_epoch, checks: [{code, status, kind, message, path, subject}], disclosure: {acknowledgements_required, blocked}, duration_ms, probed_connections}`. `status` is `ok`, `red` or `unknown`; only an all-`ok` report is ready. Local checks (definition valid, bindings resolve, agents ready, contracts current, dollar cap present, step profiles enforceable, consents given, disclosures acknowledged, nested workflows active) plus a bounded live check of each connection (a recent healthy observation is reused). Costs no model tokens. CLI `agnes workflow readiness`, MCP `workflow_readiness`.
-- /api/workflows/{artifact_id}/activation — `POST {version?, acknowledged?}` (owner only, a person, never an agent): `200` with the activation `{id, version_number, definition_digest, authority_epoch, state, acknowledgements}`, or `422 not_ready` carrying the readiness report. `acknowledged` lists the `pair_id` of every disclosure the owner accepts. `409` when the active activation, the digest or the authority epoch moved since the check, or the workflow is paused. CLI `agnes workflow activate`, MCP `workflow_activate`.
+- /api/workflows/{artifact_id}/readiness — `GET ?version=&probe=&acknowledged=` (owner or an active deputy; `404` for anyone else who cannot open the workflow): the readiness check, `{ready, version_number, digest, authority_epoch, current_activation_id, changes: {against_version, against_activation_id, steps: [{name, change}], other} (null in a deputy's reduced view), checks: [{code, status, kind, message, path, subject}], disclosure: {acknowledgements_required, blocked}, duration_ms, probed_connections}`. `status` is `ok`, `red` or `unknown`; only an all-`ok` report is ready. Local checks (definition valid, bindings resolve, agents ready, contracts current, dollar cap present, step profiles enforceable, consents given, disclosures acknowledged, nested workflows active) plus a bounded live check of each connection (a recent healthy observation is reused). Costs no model tokens. CLI `agnes workflow readiness`, MCP `workflow_readiness`.
+- /api/workflows/{artifact_id}/activation — `POST {version?, acknowledged?, note?, expected_active_activation_id?}` (owner only, a person, never an agent): `200` with the activation `{id, version_number, definition_digest, authority_epoch, state, acknowledgements, note}`, or `422 not_ready` carrying the readiness report. `acknowledged` lists the `pair_id` of every disclosure the owner accepts. `note` is trimmed (blank becomes null), at most 500 characters, no control characters other than newline and tab (`422` otherwise), and is visible to everyone who can open the workflow. `expected_active_activation_id` is the `current_activation_id` the readiness check showed: omitted skips the check, an explicit `null` means nothing was active, and any other mismatch is `409 active_changed`. `409` also when the digest or the authority epoch moved since the check, or the workflow is paused. Returning to an earlier version is activating it. CLI `agnes workflow activate`, MCP `workflow_activate`.
   `DELETE` (owner only) retires the active activation, `204`; a saved version is kept as evidence. CLI `agnes workflow deactivate`, MCP `workflow_deactivate`.
 - /api/workflows/{artifact_id}/pause — `POST` (owner or an active deputy): `{paused, changed, by, paused_reason}`. A deputy's pause is stored under the deputy's identity and the owner is notified. CLI `agnes workflow pause`, MCP `workflow_pause`.
 - /api/workflows/{artifact_id}/resume — `POST` (owner; a deputy only after a pause the owner or a failure limit set; `403 not_eligible` otherwise, `403` while the artifact is in the bin): `{paused, changed, by}`. CLI `agnes workflow resume`, MCP `workflow_resume`.
@@ -8033,9 +8033,17 @@ read access to it. `PUT /{slug}/tables/{table}` declares a new table
 (`{"columns": [{"name", "type"}], "primary_key"?, "description"?}`, 201) or
 additively evolves an existing one (200, `columns_added` lists the new
 column names) — a type change or column removal fails 409
-`schema_incompatible`; `rebuild` is `"ok"` or `"pending"` (the table is
-declared, but the master-view refresh failed and is retried by the next
-declaration/append on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
+`schema_incompatible`. The call answers once the declaration is stored and
+never waits for the master-view refresh: `rebuild` is `"pending"` when the
+declaration changed what the view must show (a new table, an added column, a
+repaired catalog row, or an earlier refresh still owed) and a
+`data-app-tables-rebuild` worker job was queued for it, `"ok"` when nothing was
+owed. While it is pending, appends to the table already work, the view of a
+new table does not exist yet, and an added column is only guaranteed to be
+queryable after the refresh; `GET /{slug}/tables/{table}` reports the same
+`rebuild` field (tracked per app, so every table of the app reads `"pending"`
+while any change on it is) until the job lands (a failed job is retried, then picked up
+by the next declaration on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
 (`{"rows": [...], "idempotency_key"?: "<≤128 chars>"}` — every value a scalar
 or null); rows land as an immutable parquet part carrying
 `_submission_id`/`_submitted_at`/`_submitted_by` alongside the declared
@@ -8047,8 +8055,8 @@ so a retry never duplicates), so the table is queryable
 through the normal catalog/`agnes query` path immediately (`query_mode:
 "local"`, `server_only: true` — synced server-side, never distributed to
 `agnes pull`). `GET /{slug}/tables` / `GET /{slug}/tables/{table}` return the
-declaration plus running stats (`row_count`/`size_bytes`/`part_count`) —
-never row content. `DELETE /{slug}/tables/{table}` removes the parquet,
+declaration plus running stats (`row_count`/`size_bytes`/`part_count`) and
+`rebuild`, never row content. `DELETE /{slug}/tables/{table}` removes the parquet,
 `table_registry` row, and declaration (refused with `409 table_in_data_packages`, listing the packages the caller may see, while the table belongs to any data package); an admin may also purge an orphaned
 declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 `tables_max_rows_per_request`, `tables_max_bytes_per_app`, etc.) come from

@@ -85,7 +85,7 @@ group "Marketplace, store and library" {
 
 group "Data apps" {
     apiDataApps = component "Hosted data apps" "The hosted data apps control plane (deploy, readiness, app-owned tables, idle reaping), git smart HTTP for app repositories, and the /apps/<slug> ingress that checks RBAC on every request, wakes a sleeping app and bridges HTTP and WebSocket to its container; plus the container spec, which gives an app no route out except its egress proxy. Only apps-runner touches Docker." "FastAPI"
-    apiDataAppTables = component "Data app tables write-back" "App-owned tables: validates names and column types, writes parquet parts and the extract.duckdb view through atomic publish under a file lock, then rebuilds that source's views from the request process. The only data-apps module that writes parquet." "Python, DuckDB"
+    apiDataAppTables = component "Data app tables write-back" "App-owned tables: validates names and column types, writes parquet parts and the extract.duckdb view through atomic publish under a file lock, then records the view rebuild it owes and queues it as a data-app-tables-rebuild job instead of rebuilding in the request; an append refreshes on a debounce timer. The only data-apps module that writes parquet." "Python, DuckDB"
 }
 
 group "Admin and observability" {

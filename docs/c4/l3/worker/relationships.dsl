@@ -31,6 +31,7 @@ wkRuntime -> wkWorkflowWatcher "workflow-sweep counts failures, workflow-watch e
 wkRuntime -> wkSessionAnalysis "session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, conversation-export and client-session projection" "in-process"
 wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extract" "in-process"
 wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" "in-process"
+wkRuntime -> apiDataAppTables "data-app-tables-rebuild runs the owed view rebuild" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
 wkRuntime -> apiJiraConnector "jira-refresh updates _meta; jira-org-refresh rebuilds organizations" "in-process"
 wkRuntime -> apiNotify "admin-queue-notifications and sharepoint-crawl-watch" "in-process"

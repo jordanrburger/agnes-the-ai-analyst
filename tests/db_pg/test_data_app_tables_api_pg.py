@@ -43,7 +43,7 @@ def _write_data_apps_config(data_dir, **overrides) -> None:
 
 
 @pytest.fixture
-def env(state_backend, seeded_app_both):
+def env(state_backend, seeded_app_both, data_app_table_rebuilds):
     """``seeded_app_both`` plus data_apps enabled, an owner/other user pair,
     and one seeded app (``survey``) owned by ``owner1``. PG-only: the
     fixture itself skips the DuckDB param — every test that depends on it
@@ -75,6 +75,7 @@ def env(state_backend, seeded_app_both):
 
     return {
         **seeded_app_both,
+        "run_owed_rebuilds": data_app_table_rebuilds,
         "owner_token": create_access_token("owner1", "owner@test.local"),
         "other_token": create_access_token("other1", "other@test.local"),
         "app_id": app_id,
@@ -338,6 +339,7 @@ class TestAppendAndQuery:
             headers=_auth(env["owner_token"]),
         )
         view = declare.json()["view"]
+        env["run_owed_rebuilds"]()
 
         resp = client.post(
             f"/api/data-apps/{env['slug']}/tables/answers/rows",
@@ -444,6 +446,7 @@ class TestViewerAssertion:
             json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
             headers=_auth(env["owner_token"]),
         )
+        env["run_owed_rebuilds"]()
 
         monkeypatch.setattr(mod, "verify_viewer_assertion", lambda row, token: {"email": "viewer@test.local"})
         resp = client.post(
@@ -500,6 +503,7 @@ class TestViewerAssertion:
             headers=_auth(env["owner_token"]),
         )
         assert resp.status_code in (200, 201), resp.text
+        env["run_owed_rebuilds"]()
 
     def test_a_viewer_token_writes_as_the_verified_viewer(self, env):
         client = env["client"]
@@ -581,6 +585,7 @@ class TestViewerAssertion:
             json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
             headers=_auth(env["owner_token"]),
         )
+        env["run_owed_rebuilds"]()
         client.post(
             f"/api/data-apps/{env['slug']}/tables/answers/rows",
             json={"rows": [{"q1": "a"}]},
@@ -1507,15 +1512,15 @@ class TestRebuildDurability:
         calls: list[tuple[str, bool]] = []
         script = list(outcomes)
 
-        def fake(source, *, full_on_ducklake=False):
+        def fake(source, *, full=False):
             ok = script.pop(0) if script else True
-            calls.append((source, full_on_ducklake))
+            calls.append((source, full))
             return ok
 
         monkeypatch.setattr(tables_service, "_best_effort_rebuild", fake)
         return calls
 
-    def test_a_failed_rebuild_on_creation_is_reported_and_retried_by_an_unchanged_redeclare(self, env, monkeypatch):
+    def test_a_failed_owed_rebuild_stays_pending_and_an_unchanged_redeclare_queues_it_again(self, env, monkeypatch):
         from src.data_apps import tables, tables_service
 
         app_row = self._app_row(env)
@@ -1525,29 +1530,25 @@ class TestRebuildDurability:
         first = tables_service.declare_table(
             app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
         )
-        assert first["created"] is True
-        assert first["rebuild"] == "pending", "the table exists but its master view does not — say so"
+        assert first["created"] is True and first["rebuild"] == "pending"
+        env["run_owed_rebuilds"]()
         assert tables_service.pending_rebuild_sources() == [source]
+        assert tables_service.get_table(app_row["id"], "answers")["rebuild"] == "pending"
 
-        # The identical re-declare used to be a pure no-op; it is the natural
-        # retry for the owed rebuild.
         second = tables_service.declare_table(
             app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
         )
         assert second["created"] is False and second["columns_added"] == []
-        assert second["rebuild"] == "ok"
+        assert second["rebuild"] == "pending"
+        env["run_owed_rebuilds"]()
         assert [c[0] for c in calls] == [source, source]
         assert tables_service.pending_rebuild_sources() == []
 
-    def test_the_rest_response_carries_the_rebuild_state(self, env, monkeypatch):
-        self._flaky_rebuild(monkeypatch, [False])
-        resp = env["client"].put(
-            f"/api/data-apps/{env['slug']}/tables/answers",
-            json={"columns": self._COLS},
-            headers=_auth(env["owner_token"]),
+        third = tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
         )
-        assert resp.status_code == 201, resp.text
-        assert resp.json()["rebuild"] == "pending"
+        assert third["rebuild"] == "ok"
+        assert env["run_owed_rebuilds"]() == 0
 
     def test_a_failed_delete_rebuild_is_pending_and_the_sweep_recovers_it(self, env, monkeypatch):
         from src.data_apps import tables, tables_service
@@ -1558,17 +1559,17 @@ class TestRebuildDurability:
         tables_service.declare_table(
             app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
         )
+        env["run_owed_rebuilds"]()
 
         calls = self._flaky_rebuild(monkeypatch, [False])
         result = tables_service.delete_table(app_row["id"], "answers", actor_id="owner1")
         assert result["rebuild"] == "pending"
-        assert calls == [(source, True)], "a delete asks for the full rebuild (DuckLake stale-view semantics)"
+        env["run_owed_rebuilds"]()
+        assert calls == [(source, True)], "a delete asks for the full rebuild"
         assert tables_service.pending_rebuild_sources() == [source]
         rows, _ = audit_repo().query(action="data_app.table_delete", resource=f"data_app:{env['slug']}")
         assert rows and rows[0]["params"]["rebuild"] == "pending", "the audit row must not read as a clean success"
 
-        # Nothing to compact (the table is gone) — the sweep still runs the
-        # owed rebuild and clears the marker.
         resp = env["client"].post("/api/data-apps/compact-tables", headers=_auth(env["admin_token"]))
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -1583,7 +1584,7 @@ class TestRebuildDurability:
 
         app_row = self._app_row(env)
         source = tables.source_name_for(app_row["id"])
-        tables_service._mark_rebuild_pending(source)
+        tables_service._stamp_rebuild_owed(source)
 
         class _Boom:
             def rebuild(self):
@@ -1595,6 +1596,93 @@ class TestRebuildDurability:
         body = resp.json()
         assert body["rebuilt"] is False
         assert body["rebuild_pending"] == [source], "still owed — kept for the next pass"
+
+
+class TestDeclareDoesNotWaitForARebuild:
+    @staticmethod
+    def _rebuild_lock_held():
+        import threading
+
+        from src.orchestrator import rebuild_mutex
+
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with rebuild_mutex():
+                held.set()
+                release.wait(timeout=60)
+
+        thread = threading.Thread(target=hold, daemon=True)
+        thread.start()
+        assert held.wait(timeout=10)
+        return release, thread
+
+    @staticmethod
+    def _declare_in_thread(env, table: str, results: dict):
+        import threading
+
+        def call():
+            results[table] = env["client"].put(
+                f"/api/data-apps/{env['slug']}/tables/{table}",
+                json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+                headers=_auth(env["owner_token"]),
+            )
+
+        thread = threading.Thread(target=call, daemon=True)
+        thread.start()
+        return thread
+
+    def test_declares_return_while_a_rebuild_holds_the_lock(self, env):
+        release, holder = self._rebuild_lock_held()
+        results: dict = {}
+        try:
+            threads = [self._declare_in_thread(env, t, results) for t in ("answers", "scores")]
+            for thread in threads:
+                thread.join(timeout=20)
+            assert not any(t.is_alive() for t in threads), "a declaration waited for the rebuild lock"
+        finally:
+            release.set()
+            holder.join(timeout=10)
+        for table in ("answers", "scores"):
+            assert results[table].status_code == 201, results[table].text
+            assert results[table].json()["rebuild"] == "pending"
+
+    def test_an_owed_rebuild_is_queued_durably_and_lands_when_a_worker_runs_it(self, env):
+        from src.data_apps import tables, tables_service
+        from src.repositories import jobs_repo
+
+        resp = env["client"].put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        assert resp.status_code == 201, resp.text
+        view = resp.json()["view"]
+        source = tables.source_name_for(env["app_id"])
+
+        queued = jobs_repo().list(status="queued", kind=tables_service.REBUILD_JOB_KIND)
+        assert [j["payload_json"]["source"] for j in queued] == [source]
+        assert tables_service.pending_rebuild_sources() == [source]
+        shown = (
+            env["client"].get(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["owner_token"])).json()
+        )
+        assert shown["rebuild"] == "pending"
+        appended = env["client"].post(
+            f"/api/data-apps/{env['slug']}/tables/answers/rows",
+            json={"rows": [{"q1": "before-the-view"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        assert appended.status_code == 200, appended.text
+
+        assert env["run_owed_rebuilds"]() == 1
+        assert tables_service.pending_rebuild_sources() == []
+        q = env["client"].post("/api/query", json={"sql": f"SELECT q1 FROM {view}"}, headers=_auth(env["admin_token"]))
+        assert q.status_code == 200, q.text
+        assert q.json()["rows"] == [["before-the-view"]]
+        shown = (
+            env["client"].get(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["owner_token"])).json()
+        )
+        assert shown["rebuild"] == "ok"
 
 
 class TestRecoveredCompactionStats:

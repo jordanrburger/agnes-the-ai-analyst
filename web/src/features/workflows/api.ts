@@ -94,11 +94,22 @@ export function workflowsApi(api: ApiClient) {
           body: { base_version: base },
         }),
       ),
-    activate: (id: string, version: number, acknowledged: string[]): Promise<WorkflowActivation> =>
+    activate: (
+      id: string,
+      version: number,
+      acknowledged: string[],
+      note: string,
+      expectedActive: string | null,
+    ): Promise<WorkflowActivation> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/activation', {
           params: { path: { artifact_id: id } },
-          body: { version, acknowledged },
+          body: {
+            version,
+            acknowledged,
+            note,
+            expected_active_activation_id: expectedActive,
+          },
         }),
       ),
     deactivate: (id: string) =>

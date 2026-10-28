@@ -87,6 +87,7 @@ class TestRegisterAllKinds:
         "distribution-mirror",
         "analytics-rebuild",
         "collections-purge",
+        "data-app-tables-rebuild",
         "webhook-deliver",
         "artifact-webhook-deliver",
         "artifact-mention-deliver",

@@ -127,6 +127,14 @@ class DriftOut(BaseModel):
     current: str | None = None
 
 
+class LastActivationOut(BaseModel):
+    activation_id: str
+    activated_at: datetime
+    activated_by: str
+    note: str | None = None
+    state: str
+
+
 class WorkflowVersionOut(BaseModel):
     version_number: int
     digest: str
@@ -134,6 +142,7 @@ class WorkflowVersionOut(BaseModel):
     restored_from: int | None = None
     created_at: datetime
     contract_drift: list[DriftOut]
+    last_activation: LastActivationOut | None = None
     definition: dict[str, Any] | None = None
     yaml: str | None = None
 
