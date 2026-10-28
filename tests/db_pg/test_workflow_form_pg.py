@@ -280,7 +280,7 @@ def test_an_undeclared_key_is_refused_and_a_repeat_with_a_huge_number_is_the_sam
     assert (again.status_code, again.json()["run_id"]) == (200, first.json()["run_id"])
 
 
-def test_the_person_who_submitted_cannot_approve_but_may_reject(svc):
+def test_the_person_who_submitted_cannot_approve_but_may_reject(svc, switch):
     from datetime import UTC, datetime, timedelta
 
     from src.repositories import workflow_approvals_repo, workflow_dispatch_repo, workflow_runs_repo
