@@ -1,7 +1,8 @@
 {
   "apply": [
     "0423_workflow_restored_from",
-    "0424_workflow_jira_trigger"
+    "0424_workflow_jira_trigger",
+    "0425_cant_answer_reports"
   ],
-  "stamp": "0425_source_modified_at"
+  "stamp": "0426_source_modified_at"
 }
