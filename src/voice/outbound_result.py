@@ -252,7 +252,7 @@ def _decimal(raw: Any) -> Decimal | None:
         return None
 
 
-def summary_cost(row: dict[str, Any]) -> Decimal | None:
+def summary_cost(row: dict[str, Any], conn: Any = None) -> Decimal | None:
     try:
         from src.repositories import llm_calls_repo
 
@@ -261,6 +261,7 @@ def summary_cost(row: dict[str, Any]) -> Decimal | None:
             purposes=["phone_call_result"],
             since=row["created_at"],
             subject_id=str(row["id"]),
+            conn=conn,
         )
     except Exception:
         logger.warning("outbound call %s: the result model cost could not be read", row["id"], exc_info=True)
@@ -268,11 +269,11 @@ def summary_cost(row: dict[str, Any]) -> Decimal | None:
     return Decimal(str(value))
 
 
-def summary_component(row: dict[str, Any], llm_called: bool | None) -> Decimal | None:
+def summary_component(row: dict[str, Any], llm_called: bool | None, conn: Any = None) -> Decimal | None:
     if model_attempt_in_flight(row):
         return None
     stored = row.get("summary_cost_usd")
-    known = [v for v in (summary_cost(row), Decimal(str(stored)) if stored is not None else None) if v and v > 0]
+    known = [v for v in (summary_cost(row, conn), Decimal(str(stored)) if stored is not None else None) if v and v > 0]
     if known:
         return max(known)
     if llm_called or int(row.get("model_attempts_started") or 0) > 0:
@@ -382,8 +383,10 @@ def publish(row: dict[str, Any], result: dict[str, Any], llm_called: bool = Fals
     row = _repo().get(str(row["id"])) or row
     gemini, gemini_final, twilio, currency, twilio_final = external_costs(row, voice)
 
-    def resolve(locked: dict[str, Any]) -> tuple[Decimal | None, Decimal | None, str | None, Decimal | None, bool]:
-        summary = summary_component(locked, llm_called)
+    def resolve(
+        locked: dict[str, Any], conn: Any
+    ) -> tuple[Decimal | None, Decimal | None, str | None, Decimal | None, bool]:
+        summary = summary_component(locked, llm_called, conn)
         return gemini, twilio, currency, summary, gemini_final and twilio_final and summary is not None
 
     published = _repo().publish_result(str(row["id"]), result, state="done", now=now, resolve=resolve)

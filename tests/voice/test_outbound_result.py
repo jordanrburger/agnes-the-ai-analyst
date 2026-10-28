@@ -34,7 +34,7 @@ def row(**over) -> dict:
 @pytest.fixture(autouse=True)
 def _no_twilio(monkeypatch):
     monkeypatch.setattr(outbound, "_client", lambda: None)
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: None)
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: None)
 
 
 def test_a_quote_from_the_first_chunk_is_kept():
@@ -44,12 +44,12 @@ def test_a_quote_from_the_first_chunk_is_kept():
 
 
 def test_an_unknown_result_model_cost_is_not_treated_as_zero_and_blocks_finality(monkeypatch):
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: None)
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: None)
     costs = compute_costs(row(), None, llm_called=True)
     assert costs.summary is None and costs.final is False and costs.total() is None
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal(0))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal(0))
     assert compute_costs(row(), None, llm_called=True).final is False
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.004"))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal("0.004"))
     known = compute_costs(row(), None, llm_called=True)
     assert known.summary == Decimal("0.004") and known.final is True and known.total() == Decimal("0.004")
 
@@ -79,10 +79,10 @@ def test_a_timed_out_ring_is_no_answer_only_when_nobody_answered():
 
 
 def test_a_recorded_result_model_charge_is_counted_even_when_the_result_was_never_published(monkeypatch):
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.003"))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal("0.003"))
     costs = compute_costs(row(result=None), None)
     assert costs.summary == Decimal("0.003")
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal(0))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal(0))
     assert compute_costs(row(result=None, model_attempts_started=1, model_attempts_finished=1), None).summary is None
 
 
@@ -93,7 +93,7 @@ def test_the_day_old_estimate_uses_the_reserved_allowance_for_an_unknown_result_
 
 
 def test_a_result_model_attempt_in_flight_makes_the_summary_cost_unknown_until_it_finishes_or_ages_out(monkeypatch):
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.003"))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal("0.003"))
     now = datetime.now(UTC)
     running = row(result=None, model_attempts_started=2, model_attempts_finished=1, model_last_started_at=now)
     assert compute_costs(running, None).summary is None
@@ -106,7 +106,7 @@ def test_a_result_model_attempt_in_flight_makes_the_summary_cost_unknown_until_i
 def test_a_stored_summary_cost_never_hides_a_newer_ledger_charge_or_a_running_attempt(monkeypatch):
     now = datetime.now(UTC)
     stored = row(result=None, summary_cost_usd=Decimal("0.003"), model_attempts_started=1, model_attempts_finished=1)
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.007"))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal("0.007"))
     assert compute_costs(stored, None).summary == Decimal("0.007")
     running = {**stored, "model_attempts_started": 2, "model_last_started_at": now}
     assert compute_costs(running, None).summary is None

@@ -315,7 +315,7 @@ def test_the_result_is_published_once_with_only_callee_quotes_and_wakes_the_run(
             }
 
     monkeypatch.setattr(outbound_result, "_extractor", lambda: Extractor())
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda row: Decimal(0))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda row, conn=None: Decimal(0))
     env["kicks"].clear()
     stored = voice_outbound_calls_repo().get(row["id"])
     assert voice_calls_repo().get(voice_id)["chat_session_id"]
@@ -716,12 +716,12 @@ def test_a_result_model_attempt_still_running_keeps_the_cost_open_until_it_has_f
     repo.begin_model_attempt(row["id"], datetime.now(UTC))
     repo.end_model_attempt(row["id"])
     repo.begin_model_attempt(row["id"], datetime.now(UTC))
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.003"))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal("0.003"))
     publish_degraded(repo.get(row["id"]), "post_processing_timeout")
     assert reservation_states(env) == ["unknown"]
     assert repo.get(row["id"])["summary_cost_usd"] is None
     repo.end_model_attempt(row["id"])
-    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.007"))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal("0.007"))
     env["twilio"].info = {"CallStatus": "completed", "CallDuration": "42", "Price": "-0.0130", "PriceUnit": "USD"}
     reconcile_costs(datetime.now(UTC))
     assert reservation_states(env) == ["settled"]
@@ -763,7 +763,7 @@ def test_a_retry_that_races_the_publisher_either_counts_in_its_costs_or_never_ca
                 conn.execute(sa.text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")).scalar()
             )
 
-    def ledger(r):
+    def ledger(r, conn=None):
         inside.set()
         for _ in range(500):
             if retry_is_blocked():
@@ -786,3 +786,24 @@ def test_a_retry_that_races_the_publisher_either_counts_in_its_costs_or_never_ca
     final = repo.get(row["id"])
     assert final["state"] == "done" and final["model_attempts_started"] == 1
     assert Decimal(str(final["summary_cost_usd"])) == Decimal("0.003")
+
+
+def test_the_ledger_is_read_on_the_publishers_own_connection(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.repositories import voice_outbound_calls_repo
+    from src.voice.outbound import place
+    from src.voice.outbound_result import publish_degraded
+
+    class Ledger:
+        def cost_usd_since(self, *, conn=None, **kwargs):
+            assert conn is not None
+            return float(conn.execute(sa.text("SELECT 0.003")).scalar())
+
+    monkeypatch.setattr("src.repositories.llm_calls_repo", lambda: Ledger())
+    row = place(request(env), env["budget"])
+    repo = voice_outbound_calls_repo()
+    repo.begin_model_attempt(row["id"], datetime.now(UTC))
+    repo.end_model_attempt(row["id"])
+    publish_degraded(repo.get(row["id"]), "post_processing_timeout")
+    assert Decimal(str(repo.get(row["id"])["summary_cost_usd"])) == Decimal("0.003")

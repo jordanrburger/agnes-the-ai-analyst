@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 TERMINAL_STATES = ("done", "failed", "cancelled")
 OPEN_STATES = (
@@ -336,7 +336,9 @@ class VoiceOutboundCallsPgRepository:
         *,
         state: str,
         now: datetime,
-        resolve: Callable[[dict[str, Any]], tuple[Decimal | None, Decimal | None, str | None, Decimal | None, bool]],
+        resolve: Callable[
+            [dict[str, Any], Connection], tuple[Decimal | None, Decimal | None, str | None, Decimal | None, bool]
+        ],
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             locked = conn.execute(
@@ -347,7 +349,7 @@ class VoiceOutboundCallsPgRepository:
             current = dict(locked._mapping)
             if current["result"] is not None or current["state"] in TERMINAL_STATES:
                 return None
-            gemini, twilio, currency, summary, final = resolve(current)
+            gemini, twilio, currency, summary, final = resolve(current, conn)
             row = conn.execute(
                 sa.text(
                     "UPDATE voice_outbound_calls SET result = CAST(:result AS JSONB) || jsonb_build_object("

@@ -16,7 +16,7 @@ from tests.db_pg.test_workflows_pg import (  # noqa: F401
 pytestmark = pytest.mark.pg_only
 
 
-def NO_COSTS(row):
+def NO_COSTS(row, conn=None):
     return None, None, None, None, False
 
 
