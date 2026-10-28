@@ -7191,6 +7191,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "never reaches their chats. OFF by default: an admin sees every tool as usable by their agents."
             ),
         },
+        "knowledge_repository_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_repository_capture", False),
+            "hint": (
+                "Deliver personal notes drawn from a person's Personal Knowledge Repository, only to their own "
+                "private conversations on their default agent or an agent they own. Needs the Personal Knowledge "
+                "Repository and chat user memory. OFF by default: no such note is delivered anywhere."
+            ),
+        },
         "improvement_five_tabs": {
             "kind": "bool",
             "default": _flag_default("features", "improvement_five_tabs", False),
