@@ -161,6 +161,7 @@ class VoiceSession:
     TICK_S = 0.5
     RESUME_MIN_INTERVAL_S = 60.0
     SILENCE_REPEAT_S = 6.0
+    OPENING_FACTS_ATTEMPTS = 2
     SILENCE_GOODBYE_S = 8.0
 
     def __init__(
@@ -211,6 +212,7 @@ class VoiceSession:
         self._saying_goodbye = False
         self._listens_first = False
         self._caller_heard = False
+        self._opening_reply_pending = False
         self._hanging_up = False
         self._writes: set[asyncio.Future[None]] = set()
 
@@ -279,8 +281,9 @@ class VoiceSession:
         self._listens_first = await asyncio.to_thread(self._outbound_listens_first)
         if not self._listens_first:
             await self._session.send_text_turn(await asyncio.to_thread(self._opening_turn))
-        else:
-            await self._announce_opening_facts()
+        elif not await self._announce_opening_facts():
+            await self.transport.say_and_close(apology_text(self.language))
+            return "failed", "opening_not_delivered"
         steps = [self._send_uplink, self._pump_events, self._keep_lease, self._watch_clock]
         if self._listens_first:
             steps.append(self._watch_silence)
@@ -626,12 +629,27 @@ class VoiceSession:
                     "voice call %s: the words heard before the stream were not stored", self.call_id, exc_info=True
                 )
 
-    async def _announce_opening_facts(self) -> None:
-        if self._answer.strip():
-            self._caller_heard = True
+    async def _announce_opening_facts(self) -> bool:
         facts_turn = opening_facts_turn(self.language, self._heard, self._answer)
-        if facts_turn is not None:
-            await self._text_turn(facts_turn)
+        if facts_turn is None:
+            return True
+        session = self._session
+        if session is None:
+            return False
+        self._turn_completed.clear()
+        for attempt in range(self.OPENING_FACTS_ATTEMPTS):
+            try:
+                await session.send_text_turn(facts_turn)
+            except Exception:
+                logger.warning(
+                    "voice call %s: opening facts not delivered (attempt %d)", self.call_id, attempt + 1, exc_info=True
+                )
+                continue
+            self._opening_reply_pending = True
+            if self._answer.strip():
+                self._caller_heard = True
+            return True
+        return False
 
     def _silence_over(self) -> bool:
         return self._caller_heard or self._done.is_set()
@@ -651,6 +669,10 @@ class VoiceSession:
         await self._wait_played(self.PLAYBACK_DRAIN_S)
 
     async def _watch_silence(self) -> None:
+        if self._opening_reply_pending:
+            await self._await_agent_turn()
+            if self._silence_over():
+                return
         if not await self._wait_window(self.SILENCE_REPEAT_S):
             return
         self._turn_completed.clear()

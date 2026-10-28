@@ -27,6 +27,7 @@ class Harness:
         s.language = "cs"
         s.call_id = "c1"
         s._caller_heard = False
+        s._opening_reply_pending = False
         s._done = asyncio.Event()
         s._turn_completed = asyncio.Event()
         s._pending_marks = set()
@@ -130,3 +131,45 @@ def test_what_the_person_said_before_the_stream_reaches_the_model_and_an_answer_
     s._heard, s._answer = "", ""
     asyncio.run(s._announce_opening_facts())
     assert len(h.sent) == 2
+
+
+def test_a_refusal_heard_before_the_stream_is_not_followed_by_a_repeat_while_the_model_answers_it(monkeypatch):
+    h = Harness(monkeypatch, auto_complete=False)
+    s = h.session
+    s._heard, s._answer = "Nechci mluvit", ""
+
+    async def scenario():
+        assert await s._announce_opening_facts()
+        task = asyncio.create_task(s._watch_silence())
+        while h.now < 8.0:
+            await asyncio.sleep(0.5)
+        assert len(h.sent) == 1
+        s.stop("ended", "agent_hangup")
+        await task
+
+    asyncio.run(scenario())
+    assert len(h.sent) == 1 and s.outcome == ("ended", "agent_hangup")
+
+
+def test_an_opening_answer_that_cannot_be_delivered_is_retried_and_then_reported_as_not_delivered(monkeypatch):
+    h = Harness(monkeypatch)
+    s = h.session
+    s._heard, s._answer = "Haló", "Ne, nemám čas"
+    attempts: list[str] = []
+
+    async def flaky(text):
+        attempts.append(text)
+        if len(attempts) == 1:
+            raise ConnectionError("provider closed")
+
+    s._session = SimpleNamespace(send_text_turn=flaky)
+    assert asyncio.run(s._announce_opening_facts()) is True
+    assert len(attempts) == 2 and s._caller_heard is True
+
+    async def broken(text):
+        raise ConnectionError("provider closed")
+
+    s._caller_heard, s._opening_reply_pending = False, False
+    s._session = SimpleNamespace(send_text_turn=broken)
+    assert asyncio.run(s._announce_opening_facts()) is False
+    assert s._caller_heard is False and s._opening_reply_pending is False
