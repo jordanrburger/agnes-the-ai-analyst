@@ -854,7 +854,7 @@ def rewrite_sql(
 
     ``dialect`` is the flavor the CALLER's statement is parsed and re-rendered
     in; it does not touch the policy body, which is spliced as literal text.
-    The Databricks remote path passes ``"databricks"`` because it must: a
+    Databricks remote path passes ``"databricks"`` because it must: a
     Databricks statement round-tripped through the DuckDB dialect comes out
     *wrong* rather than merely different (``RLIKE`` is rewritten to
     ``REGEXP_MATCHES``, a DuckDB function the warehouse does not have), and

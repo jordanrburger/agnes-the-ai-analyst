@@ -616,23 +616,18 @@ class TestPushedDownStatementKeepsItsBigQuerySyntax:
     def archive(self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch):
         import pyarrow as pa
 
-        from src.db import get_system_db
-        from src.repositories.table_registry import TableRegistryRepository
+        from src.repositories import table_registry_repo
         from tests.conftest import grant_table_via_package
 
-        conn = get_system_db()
-        try:
-            TableRegistryRepository(conn).register(
-                id="bq.archive.invoices",
-                name="old_invoices",
-                source_type="bigquery",
-                bucket="archive",
-                source_table="invoices",
-                query_mode="remote",
-            )
-            grant_table_via_package(conn, "bq.archive.invoices", "u_team_a", group_name="TeamA")
-        finally:
-            conn.close()
+        table_registry_repo().register(
+            id="bq.archive.invoices",
+            name="old_invoices",
+            source_type="bigquery",
+            bucket="archive",
+            source_table="invoices",
+            query_mode="remote",
+        )
+        grant_table_via_package(None, "bq.archive.invoices", "u_team_a", group_name="TeamA")
         executed = []
 
         def _run(bq, sql, **kwargs):

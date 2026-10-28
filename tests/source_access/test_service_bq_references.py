@@ -1454,24 +1454,18 @@ def test_any_other_forbidden_dry_run_points_the_admin_at_the_server_log(message,
 @pytest.fixture
 def policied_svc(mixed, monkeypatch):
     from app.auth.jwt import create_access_token
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
-    from src.repositories.users import UserRepository
+    from src.repositories import table_registry_repo, users_repo
     from tests.conftest import grant_table_via_package
 
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-    conn = get_system_db()
-    try:
-        TableRegistryRepository(conn).set_access_policy(
-            "bq.ops.svc",
-            sql="SELECT * FROM svc WHERE list_contains($user_groups, unit)",
-            note="unit filter",
-            updated_by="admin",
-        )
-        UserRepository(conn).create(id="u_team_a", email="team-a@example.com", name="Team A")
-        grant_table_via_package(conn, "bq.ops.svc", "u_team_a", group_name="TeamA")
-    finally:
-        conn.close()
+    table_registry_repo().set_access_policy(
+        "bq.ops.svc",
+        sql="SELECT * FROM svc WHERE list_contains($user_groups, unit)",
+        note="unit filter",
+        updated_by="admin",
+    )
+    users_repo().create(id="u_team_a", email="team-a@example.com", name="Team A")
+    grant_table_via_package(None, "bq.ops.svc", "u_team_a", group_name="TeamA")
     mixed.analyst_token = create_access_token("u_team_a", "team-a@example.com")
     return mixed
 
