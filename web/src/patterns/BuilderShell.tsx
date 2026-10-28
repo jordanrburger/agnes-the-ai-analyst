@@ -413,7 +413,11 @@ export function BuilderShell(props: BuilderShellProps) {
     </Pane>
   )
   return (
-    <div className="builder-shell">
+    <div
+      className={
+        props.chatLabel !== undefined ? 'builder-shell builder-shell--chat' : 'builder-shell'
+      }
+    >
       <PageHeader {...header} />
       {stacked ? (
         <div className="builder-shell__stack">
