@@ -193,7 +193,7 @@ class SSRFGuardTransport(httpx.HTTPTransport):
             url,
             https_only=self._https_only,
             private_networks=self._private_networks,
-            require_global=self._require_global,
+            **({"require_global": True} if self._require_global else {}),
         )
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -227,7 +227,7 @@ class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
             url,
             https_only=self._https_only,
             private_networks=self._private_networks,
-            require_global=self._require_global,
+            **({"require_global": True} if self._require_global else {}),
         )
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -264,7 +264,7 @@ class SSRFGuardHttpx2AsyncTransport(httpx2.AsyncHTTPTransport):
             url,
             https_only=self._https_only,
             private_networks=self._private_networks,
-            require_global=self._require_global,
+            **({"require_global": True} if self._require_global else {}),
         )
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
