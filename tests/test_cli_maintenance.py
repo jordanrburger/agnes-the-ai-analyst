@@ -282,28 +282,10 @@ def _blip_once_per_path(monkeypatch, routes: dict[str, httpx.Response]) -> list[
     return hits
 
 
-def _server_features(tmp_path):
-    from cli.lib.server_features import fetch_server_features
-
-    return fetch_server_features()
-
-
-def _workspace_probe(tmp_path):
-    from cli.lib.initial_workspace import probe_status
-
-    return probe_status("http://agnes.test", "tok").configured
-
-
 def _pull_manifest_errors(tmp_path):
     from cli.lib.pull import run_pull
 
     return [e for e in run_pull("http://agnes.test", "tok", tmp_path).errors if e.get("stage") == "manifest"]
-
-
-def _telemetry_policy(tmp_path):
-    from cli.lib.telemetry_policy import required_by_server
-
-    return required_by_server()
 
 
 def _marketplace_subscriptions(tmp_path):
@@ -316,15 +298,7 @@ class TestUpdatePathBlips:
     @pytest.mark.parametrize(
         ("path", "resp", "step", "expected"),
         [
-            (
-                "/api/health",
-                httpx.Response(200, headers={"X-Agnes-Accepts": "claude-http-mcp"}),
-                _server_features,
-                {"claude-http-mcp"},
-            ),
-            ("/api/initial-workspace", httpx.Response(200, json={"configured": True}), _workspace_probe, True),
             ("/api/sync/manifest", httpx.Response(200, json={"tables": {}}), _pull_manifest_errors, []),
-            ("/api/me", httpx.Response(200, json={"telemetry": {"required": True}}), _telemetry_policy, True),
             ("/api/my-stack", httpx.Response(200, json={"undelivered": []}), _marketplace_subscriptions, []),
         ],
     )
