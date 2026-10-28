@@ -664,6 +664,61 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
     assert c.post(f"{path}/resume", headers=owner).json()["changed"] is True
 
 
+def test_activation_note_baseline_precondition_and_return_to_an_earlier_version(api, monkeypatch):
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner = api.client, api.tokens[OWNER]
+    aid = c.post("/api/workflows", json={"definition": _definition()}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{aid}"
+
+    def ready(version: int) -> dict:
+        return c.get(f"{path}/readiness", params={"version": version}, headers=owner).json()
+
+    def go(version: int, **extra):
+        pairs = [p["pair_id"] for p in ready(version)["disclosure"]["acknowledgements_required"]]
+        return c.post(f"{path}/activation", json={"version": version, "acknowledged": pairs, **extra}, headers=owner)
+
+    first = ready(1)
+    assert first["current_activation_id"] is None
+    assert first["changes"]["against_version"] is None and first["changes"]["other"] == []
+    assert {s["change"] for s in first["changes"]["steps"]} == {"added"}
+
+    stale = go(1, expected_active_activation_id="wfa_not_active")
+    assert (stale.status_code, stale.json()["detail"]["error"]) == (409, "active_changed")
+    assert c.get(path, headers=owner).json()["active_version"] is None
+
+    one = go(1, expected_active_activation_id=None, note="  first release  ")
+    assert one.status_code == 200 and one.json()["note"] == "first release", one.text
+    assert go(1, note="   ").json()["note"] is None
+
+    changed = _definition(usd=6)
+    assert c.post(f"{path}/versions", json={"definition": changed}, headers=owner).status_code == 201
+    diff = ready(2)["changes"]
+    assert diff["against_version"] == 1 and diff["steps"] == [] and diff["other"] == ["budget"]
+    assert ready(1)["changes"]["steps"] == [] and ready(1)["changes"]["other"] == []
+
+    assert go(1, expected_active_activation_id=None).status_code == 409
+    two = go(2)
+    assert two.status_code == 200, two.text
+    active_two = two.json()["id"]
+
+    assert go(1, expected_active_activation_id=None).status_code == 409
+    assert go(1, expected_active_activation_id="wfa_other").status_code == 409
+    assert c.get(path, headers=owner).json()["active_version"] == 2
+
+    for bad in ("😀" * 501, "bell\x07"):
+        refused = go(1, expected_active_activation_id=active_two, note=bad)
+        assert refused.status_code == 422, bad
+    assert c.get(path, headers=owner).json()["active_version"] == 2
+
+    back = go(1, expected_active_activation_id=active_two, note="😀" * 500 + "\n")
+    assert back.status_code == 200 and back.json()["note"] == "😀" * 500
+    shown = c.get(path, headers=owner).json()
+    assert shown["active_version"] == 1
+    by_version = {v["version_number"]: v["last_activation"] for v in shown["versions"]}
+    assert by_version[1]["note"] == "😀" * 500 and by_version[1]["state"] == "active"
+    assert by_version[2]["activation_id"] == active_two and by_version[2]["state"] == "superseded"
+
+
 def _pending_approval(run: dict) -> dict:
     from src.repositories import workflow_approvals_repo, workflow_dispatch_repo
 
@@ -1392,6 +1447,7 @@ def test_a_deputy_sees_the_workflow_reduced_and_a_lender_only_their_own_consent(
     assert c.get("/api/workflows", headers=api.tokens[STRANGER]).json()["data"] == []
     seen = c.get(path, headers=deputy).json()
     assert seen["deputy_view"] is True and seen["version"] is None and seen["versions"] == []
+    assert c.get(f"{path}/readiness", headers=deputy).json()["changes"] is None
     assert c.get(path, headers=api.tokens[STRANGER]).status_code == 404
 
     assert c.delete(f"/api/artifacts/{aid}", headers=owner).status_code in (200, 204)
