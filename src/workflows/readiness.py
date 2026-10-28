@@ -172,6 +172,7 @@ class _Run:
         self.artifact_id = artifact_id
         self.now = now
         self.checks: list[Check] = []
+        self.asked = 0
 
     def ok(self, code: str, message: str, *, path: str = "", subject: str | None = None, kind: CheckKind = "local"):
         self.checks.append(Check(code, "ok", kind, message, path, subject))
@@ -216,7 +217,7 @@ def readiness(
         run.red("readiness_failed", f"the readiness check could not finish ({type(exc).__name__})")
     report.checks = run.checks
     report.ready = bool(run.checks) and all(c.status == "ok" for c in run.checks) and report.digest is not None
-    report.probe_scope = _probe_scope(report, run.checks, probe)
+    report.probe_scope = _probe_scope(report, run, probe)
     report.to_confirm_count = sum(1 for c in run.checks if c.code == "disclosure_unacknowledged")
     report.blocking_count = sum(1 for c in run.checks if c.status != "ok" and c.code != "disclosure_unacknowledged")
     report.duration_ms = int((time.perf_counter() - started) * 1000)
@@ -235,13 +236,12 @@ def readiness(
     return report
 
 
-def _probe_scope(report: ReadinessReport, checks: list[Check], probe: bool) -> Literal["local", "recent", "live"]:
+def _probe_scope(report: ReadinessReport, run: _Run, probe: bool) -> Literal["local", "recent", "live"]:
     if not probe:
         return "local"
-    asked = {"replies_mailbox_reachable", "jira_issue_type_simple"}
-    if report.probed_connections > 0 or any(c.code in asked for c in checks):
+    if report.probed_connections > 0 or run.asked > 0:
         return "live"
-    if any(c.code == "connection_reachable" for c in checks):
+    if any(c.code == "connection_reachable" for c in run.checks):
         return "recent"
     return "local"
 
@@ -1158,6 +1158,7 @@ def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
     if not probe:
         run.ok("replies_mailbox_configured", "the reply mailbox credentials are set")
         return
+    run.asked += 1
     try:
         rm.open_mailbox(secret).close()
     except rm.MailboxError as exc:
@@ -1250,6 +1251,7 @@ def _jira_checks(run: _Run, definition: dict[str, Any], owner: str, probe: bool)
             continue
         if not probe or source is None:
             continue
+        run.asked += 1
         try:
             fetched = jira.fetch_required_fields(source, subject, site, key, issue_type)
         except Exception as exc:  # noqa: BLE001

@@ -78,8 +78,8 @@ def _echo_readiness(body: dict[str, Any]) -> None:
             "recent": "connections judged from recent answers",
         }.get(body.get("probe_scope"), "local checks only; connections not checked live")
         typer.echo(
-            f"  {body['blocking_count']} checks need attention, {body['to_confirm_count']} disclosures to confirm "
-            f"when activating ({scope})."
+            f"  {body['blocking_count']} checks need attention, {body['to_confirm_count']} disclosures not yet "
+            f"confirmed for this version ({scope}). Activating again asks to confirm every disclosure."
         )
     changes = body.get("changes")
     if changes is not None:
