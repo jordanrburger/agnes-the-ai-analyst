@@ -49,6 +49,7 @@ from src.voice.provider import (
 logger = logging.getLogger(__name__)
 
 UPLINK_QUEUE_MAX = 50
+OPENING_HEARD_MARK = "(said before the call was connected)"
 DEFAULT_CONNECT_TIMEOUT_S = 5.0
 
 
@@ -271,6 +272,7 @@ class VoiceSession:
         await asyncio.to_thread(self._mark_outbound_connected)
         self._connected_at = call_clock()
         await self.transport.send_state("connected")
+        await self._persist_opening_heard()
         self._listens_first = await asyncio.to_thread(self._outbound_listens_first)
         if not self._listens_first:
             await self._session.send_text_turn(await asyncio.to_thread(self._opening_turn))
@@ -605,27 +607,53 @@ class VoiceSession:
                 await self._text_turn(warning_turn(self.language, minutes_left))
             await asyncio.sleep(self.TICK_S)
 
-    async def _watch_silence(self) -> None:
+    async def _persist_opening_heard(self) -> None:
+        heard = self._heard.strip()
+        if not heard:
+            return
+        seq = self._seq
+        self._seq += 1
+        try:
+            await asyncio.to_thread(append_transcript, self.call_id, seq, "caller", f"{OPENING_HEARD_MARK} {heard}")
+        except Exception:
+            logger.warning(
+                "voice call %s: the words heard before the stream were not stored", self.call_id, exc_info=True
+            )
+
+    def _silence_over(self) -> bool:
+        return self._caller_heard or self._done.is_set()
+
+    async def _wait_window(self, seconds: float) -> bool:
         started = call_clock()
-        repeated = False
-        while not self._caller_heard and not self._done.is_set():
-            elapsed = call_clock() - started
-            if not repeated and elapsed >= self.SILENCE_REPEAT_S:
-                repeated = True
-                started = call_clock()
-                await self._text_turn(silence_repeat_turn(self.language))
-            elif repeated and elapsed >= self.SILENCE_GOODBYE_S:
-                await self._silence_goodbye()
-                return
+        while not self._silence_over():
+            if call_clock() - started >= seconds:
+                return True
             await asyncio.sleep(self.TICK_S)
+        return False
+
+    async def _await_agent_turn(self) -> None:
+        deadline = call_clock() + self.GOODBYE_TIMEOUT_S
+        while not self._turn_completed.is_set() and not self._silence_over() and call_clock() < deadline:
+            await asyncio.sleep(self.TICK_S)
+        await self._wait_played(self.PLAYBACK_DRAIN_S)
+
+    async def _watch_silence(self) -> None:
+        if not await self._wait_window(self.SILENCE_REPEAT_S):
+            return
+        self._turn_completed.clear()
+        await self._text_turn(silence_repeat_turn(self.language))
+        await self._await_agent_turn()
+        if await self._wait_window(self.SILENCE_GOODBYE_S):
+            await self._silence_goodbye()
 
     async def _silence_goodbye(self) -> None:
+        if self._silence_over():
+            return
         self._turn_completed.clear()
         await self._text_turn(silence_goodbye_turn(self.language))
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._turn_completed.wait(), timeout=self.GOODBYE_TIMEOUT_S)
-        await self._wait_played(self.PLAYBACK_DRAIN_S)
-        self.stop("ended", "silence")
+        await self._await_agent_turn()
+        if not self._silence_over():
+            self.stop("ended", "silence")
 
     async def _text_turn(self, text: str) -> None:
         session = self._session

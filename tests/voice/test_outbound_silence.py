@@ -11,7 +11,8 @@ from src.voice.session import VoiceSession
 
 
 class Harness:
-    def __init__(self, monkeypatch):
+    def __init__(self, monkeypatch, auto_complete=True):
+        self.auto_complete = auto_complete
         self.now = 0.0
         self.sent: list[str] = []
         real_sleep = asyncio.sleep
@@ -36,12 +37,48 @@ class Harness:
 
     async def send(self, text):
         self.sent.append(text)
-        self.session._turn_completed.set()
+        if self.auto_complete:
+            self.session._turn_completed.set()
 
 
 @pytest.fixture
 def harness(monkeypatch):
     return Harness(monkeypatch)
+
+
+def test_the_goodbye_window_opens_when_the_repeat_has_finished_playing_and_a_late_answer_cancels_it(monkeypatch):
+    h = Harness(monkeypatch, auto_complete=False)
+    h.session._turn = session_module._Turn()
+    h.session._hanging_up = False
+
+    async def scenario():
+        task = asyncio.create_task(h.session._watch_silence())
+        while not h.sent:
+            await asyncio.sleep(0.5)
+        while h.now < 13.8:
+            await asyncio.sleep(0.5)
+        h.session._turn_completed.set()
+        while h.now < 14.1:
+            await asyncio.sleep(0.5)
+        await h.session._on_event(InputTranscript("Ano"))
+        await task
+
+    asyncio.run(scenario())
+    assert len(h.sent) == 1 and h.session.outcome is None
+
+
+def test_a_caller_who_speaks_while_the_goodbye_plays_is_not_hung_up_on(monkeypatch):
+    h = Harness(monkeypatch)
+    h.session._caller_heard = False
+
+    async def speak(text):
+        h.sent.append(text)
+        h.session._turn_completed.set()
+        h.session._caller_heard = True
+
+    h.session._session = SimpleNamespace(send_text_turn=speak)
+    asyncio.run(h.session._silence_goodbye())
+    assert h.session.outcome is None
 
 
 def test_nobody_answering_the_check_question_gets_one_repeat_then_a_goodbye_and_the_call_ends(harness):

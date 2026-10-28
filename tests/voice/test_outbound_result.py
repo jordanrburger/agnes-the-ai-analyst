@@ -135,7 +135,44 @@ def test_a_clear_refusal_is_a_declined_result_with_its_reason_and_no_invented_an
     _verdict(monkeypatch, conversation_outcome="declined", decline_reason="not_now", summary="", quotes=[])
     result = build_result(row(), None, CHUNKS)
     assert result["outcome"] == "declined" and result["reason"] == "not_now"
-    assert result["summary"] is None and result["quotes"] == []
+    assert result["summary"] == "The person declined (not_now)." and result["quotes"] == []
+
+
+def test_a_declined_result_drops_the_models_summary_and_keeps_only_verbatim_callee_quotes(monkeypatch):
+    _verdict(
+        monkeypatch,
+        conversation_outcome="declined",
+        decline_reason="refused",
+        summary="Delivery is Friday.",
+        quotes=[{"chunk": 0, "text": "We open at eight."}, {"chunk": 0, "text": "Delivery is Friday."}],
+    )
+    result = build_result(row(), None, CHUNKS)
+    assert result["summary"] == "The person declined (refused)."
+    assert [q["text"] for q in result["quotes"]] == ["We open at eight."]
+
+
+def test_words_captured_before_the_stream_are_stored_once_and_make_a_refusal_declined_not_unknown(monkeypatch):
+    import asyncio
+
+    from src.voice import session as session_module
+    from src.voice.session import VoiceSession
+
+    stored = []
+    monkeypatch.setattr(session_module, "append_transcript", lambda *a, **k: stored.append(a))
+    s = VoiceSession.__new__(VoiceSession)
+    s._heard = "Nechci s vámi mluvit."
+    s.call_id = "c1"
+    s._seq = 0
+    asyncio.run(s._persist_opening_heard())
+    assert len(stored) == 1 and stored[0][1:3] == (0, "caller") and "Nechci s vámi mluvit." in stored[0][3]
+    assert s._seq == 1
+    chunks = [{"seq": a[1], "speaker": a[2], "text": a[3]} for a in stored]
+    _verdict(monkeypatch, conversation_outcome="declined", decline_reason="refused", summary="", quotes=[])
+    result = build_result(row(), None, chunks)
+    assert result["outcome"] == "declined" and result["reason"] == "refused"
+    s._heard = "  "
+    asyncio.run(s._persist_opening_heard())
+    assert len(stored) == 1
 
 
 def test_a_decline_with_an_unknown_reason_keeps_the_outcome_and_drops_the_reason(monkeypatch):

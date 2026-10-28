@@ -252,6 +252,7 @@ def build_result(row: dict[str, Any], voice: dict[str, Any] | None, chunks: list
     if outcome == "declined":
         reason = str(verdict.get("decline_reason") or "")
         result["reason"] = reason if reason in DECLINE_REASONS else None
+        result["summary"] = f"The person declined ({reason})." if result["reason"] else "The person declined."
     return result
 
 

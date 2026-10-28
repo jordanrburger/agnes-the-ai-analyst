@@ -753,6 +753,20 @@ def _handle_opening(correlation: str | None, params: dict[str, str]) -> str:
     return on_opening(correlation or "", params)
 
 
+async def _quarantine_rejected(request: Request, rejection: JSONResponse) -> None:
+    from src.voice.outbound import quarantine
+
+    try:
+        error = json.loads(bytes(rejection.body)).get("error")
+    except ValueError:
+        return
+    if error not in ("invalid_signature", "account_mismatch"):
+        return
+    form = await request.form()
+    params = {key: value for key, value in form.items() if isinstance(value, str)}
+    await asyncio.to_thread(quarantine, "bad_signature", params)
+
+
 @router.post(
     OPENING_PATH,
     response_class=TwiMLResponse,
@@ -763,6 +777,7 @@ async def twilio_outbound_opening(request: Request) -> Response:
     voice_calls_repo()
     signed = await _signed_params(request)
     if isinstance(signed, JSONResponse):
+        await _quarantine_rejected(request, signed)
         return signed
     params, _ = signed
     twiml = await asyncio.to_thread(_handle_opening, request.query_params.get("oc"), params)

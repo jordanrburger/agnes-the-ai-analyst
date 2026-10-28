@@ -165,3 +165,25 @@ def test_the_placement_twiml_listens_first_and_points_at_the_signed_action(openi
     assert [c.tag for c in parse(twiml)] == ["Gather"]
     assert gather.get("action") == f"https://agnes.example{outbound.OPENING_PATH}?oc={CORRELATION}"
     assert gather.get("language") == "cs-CZ" and gather.get("input") == "speech"
+
+
+def test_a_forged_opening_request_is_refused_and_leaves_a_bounded_quarantine_event(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import voice_twilio
+
+    recorded = []
+    monkeypatch.setattr(voice_twilio, "voice_calls_repo", lambda: None)
+    monkeypatch.setattr(voice_twilio, "twilio_credentials", lambda: (ACCOUNT, "secret"))
+    monkeypatch.setattr(outbound, "quarantine", lambda reason, params: recorded.append((reason, dict(params))))
+    app = FastAPI()
+    app.include_router(voice_twilio.router)
+    response = TestClient(app).post(
+        f"{outbound.OPENING_PATH}?oc={CORRELATION}",
+        data={"CallSid": SID, "AccountSid": ACCOUNT, "SpeechResult": "x"},
+        headers={"X-Twilio-Signature": "forged"},
+    )
+    assert response.status_code == 403
+    assert [reason for reason, _ in recorded] == ["bad_signature"]
+    assert recorded[0][1]["CallSid"] == SID
