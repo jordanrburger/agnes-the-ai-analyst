@@ -52,6 +52,10 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
     setUrl('')
     setProblem(undefined)
   }
+  const openDialog = (open: (value: boolean) => void) => {
+    setProblem(undefined)
+    open(true)
+  }
   const fail = (error: unknown) => setProblem(workflowError(error))
 
   const save = useMutation({
@@ -101,7 +105,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
         { label: 'Address', value: data.url },
         {
           label: 'Deliveries',
-          value: <StatusMark tone={stopped ? 'stopped' : 'ready'} />,
+          value: stopped ? <StatusMark tone="stopped" label="Stopped after failures" /> : 'On',
         },
         {
           label: 'Last delivery',
@@ -148,7 +152,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
                 type="button"
                 variant="secondary"
                 size="small"
-                onClick={() => setRotating(true)}
+                onClick={() => openDialog(setRotating)}
               >
                 New secret…
               </Button>
@@ -156,13 +160,18 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
                 type="button"
                 variant="secondary"
                 size="small"
-                onClick={() => setRemoving(true)}
+                onClick={() => openDialog(setRemoving)}
               >
                 Remove…
               </Button>
             </>
           )}
-          <Button type="button" variant="secondary" size="small" onClick={() => setEditing(true)}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            onClick={() => openDialog(setEditing)}
+          >
             {configured ? 'Change address…' : 'Set address…'}
           </Button>
         </>
@@ -184,7 +193,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
       <ConfirmAction
         open={editing}
         title={configured ? 'Change the address' : 'Set the address'}
-        body="Use an HTTPS address that anyone on the internet could reach. You get a new signing secret, shown once. Events still waiting for the old address are dropped."
+        body="Use a public HTTPS address. You get a new signing secret, shown once. Events still waiting for the old address are dropped."
         confirmLabel="Save address"
         busyLabel="Saving…"
         busy={save.isPending}
@@ -215,7 +224,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
         confirmLabel="Make new secret"
         busyLabel="Working…"
         busy={rotate.isPending}
-        tone="primary"
+        tone="danger"
         error={problem}
         onCancel={() => {
           setRotating(false)

@@ -74,6 +74,19 @@ def svc(state_backend, pg_engine):
     return service()
 
 
+@pytest.fixture(autouse=True)
+def _vault_key(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+
+
+def _arm(artifact_id: str, url: str = HOOK_URL, secret: str = "whsec", owner: str = OWNER) -> dict:
+    from app.secrets_vault import encrypt_secret
+
+    return _hooks().set_url(artifact_id, url, encrypt_secret(secret), owner)
+
+
 @pytest.fixture
 def switch(monkeypatch):
     from app import switches
@@ -104,7 +117,7 @@ def _world(svc, *, hooked: bool = True) -> tuple[str, str]:
     saved, activation = _save(svc, TWO_STEPS)
     root = _root(activation)
     if hooked:
-        _hooks().set_url(saved["artifact_id"], HOOK_URL, "whsec")
+        _arm(saved["artifact_id"])
     return saved["artifact_id"], root
 
 
@@ -184,7 +197,7 @@ def test_a_cancelled_root_run_queues_one_finished_event(svc, switch):
 
 
 def test_one_waiting_event_per_wait_however_often_the_run_state_flips(svc, switch):
-    _, root = _world(svc)
+    aid, root = _world(svc)
     engine = _engine()
     engine.set_run_state(root, root, ("queued",), "running")
     first = _approval(root, "route.notify#0")
@@ -200,6 +213,11 @@ def test_one_waiting_event_per_wait_however_often_the_run_state_flips(svc, switc
     waiting = [e for e in _events(root) if e["type"] == EVENT_WAITING]
     assert [e["payload"]["counts"]["waiting"] for e in waiting] == [1, 2]
     assert [e["sequence"] for e in _events(root)] == [1, 2, 3]
+
+    assert _hooks().remove(aid, OWNER)
+    _arm(aid)
+    _approval(root, "route.notify#2")
+    assert [e["sequence"] for e in _events(root)] == [4]
 
 
 def test_the_payload_is_ids_states_and_counts_and_never_text(svc, switch):
@@ -263,7 +281,7 @@ def test_a_failed_delivery_is_retried_then_delivered_and_a_new_address_drops_the
     assert hook["consecutive_failures"] == 0 and hook["last_success_at"] is not None
 
     _engine().set_run_state(root, root, ("running",), "succeeded")
-    _hooks().set_url(aid, "https://other.example.com/in", "new")
+    _arm(aid, "https://other.example.com/in", "new")
     assert [e["state"] for e in _events(root)] == ["delivered", "dropped"]
     assert run_workflow_event_deliveries({}, post=post)["delivered"] == 0
 
@@ -288,13 +306,13 @@ def test_eight_failures_give_up_on_the_event_and_switch_the_address_off(svc, swi
     _engine().set_run_state(root, root, ("running",), "succeeded")
     assert len(_events(root)) == 1
 
-    assert _hooks().reenable(aid)
+    assert _hooks().reenable(aid, OWNER)
     assert _hooks().get(aid)["enabled"] is True
 
 
 def test_a_private_address_is_refused_when_saved_and_again_when_delivering(svc, switch):
     aid, root = _world(svc, hooked=False)
-    _hooks().set_url(aid, "https://127.0.0.1/hook", "s")
+    _arm(aid, "https://127.0.0.1/hook")
     _engine().set_run_state(root, root, ("queued",), "running")
     result = run_workflow_event_deliveries({})
     assert result["delivered"] == 0 and result["retry"] == 1
@@ -349,3 +367,35 @@ def test_the_owner_alone_manages_the_event_address_and_a_private_one_is_refused(
     assert c.post(f"{path}/reenable", headers=owner).json()["enabled"] is True
     assert c.delete(path, headers=owner).status_code == 204
     assert c.get(path, headers=owner).json()["configured"] is False
+
+
+def test_a_claim_is_fenced_by_its_token_and_a_changed_address_cancels_it(svc, switch):
+    aid, root = _world(svc)
+    _engine().set_run_state(root, root, ("queued",), "running")
+    hooks = _hooks()
+    stale = hooks.claim_next(60, "token-a")
+    assert stale is not None and hooks.claim_next(60, "token-b") is None
+    assert not hooks.mark_delivered(stale["id"], "wrong", 200)
+    assert _events(root)[0]["state"] == "queued" and _events(root)[0]["attempts"] == 0
+
+    _arm(aid, "https://other.example.com/in")
+    assert not hooks.mark_delivered(stale["id"], "token-a", 200)
+    assert _events(root)[0]["state"] == "dropped"
+    sent: list[str] = []
+    run_workflow_event_deliveries({}, post=lambda url, secret, payload: sent.append(url) or 200)
+    assert sent == []
+
+
+def test_a_handover_removes_the_address_and_the_old_owner_can_no_longer_change_it(svc, switch, pg_engine):
+    from src.repositories.workflow_event_webhooks_pg import NotWorkflowOwner
+    from src.workflows import lifecycle
+
+    aid, root = _world(svc)
+    _engine().set_run_state(root, root, ("queued",), "running")
+    with pg_engine.begin() as conn:
+        lifecycle.handover_in(conn, aid, OTHER, OWNER)
+    assert _hooks().get(aid) is None and _events(root) == []
+    with pytest.raises(NotWorkflowOwner):
+        _arm(aid)
+    _arm(aid, owner=OTHER)
+    assert _hooks().get(aid)["generation"] == 1

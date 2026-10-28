@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -682,7 +683,8 @@ class WorkflowEventWebhook(Base):
         String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), primary_key=True
     )
     url: Mapped[str] = mapped_column(Text, nullable=False)
-    secret: Mapped[str] = mapped_column(Text, nullable=False)
+    secret_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -711,6 +713,8 @@ class WorkflowEventOutbox(Base):
     type: Mapped[str] = mapped_column(String, nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'queued'"))
+    generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    claim_token: Mapped[str | None] = mapped_column(String, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     next_attempt_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
@@ -733,3 +737,12 @@ class WorkflowEventOutbox(Base):
         Index("ix_workflow_event_outbox_due", "next_attempt_at", postgresql_where=text("state = 'queued'")),
         Index("ix_workflow_event_outbox_artifact", "workflow_artifact_id", "state"),
     )
+
+
+class WorkflowRunEventSequence(Base):
+    __tablename__ = "workflow_run_event_sequences"
+
+    root_run_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    last_sequence: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))

@@ -305,6 +305,7 @@ from src.models.workflows import (
     WorkflowReceipt,
     WorkflowReceiptEvent,
     WorkflowRun,
+    WorkflowRunEventSequence,
     WorkflowStepRun,
     WorkflowVersion,
 )
@@ -328,6 +329,7 @@ __all__ = [
     "WorkflowReceipt",
     "WorkflowReceiptEvent",
     "WorkflowRun",
+    "WorkflowRunEventSequence",
     "WorkflowStepRun",
     "WorkflowVersion",
     "AgentInstructionRevision",

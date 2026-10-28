@@ -24,7 +24,8 @@ def upgrade() -> None:
         "workflow_event_webhooks",
         sa.Column("workflow_artifact_id", sa.String(), nullable=False),
         sa.Column("url", sa.Text(), nullable=False),
-        sa.Column("secret", sa.Text(), nullable=False),
+        sa.Column("secret_enc", sa.LargeBinary(), nullable=False),
+        sa.Column("generation", sa.Integer(), server_default=sa.text("1"), nullable=False),
         sa.Column("enabled", sa.Boolean(), server_default=sa.text("true"), nullable=False),
         sa.Column("consecutive_failures", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column("disabled_at", sa.DateTime(timezone=True), nullable=True),
@@ -42,6 +43,13 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("workflow_artifact_id"),
     )
     op.create_table(
+        "workflow_run_event_sequences",
+        sa.Column("root_run_id", sa.String(), nullable=False),
+        sa.Column("last_sequence", sa.Integer(), server_default=sa.text("0"), nullable=False),
+        sa.ForeignKeyConstraint(["root_run_id"], ["workflow_runs.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("root_run_id"),
+    )
+    op.create_table(
         "workflow_event_outbox",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("event_id", sa.String(), nullable=False),
@@ -51,6 +59,8 @@ def upgrade() -> None:
         sa.Column("type", sa.String(), nullable=False),
         sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("state", sa.String(), server_default=sa.text("'queued'"), nullable=False),
+        sa.Column("generation", sa.Integer(), nullable=False),
+        sa.Column("claim_token", sa.String(), nullable=True),
         sa.Column("attempts", sa.Integer(), server_default=sa.text("0"), nullable=False),
         sa.Column(
             "next_attempt_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
@@ -93,3 +103,4 @@ def downgrade() -> None:
     op.drop_index("ix_workflow_event_outbox_due", table_name="workflow_event_outbox")
     op.drop_table("workflow_event_outbox")
     op.drop_table("workflow_event_webhooks")
+    op.drop_table("workflow_run_event_sequences")

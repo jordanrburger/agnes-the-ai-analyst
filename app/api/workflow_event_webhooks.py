@@ -13,6 +13,7 @@ from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user
 from src.audit_helpers import log_safe
+from src.repositories.workflow_event_webhooks_pg import NotWorkflowOwner
 
 MAX_URL_CHARS = 2000
 
@@ -60,6 +61,23 @@ def _error(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"error": code, "message": message})
 
 
+def _encrypt(value: str) -> bytes:
+    from app.secrets_vault import VaultKeyNotConfiguredError, can_store_secrets, encrypt_secret
+
+    if not can_store_secrets():
+        raise _error(409, "vault_key_not_configured", "set AGNES_VAULT_KEY on the server before storing secrets")
+    try:
+        return encrypt_secret(value)
+    except VaultKeyNotConfiguredError:
+        raise _error(409, "vault_key_not_configured", "set AGNES_VAULT_KEY on the server before storing secrets")
+    except RuntimeError:
+        raise _error(409, "vault_key_invalid", "AGNES_VAULT_KEY is set but is not a valid Fernet key")
+
+
+def _not_owner() -> HTTPException:
+    return _error(403, "not_owner", "only the workflow's owner manages its event address")
+
+
 def _owned(user: Any, pub: dict) -> None:
     from src.repositories import workflows_repo
 
@@ -68,7 +86,7 @@ def _owned(user: Any, pub: dict) -> None:
     if workflow is None:
         raise _error(404, "not_a_workflow", "this artifact is not a workflow")
     if workflow["owner_user_id"] != human_id(user):
-        raise _error(403, "not_owner", "only the workflow's owner manages its event address")
+        raise _not_owner()
 
 
 def _view(artifact_id: str) -> dict[str, Any]:
@@ -123,7 +141,10 @@ def set_event_webhook(artifact_id: str, body: EventWebhookPut, ctx: Any = Depend
     _owned(user, pub)
     url = _checked_url(body.url)
     secret = secrets.token_hex(32)
-    workflow_event_webhooks_repo().set_url(artifact_id, url, secret)
+    try:
+        workflow_event_webhooks_repo().set_url(artifact_id, url, _encrypt(secret), human_id(user))
+    except NotWorkflowOwner as exc:
+        raise _not_owner() from exc
     log_safe(
         user_id=human_id(user),
         action="workflow.event_webhook.set",
@@ -140,7 +161,11 @@ def remove_event_webhook(artifact_id: str, ctx: Any = Depends(_require_manage)) 
 
     user, pub, _level = ctx
     _owned(user, pub)
-    if not workflow_event_webhooks_repo().remove(artifact_id):
+    try:
+        removed = workflow_event_webhooks_repo().remove(artifact_id, human_id(user))
+    except NotWorkflowOwner as exc:
+        raise _not_owner() from exc
+    if not removed:
         raise _error(404, "event_webhook_not_found", "this workflow has no event address")
     log_safe(user_id=human_id(user), action="workflow.event_webhook.remove", resource=artifact_id, params={})
 
@@ -153,7 +178,12 @@ def rotate_event_webhook_secret(artifact_id: str, ctx: Any = Depends(_require_ma
     user, pub, _level = ctx
     _owned(user, pub)
     secret = secrets.token_hex(32)
-    if not workflow_event_webhooks_repo().rotate_secret(artifact_id, secret):
+    encrypted = _encrypt(secret)
+    try:
+        rotated = workflow_event_webhooks_repo().rotate_secret(artifact_id, encrypted, human_id(user))
+    except NotWorkflowOwner as exc:
+        raise _not_owner() from exc
+    if not rotated:
         raise _error(404, "event_webhook_not_found", "this workflow has no event address")
     log_safe(user_id=human_id(user), action="workflow.event_webhook.rotate", resource=artifact_id, params={})
     return {**_view(artifact_id), "secret": secret}
@@ -166,7 +196,11 @@ def reenable_event_webhook(artifact_id: str, ctx: Any = Depends(_require_manage)
 
     user, pub, _level = ctx
     _owned(user, pub)
-    if not workflow_event_webhooks_repo().reenable(artifact_id):
+    try:
+        enabled = workflow_event_webhooks_repo().reenable(artifact_id, human_id(user))
+    except NotWorkflowOwner as exc:
+        raise _not_owner() from exc
+    if not enabled:
         raise _error(404, "event_webhook_not_found", "this workflow has no event address")
     log_safe(user_id=human_id(user), action="workflow.event_webhook.reenable", resource=artifact_id, params={})
     return _view(artifact_id)
