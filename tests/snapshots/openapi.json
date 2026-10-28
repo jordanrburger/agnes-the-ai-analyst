@@ -4307,6 +4307,11 @@
           "sync_cycle_minutes": {
             "title": "Sync Cycle Minutes",
             "type": "integer"
+          },
+          "table_retirement_enabled": {
+            "default": false,
+            "title": "Table Retirement Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -20323,6 +20328,34 @@
         "title": "CatalogRelatedTable",
         "type": "object"
       },
+      "CatalogRetirement": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By"
+          }
+        },
+        "title": "CatalogRetirement",
+        "type": "object"
+      },
       "CatalogTableColumn": {
         "properties": {
           "masked": {
@@ -20627,6 +20660,24 @@
               }
             ],
             "title": "Refresh Mode"
+          },
+          "replaces": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Replaces",
+            "type": "array"
+          },
+          "retired": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogRetirement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_type": {
             "anyOf": [
@@ -96533,6 +96584,43 @@
             ],
             "title": "Registered By"
           },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By"
+          },
+          "retired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired At"
+          },
+          "retired_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired Note"
+          },
           "rows": {
             "anyOf": [
               {
@@ -103901,6 +103989,43 @@
               }
             ],
             "title": "Query Mode"
+          },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id of the registered table that replaces this one. Only on a retired table; null clears it.",
+            "title": "Replaced By"
+          },
+          "retired": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true marks the table retired: every read of it answers that it was retired, naming `replaced_by` to a caller who can read that table, plus `retired_note`. false clears the mark and both fields. Needs the table_retirement switch (404 table_retirement_disabled when off). Postgres app-state only; on the DuckDB app-state backend retiring answers 501.",
+            "title": "Retired"
+          },
+          "retired_note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Short note shown with the retired refusal to everyone who reads the table. null clears it.",
+            "title": "Retired Note"
           },
           "server_only": {
             "anyOf": [

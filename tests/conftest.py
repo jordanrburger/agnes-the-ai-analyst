@@ -732,6 +732,9 @@ def _reset_module_caches():
         _vc._table_rows_cache.clear()
     except (ImportError, AttributeError):
         pass
+    from src import table_retirement
+
+    table_retirement.invalidate()
     # Schema TTL cache — keyed on table_id (plus the policy identity for a
     # policied table) with a 1h TTL, so two suites registering the SAME id
     # with different columns hand each other the wrong schema. Surfaced when
