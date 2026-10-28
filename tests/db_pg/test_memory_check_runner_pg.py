@@ -869,11 +869,11 @@ def test_one_proposal_failing_unexpectedly_does_not_stop_the_others(world, monke
     real = check_runner._regression_for
     failed: list[str] = []
 
-    def flaky(proposal, evaluation):
+    def flaky(proposal, evaluation, own):
         if not failed:
             failed.append(proposal["id"])
             raise RuntimeError("boom")
-        return real(proposal, evaluation)
+        return real(proposal, evaluation, own)
 
     monkeypatch.setattr(check_runner, "_regression_for", flaky)
     stats = _run(_executor())
@@ -1043,6 +1043,67 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
     roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in checks.runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
     assert roles[(own["id"], "baseline")] == ("regression", "pass")
     assert roles[(own["id"], "candidate")] == ("regression", "fail")
+
+
+REVISED = {"check": 1, "must_state": "Bench is counted with the is_bench flag.", "must_not_contain": []}
+
+
+def _correction_of_a_checked_item(world):
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    item_id = world.approve(OLD, domains=["md_company"])
+    own = memory_checks_repo().create_check(
+        question="Who counts as on bench?",
+        expectations=_expectations(must_contain=["zero billable hours"]),
+        runs_per_check=2,
+        created_by="admin1",
+        item_id=item_id,
+        origin="authored",
+    )
+    proposal = improvement_proposals_repo().create(
+        action="update",
+        subject="bench",
+        target_id=item_id,
+        payload=_payload(),
+        evidence=_two_user_evidence(world),
+    )
+    return proposal, item_id, own
+
+
+def test_a_correction_re_expects_its_targets_check_and_applies(world):
+    from src.repositories import memory_checks_repo
+
+    world.config["approval_policy"] = "auto"
+    proposal, item_id, own = _correction_of_a_checked_item(world)
+    _run(_executor(), extractor=DraftingExtractor(revised=[REVISED]))
+    latest = _latest(proposal["id"])
+    checks = memory_checks_repo()
+    [revised] = [c for c in checks.list_checks(item_id=item_id, reader=MemoryReader.organisation()) if c["source_ref"]]
+    assert own["id"] not in latest["regression_check_ids"]
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    assert _status(proposal["id"]) == "applied"
+    assert (revised["source_ref"], revised["question"]) == (own["id"], own["question"])
+    assert revised["expectations"]["must_state"] == REVISED["must_state"]
+    assert checks.get_check(own["id"], reader=MemoryReader.organisation())["status"] == "superseded"
+
+
+def test_a_correction_that_breaks_another_items_check_is_still_refused(world):
+    from src.repositories import memory_checks_repo
+
+    world.config["approval_policy"] = "auto"
+    neighbour = world.approve("NEIGHBOUR Bench hours are reported weekly.", domains=["md_company"])
+    other = _item_check(neighbour, "weekly")
+    proposal, item_id, own = _correction_of_a_checked_item(world)
+    executor = _executor(wrong=f"{WRONG} Bench hours are reported weekly.")
+    _run(executor, extractor=DraftingExtractor(revised=[REVISED]))
+    latest = _latest(proposal["id"])
+    assert latest["regression_check_ids"] == [other["id"]]
+    assert (latest["status"], latest["reason"]) == ("unverified", "regression")
+    assert _status(proposal["id"]) == "unverified"
+    roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
+    assert roles[(other["id"], "baseline")] == ("regression", "pass")
+    assert roles[(other["id"], "candidate")] == ("regression", "fail")
+    assert memory_checks_repo().get_check(own["id"], reader=MemoryReader.organisation())["status"] == "active"
 
 
 def _item_check(item_id, must_contain):

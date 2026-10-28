@@ -893,6 +893,17 @@ it ends before anything is drafted or spent). An evaluation whose proposal was
 decided while it ran is `abandoned` with reason `decided`, and the proposal
 keeps the decision a person made.
 
+A correction (`update` or `resolve_conflict`) also runs up to two of its
+target item's own checks, and those checks assert the fact the correction
+replaces. So the drafting model sees them too, and for each one whose correct
+answer the correction changes, it writes a revised check: the same question,
+with the claim a correct answer states after the correction. The revised check
+runs as one of the proposal's own checks, and the original is left out of the
+regression set. A target check the model leaves unrevised still runs as a
+regression check, so a correction that drops or breaks a different claim on
+the same item is still caught. Checks of other items always run as regression
+checks.
+
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
@@ -1042,8 +1053,9 @@ with `POST /api/memory/proposals/{id}/evaluations` or
 
 Under `auto`, a `verified` `create` or `update` proposal that meets the policy
 is applied without a person. Applying a proposal, by anyone, makes its checks
-the item's checks; an `update` supersedes the item's old checks only when it
-brings checks of its own. Re-running an item's checks against later revisions
+the item's checks; an `update` or `resolve_conflict` supersedes the item's
+old checks only when it brings checks of its own, which it always does when it
+revised one of them. Re-running an item's checks against later revisions
 is M6's scheduled re-check.
 
 ### REST and CLI

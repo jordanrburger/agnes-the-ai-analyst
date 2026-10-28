@@ -105,6 +105,7 @@ class MemoryChecksPgRepository:
         item_id: str | None = None,
         title: str = "",
         origin: str = "from_proposal",
+        source_ref: str | None = None,
         conn: Connection | None = None,
     ) -> dict:
         check_id = _new_id("mchk")
@@ -116,6 +117,7 @@ class MemoryChecksPgRepository:
                     question=question,
                     expectations=expectations,
                     origin=origin,
+                    source_ref=source_ref,
                     proposal_id=proposal_id,
                     item_id=item_id,
                     status=CHECK_ACTIVE,
