@@ -113,9 +113,10 @@ export function renderAt(
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return Object.assign(rendered, { router })
 }

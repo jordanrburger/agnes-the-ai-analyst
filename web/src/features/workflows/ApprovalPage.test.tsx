@@ -44,6 +44,18 @@ describe('Workflow approval page', () => {
     expect(requestsTo('GET', '/api/workflow-approvals/ap-1').length).toBeGreaterThan(1)
   })
 
+  it('drops a dialog opened for one approval when another approval opens', async () => {
+    const { router } = renderAt(PAGE, {
+      [DETAIL]: () => json(APPROVAL_DETAIL),
+      'GET /api/workflow-approvals/ap-2': () => json({ ...APPROVAL_DETAIL, id: 'ap-2' }),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await router.navigate({ to: '/workflow-approvals/$approval_id', params: { approval_id: 'ap-2' } })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeInTheDocument()
+  })
+
   it('says an expired approval expired and offers no decision', async () => {
     renderAt(PAGE, {
       [DETAIL]: () => json({ ...APPROVAL_DETAIL, state: 'expired', content: null }),

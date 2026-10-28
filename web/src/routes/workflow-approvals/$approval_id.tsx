@@ -52,6 +52,10 @@ function Closed({ approval }: { approval: WorkflowApprovalDetail }) {
 
 function WorkflowApprovalRoute() {
   const { approval_id: id } = Route.useParams()
+  return <WorkflowApproval key={id} id={id} />
+}
+
+function WorkflowApproval({ id }: { id: string }) {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => workflowsApi(api), [api])
   const query = useQuery({

@@ -268,8 +268,8 @@ class WorkflowApprovalsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT a.*, w.owner_user_id AS workflow_owner, ir.artifact_id AS invocation_artifact_id, "
-                        "(a.expires_at <= clock_timestamp()) AS expired_now FROM workflow_approvals a "
+                        "SELECT a.*, w.owner_user_id AS workflow_owner, ir.artifact_id AS invocation_artifact_id "
+                        "FROM workflow_approvals a "
                         "JOIN workflow_invocations i ON i.id = a.invocation_id "
                         "JOIN workflow_runs ir ON ir.id = i.run_id "
                         "JOIN workflows w ON w.artifact_id = ir.artifact_id WHERE a.id = :id FOR UPDATE OF a"
@@ -281,7 +281,11 @@ class WorkflowApprovalsPgRepository:
             )
             if row is None:
                 raise ApprovalClosed("no such approval")
-            if row["state"] != "pending" or row["expires_at"] <= now or row["expired_now"]:
+            expired_now = conn.execute(
+                sa.text("SELECT expires_at <= clock_timestamp() FROM workflow_approvals WHERE id = :id"),
+                {"id": approval_id},
+            ).scalar()
+            if row["state"] != "pending" or row["expires_at"] <= now or expired_now:
                 raise ApprovalClosed("the approval is no longer open")
             if via != row["policy"]:
                 raise NotEligible(f"a {row['policy']} approval is decided by {row['policy']}, not {via}")
