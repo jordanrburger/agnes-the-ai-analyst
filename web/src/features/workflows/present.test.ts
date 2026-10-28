@@ -87,7 +87,10 @@ describe('step explanations', () => {
         {
           pages: {
             call: 'web.fetch',
-            input: { domains: ['$bindings.site'], urls: ['https://example.com/a', 'https://example.com/b'] },
+            input: {
+              domains: ['$bindings.site'],
+              urls: ['https://example.com/a', 'https://example.com/b'],
+            },
           },
         },
       ],
