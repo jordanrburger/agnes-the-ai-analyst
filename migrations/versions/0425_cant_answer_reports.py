@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0424_cant_answer_reports"
-down_revision: str | Sequence[str] | None = "0423_workflow_restored_from"
+revision: str = "0425_cant_answer_reports"
+down_revision: str | Sequence[str] | None = "0424_workflow_jira_trigger"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
