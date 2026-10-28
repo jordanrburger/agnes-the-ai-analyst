@@ -36,7 +36,7 @@ def test_load_corpus_scan_pdf_is_present_with_empty_text():
     # have none. It must load through the production extractor, come back
     # empty, and still be one of the returned documents.
     docs, _ = load_corpus(_ROOT)
-    scan_doc_id = "document:26c98825f0d69e9e"
+    scan_doc_id = "document:baca2891ae11dd12"
     matches = [d for d in docs if d.doc_id == scan_doc_id]
     assert len(matches) == 1
     scan_doc = matches[0]
