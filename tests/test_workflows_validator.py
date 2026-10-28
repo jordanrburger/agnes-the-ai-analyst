@@ -579,3 +579,22 @@ def test_a_raised_agent_budget_above_the_run_budget_is_red():
     run = readiness._Run("art", None)
     readiness._step_budget_checks(run, raw, agents)
     assert {c.subject for c in run.checks} == {"read", "assess"}
+
+
+def test_the_jira_event_trigger_validates_without_the_jira_actions_switch_and_refuses_a_bad_site_or_project(
+    monkeypatch,
+):
+    monkeypatch.setattr("src.workflows.validator.jira_actions_enabled", lambda: False)
+    event = {"jira": "issue_created", "site": "acme.atlassian.net", "project": "SUP"}
+    good = {**_base(), "trigger": {"event": event}}
+    assert _codes(good) == []
+    assert validate_definition(good).normalized["trigger"] == {"event": event}
+    for bad in (
+        {**event, "site": "acme.example.com"},
+        {**event, "site": "$bindings.site"},
+        {**event, "project": "sup"},
+        {**event, "project": "SUP/Bug"},
+        {**event, "jira": "issue_updated"},
+        {"jira": "issue_created", "site": "acme.atlassian.net"},
+    ):
+        assert _codes({**_base(), "trigger": {"event": bad}}) != [], bad
