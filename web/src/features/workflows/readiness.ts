@@ -3,7 +3,10 @@ import type { WorkflowCheck, WorkflowReadiness } from './types'
 export function safeFixPath(link: string | null | undefined): string | null {
   if (typeof link !== 'string' || link === '') return null
   if (!link.startsWith('/') || link.startsWith('//') || link.startsWith('/\\')) return null
-  if (/[\s\\\u0000-\u001f\u007f]/.test(link)) return null
+  for (const char of link) {
+    const code = char.charCodeAt(0)
+    if (code <= 0x20 || code === 0x7f || char === '\\' || /\s/.test(char)) return null
+  }
   return link
 }
 
