@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import pytest
 
+from app.coordination.memory import MemoryCoordinationBackend
 from src.voice import outbound
 
 SID = "CA" + "b" * 32
@@ -45,7 +47,8 @@ def make_row(**over):
 
 @pytest.fixture
 def opening(monkeypatch):
-    state = SimpleNamespace(row=make_row(), quarantined=[], kv={f"{outbound.OPENING_KEY_PREFIX}{CORRELATION}": "tok"})
+    state = SimpleNamespace(row=make_row(), quarantined=[], coordination=MemoryCoordinationBackend())
+    state.coordination.kv_set(f"{outbound.OPENING_KEY_PREFIX}{CORRELATION}", "tok", ttl_s=180)
     repo = SimpleNamespace(
         get_by_correlation=lambda c: state.row if c == CORRELATION else None,
         get=lambda _id: state.row,
@@ -58,9 +61,7 @@ def opening(monkeypatch):
     monkeypatch.setattr("src.voice.config.twilio_credentials", lambda: (ACCOUNT, "secret"))
     monkeypatch.setattr(
         "app.coordination.factory.coordination",
-        lambda: SimpleNamespace(
-            kv_get=lambda key: state.kv.get(key), kv_set=lambda key, value, ttl_s: state.kv.setdefault(key, value)
-        ),
+        lambda: state.coordination,
     )
     return state
 
@@ -154,6 +155,41 @@ def test_a_retried_request_uses_the_stored_first_words_and_answers_identically(o
     assert one == two and stream_params(one)["heard"] == "Haló" and opening.quarantined == []
 
 
+def test_overlapping_first_stage_requests_keep_one_utterance(opening, monkeypatch):
+    backend = opening.coordination
+    gate = threading.Barrier(2)
+    real_get, real_acquire = backend.kv_get, backend.lease_acquire
+
+    def racing_get(key):
+        value = real_get(key)
+        if key.startswith(outbound.HEARD_KEY_PREFIX):
+            gate.wait(timeout=5)
+        return value
+
+    def racing_acquire(name, holder_id, *, ttl_s):
+        gate.wait(timeout=5)
+        return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+    monkeypatch.setattr(backend, "kv_get", racing_get)
+    monkeypatch.setattr(backend, "lease_acquire", racing_acquire)
+    words = ["", "Haló, tady Jana"]
+    replies: list[str] = []
+
+    def first_stage(spoken):
+        replies.append(outbound.on_opening(CORRELATION, params(SpeechResult=spoken)))
+
+    threads = [threading.Thread(target=first_stage, args=(w,)) for w in words]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    monkeypatch.setattr(backend, "kv_get", real_get)
+    monkeypatch.setattr(backend, "lease_acquire", real_acquire)
+    one = outbound.on_opening(CORRELATION, params(SpeechResult="Ano"), "answer")
+    two = outbound.on_opening(CORRELATION, params(SpeechResult="Ano"), "answer")
+    assert replies[0] == replies[1] and stream_params(one) == stream_params(two)
+
+
 def test_the_answer_stage_is_checked_like_the_first(opening):
     twiml = outbound.on_opening("wrong", params(), "answer")
     assert parse(twiml).find("Connect") is None and opening.quarantined == ["uncorrelated"]
@@ -162,7 +198,7 @@ def test_the_answer_stage_is_checked_like_the_first(opening):
 
 
 def test_a_missing_opening_token_gets_no_stream(opening):
-    opening.kv.clear()
+    opening.coordination.kv_delete(f"{outbound.OPENING_KEY_PREFIX}{CORRELATION}")
     assert parse(outbound.on_opening(CORRELATION, params())).find("Connect") is None
     assert opening.quarantined == ["opening_token_missing"]
 

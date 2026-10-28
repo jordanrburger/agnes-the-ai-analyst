@@ -662,11 +662,11 @@ def _kv() -> Any:
 def _stored_heard(correlation: str, fresh: str) -> str:
     kv = _kv()
     key = f"{HEARD_KEY_PREFIX}{correlation}"
-    stored = kv.kv_get(key)
-    if stored is not None:
-        return str(json.loads(stored).get("heard", ""))
-    kv.kv_set(key, json.dumps({"heard": fresh}), ttl_s=STREAM_TOKEN_TTL_SECONDS)
-    return fresh
+    kv.lease_acquire(key, json.dumps({"heard": fresh}), ttl_s=STREAM_TOKEN_TTL_SECONDS)
+    stored = kv.lease_owner(key)
+    if stored is None:
+        raise RuntimeError("opening words expired")
+    return str(json.loads(stored).get("heard", ""))
 
 
 def on_opening(correlation: str, params: dict[str, str], stage: str = "") -> str:
