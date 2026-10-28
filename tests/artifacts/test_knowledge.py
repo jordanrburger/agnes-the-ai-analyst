@@ -14,11 +14,12 @@ def test_outline_counts_indented_underlined_and_hash_ending_headings_but_not_a_t
 
 
 def test_underlined_headings_keep_inline_markup_and_continuation_lines():
-    doc = "*Revenue*\n---------\n\nRevenue\nby region\n=========\n\n#hashtag\n---\n\n***\n"
+    doc = "*Revenue*\n---------\n\nRevenue\nby region\n=========\n\n#hashtag\n---\n\n***\n#\nCosts\n-----\n"
     assert [(h["level"], h["text"]) for h in knowledge.outline(doc)] == [
         (2, "*Revenue*"),
         (1, "Revenue by region"),
         (2, "#hashtag"),
+        (2, "Costs"),
     ]
 
 

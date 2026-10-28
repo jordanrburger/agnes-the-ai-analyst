@@ -72,7 +72,7 @@ def outline(text: str) -> list[dict]:
                 start = index + 1
                 break
     offset = sum(len(line) for line in lines[:start])
-    paragraph: tuple[str, int] | None = None
+    paragraph: tuple[list[str], int] | None = None
     for line in lines[start:]:
         stripped = line.rstrip("\r\n")
         fenced = _FENCE.match(stripped)
@@ -89,17 +89,18 @@ def outline(text: str) -> list[dict]:
             match = _HEADING.match(stripped)
             if underline and paragraph is not None:
                 level = 1 if underline.group(1)[0] == "=" else 2
-                headings.append({"level": level, "text": paragraph[0], "offset": paragraph[1]})
+                headings.append({"level": level, "text": " ".join(paragraph[0]), "offset": paragraph[1]})
                 paragraph = None
-            elif match and (match.group(2) or "").strip():
-                headings.append({"level": len(match.group(1)), "text": match.group(2).strip(), "offset": offset})
+            elif match:
+                if (match.group(2) or "").strip():
+                    headings.append({"level": len(match.group(1)), "text": match.group(2).strip(), "offset": offset})
                 paragraph = None
             elif _NOT_PARAGRAPH.match(stripped) or stripped.startswith(("    ", "\t")):
                 paragraph = None
             elif paragraph is None:
-                paragraph = (stripped.strip(), offset)
+                paragraph = ([stripped.strip()], offset)
             else:
-                paragraph = (f"{paragraph[0]} {stripped.strip()}", paragraph[1])
+                paragraph[0].append(stripped.strip())
         offset += len(line)
     return headings
 
