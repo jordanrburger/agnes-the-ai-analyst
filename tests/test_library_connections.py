@@ -212,12 +212,13 @@ def test_show_lists_the_tools_without_their_schemas(seeded_app):
     assert detail["scope"] == "shared"
     assert detail["state"] is None
     assert detail["tools"] == [
-        {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": False},
+        {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": False, "agents_allowed": False},
         {
             "name": "tracker_list_tasks",
             "description": "List the tasks in a project.",
             "mutating": False,
             "allowed": True,
+            "agents_allowed": True,
         },
     ]
 
@@ -235,7 +236,7 @@ def test_a_source_whose_only_tools_need_a_write_grant_is_listed_once_writes_are_
     assert row["description"] == "1 tool · Shared connection"
     shown = seeded_app["client"].get(f"/api/library/mcp_source/{WRITE_ONLY}", headers=headers)
     assert shown.json()["detail"]["tools"] == [
-        {"name": "ledger_post_entry", "description": "Post a ledger entry.", "mutating": True, "allowed": True}
+        {"name": "ledger_post_entry", "description": "Post a ledger entry.", "mutating": True, "allowed": True, "agents_allowed": True}
     ]
 
 
@@ -336,3 +337,45 @@ def test_the_spa_shell_is_not_found_for_an_unreachable_source(seeded_app):
         f"/connections/{HIDDEN}", headers={**_auth(seeded_app["analyst_token"]), "Accept": "text/html"}
     )
     assert r.status_code == 404
+
+
+@pytest.mark.parametrize("engine", ["kai", "docker"])
+def test_an_admin_is_told_their_agents_get_no_tool_granted_to_none_of_their_groups(seeded_app, monkeypatch, engine):
+    from app import switches
+    from src.agent_tool_preflight import resolve_agent_toolset
+    from src.repositories import agents_repo
+
+    _seed()
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "connection_agent_tool_grants" else real(name)
+    )
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="admin1",
+        name="Admin Agent",
+        slug=f"admin-agent-{uuid.uuid4().hex[:8]}",
+        plugins_mode="all",
+        connections_mode="all",
+        tables_mode="all",
+        memory_mode="all",
+    )
+    toolset = resolve_agent_toolset(
+        agents_repo().get_by_id(agent_id), evaluated_user_id="admin1", surface="interactive", viewer="owner", engine=engine
+    )
+    assert toolset.check == "ok", toolset
+    session = {t.name: (t.status, t.code) for t in toolset.tools if t.source_id == SHARED}
+    assert session == {
+        "tracker_list_tasks": ("unavailable", "no_grant"),
+        "tracker_create_task": ("unavailable", "no_grant"),
+    }
+
+    row = _connection_rows(_listing(seeded_app, token_key="admin_token"))[SHARED]
+    assert row["description"] == "2 tools · 0 for your agents · Shared connection"
+    assert row["access"]["label"] == "Not granted to your groups"
+    shown = _source_api(seeded_app, SHARED, "admin_token").json()
+    assert {t["name"]: (t["allowed"], t["agents_allowed"]) for t in shown["tools"]} == {
+        "tracker_list_tasks": (True, False),
+        "tracker_create_task": (True, False),
+    }

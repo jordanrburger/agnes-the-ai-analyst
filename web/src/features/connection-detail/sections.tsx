@@ -12,8 +12,13 @@ import {
 } from '../../patterns'
 import type { SourceDetail, SourceTool } from './types'
 
+const NOT_GRANTED = 'Not granted to your groups'
+
+const notGranted = (tool: SourceTool) => tool.allowed && !tool.agents_allowed
+
 function ToolPermission({ tool }: { tool: SourceTool }) {
   if (!tool.allowed) return <StatusMark tone="unavailable" label="Writes not allowed" />
+  if (notGranted(tool)) return <StatusMark tone="unavailable" label={NOT_GRANTED} />
   return tool.mutating ? (
     <Badge variant="pill" color="orange-inverse">
       Can change data
@@ -117,19 +122,25 @@ export function headerFacts(source: SourceDetail): PageHeaderFact[] {
   const count = source.tools.filter((t) => t.allowed).length
   const writes = source.tools.filter((t) => t.allowed && t.mutating).length
   const blocked = source.tools.filter((t) => !t.allowed).length
+  const ungranted = source.tools.filter(notGranted).length
   return [
     { label: 'Tools', value: count },
     { label: 'Can change data', value: writes || 'None' },
     ...(blocked > 0 ? [{ label: 'Writes not allowed', value: blocked }] : []),
+    ...(ungranted > 0 ? [{ label: NOT_GRANTED, value: ungranted }] : []),
   ]
 }
 
 export function connectionNotes(source: SourceDetail) {
-  if (!source.tools.some((t) => !t.allowed)) return null
+  const blocked = source.tools.some((t) => !t.allowed)
+  const ungranted = source.tools.some(notGranted)
+  if (!blocked && !ungranted) return null
   return (
     <Note tone="warn" id="conn-blocked">
-      Your agents cannot call a tool marked “Writes not allowed”. It changes data, and an admin has
-      not allowed writes for any of your groups.
+      {blocked &&
+        'Your agents cannot call a tool marked “Writes not allowed”. It changes data, and an admin has not allowed writes for any of your groups. '}
+      {ungranted &&
+        `Your agents cannot call a tool marked “${NOT_GRANTED}”. You can call it as an admin, but an agent gets only the tools granted to its owner's groups. Grant it to one of your groups in MCP sources.`}
     </Note>
   )
 }
@@ -155,14 +166,17 @@ export function mainSections(source: SourceDetail): DetailSection[] {
   ]
 }
 
-export function asideSections(): DetailSection[] {
+export function asideSections(source: SourceDetail): DetailSection[] {
+  const reaches = source.tools.some((t) => t.allowed && t.agents_allowed)
   return [
     {
       id: 'conn-access',
       title: 'Access',
       body: (
         <p>
-          An admin decides which connections your groups get. Your agents can use this one already.
+          {reaches
+            ? 'An admin decides which connections your groups get. Your agents can use this one already.'
+            : 'An admin decides which connections your groups get. None of its tools is granted to your groups yet, so your agents cannot use it.'}
         </p>
       ),
     },

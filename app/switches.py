@@ -3103,6 +3103,28 @@ SWITCHES: tuple[Switch, ...] = (
             "worker lane, which is on by default. Postgres only. Read on every request."
         ),
     ),
+    Switch(
+        name="connection_agent_tool_grants",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-28",
+        config_keys=("features", "connection_agent_tool_grants"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Library and a connection's page tell an admin which of a connection's tools their agents can "
+            "use. An admin may call every tool themselves, but an agent runs under its owner's group grants, so "
+            "a tool granted to none of the admin's groups never reaches their agents' chats. On: each tool in "
+            "`GET /api/mcp/passthrough/sources/{id}` and the Library's connection detail carries "
+            "`agents_allowed`, the Library row counts the tools agents get, and the connection page marks the "
+            "rest \"Not granted to your groups\" with the fix. Off: an admin sees every tool as usable by their "
+            "agents, as before. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

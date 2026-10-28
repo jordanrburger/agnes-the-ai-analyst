@@ -65799,6 +65799,8 @@ export interface components {
         };
         /** SourceToolDTO */
         SourceToolDTO: {
+            /** Agents Allowed */
+            agents_allowed: boolean;
             /** Allowed */
             allowed: boolean;
             /** Description */

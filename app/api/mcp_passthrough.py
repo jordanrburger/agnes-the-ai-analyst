@@ -68,6 +68,7 @@ from app.api.mcp_policy import (
     sign_in_plan,
     source_unavailable_text,
     upstream_failure_text,
+    user_may_use_tool,
     uses_personal_login,
     visible_mcp_source_ids,
 )
@@ -137,6 +138,7 @@ class SourceToolDTO(BaseModel):
     description: str
     mutating: bool
     allowed: bool
+    agents_allowed: bool
 
 
 class SourceDetailDTO(BaseModel):
@@ -300,16 +302,30 @@ def _may_call(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[
     return True
 
 
+def _agents_may_call(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[str]) -> bool:
+    try:
+        check_mutating(tool, is_admin=False, group_ids=group_ids)
+    except MutatingNotAllowed:
+        return False
+    return user_may_use_tool(tool, authority.user_id)
+
+
 def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
+    from app.switches import switch_value
+
     authority = caller_authority(user)
     group_ids = list(_user_group_ids(authority.user_id)) if authority.user_id and not authority.is_admin else []
+    agents_differ = authority.is_admin and bool(switch_value("connection_agent_tool_grants"))
+    agent_group_ids = list(_user_group_ids(authority.user_id)) if agents_differ else []
     tools_by_source: dict[str, list[dict[str, Any]]] = {}
     for tool in _visible_passthrough_tools(authority):
+        allowed = _may_call(tool, authority, group_ids)
         entry = {
             "name": tool["exposed_name"],
             "description": tool.get("description") or "",
             "mutating": bool(tool.get("mutating")),
-            "allowed": _may_call(tool, authority, group_ids),
+            "allowed": allowed,
+            "agents_allowed": allowed and (not agents_differ or _agents_may_call(tool, authority, agent_group_ids)),
         }
         tools_by_source.setdefault(tool["source_id"], []).append(entry)
     if not tools_by_source:
