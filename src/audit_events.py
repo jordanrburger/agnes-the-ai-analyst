@@ -3662,6 +3662,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run.",
     ),
+    "workflow.run.form": AuditEvent(
+        "workflow.run.form",
+        "mutation",
+        "A person submitted a workflow's form and started a live run with the owner's authority; only the run id "
+        "and whether it was new are recorded, never the answers.",
+    ),
+    "workflow.form.view": AuditEvent(
+        "workflow.form.view",
+        "read",
+        "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
+    ),
     "workflow.run.cancel": AuditEvent(
         "workflow.run.cancel",
         "mutation",

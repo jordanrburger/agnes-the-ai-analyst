@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
+import uuid
+from pathlib import Path
 from typing import Any
 
 import typer
@@ -8,9 +11,30 @@ import typer
 from cli.client import api_get, api_post
 from cli.commands.workflow import _fail, _resolve, workflow_app
 
+form_app = typer.Typer(help="Start a workflow from its form.", no_args_is_help=True)
+workflow_app.add_typer(form_app, name="form", rich_help_panel="Run and own")
+
 _WORKFLOW = typer.Argument(
     ..., metavar="WORKFLOW", callback=_resolve, help="The workflow's artifact id, share id, or link."
 )
+
+
+def _read_input(text: str) -> dict[str, Any]:
+    if text == "-":
+        raw = sys.stdin.read()
+    elif text.startswith("@"):
+        raw = Path(text[1:]).read_text(encoding="utf-8")
+    else:
+        raw = text
+    try:
+        value = json.loads(raw)
+    except ValueError as exc:
+        typer.echo(f"The input is not valid JSON: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if not isinstance(value, dict):
+        typer.echo("The input must be a JSON object.", err=True)
+        raise typer.Exit(2)
+    return value
 
 
 def _show(body: dict[str, Any], as_json: bool, line: str) -> None:
@@ -40,10 +64,17 @@ def workflow_test_run(
     from_step: str | None = typer.Option(None, "--from-step", help="Start at this step; needs --seed-run."),
     seed_run: str | None = typer.Option(None, "--seed-run", help="A saved run whose outputs seed earlier steps."),
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
+    input_text: str | None = typer.Option(
+        None, "--input", help="For a workflow that starts from a form: the answers as JSON, @FILE or - for stdin."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Start a test run: reads run live, writes are simulated."""
-    payload = {k: v for k, v in {"from_step": from_step, "seed_run_id": seed_run, "idempotency_key": key}.items() if v}
+    payload: dict[str, Any] = {
+        k: v for k, v in {"from_step": from_step, "seed_run_id": seed_run, "idempotency_key": key}.items() if v
+    }
+    if input_text is not None:
+        payload["input"] = _read_input(input_text)
     resp = api_post(f"/api/workflows/{artifact_id}/test-runs", json=payload)
     if resp.status_code != 201:
         _fail(resp)
@@ -145,3 +176,75 @@ def workflow_reconcile(
     body = resp.json()
     done = "Already settled" if body["already_decided"] else "Settled"
     _show(body, as_json, f"{done}: the action is {body['state']}; the run carries on.")
+
+
+@form_app.command("show")
+def form_show(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Show the form that starts a workflow: its fields and the activation it belongs to."""
+    resp = api_get(f"/api/workflows/{artifact_id}/form")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"{body.get('title') or body['artifact_id']}: {body.get('goal') or ''}")
+    required = set(body["fields"].get("required") or [])
+    for name, spec in body["fields"]["properties"].items():
+        kind = "one of " + ", ".join(spec["enum"]) if "enum" in spec else spec["type"]
+        typer.echo(f"  {name}  {kind}  {'required' if name in required else 'optional'}")
+    if not body["can_submit"]:
+        typer.echo("The workflow is paused: it cannot be submitted now.")
+
+
+@form_app.command("submit")
+def form_submit(
+    artifact_id: str = _WORKFLOW,
+    input_text: str = typer.Option(..., "--input", help="The answers as JSON, @FILE or - for stdin."),
+    key: str | None = typer.Option(None, "--key", help="Send the same key and input again to get the same run."),
+    activation: str | None = typer.Option(
+        None, "--activation", help="The form's activation id; read from the server when omitted."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Submit the form and start a run. Prints the key so a lost answer can be retried safely."""
+    answers = _read_input(input_text)
+    if activation is None:
+        shown = api_get(f"/api/workflows/{artifact_id}/form")
+        if shown.status_code != 200:
+            _fail(shown)
+        activation = shown.json()["activation_id"]
+    idempotency_key = key or uuid.uuid4().hex
+    resp = api_post(
+        f"/api/workflows/{artifact_id}/form-runs",
+        json={"activation_id": activation, "input": answers, "idempotency_key": idempotency_key},
+    )
+    if resp.status_code not in (200, 201):
+        _fail(resp)
+    body = resp.json()
+    verb = "Started" if body["created"] else "Already started"
+    _show(
+        {**body, "idempotency_key": idempotency_key},
+        as_json,
+        f"{verb} run {body['run_id']} ({body['state']}); key {idempotency_key}",
+    )
+
+
+@form_app.command("list")
+def form_list(
+    artifact_id: str = _WORKFLOW,
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List your submissions of the form as receipts (the owner sees everyone's)."""
+    resp = api_get(f"/api/workflows/{artifact_id}/form-runs", params={"limit": limit})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    for receipt in body["data"]:
+        typer.echo(f"{receipt['run_id']}  {receipt['state']}  {receipt['submitted_at']}")
+    if not body["data"]:
+        typer.echo("No submissions yet.")

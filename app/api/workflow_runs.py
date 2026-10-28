@@ -41,6 +41,10 @@ class TestRunStart(RunStart):
     seed_run_id: str | None = Field(
         default=None, max_length=100, description="The saved run whose step outputs seed the test run."
     )
+    input: dict[str, Any] | None = Field(
+        default=None,
+        description="For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id.",
+    )
 
 
 class RunOut(BaseModel):
@@ -194,6 +198,7 @@ def start_test_run(
             from_step=request.from_step,
             seed_run_id=request.seed_run_id,
             idempotency_key=request.idempotency_key,
+            input_value=request.input,
         )
     except RunRefused as exc:
         raise _refused(exc) from exc

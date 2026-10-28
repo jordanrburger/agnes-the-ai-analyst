@@ -32425,6 +32425,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/form": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Form
+         * @description The form that starts this workflow, for its owner or a person named to submit it. Anyone else is told there is no such form.
+         */
+        get: operations["show_form_api_workflows__artifact_id__form_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/form-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Form Runs
+         * @description Your own submissions of this form as receipts: run id, state and times, nothing else. The owner sees everyone's.
+         */
+        get: operations["list_form_runs_api_workflows__artifact_id__form_runs_get"];
+        put?: never;
+        /**
+         * Submit Form
+         * @description Submit the form and start a live run with the workflow owner's authority. Only a person's own credential may; an agent or shared-session credential is refused.
+         */
+        post: operations["submit_form_api_workflows__artifact_id__form_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/handover": {
         parameters: {
             query?: never;
@@ -49875,6 +49919,89 @@ export interface components {
             name: string;
             /** Slug */
             slug: string;
+        };
+        /** FormOut */
+        FormOut: {
+            /**
+             * Activation Id
+             * @description Send this back with the submission; a newer activation refuses it.
+             */
+            activation_id: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Can Submit
+             * @description False while the workflow is paused.
+             */
+            can_submit: boolean;
+            /**
+             * Fields
+             * @description The form as a JSON Schema object: flat properties of string, number, integer, boolean or enum.
+             */
+            fields: {
+                [key: string]: unknown;
+            };
+            /** Goal */
+            goal?: string | null;
+            /** Schema Digest */
+            schema_digest: string;
+            /** Title */
+            title?: string | null;
+            /** Workflow */
+            workflow?: string | null;
+        };
+        /** FormReceipt */
+        FormReceipt: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
+        };
+        /** FormRunsOut */
+        FormRunsOut: {
+            /** Data */
+            data: components["schemas"]["FormReceipt"][];
+        };
+        /** FormSubmit */
+        FormSubmit: {
+            /**
+             * Activation Id
+             * @description The activation_id the form was read with.
+             */
+            activation_id: string;
+            /**
+             * Idempotency Key
+             * @description Send the same key and input again to get the same run back instead of starting another.
+             */
+            idempotency_key: string;
+            /**
+             * Input
+             * @description The answers, an object that satisfies the form's fields.
+             */
+            input: {
+                [key: string]: unknown;
+            };
+        };
+        /** FormSubmitOut */
+        FormSubmitOut: {
+            /** Created */
+            created: boolean;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
         };
         /** FreezeBody */
         FreezeBody: {
@@ -67758,6 +67885,13 @@ export interface components {
              * @description Send the same key again to get the same run back instead of starting another.
              */
             idempotency_key?: string | null;
+            /**
+             * Input
+             * @description For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id.
+             */
+            input?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Seed Run Id
              * @description The saved run whose step outputs seed the test run.
@@ -140993,6 +141127,153 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventWebhookSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_form_api_workflows__artifact_id__form_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_form_runs_api_workflows__artifact_id__form_runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormRunsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_form_api_workflows__artifact_id__form_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormSubmitOut"];
                 };
             };
             /** @description Not authenticated */

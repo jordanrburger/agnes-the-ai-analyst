@@ -172,6 +172,18 @@ The body must be a JSON object of at most 256 KB and 20 levels deep. It becomes 
 - The open-run limit counts every open run of the workflow, however it was started. Each run's budget applies as usual.
 - A bad signature or a timestamp more than 5 minutes off answers `401`; a body over the limits answers `413` or `400`. An unknown or turned-off webhook, and Workflows being off, answer the same `404`.
 
+## Start a workflow from a form
+
+A workflow that says `trigger: {form: {fields: {title: string, level?: [low, high]}, by: [$bindings.requester]}}` is started by filling in a form. Fields are flat: text (`string`), `number`, `integer`, `boolean`, or a list of allowed words; a name ending in `?` is optional. The people in `by` (and always the owner) may submit it; the people in `by` are fixed when the owner activates the workflow, so changing someone's email later does not give or take the right. A person who may submit the form cannot also be the person who approves an action of the workflow.
+
+The owner finds a **Start** form on the workflow page instead of **Run now**. Everyone else opens `/workflows/<id>/form` (the owner can send them the link), fills it in and sends it. They see a receipt with the run's state and times, not the run itself, its steps or its output. From the command line: `agnes workflow form show WORKFLOW`, `agnes workflow form submit WORKFLOW --input '{"title": "Laptop"}'` (the command prints a key; sending the same key and answers again returns the same run) and `agnes workflow form list WORKFLOW`.
+
+- What the form collects becomes the run's input, `$run.input`, and is handed to agent steps as content to work on, never as instructions. It can never choose where something is sent.
+- A form is refused when it was opened before the owner activated a newer version: reload it and send again.
+- Each person can have 3 submissions running and send 20 an hour; the whole form takes 10 running and 60 an hour. Over a limit the form answers "too many" and says when to try again. Sending the same submission twice never counts twice.
+- Answers are limited to 16 KB and text fields to 4000 characters. An empty optional field is left out; an empty required text is refused.
+- Starting by hand (`Run now`, `agnes workflow run`) is refused for a workflow that starts from a form; use the form. A test run needs the answers too: `agnes workflow test-run WORKFLOW --input '{"title": "Laptop"}'`.
+
 ## When a run fails
 
 {{ brand }} keeps an eye on the workflows you own. When a run fails, is blocked or stops with an unknown outcome, you get a notice in your inbox for the batch of problems (at most two workflows in each notice, so none is cut off) (the people named as deputies on the workflow get it too). If your personal agent is on, the notice says in plain words what went wrong and what to check; if you have paused it, the notice carries the recorded error only. The agent may also save a draft fix as a new version. A draft is never turned on: you read it, test it and activate it yourself, and it cannot change who the workflow acts for, where it sends, its schedule or budget, or add a new kind of action.

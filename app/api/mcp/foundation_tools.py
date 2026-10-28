@@ -1380,6 +1380,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_tasks",
     "workflow_run",
     "workflow_test_run",
+    "workflow_form",
+    "workflow_form_submit",
+    "workflow_form_runs",
     "workflow_cancel_run",
     "workflow_reconcile",
     "workflow_runs",
@@ -1729,6 +1732,9 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_update",
         "workflow_approvals",
         "workflow_tasks",
+        "workflow_form",
+        "workflow_form_submit",
+        "workflow_form_runs",
         "workflow_readiness",
         "workflow_activate",
         "workflow_deactivate",
@@ -14231,6 +14237,7 @@ def register_foundation_tools(
         from_step: str | None = None,
         seed_run_id: str | None = None,
         idempotency_key: str | None = None,
+        input: dict[str, Any] | None = None,
     ) -> dict:
         """Start a test run: reads run live, writes are simulated and labelled. Only the owner may.
 
@@ -14239,16 +14246,71 @@ def register_foundation_tools(
             from_step:       Start at this step; earlier steps take their outputs from ``seed_run_id``.
             seed_run_id:     A saved run of the same version whose step outputs seed the test run.
             idempotency_key: Send the same key again to get the same run.
+            input:           For a workflow that starts from a form: the answers a submission would carry. Required
+                             then, and refused together with ``seed_run_id``.
 
         Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
         """
         artifact_id = await _artifact_id(artifact_id)
         payload = {
             k: v
-            for k, v in {"from_step": from_step, "seed_run_id": seed_run_id, "idempotency_key": idempotency_key}.items()
+            for k, v in {
+                "from_step": from_step,
+                "seed_run_id": seed_run_id,
+                "idempotency_key": idempotency_key,
+                "input": input,
+            }.items()
             if v is not None
         }
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/test-runs", json=payload)
+
+    @tool(read_only=True, title="Show A Workflow Form")
+    async def workflow_form(artifact_id: str) -> dict:
+        """Read the form that starts a workflow: its fields and the activation they belong to. Only the owner or a person named to submit it; anyone else gets not found.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+
+        Returns ``{"artifact_id", "title", "workflow", "goal", "activation_id", "schema_digest", "fields", "can_submit"}``
+        where ``fields`` is a JSON Schema object of flat properties. Needs a person's own credential. Mirrors
+        ``GET /api/workflows/{id}/form`` and ``agnes workflow form show``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/form")
+
+    @tool(read_only=False, title="Submit A Workflow Form")
+    async def workflow_form_submit(
+        artifact_id: str, activation_id: str, input: dict[str, Any], idempotency_key: str
+    ) -> dict:
+        """Submit a workflow's form and start a live run with the workflow owner's authority. Needs a person's own credential: an agent or shared-session credential is refused.
+
+        Args:
+            artifact_id:     The workflow's artifact id, share id, or reader link.
+            activation_id:   The ``activation_id`` from ``workflow_form``; a newer activation refuses the submission (form_changed): read the form again.
+            input:           The answers, an object that satisfies the form's ``fields``.
+            idempotency_key: 1 to 128 printable characters. Send the same key and input again to get the same run; the same key with other input is refused.
+
+        Returns ``{"run_id", "created", "state", "submitted_at", "started_at", "finished_at"}``. Mirrors
+        ``POST /api/workflows/{id}/form-runs`` and ``agnes workflow form submit``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload = {"activation_id": activation_id, "input": input, "idempotency_key": idempotency_key}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/form-runs", json=payload)
+
+    @tool(read_only=True, title="List Workflow Form Submissions")
+    async def workflow_form_runs(artifact_id: str, limit: int = 50) -> dict:
+        """List your submissions of a workflow's form as receipts: run id, state and times, nothing else. The owner sees everyone's.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            limit:       At most this many (1 to 200).
+
+        Mirrors ``GET /api/workflows/{id}/form-runs`` and ``agnes workflow form list``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "get", f"/api/workflows/{_path_segment(artifact_id)}/form-runs?{urlencode({'limit': int(limit)})}"
+        )
 
     @tool(read_only=True, title="List Workflow Runs")
     async def workflow_runs(artifact_id: str, limit: int = 50, before: str | None = None) -> dict:
