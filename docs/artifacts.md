@@ -5216,7 +5216,9 @@ read gives an agent the whole picture of one artifact instead of seven calls:
 single-purpose routes use, so every visibility rule holds unchanged: Reader
 level is enough, comments hidden from the caller by `comments_visible` stay
 hidden (`scope: own`), unreadable linked artifacts are left out, and SQL of
-live data queries is shown to Editors only. No LLM, no new table.
+live data queries is shown to Editors only. No LLM, no new table. Like
+comments and decisions, the bundle needs a grant: a public link alone, which
+opens `artifact_read`, does not open it.
 
 - `artifact` — id, title, status, visibility, `head_mode`, `head_version`,
   `latest_version` (the newest live version), head summary and keywords,
@@ -5225,7 +5227,9 @@ live data queries is shown to Editors only. No LLM, no new table.
 - `outline` — the headings of the head version's agent text (the text
   `artifact_read` returns), each with `level`, `text` and the character
   `offset` it starts at, so the agent continues with
-  `artifact_read(offset=…)`. Front matter and fenced code are skipped.
+  `artifact_read(offset=…)`. ATX headings (up to three spaces of indent) and
+  underlined (Setext) headings count; front matter and fenced code are
+  skipped. When the text cannot be read, `omitted` says so.
 - `decisions` — current (not superseded) decisions, newest first, the
   statement cut at 500 characters, plus `superseded_count`.
 - `comments` — every open thread and the 20 most recent addressed or

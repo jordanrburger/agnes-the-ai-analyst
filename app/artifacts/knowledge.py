@@ -23,7 +23,9 @@ QUOTE_CHARS = 300
 NOTE_CHARS = 300
 _OMITTED_RESERVE = 3_500
 
-_HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$")
+_SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+_NOT_PARAGRAPH = re.compile(r"^ {0,3}(?:[-*+>|]|\d+[.)]|#|$)")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 TITLE_JSON_CHARS = 600
 SUMMARY_JSON_CHARS = 1_500
@@ -70,6 +72,7 @@ def outline(text: str) -> list[dict]:
                 start = index + 1
                 break
     offset = sum(len(line) for line in lines[:start])
+    paragraph: tuple[str, int] | None = None
     for line in lines[start:]:
         stripped = line.rstrip("\r\n")
         fenced = _FENCE.match(stripped)
@@ -80,10 +83,21 @@ def outline(text: str) -> list[dict]:
                     fence = (run[0], len(run))
             elif run[0] == fence[0] and len(run) >= fence[1] and not fenced.group(2).strip():
                 fence = None
+            paragraph = None
         elif fence is None:
-            match = _HEADING.match(line.rstrip("\r\n"))
-            if match:
-                headings.append({"level": len(match.group(1)), "text": match.group(2), "offset": offset})
+            underline = _SETEXT.match(stripped)
+            match = _HEADING.match(stripped)
+            if underline and paragraph is not None:
+                level = 1 if underline.group(1)[0] == "=" else 2
+                headings.append({"level": level, "text": paragraph[0], "offset": paragraph[1]})
+                paragraph = None
+            elif match and (match.group(2) or "").strip():
+                headings.append({"level": len(match.group(1)), "text": match.group(2).strip(), "offset": offset})
+                paragraph = None
+            elif _NOT_PARAGRAPH.match(stripped) or stripped.startswith(("    ", "\t")):
+                paragraph = None
+            elif paragraph is None:
+                paragraph = (stripped.strip(), offset)
         offset += len(line)
     return headings
 
@@ -260,6 +274,12 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
 
     links = links_view.public_links(links_view.visible_links(svc.repo, user, aid))
     versions = [_version_item(r) for r in versions_all[:MAX_VERSIONS]]
+    long_notes = {r.get("number") for r in versions_all if len(str(r.get("note") or "")) > NOTE_CHARS}
+    long_quotes = {
+        r.get("id")
+        for r in threads
+        if isinstance(r.get("selector"), dict) and len(str(r["selector"].get("exact") or "")) > QUOTE_CHARS
+    }
     live = _live_data_block(pub, level)
 
     artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
@@ -318,9 +338,18 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
         cut_statements = sum(1 for d in bundle["decisions"]["current"] if d["statement_truncated"])
         if cut_statements:
             omit("decisions", "decisions.statement", cut_statements, "truncated")
-        cut_bodies = sum(1 for c in bundle["comments"]["open"] + bundle["comments"]["recent"] if c["body_truncated"])
+        kept_comments = bundle["comments"]["open"] + bundle["comments"]["recent"]
+        cut_bodies = sum(1 for c in kept_comments if c["body_truncated"])
         if cut_bodies:
             omit("comment.body", "comments.body", cut_bodies, "truncated")
+        cut_quotes = sum(1 for c in kept_comments if c.get("id") in long_quotes)
+        if cut_quotes:
+            omit("comment.body", "comments.quote", cut_quotes, "truncated")
+        cut_notes = sum(1 for v in bundle["versions"]["data"] if v.get("number") in long_notes)
+        if cut_notes:
+            omit("versions", "versions.note", cut_notes, "truncated")
+        if outline_meta.get("error"):
+            omit("outline", "outline", 1, outline_meta["error"])
         bundle["omitted"] = list(omitted)
 
     budget = max_chars - _OMITTED_RESERVE

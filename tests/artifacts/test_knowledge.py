@@ -6,11 +6,18 @@ def test_outline_skips_headings_inside_a_longer_fence_that_holds_a_shorter_one()
     assert [h["text"] for h in knowledge.outline(doc)] == ["Real", "Second", "Third"]
 
 
+def test_outline_counts_indented_underlined_and_hash_ending_headings_but_not_a_thematic_break():
+    doc = "   ## Revenue\n\nCosts\n-----\n# C#\n\ntext\n\n---\n- item\n---\n#hashtag\n"
+    headings = knowledge.outline(doc)
+    assert [(h["level"], h["text"]) for h in headings] == [(2, "Revenue"), (2, "Costs"), (1, "C#")]
+    assert doc[headings[1]["offset"] :].startswith("Costs")
+
+
 def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(monkeypatch):
     class Repo:
         @staticmethod
         def list_versions(aid):
-            return [{"number": n, "note": "n" * 300} for n in range(40, 0, -1)]
+            return [{"number": n, "note": "n" * 450} for n in range(40, 0, -1)]
 
     class Decisions:
         @staticmethod
@@ -64,6 +71,9 @@ def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(mo
         bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars)
         assert knowledge._size(bundle) <= max_chars
         assert any(o["section"] == "artifact.head_summary" for o in bundle["omitted"])
+    roomy = knowledge.build(Svc(), None, pub, "read", {}, max_chars=200_000)
+    assert roomy["versions"]["data"]
+    assert any(o["section"] == "versions.note" for o in roomy["omitted"])
 
 
 def test_a_retry_pass_does_not_charge_already_kept_items_twice(monkeypatch):
