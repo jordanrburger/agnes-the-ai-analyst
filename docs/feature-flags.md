@@ -527,7 +527,7 @@ data*.
 | `max_html_bytes` | 30 MiB (`31457280`) |
 | `max_versions_per_day` | 200 |
 | `max_comments_per_hour` | 100 |
-| `max_live_versions` | 50 |
+| `max_live_versions` | 9999 |
 | `max_concurrent_streams` | 32 |
 | `max_exports_per_hour` | 20 |
 | `diff_max_bytes` | 2 MiB (`2097152`) |

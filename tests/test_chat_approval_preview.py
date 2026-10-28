@@ -1854,7 +1854,9 @@ def test_require_head_refuses_a_stale_base_on_the_card(readable, monkeypatch):
     assert stale["refusals"] == ["base_version v3 is no longer the latest: v5 was published meanwhile"]
     svc._latest_version_number.assert_called_with(ARTIFACT["id"])
     assert version(base_version=5, require_head=True)["refusals"] == []
-    assert version(base_version=3)["refusals"] == [] and version(base_version=3)["require_head"] is False
+    assert version(base_version=3)["require_head"] is True and version(base_version=3)["refusals"] == stale["refusals"]
+    assert version(base_version=3, require_head=False)["refusals"] == []
+    assert version(base_version=3, require_head=False)["require_head"] is False
     # The newest version was DELETED (v5 gone, v4 the newest live row while
     # `next_version` stays 6): the service's own live-or-reserved number
     # decides, so a publish from v4 is NOT refused (review round 9).

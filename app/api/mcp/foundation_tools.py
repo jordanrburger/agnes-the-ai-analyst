@@ -11499,7 +11499,7 @@ def register_foundation_tools(
         actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
-        require_head: bool = False,
+        require_head: bool = True,
         content_system: str | None = None,
         clear_content_system: bool = False,
         writing_style: str | None = None,
@@ -11517,7 +11517,10 @@ def register_foundation_tools(
         addressed (``artifact_comment_status``).
 
         ALWAYS send ``base_version`` — the version you built this change
-        against (``head_version`` from ``artifact_get``). Send exactly one
+        against: ``head_version`` from ``artifact_get`` when ``head_mode``
+        is ``latest``; when it is ``pinned``, the newest number in
+        ``artifact_versions``, since the served head can be older and an
+        older base is refused by default. Send exactly one
         of ``html`` or ``markdown``; when sending ``html``, also send
         ``markdown_source`` (see ``artifact_create``).
 
@@ -11566,16 +11569,17 @@ def register_foundation_tools(
                               as ``feat-123`` and a few topic words.
                               Omitted, a new version keeps the current
                               tags; ``[]`` clears them.
-            require_head:    Refuse with ``409 base_not_head`` (its
-                              ``head_version`` names the current head) when
-                              ``base_version`` is no longer the latest
-                              version. Set it whenever your edit was built
-                              on a version you read earlier — someone may
+            require_head:    On by default: refuse with ``409
+                              base_not_head`` (its ``head_version`` names the
+                              current head) when ``base_version`` is no
+                              longer the latest live version — someone may
                               have published while you worked or waited
                               for approval. On that 409, re-read the head,
                               re-apply your change on it and publish
                               against that version; never re-send the same
-                              call.
+                              call. Pass ``False`` only to publish on
+                              purpose from an older base, overwriting the
+                              newer versions' changes in the new head.
             content_system:  A new content system for this version (see
                               ``artifact_create``). Omit it to keep the base
                               version's; an inherited one that changed or is
@@ -11619,8 +11623,7 @@ def register_foundation_tools(
             payload["queries"] = queries
         if actions is not None:
             payload["actions"] = actions
-        if require_head:
-            payload["require_head"] = True
+        payload["require_head"] = bool(require_head)
         _artifact_summary_payload(payload, summary, keywords)
         async with _self_call_client() as c:
             r = await c.post(
