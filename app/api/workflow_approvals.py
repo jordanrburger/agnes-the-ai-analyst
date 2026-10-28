@@ -15,6 +15,37 @@ from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, W
 router = APIRouter(tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
 
 
+class OriginSourceOut(BaseModel):
+    kind: str = Field(
+        description="fixed, binding, step, run_input, run, loop, rework, unknown or added (a value Agnes set itself)."
+    )
+    binding: str | None = None
+    binding_kind: str | None = None
+    step: str | None = None
+    path: list[str] | None = None
+    producer: str | None = Field(
+        default=None, description="For a step source: agent, action, person, workflow or other."
+    )
+    alias: str | None = None
+    loop: str | None = Field(default=None, description="For a loop source: item or iteration.")
+    root: str | None = None
+    by: str | None = Field(
+        default=None, description="For an added source: email_sender_binding, connection_binding or agnes."
+    )
+
+
+class FieldOriginOut(BaseModel):
+    field: str
+    sources: list[OriginSourceOut]
+    declared: bool | None = Field(
+        default=None, description="False for a field the action added itself; absent in the run console."
+    )
+    sent: bool | None = Field(
+        default=None, description="On an approval, false for a declared field that was left empty and so is not sent."
+    )
+    truncated: bool = False
+
+
 class ApprovalItem(BaseModel):
     id: str
     artifact_id: str | None = None
@@ -36,6 +67,13 @@ class ApprovalItem(BaseModel):
     content: dict[str, Any] | None = Field(
         default=None,
         description="The exact destination, payload and evidence digests; null when the content cannot be verified.",
+    )
+    origins: list[FieldOriginOut] | None = Field(
+        default=None,
+        description=(
+            "Where the workflow takes each field of the action from, read on the server from the definition pinned "
+            "to the approval's own run. Null whenever the content is not shown or the definition does not agree with it."
+        ),
     )
 
 
