@@ -1535,3 +1535,8 @@ def test_the_run_console_lists_a_steps_start_before_its_end_at_the_same_moment()
     ]
     events, _ = console._activity(tree, steps, [], [], [])
     assert [e["kind"] for e in events] == ["run_created", "run_started", "step_started", "step_finished", "run_finished"]
+    tree[0]["cancel_requested_at"] = at
+    invocations = [{"run_id": "r1", "step_run_id": "s1", "attempts": [], "receipts": [{"history": [{"at": at, "to_state": "unknown"}]}]}]
+    events, _ = console._activity(tree, steps, invocations, [], [])
+    kinds = [e["kind"] for e in events]
+    assert kinds.index("cancel_requested") < kinds.index("receipt_event") < kinds.index("step_finished")

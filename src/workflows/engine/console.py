@@ -110,15 +110,15 @@ _KIND_ORDER = {
         (
             "run_created",
             "run_started",
+            "approval_requested",
             "step_started",
             "task_opened",
-            "approval_requested",
             "task_answered",
             "approval_escalated",
             "approval_decided",
             "action_sent",
-            "receipt_event",
             "cancel_requested",
+            "receipt_event",
             "step_finished",
             "run_finished",
         )
