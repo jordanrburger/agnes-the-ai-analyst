@@ -1,6 +1,6 @@
 ---
 name: workflow-designer
-description: Turn a repeating or multi-step process into an Agnes workflow definition, check it and save it as a draft. Use when the user describes a process that happens again and again ("every Monday I...", "each time a ticket comes in..."), a procedure with several steps, hand-offs, approvals or messages to other people, or asks to automate, schedule, watch or "make a workflow" of something. Offer it once, never create silently. Also use to review, fix or extend a workflow the user already has.
+description: Turn a repeating or multi-step process into an Agnes workflow definition, check it and save it as a version. Use when the user describes a process that happens again and again ("every Monday I...", "each time a ticket comes in..."), a procedure with several steps, hand-offs, approvals or messages to other people, or asks to automate, schedule, watch or "make a workflow" of something. Offer it once, never create silently. Also use to review, fix or extend a workflow the user already has.
 ---
 
 # Workflow designer
@@ -20,7 +20,7 @@ people or channels involved. One short question, once per process, in their
 language:
 
 > This sounds like a process you will run again. Shall I make it a workflow?
-> I would ask a few questions, write it down, check it and save it as a draft
+> I would ask a few questions, write it down, check it and save it as a new version
 > you can review.
 
 - Never create or save anything before the user says yes.
@@ -156,7 +156,7 @@ Give the user, in their language:
 
 Ask whether to save it. Apply their changes and validate again.
 
-## Save as a draft
+## Save a version
 
 Call `workflow_create` with the validated definition. It stores a new workflow
 as an Artifact and returns `artifact_id` and `version_number`. To change a saved
@@ -176,7 +176,7 @@ answer, and the actions it uses still match their reviewed contracts
 (`workflow_show` reports a version whose contract changed as drift).
 
 After every save, call `workflow_readiness` with the `version_number` you saved
-and `probe` false (without a version the check runs against the active version, not your draft)
+and `probe` false (without a version the check runs against the active version, not your new version)
 and say which version you checked. It costs no model tokens, changes nothing and
 checks locally: say "local checks; connections not checked live" instead of
 calling a connection verified. Tell the user in plain words what blocks

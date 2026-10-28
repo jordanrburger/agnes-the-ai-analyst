@@ -1414,16 +1414,16 @@ def _workflow_update(ctx: _Ctx) -> None:
     definition = ctx.get("definition")
     yaml_text = ctx.get("yaml")
     explanation = _str(ctx.get("note"))
-    ctx.strong("save a new draft")
+    ctx.strong("save a new version")
     ctx.text(" of ")
     ctx.target()
     if base is not None:
         ctx.text(f", based on version {base}")
     title = ctx.artifact_title if ctx.readable else None
     ctx.headline = (
-        f"Save a new draft of {title}" + (f", based on version {base}" if base is not None else "")
+        f"Save a new version of {title}" + (f", based on version {base}" if base is not None else "")
         if title
-        else "Save a new draft of a workflow"
+        else "Save a new version of a workflow"
     )
     try:
         outcome = wup.build(
@@ -1454,7 +1454,7 @@ def _workflow_update(ctx: _Ctx) -> None:
 
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "decision_request_file": ("Draft a decision request", _decision_request_file),
-    "workflow_update": ("Save a new workflow draft", _workflow_update),
+    "workflow_update": ("Save a new workflow version", _workflow_update),
     "artifact_share": ("Share an artifact", _share),
     "artifact_unshare": ("Stop sharing an artifact", _unshare),
     "artifact_password": ("Set a link password", _password),

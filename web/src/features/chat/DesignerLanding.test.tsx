@@ -8,7 +8,7 @@ import { StarterList } from './StarterList'
 import { starterAction } from './starters'
 
 describe('the workflow designer landing', () => {
-  it('shows the designer label and its three starters and no generic landing', async () => {
+  it('labels the region once and shows its three starters and no generic landing', async () => {
     const onPick = vi.fn()
     render(
       <DesignerLanding
@@ -25,7 +25,8 @@ describe('the workflow designer landing', () => {
         }
       />,
     )
-    expect(screen.getByRole('heading', { name: 'Workflow designer' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Workflow designer' })).toBeTruthy()
+    expect(screen.queryByRole('heading')).toBeNull()
     expect(screen.getAllByRole('button')).toHaveLength(3)
     expect(screen.getByRole('button', { name: 'Explain what this workflow does' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Is it ready to activate?' })).toBeTruthy()

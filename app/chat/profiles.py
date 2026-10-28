@@ -855,7 +855,7 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "time or widen who is reached, ask before saving.\n"
         "- If saving answers that a newer version exists, read the workflow again, reapply the "
         "requested change to the new head and try once more; if that fails, tell the person.\n"
-        "- Saving creates a draft version. Activating a version is the owner's own step outside "
+        "- Saving creates a new version. Activating a version is the owner's own step outside "
         "this panel; say so if asked.\n"
         "- After EVERY save call `workflow_readiness` with this workflow's id, `version` set to the "
         "`version_number` that `workflow_update` returned and `probe` false, and say which version you checked. Tell the "

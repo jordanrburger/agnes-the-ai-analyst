@@ -24,8 +24,8 @@ activate a version.
 ## What you approve
 
 Before the designer saves, the chat asks for your approval. The card says
-**Save a new draft of** the workflow, **based on version N**, and always says
-that it saves a draft and does not activate or run anything.
+**Save a new version of** the workflow, **based on version N**, and always says
+that it saves a new version and does not activate or run anything.
 
 Under it, {{ brand }} lists what changes between that version and the new one,
 worked out from the two definitions and not from the designer's own account:

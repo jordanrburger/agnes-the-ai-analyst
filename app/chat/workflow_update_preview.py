@@ -102,6 +102,13 @@ def _diff_pair(old: Any, new: Any, limit: int = SNIPPET_CHARS) -> tuple[str, str
     return view(a), view(b)
 
 
+def _ends(text: str, limit: int = 300) -> str:
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return f"{text[:half].rstrip()}… ({len(text) - 2 * half} characters not shown) …{text[-half:].lstrip()}"
+
+
 def _change(old: Any, new: Any) -> str:
     left, right = _diff_pair(old, new)
     return f"{left} -> {right}"
@@ -128,7 +135,7 @@ def _action_words(name: Any) -> str:
     return f"{contract.title} ({name})"
 
 
-def _what(body: Any) -> str:
+def _what(body: Any, definition: dict[str, Any] | None = None) -> str:
     if not isinstance(body, dict):
         return "a step"
     action = body.get("call") or body.get("action")
@@ -144,7 +151,7 @@ def _what(body: Any) -> str:
     if "agent" in body:
         return f"an agent step ({_snip(body['agent'], 60)})"
     if "human" in body:
-        return "a task for a person"
+        return f"a task for {_bound_value(definition or {}, body['human'])}"
     if "workflow" in body:
         return f"a nested workflow ({_snip(body['workflow'], 60)})"
     if "by" in body:
@@ -187,6 +194,35 @@ def _trigger_words(trigger: Any) -> str:
     return _snip(trigger)
 
 
+def _form_changes(old: Any, new: Any) -> list[tuple[str, str]]:
+    if not (isinstance(old, dict) and isinstance(new, dict)):
+        return []
+    old_form, new_form = old.get("form"), new.get("form")
+    if not (isinstance(old_form, dict) and isinstance(new_form, dict)):
+        return []
+    out: list[tuple[str, str]] = []
+    old_fields = old_form.get("fields") if isinstance(old_form.get("fields"), dict) else {}
+    new_fields = new_form.get("fields") if isinstance(new_form.get("fields"), dict) else {}
+    for name in sorted(set(old_fields) | set(new_fields)):
+        shown = _snip(name, 60)
+        if name not in old_fields:
+            out.append(("Form field added", f"{shown}: {_snip(new_fields[name])}"))
+        elif name not in new_fields:
+            out.append(("Form field removed", f"{shown} (was {_snip(old_fields[name])})"))
+        elif old_fields[name] != new_fields[name]:
+            out.append(("Form field changed", f"{shown}: {_change(old_fields[name], new_fields[name])}"))
+    old_by = [str(v) for v in old_form.get("by") or []] if isinstance(old_form.get("by"), list) else []
+    new_by = [str(v) for v in new_form.get("by") or []] if isinstance(new_form.get("by"), list) else []
+    if old_by != new_by:
+        out.append(
+            (
+                "Form submitters changed",
+                _change(", ".join(old_by) or "nobody listed", ", ".join(new_by) or "nobody listed"),
+            )
+        )
+    return out
+
+
 def _setting_words(key: str, value: Any) -> str:
     if value is None:
         return "not set"
@@ -204,11 +240,11 @@ def _setting_change(key: str, old: Any, new: Any) -> str:
 
 def _binding_words(entry: Any) -> str:
     if not isinstance(entry, dict):
-        return _snip(entry, 120)
-    parts = [f"{kind} {_snip(value, 80)}" for kind, value in entry.items() if kind != "owner"]
+        return _text(entry)
+    parts = [f"{kind} {_text(value)}" for kind, value in entry.items() if kind != "owner"]
     text = ", ".join(parts)
     if entry.get("owner"):
-        text += f" (runs as {_snip(entry['owner'], 80)})"
+        text += f" (runs as {_text(entry['owner'])})"
     return text or "(empty)"
 
 
@@ -225,7 +261,7 @@ def _bound_value(definition: dict[str, Any], value: Any) -> str:
     if isinstance(value, str) and value.startswith("$bindings."):
         found = definition_view.binding_entry(definition, value)
         if found:
-            return f"{text} ({found[0]} {_snip(found[1], 80)})"
+            return f"{text} ({found[0]} {_ends(_text(found[1]), 120)})"
     return text
 
 
@@ -243,7 +279,12 @@ def _input_changes(old: Any, new: Any) -> list[str]:
     return out
 
 
-def _step_changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[int, str]]:
+def _step_changes(
+    old: dict[str, Any],
+    new: dict[str, Any],
+    old_def: dict[str, Any] | None = None,
+    new_def: dict[str, Any] | None = None,
+) -> list[tuple[int, str]]:
     out: list[tuple[int, str]] = []
     for key in sorted(set(old) | set(new)):
         before, after = old.get(key), new.get(key)
@@ -255,6 +296,9 @@ def _step_changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[int, s
             out.append((RANK_APPROVAL, f"approval: {_approval_words(before)} -> {_approval_words(after)}"))
         elif key in ("call", "action"):
             out.append((RANK_APPROVAL, f"action: {_action_words(before)} -> {_action_words(after)}"))
+        elif key == "human":
+            moved = _change(_bound_value(old_def or {}, before), _bound_value(new_def or {}, after))
+            out.append((RANK_APPROVAL, f"task goes to: {moved}"))
         elif key in _RUNS_AS_KEYS:
             out.append((RANK_APPROVAL, f"{key}: {_change(before, after)}"))
         elif key == "do":
@@ -307,7 +351,7 @@ def _describe_added(
 ) -> None:
     where = positions.get(name)
     suffix = f" ({where})" if where else ""
-    preview.add(label, f"{name}: {_what(body)}{suffix}", RANK_ADDED)
+    preview.add(label, f"{name}: {_what(body, definition)}{suffix}", RANK_ADDED)
     if not isinstance(body, dict):
         return
     inputs = body.get("input")
@@ -336,7 +380,7 @@ def _pair_text(definition: dict[str, Any], pair: dict[str, Any]) -> str:
         if binding:
             found = definition_view.binding_entry(definition, f"$bindings.{binding}")
             value = found[1] if found else f"${binding}"
-        return f"{item.get('kind')} {_snip(value, 80) if value is not None else '(unspecified)'}"
+        return f"{item.get('kind')} {_text(value) if value is not None else '(unspecified)'}"
 
     return f"{side(pair['destination'])} may see {side(pair['source'])}"
 
@@ -369,7 +413,7 @@ def _describe_settings_all(preview: UpdatePreview, definition: dict[str, Any]) -
         rank = RANK_TRIGGER if key == "trigger" else RANK_OTHER
         preview.add(label.replace(" changed", ""), _setting_words(key, definition[key]), rank)
     for name, entry in (definition.get("bindings") or {}).items():
-        preview.add("Binding", f"{_snip(name, 60)}: {_binding_words(entry)}", RANK_BINDING)
+        preview.add("Binding", f"{_snip(name, 60)}: {_ends(_binding_words(entry))}", RANK_BINDING)
 
 
 def _describe_audience(
@@ -392,15 +436,15 @@ def _describe_audience(
         if old_def is None:
             label = "Potential audience" if not suffix else "Blocking audience"
             for text in after:
-                preview.add(label, text + suffix, RANK_AUDIENCE)
+                preview.add(label, _ends(text) + suffix, RANK_AUDIENCE)
             continue
         before = _pairs(old_def, old_disclosure, key)
         for text in after:
             if text not in before:
-                preview.add(added, text + suffix, RANK_AUDIENCE)
+                preview.add(added, _ends(text) + suffix, RANK_AUDIENCE)
         for text in before:
             if text not in after:
-                preview.add(removed, text, RANK_AUDIENCE)
+                preview.add(removed, _ends(text), RANK_AUDIENCE)
 
 
 def _describe_compare(
@@ -420,10 +464,10 @@ def _describe_compare(
             _describe_added(preview, new_def, name, body, positions, "Step added")
     for name, body in old_steps.items():
         if name not in new_steps:
-            preview.add("Step removed", f"{name} ({_what(body)})")
+            preview.add("Step removed", f"{name} ({_what(body, old_def)})")
     for name, body in new_steps.items():
         if name in old_steps and old_steps[name] != body:
-            for rank, part in _step_changes(old_steps[name], body):
+            for rank, part in _step_changes(old_steps[name], body, old_def, new_def):
                 preview.add("Step changed", f"{name}: {part}", rank)
     old_top, new_top = changes.top_level_names(old_def), changes.top_level_names(new_def)
     common_old = [n for n in old_top if n in set(new_top)]
@@ -433,14 +477,20 @@ def _describe_compare(
     for key, label in _SETTING_LABELS.items():
         if old_def.get(key) != new_def.get(key):
             rank = RANK_TRIGGER if key == "trigger" else RANK_OTHER
+            if key == "trigger":
+                form = _form_changes(old_def.get(key), new_def.get(key))
+                if form:
+                    for form_label, form_value in form:
+                        preview.add(form_label, form_value, rank)
+                    continue
             preview.add(label, _setting_change(key, old_def.get(key), new_def.get(key)), rank)
     old_bindings, new_bindings = old_def.get("bindings") or {}, new_def.get("bindings") or {}
     for name in sorted(set(old_bindings) | set(new_bindings)):
         shown = _snip(name, 60)
         if name not in old_bindings:
-            preview.add("Binding added", f"{shown}: {_binding_words(new_bindings[name])}", RANK_BINDING)
+            preview.add("Binding added", f"{shown}: {_ends(_binding_words(new_bindings[name]))}", RANK_BINDING)
         elif name not in new_bindings:
-            preview.add("Binding removed", f"{shown} (was {_binding_words(old_bindings[name])})", RANK_BINDING)
+            preview.add("Binding removed", f"{shown} (was {_ends(_binding_words(old_bindings[name]))})", RANK_BINDING)
         elif old_bindings[name] != new_bindings[name]:
             preview.add(
                 "Binding changed",
@@ -530,7 +580,7 @@ def _build(
         preview.denied = True
         preview.refusals.append(_NOT_FOUND)
         return preview
-    preview.notes.append("Saves a draft. Does not activate or run it.")
+    preview.notes.append("Saves a new version. Does not activate or run it.")
     try:
         raw = workflows.parse_input(
             definition if isinstance(definition, dict) else None,

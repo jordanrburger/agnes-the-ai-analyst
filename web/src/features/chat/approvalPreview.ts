@@ -74,7 +74,7 @@ const BUTTONS: Record<string, readonly [string, string, boolean?]> = {
   artifact_data_settings: ['Apply changes', "Don't change"],
   artifact_webhook_add: ['Connect', "Don't connect"],
   artifact_webhook_remove: ['Disconnect', 'Keep connected'],
-  workflow_update: ['Save draft', "Don't save"],
+  workflow_update: ['Save version', "Don't save"],
 }
 
 const rec = (value: unknown): Rec | null =>

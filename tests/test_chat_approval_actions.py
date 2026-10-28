@@ -638,12 +638,12 @@ def _update(definition: dict, base: int = 1, **extra) -> dict:
     return _preview("workflow_update", args)
 
 
-def test_a_draft_save_says_it_saves_a_draft_and_keeps_the_agents_words_apart(workflow_world):
+def test_a_version_save_says_it_saves_a_new_version_and_keeps_the_agents_words_apart(workflow_world):
     workflow_world({1: _wf_definition()})
     p = _update(_wf_definition(goal="Report the count every week"), note="Reworded the goal")
-    assert _sentence(p) == "save a new draft of Q3 board deck, based on version 1."
-    assert p["headline"] == "Save a new draft of Q3 board deck, based on version 1"
-    assert p["notes"][0] == "Saves a draft. Does not activate or run it."
+    assert _sentence(p) == "save a new version of Q3 board deck, based on version 1."
+    assert p["headline"] == "Save a new version of Q3 board deck, based on version 1"
+    assert p["notes"][0] == "Saves a new version. Does not activate or run it."
     facts = _facts(p)
     assert facts["Agent's explanation"] == "Reworded the goal"
     assert facts["Goal changed"] == "Report the weekly count -> Report the count every week"
@@ -806,7 +806,7 @@ def test_an_internal_failure_is_a_neutral_warning_not_a_refusal(workflow_world, 
     p = _update(_wf_definition())
     assert p["refusals"] == []
     assert "Could not build a readable summary; check the raw arguments." in p["warnings"]
-    assert p["notes"][0] == "Saves a draft. Does not activate or run it."
+    assert p["notes"][0] == "Saves a new version. Does not activate or run it."
 
 
 def test_the_real_validator_drives_the_preview(readable, monkeypatch):
@@ -834,3 +834,51 @@ def test_the_real_validator_drives_the_preview(readable, monkeypatch):
     assert facts["Binding changed"] == "channel: slack_channel #support-alerts -> slack_channel #elsewhere"
     assert "Potential audience added" in facts and "#elsewhere" in facts["Potential audience added"]
     assert any(f["label"] == "Step changed" and "input text" in f["value"] for f in p["facts"])
+
+
+def test_long_binding_values_that_differ_only_at_the_end_show_the_tail_and_the_audience_change(
+    workflow_world, monkeypatch
+):
+    pair = {
+        "source": {"kind": "agnes_table", "binding": None, "value": "customers"},
+        "destination": {"kind": "slack_channel", "binding": "channel"},
+    }
+    _stub_validate(monkeypatch, {"Report the weekly count": {"acknowledgements_required": [pair], "blocked": []}})
+    workflow_world({1: _wf_definition(bindings={"channel": {"slack_channel": "#" + "a" * 80 + "x"}})})
+    p = _update(_wf_definition(bindings={"channel": {"slack_channel": "#" + "a" * 80 + "y"}}))
+    facts = _facts(p)
+    assert facts["Binding changed"].startswith("channel: slack_channel #" + "a" * 80 + "x -> ")
+    assert facts["Binding changed"].endswith("a" * 80 + "y")
+    assert facts["Potential audience added"].startswith("slack_channel #" + "a" * 80 + "y may see")
+    assert facts["Potential audience removed"].startswith("slack_channel #" + "a" * 80 + "x may see")
+
+
+def _human_step(who: str) -> dict:
+    return {"ask": {"human": who, "task": "Approve the numbers"}}
+
+
+def test_an_added_human_step_names_who_receives_the_task(workflow_world):
+    bindings = {"alice": {"person": "alice@example.com"}, "bob": {"person": "bob@example.com"}}
+    old = _wf_definition(bindings=bindings)
+    workflow_world({1: old})
+    added = _wf_definition(bindings=bindings, do=[*old["do"], _human_step("$bindings.alice")])
+    assert _facts(_update(added))["Step added"] == (
+        "ask: a task for $bindings.alice (person alice@example.com) (after step post)"
+    )
+
+    workflow_world({1: added})
+    moved = _wf_definition(bindings=bindings, do=[*old["do"], _human_step("$bindings.bob")])
+    changed = [f["value"] for f in _update(moved)["facts"] if f["label"] == "Step changed"]
+    assert changed == [
+        "ask: task goes to: $bindings.alice (person alice@example.com) -> $bindings.bob (person bob@example.com)"
+    ]
+
+
+def test_form_fields_and_submitters_are_compared_separately(workflow_world):
+    def form(kind, by):
+        return {"form": {"fields": {"title": kind}, "by": by}}
+
+    workflow_world({1: _wf_definition(trigger=form("string", ["$bindings.alice"]))})
+    facts = _facts(_update(_wf_definition(trigger=form("number", ["$bindings.bob"]))))
+    assert facts["Form field changed"] == "title: string -> number"
+    assert facts["Form submitters changed"] == "$bindings.alice -> $bindings.bob"

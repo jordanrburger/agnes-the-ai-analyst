@@ -1,5 +1,5 @@
 {
   "name": "workflow-designer",
-  "description": "Design an Agnes workflow from a conversation: interview the user about a repeating or multi-step process, write the definition, check it with the validator until it is clean, show a plain description and diagram, and save it as a draft the owner reviews and activates. Use when the user describes a process that repeats, asks to automate or schedule something, or asks to make a workflow.",
+  "description": "Design an Agnes workflow from a conversation: interview the user about a repeating or multi-step process, write the definition, check it with the validator until it is clean, show a plain description and diagram, and save it as a version the owner reviews and activates. Use when the user describes a process that repeats, asks to automate or schedule something, or asks to make a workflow.",
   "version": "1.0.1"
 }
