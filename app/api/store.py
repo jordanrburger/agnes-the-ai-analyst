@@ -961,9 +961,10 @@ def _find_reusable_approved_verdict(
         # the LLM to validate the bundle under guardrails-on rules).
         if not sub.get("reviewed_by_model"):
             continue
-        if sub.get("reviewed_by_model") != current_review_model:
+        findings = sub.get("llm_findings") if isinstance(sub.get("llm_findings"), dict) else {}
+        if (findings.get("review_model") or sub.get("reviewed_by_model")) != current_review_model:
             continue
-        return sid, sub.get("llm_findings") or {}
+        return sid, findings
     return None
 
 
