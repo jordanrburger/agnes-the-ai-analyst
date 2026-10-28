@@ -11,6 +11,7 @@ export type Handler = (req: Request) => Response | Promise<Response>
 
 const handlers = new Map<string, Handler>()
 const requests: Request[] = []
+const routers: ReturnType<typeof createAppRouter>[] = []
 
 export function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -32,7 +33,11 @@ export function stubFetch() {
       return handler(req)
     })
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(async () => {
+    await waitFor(() => expect(routers.every((r) => r.state.status === 'idle')).toBe(true))
+    routers.length = 0
+    vi.unstubAllGlobals()
+  })
 }
 
 export async function bodyOf(method: string, path: string) {
@@ -81,6 +86,7 @@ export function renderAt(
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
+  routers.push(router)
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
