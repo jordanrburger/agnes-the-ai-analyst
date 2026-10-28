@@ -170,3 +170,100 @@ def test_the_route_gate_reads_the_switch_at_call_time(state_backend, seeded_app_
     monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
     r = c.get("/api/workflows/dsl", headers=tok)
     assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled")
+
+
+def _restore(c, tok, wf_id, k, base):
+    return c.post(f"/api/workflows/{wf_id}/versions/{k}/restore", json={"base_version": base}, headers=tok)
+
+
+def _three_versions(c, tok):
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=tok).json()
+    for base, hours in ((1, 2), (2, 1)):
+        r = c.post(
+            f"/api/workflows/{wf['artifact_id']}/versions",
+            json={"yaml": _yaml().replace("within 3 hours", f"within {hours} hours"), "base_version": base},
+            headers=tok,
+        )
+        assert r.status_code == 201, r.text
+    return wf["artifact_id"]
+
+
+@pytest.mark.pg_only
+def test_restoring_a_version_records_its_lineage_and_the_undo_target_skips_discarded_edits(
+    state_backend, seeded_app_both, switch
+):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf_id = _three_versions(c, tok)
+    path = f"/api/workflows/{wf_id}"
+
+    assert _restore(c, tok, wf_id, 2, 2).status_code == 409
+    assert _restore(c, tok, wf_id, 99, 3).status_code == 404
+    done = _restore(c, tok, wf_id, 2, 3)
+    assert done.status_code == 201, done.text
+    assert (done.json()["version_number"], done.json()["restored_from"]) == (4, 2)
+
+    shown = c.get(path, headers=tok).json()
+    assert shown["undo_target"] == 1 and shown["active_version"] is None
+    by_number = {v["version_number"]: v for v in shown["versions"]}
+    assert by_number[4]["restored_from"] == 2 and by_number[3]["restored_from"] is None
+    assert by_number[4]["digest"] == by_number[2]["digest"]
+
+    from src.workflows.service import undo_target
+
+    assert undo_target(wf_id) == 1
+
+
+@pytest.mark.pg_only
+def test_a_restore_needs_an_editor_the_switch_and_a_live_workflow(state_backend, seeded_app_both, switch):
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    wf_id = _three_versions(c, owner)
+    assert _restore(c, reader, wf_id, 1, 3).status_code == 404
+    shared = c.patch(f"/api/artifacts/{wf_id}", json={"instance_audience": "everyone"}, headers=owner)
+    assert shared.status_code == 200, shared.text
+    denied = _restore(c, reader, wf_id, 1, 3)
+    assert (denied.status_code, denied.json()["detail"]["error"]) == (403, "insufficient_level")
+
+    switch["on"] = False
+    off = _restore(c, owner, wf_id, 1, 3)
+    assert (off.status_code, off.json()["detail"]["error"]) == (404, "feature_disabled")
+    switch["on"] = True
+
+    assert c.delete(f"/api/artifacts/{wf_id}", headers=owner).status_code == 204
+    assert _restore(c, owner, wf_id, 1, 3).status_code >= 400
+
+
+@pytest.mark.pg_only
+def test_a_restore_that_fails_validation_or_the_lineage_write_saves_nothing(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    from src.repositories import artifacts_repo, workflows_repo
+    from src.workflows import service
+    from src.workflows.validator import Issue, ValidationResult
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf_id = _three_versions(c, tok)
+
+    def head() -> tuple[int, int]:
+        return workflows_repo().latest_version(wf_id)["version_number"], artifacts_repo().get(wf_id)["head_version"]
+
+    real_validate = service.validate
+    monkeypatch.setattr(
+        service, "validate", lambda *a, **k: ValidationResult(errors=[Issue("gone", "$.bindings", "no longer valid")])
+    )
+    refused = _restore(c, tok, wf_id, 1, 3)
+    assert (refused.status_code, refused.json()["detail"]["errors"][0]["code"]) == (422, "gone")
+    assert head() == (3, 3)
+    monkeypatch.setattr(service, "validate", real_validate)
+
+    repo_cls = type(workflows_repo())
+    real_add = repo_cls.add_version_in
+
+    def failing(self, conn, **kwargs):
+        real_add(self, conn, **kwargs)
+        raise RuntimeError("after the version write")
+
+    monkeypatch.setattr(repo_cls, "add_version_in", failing)
+    with pytest.raises(RuntimeError):
+        _restore(c, tok, wf_id, 1, 3)
+    assert head() == (3, 3)

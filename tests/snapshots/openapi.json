@@ -103520,6 +103520,21 @@
         "title": "VersionCreate",
         "type": "object"
       },
+      "VersionRestore": {
+        "properties": {
+          "base_version": {
+            "description": "The head version you looked at; a newer head refuses the restore.",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_version"
+        ],
+        "title": "VersionRestore",
+        "type": "object"
+      },
       "VersionSubmit": {
         "properties": {
           "actions": {
@@ -107516,6 +107531,42 @@
         "title": "WorkflowReadinessOut",
         "type": "object"
       },
+      "WorkflowRestored": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "restored_from": {
+            "title": "Restored From",
+            "type": "integer"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version_number",
+          "digest",
+          "warnings",
+          "restored_from"
+        ],
+        "title": "WorkflowRestored",
+        "type": "object"
+      },
       "WorkflowSaved": {
         "properties": {
           "artifact_id": {
@@ -107669,6 +107720,18 @@
               }
             ],
             "title": "Title"
+          },
+          "undo_target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the head's \"Back to version\" goes to; null when there is none.",
+            "title": "Undo Target"
           },
           "version": {
             "anyOf": [
@@ -107888,6 +107951,17 @@
           "digest": {
             "title": "Digest",
             "type": "string"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From"
           },
           "version_number": {
             "title": "Version Number",
@@ -211991,6 +212065,81 @@
           }
         },
         "summary": "Add Version",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/versions/{version}/restore": {
+      "post": {
+        "description": "Save an older version's definition as a new version. An Editor does it; the active version does not change.",
+        "operationId": "restore_version_api_workflows__artifact_id__versions__version__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRestored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Version",
         "tags": [
           "workflows"
         ]
