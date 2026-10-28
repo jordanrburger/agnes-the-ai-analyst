@@ -1376,6 +1376,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_show",
     "workflow_create",
     "workflow_update",
+    "workflow_restore",
     "workflow_approvals",
     "workflow_tasks",
     "workflow_run",
@@ -1730,6 +1731,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_show",
         "workflow_create",
         "workflow_update",
+        "workflow_restore",
         "workflow_approvals",
         "workflow_tasks",
         "workflow_form",
@@ -14216,6 +14218,26 @@ def register_foundation_tools(
             {k: v for k, v in {"definition": definition, "yaml": yaml, "note": note}.items() if v is not None}
         )
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/versions", json=payload)
+
+    @tool(read_only=False, title="Restore A Workflow Version")
+    async def workflow_restore(artifact_id: str, version: int, base_version: int) -> dict:
+        """Save an older version's definition as a new version — Editors only. The active version does not change.
+
+        Args:
+            artifact_id:  The workflow's artifact id, share id, or reader link.
+            version:      The version whose definition to save again.
+            base_version: The head version you looked at; a newer head refuses it.
+
+        The old definition is checked again under today's rules; if it no longer passes nothing is saved.
+        Returns ``{"artifact_id", "version_number", "digest", "warnings", "restored_from"}``. Mirrors
+        ``POST /api/workflows/{id}/versions/{version}/restore`` and ``agnes workflow restore``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "post",
+            f"/api/workflows/{_path_segment(artifact_id)}/versions/{int(version)}/restore",
+            json={"base_version": base_version},
+        )
 
     @tool(read_only=False, title="Run A Workflow")
     async def workflow_run(artifact_id: str, idempotency_key: str | None = None) -> dict:

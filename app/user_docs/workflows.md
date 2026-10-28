@@ -123,6 +123,10 @@ problems. `update` needs the version you started from: if someone saved a newer
 one in the meantime, you are told and nothing is overwritten. `show` prints the
 definition of the latest version, or of the one you ask for with `--version`.
 
+To go back to an older version, `agnes workflow restore <workflow> <version>
+--base-version N` saves that version's definition again as a new version. The
+history is kept and the active version does not change.
+
 The same actions are in the `workflow_*` tools of the MCP server and in the
 `/api/workflows` API.
 
@@ -319,7 +323,7 @@ owner or an active deputy.
 agnes workflow approvals
 ```
 
-lists what is waiting for you, and each approval you can give also appears in your Inbox under "Needs you", linking to a page for just that approval, which you can open even when you cannot open the workflow itself (for an approval routed to the owner, the owner and the active deputies get it; the item closes once someone decides, or the approval expires or is cancelled). The page shows where it goes and exactly what is sent, with Approve and Reject; once it is decided, expired or cancelled it only says how it ended. Approving does not mean the action was already sent: the workflow sends it when its run continues. Approving or rejecting is done in the web app, by you in your own signed-in
+lists what is waiting for you, and each approval you can give also appears in your Inbox under "Needs you", linking to a page for just that approval, which you can open even when you cannot open the workflow itself (for an approval routed to the owner, the owner and the active deputies get it; the item closes once someone decides, or the approval expires or is cancelled). The page shows where it goes and exactly what is sent, with Approve and Reject; once it is decided, expired or cancelled it only says how it ended. For each field of the action the page also says where the workflow takes its value from: fixed in the workflow, one of the workflow's named settings, an earlier step (and whether an agent wrote it), the run's input, or something {{ brand }} added itself, such as the email sender or the sending address. This reads the workflow version the run uses, so it states where the workflow gets each value, not a record of what happened at run time; when it cannot be worked out the page says "Not available" and you can still decide, so check what is sent. The side panel of a step in a run's diagram lists the same for its inputs. Approving does not mean the action was already sent: the workflow sends it when its run continues. Approving or rejecting is done in the web app, by you in your own signed-in
 session; the command line, your agent and tokens can only list. You approve exactly the content you were shown:
 if it changes, the approval no longer matches and you are asked again. An approval that is not answered in
 72 hours expires and never approves.

@@ -27,6 +27,7 @@ makes it run or activates it.
 | `POST /api/workflows/bpmn-drafts`, `agnes workflow import-bpmn`, `workflow_import_bpmn` | Converts a BPMN 2.0 file into a draft and a report of what each element became; saves nothing |
 | `POST /api/workflows`, `agnes workflow create`, `workflow_create` | Saves a new workflow as an Artifact (a person or their agent) |
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
+| `POST /api/workflows/{id}/versions/{k}/restore`, `agnes workflow restore`, `workflow_restore` | Saves version k's definition as a new version (an Editor), after checking it again under today's rules; a stale `base_version` is `409`, a definition that no longer passes is `422` and nothing is saved |
 | `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
 | `GET /api/workflows/{id}`, `agnes workflow show`, `workflow_show` | Versions, pause state, one version's definition and any contract drift |
 
@@ -36,6 +37,20 @@ interview, write, validate and save a draft; it is listed only while the switch
 is on, and its trigger description carries the offer ("Shall I make this a
 workflow?"). An agent never saves without the user's yes and never
 activates.
+
+### Restoring a version
+
+"Back to version k" never rewinds history and never touches activation: it
+validates version k of the same workflow under the current contracts and saves
+its definition as the next version, only if `base_version` is still the head
+(otherwise `409`, never retried). The new version records `restored_from`, the
+version whose definition it carries with chains collapsed (restoring a restore
+records the original), in the same transaction that writes it. `GET /api/workflows/{id}` returns
+`undo_target` for the head, computed on the server whatever the page of
+versions: `prev(v) = prev(v.restored_from)` when `v` was a restore, else `v - 1`,
+and none for version 1. With v1, v2, v3 and v4 = restore of v2, the target of v4
+is v1 and the target of v3 is v2, so an undo never redoes an edit that was
+discarded. A trashed workflow refuses a restore.
 
 While the switch is off every route answers `404 feature_disabled`, the CLI says
 workflows are not turned on, and the MCP tools are hidden from the tool list.
@@ -392,6 +407,8 @@ notice's `target_id`, so notices stored with the older workflow-tab link open it
 expired. The approval itself shows the exact content taken from the waiting step. Approving and rejecting are
 interactive-session only on purpose.
 
+Where each value comes from: every approval item and detail carries `origins`, one entry per input field of the action (`field`, `declared`, `sources`), read by `src/workflows/field_origins.py` and computed on the server, never in the browser. It reads the definition pinned to the approval's own run (`workflow_engine_repo().definition_for(activation_id)`, never the current workflow), only when the pinned `definition_digest` equals the version digest, the step exists there as a `call` step and its contract is the invocation's; any disagreement, or a missing step row, gives `origins: null`. It is returned only together with `content` (verified against `payload_hash`) and is cleared with it when the approval is no longer pending. A source is one of: `fixed`, `binding` (name and kind), `step` (name, path and the kind of step that produces it; only an `output` path of an agent step reads "written by the agent in step X", a `state` path reads "from the state of step X"), `run_input`, `run`, `loop` (the item, or the round number of a `while` loop, resolved against the nearest enclosing loop), `rework` (reason, rejected draft, rejected step, round), `unknown` and `added`. A string that is exactly one reference has that source; text around references adds `fixed`; nested objects and arrays list the sources of every element, so a mixed recipient list shows all its sources without saying which address came from which. Fields in the verified payload or destination that the input does not declare (the email sender person, the SMTP from address, reply addresses, the connection and tool of a connected action, defaults such as `top_k`, an omitted `cc`) are listed as `added`, with `by` saying whether Agnes took them from the email sender binding, the connection binding or its own configuration. The text is a declaration of where the workflow takes each value from, not a record of what ran, and it changes nothing that is hashed, sent or shown to an approver agent. An approver without access to the workflow still sees the binding names, step names and field paths this one step refers to, as plain text: no definition, no other bindings, no prompts and no values. When the list is cut at 50 fields a final `more_fields` entry says so. `connection_binding` is used only for a connected action whose definition has a connection binding named after its provider, otherwise a `connection` destination key reads `agnes`; a loop alias shadows `$rework` and `$run` as the evaluator does, and `$rework` outside a rework block is `unknown`. The run console detail carries the same list for every call step of the root run (`console.field_origins`, keyed by step name, empty while `agent_workflows` is off), shown in the step side panel as "Where the values come from".
+
 `GET /api/workflow-approvals/{id}` (`app/api/workflow_approvals.py`, `approvals.view_approval`) returns one
 approval to exactly the people `approvals.visible_to` names, checked before anything is read: the named assignee
 and nobody else when there is one (not the owner, not a deputy), otherwise, for an owner-routed approval, the
@@ -685,5 +702,5 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 ## The web pages
 
-`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition from the definition alone with React Flow, laid out by elkjs (loaded only when the tab opens): a card per step, a decision pill with labelled branches, an approval as a gate card, a group for each fork and loop, and a plain sentence per step in a list below it that a click on a card scrolls to; the renderer takes a status per step for a run overlay. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
+`/workflows` lists the workflows the signed-in person can open (name, owner, state, saved version) and `/workflows/{id}` is one workflow, in tabs. Diagram draws the saved definition from the definition alone with React Flow, laid out by elkjs (loaded only when the tab opens): a card per step, a decision pill with labelled branches, an approval as a gate card, a group for each fork and loop, and a plain sentence per step in a list below it that a click on a card scrolls to; the renderer takes a status per step for a run overlay. Readiness shows the readiness check with a reason for every item and a button that asks the connections. Definition shows a version's YAML, the version list and a line comparison of two versions. Settings holds the owner's activation controls, the consents (the person a workflow asks lends it there), deputies with a required end date and the handover. In a run's diagram the side panel of a call step and every approval (the Approvals tab and `/workflow-approvals/{id}`) list "Where the values come from" for each input field, in plain words (see [Call actions and approvals](#call-actions-and-approvals)); an approval whose origins could not be determined says "Not available. Check what is sent above before approving." and can still be decided. The pages only call the `/api/workflows` routes above; the left-menu entry and both pages exist only while `agent_workflows` is on (the pages answer `404` otherwise).
 
