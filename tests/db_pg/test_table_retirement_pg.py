@@ -92,7 +92,11 @@ def test_retired_table_names_its_successor_only_to_callers_who_can_read_it(world
     admin_listed = {
         t["id"]: t for t in client.get("/api/v2/catalog", headers=_auth(world["admin_token"])).json()["tables"]
     }
+    manifest = client.get("/api/sync/manifest", headers=analyst).json()
+    packaged = {t["id"] for pkg in manifest.get("data_packages", []) for t in pkg.get("tables", [])}
     assert OLD not in listed
+    assert OLD not in manifest.get("tables", {})
+    assert OLD not in packaged and NEW in packaged
     assert listed[NEW]["replaces"] == [OLD]
     assert admin_listed[OLD]["retired"] == {"replaced_by": NEW, "note": "moved to the SCD1 feed"}
 

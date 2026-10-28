@@ -1,10 +1,3 @@
-"""table_registry retirement mark
-
-Revision ID: 0429_table_retirement
-Revises: 0428_usage_turn_prompts
-Create Date: 2026-10-28
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
