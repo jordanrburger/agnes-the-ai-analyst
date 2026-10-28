@@ -943,12 +943,13 @@ class Walk:
         elif outcome not in ("rejected", "unknown"):
             outcome, error = "unknown", f"the executor returned an unknown outcome {result.outcome!r}"
         live = self.run["mode"] == "live"
+        finished_here: list[bool] = []
 
         def hook(conn: Any, receipt: dict[str, Any]) -> None:
             if live and outcome in ("rejected", "accepted"):
                 settle_pending_in(conn, claimed["invocation_id"], outcome == "accepted")
             if outcome == "accepted":
-                self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output)
+                finished_here.append(self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output))
 
         receipt = self.co.dispatcher.record_result(
             claimed["id"],
@@ -959,6 +960,8 @@ class Walk:
             fence=self.co.fence,
             in_txn=hook,
         )
+        if any(finished_here):
+            self.repo.step_spans([sr["id"]])
         if outcome == "accepted":
             self.co.last_output[sr["id"]] = output
             return None
@@ -1008,10 +1011,10 @@ class Walk:
 
     def repo_finish_in(
         self, conn: Any, step_run_id: str, number: int, claimed: dict[str, Any], receipt: dict[str, Any], output: Any
-    ) -> None:
+    ) -> bool:
         from src.repositories.workflow_engine_pg import finish_step_in
 
-        finish_step_in(
+        return finish_step_in(
             conn,
             step_run_id,
             "succeeded",

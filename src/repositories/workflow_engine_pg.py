@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
+from src.workflows.engine import telemetry
 from src.workflows.errors import SWITCH_OFF_ERROR, WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain_ids
@@ -501,7 +502,9 @@ class WorkflowEnginePgRepository:
                 )
                 (fresh if inserted is not None else unchanged).append(key)
             output = {"keys": sorted(set(keys)), "new": fresh, "unchanged": unchanged}
-            finish_step_in(conn, step_run_id, "succeeded", {"observed": len(keys)}, output)
+            finished = finish_step_in(conn, step_run_id, "succeeded", {"observed": len(keys)}, output)
+        if finished:
+            telemetry.steps_finished(self, [step_run_id])
         return output
 
     def schedule_candidates(self) -> list[dict[str, Any]]:
@@ -835,6 +838,8 @@ class WorkflowEnginePgRepository:
                     enqueue_run_event_in(conn, root_run_id, EVENT_STARTED)
                 elif to_state in TERMINAL:
                     enqueue_run_event_in(conn, root_run_id, EVENT_FINISHED)
+        if result.rowcount and to_state in TERMINAL:
+            telemetry.runs_finished(self, [run_id])
         return bool(result.rowcount)
 
     def ensure_step(
@@ -966,7 +971,41 @@ class WorkflowEnginePgRepository:
             done = finish_step_in(conn, step_run_id, state, decision, output)
             if done and in_txn is not None:
                 in_txn(conn)
+        if done:
+            telemetry.steps_finished(self, [step_run_id])
         return done
+
+    def step_spans(self, step_run_ids: list[str]) -> None:
+        telemetry.steps_finished(self, step_run_ids)
+
+    def run_span_rows(self, run_ids: list[str]) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id, r.root_run_id, r.parent_run_id, r.depth, r.artifact_id, r.trigger_kind, "
+                        "r.mode, r.state, r.started_at, r.finished_at, a.version_number FROM workflow_runs r "
+                        "LEFT JOIN workflow_activations a ON a.id = r.activation_id "
+                        "WHERE r.id = ANY(CAST(:ids AS VARCHAR[])) AND r.finished_at IS NOT NULL"
+                    ),
+                    {"ids": run_ids},
+                )
+            )
+
+    def step_span_rows(self, step_run_ids: list[str]) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT s.id, s.run_id, s.step_path, s.attempts, s.state, s.started_at, s.finished_at, "
+                        "s.agent_run_id, r.root_run_id, r.parent_run_id, r.depth, r.artifact_id, r.trigger_kind, "
+                        "r.mode, a.version_number FROM workflow_step_runs s JOIN workflow_runs r ON r.id = s.run_id "
+                        "LEFT JOIN workflow_activations a ON a.id = r.activation_id "
+                        "WHERE s.id = ANY(CAST(:ids AS VARCHAR[])) AND s.finished_at IS NOT NULL"
+                    ),
+                    {"ids": step_run_ids},
+                )
+            )
 
     def retire_iteration(
         self, root_run_id: str, run_id: str, branch_prefix: str, *, fence: Fence | None
@@ -1068,14 +1107,19 @@ class WorkflowEnginePgRepository:
                 .scalars()
                 .all()
             )
-            conn.execute(
-                sa.text(
-                    "UPDATE workflow_step_runs s SET state = CASE WHEN s.started_at IS NULL THEN 'skipped' "
-                    "ELSE 'failed' END, decision = COALESCE(s.decision, CAST('{}' AS jsonb)) || "
-                    "CAST('{\"cancelled\": true}' AS jsonb), finished_at = CURRENT_TIMESTAMP "
-                    "FROM workflow_runs r WHERE r.id = s.run_id AND r.root_run_id = :root AND s.finished_at IS NULL"
-                ),
-                {"root": root_run_id},
+            step_ids = list(
+                conn.execute(
+                    sa.text(
+                        "UPDATE workflow_step_runs s SET state = CASE WHEN s.started_at IS NULL THEN 'skipped' "
+                        "ELSE 'failed' END, decision = COALESCE(s.decision, CAST('{}' AS jsonb)) || "
+                        "CAST('{\"cancelled\": true}' AS jsonb), finished_at = CURRENT_TIMESTAMP "
+                        "FROM workflow_runs r WHERE r.id = s.run_id AND r.root_run_id = :root "
+                        "AND s.finished_at IS NULL RETURNING s.id"
+                    ),
+                    {"root": root_run_id},
+                )
+                .scalars()
+                .all()
             )
             conn.execute(
                 sa.text(
@@ -1086,4 +1130,6 @@ class WorkflowEnginePgRepository:
             )
             if root_run_id in ids:
                 enqueue_run_event_in(conn, root_run_id, EVENT_FINISHED)
+        telemetry.steps_finished(self, step_ids)
+        telemetry.runs_finished(self, ids)
         return ids
