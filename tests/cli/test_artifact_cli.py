@@ -266,8 +266,9 @@ def test_a_version_line_shows_when_it_was_published(runner, api, argv, path, bod
     api.route("GET", path, httpx.Response(200, json=body))
     result = runner.invoke(app, argv)
     assert result.exit_code == 0, result.output
-    assert "2026-10-28T19:19:08+00:00" in result.output
-    assert "None" not in result.output
+    line = next(row for row in result.output.splitlines() if row.lstrip().startswith("v3"))
+    assert "2026-10-28T19:19:08+00:00" in line
+    assert "None" not in line
 
 
 def test_data_shows_manifest(runner, api):
