@@ -69,16 +69,31 @@ def _fetched_links(ctx: StepContext, step: str) -> set[str]:
         if inv["contract_name"] == web_sources.FETCH and inv["state"] == "succeeded"
     }
     found: set[str] = set()
+    seeded_ok: bool | None = None
     for row in repo.steps_for_root(ctx.root_run_id):
         if row["run_id"] != ctx.run_id or row["step_path"] != step or row["state"] != "succeeded":
             continue
         if row["id"] not in fetch_steps:
-            continue
+            if not (row.get("decision") or {}).get("seeded"):
+                continue
+            if seeded_ok is None:
+                seeded_ok = _declares_fetch(ctx, step)
+            if not seeded_ok:
+                continue
         for result in (row.get("output") or {}).get("results") or []:
             for link in result.get("links") or []:
                 if isinstance(link, Mapping) and isinstance(link.get("url"), str):
                     found.add(link["url"])
     return found
+
+
+def _declares_fetch(ctx: StepContext, step: str) -> bool:
+    from src.workflows import definition_view as view
+    from src.workflows.actions.disclosure import pinned_definition
+
+    definition, _ = pinned_definition(ctx)
+    body = view.step_body(definition, step) or {}
+    return (body.get("call") or body.get("action")) == web_sources.FETCH
 
 
 def _urls(ctx: StepContext, content: Mapping[str, Any], scope: list[str]) -> list[str]:

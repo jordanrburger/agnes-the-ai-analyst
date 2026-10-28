@@ -213,7 +213,7 @@ Naming `web.fetch` in an agent step's `tools` is refused at save. It uses `crede
 that the owner's activation and authority are checked like any other read; it sends no credentials of any kind.
 
 **Domains.** A `web_domain` binding is one lowercase ASCII (punycode) host such as `example.com`, or `*.example.com`.
-The wildcard matches dot-delimited subdomains only, never the apex and never `evilexample.com`; a port, a path, a
+The wildcard matches dot-delimited subdomains only, never the apex and never `evilexample.com`; a wildcard over a public suffix (`*.co.uk`, `*.com.au`, `*.co.jp`, `*.com.br`, `*.co.nz`, `*.org.uk`, `*.ac.uk`, `*.gov.uk` and similar) or a bare top-level domain (`*.com`) is refused, name the site instead (`*.example.co.uk`); a port, a path, a
 trailing dot, an IP address or a non-ASCII name is refused at save. The step's `domains` input lists the bindings it
 may use (`$bindings.x`, never a literal), so one fetch does not inherit every domain of the workflow. Readiness pins each
 step's domain list in `pins["web_domains"]` and the executor compares it again before every send
@@ -233,16 +233,16 @@ required to be globally reachable, which excludes private, loopback, link-local 
 
 **Request.** One fresh client per URL, redirects followed by hand (at most five) from the logical URL so the pinned IP never
 appears in the answer, no cookies, no authorization, no referer, fixed `User-Agent: Agnes-Workflow/1 (+web.fetch)`,
-`Accept-Encoding: identity` (a compressed answer is refused), only `text/html`, `text/plain` and `application/json`.
+`Accept-Encoding: identity` (a compressed answer is refused), no read waits more than 2 seconds for a chunk, a charset other than UTF-8, ASCII, ISO-8859-1..15 or Windows-1250..1258 is read as UTF-8, only `text/html`, `text/plain` and `application/json`.
 Each URL has 10 seconds in total across the lookup, redirects and body, the body is cut at 2 MiB while streaming, and a
 call has 60 seconds. A run reads at most 50 pages across loops, retries and nested runs (`fetch_budget_exhausted`).
 
 **Answer.** `results` has one entry per URL, in order: `url`, `final_url` (the logical address after redirects), `status`
 (`ok` or `error` with an `error_code`), `title`, `text` (scripts, styles and embeds removed, `<base>` ignored, at most
-20,000 characters), `links` (`text`, `url`; the same final host and inside the step's domains, at most 50), `truncated`,
+20,000 characters; only the first 256 KB of HTML is parsed and a cut sets `truncated`), `links` (`text`, `url`; the same final host and inside the step's domains, at most 50), `truncated`,
 `fetched_at` and `content_digest`; `sources` is `web:<domain>` for each pinned domain, never read from the page. The whole
 answer is kept under 120 KB. A page that fails is reported in its own entry and never dropped. When every page fails the
-step fails: a refusal by the policy, a 4xx answer or a body that is too large is permanent and is not retried, a network
+step fails: a refusal by the policy, a 3xx answer that is not followed, a 4xx answer or a body that is too large is permanent and is not retried, a network
 error, a timeout or a 5xx answer is transient and follows the step's `retry`.
 
 **Snapshot and retries.** The successful step output is the snapshot: a resumed run replays it and a new run fetches fresh

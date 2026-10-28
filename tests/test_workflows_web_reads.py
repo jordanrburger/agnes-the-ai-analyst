@@ -17,6 +17,7 @@ from src.workflows.engine.executors import AttemptRef, StepContext
 from src.workflows.validator import ResolvedWorkflow, ValidationContext, validate_definition
 
 ON = {"agent_workflows", "workflow_web_reads"}
+SWITCHES = ON | {"workflow_email_send", "workflow_rework_loops"}
 SCOPE = ["kviff.com"]
 
 
@@ -25,11 +26,11 @@ def switches_on(monkeypatch):
     from app import switches
 
     real = switches.switch_value
-    state = {"on": set(ON) | {"workflow_email_send"}}
+    state = {"on": set(SWITCHES)}
     monkeypatch.setattr(
         switches,
         "switch_value",
-        lambda name, *a, **k: name in state["on"] if name in ON | {"workflow_email_send"} else real(name, *a, **k),
+        lambda name, *a, **k: name in state["on"] if name in SWITCHES else real(name, *a, **k),
     )
     return state
 
@@ -55,7 +56,7 @@ def _fetch(url: str, scope=SCOPE, seconds: float = 5.0) -> dict:
 
 @pytest.mark.parametrize(
     "value",
-    ["kviff.com", "*.kviff.com", "www.kviff.com", "xn--bcher-kva.example", "a-b.example.org"],
+    ["kviff.com", "*.kviff.com", "www.kviff.com", "xn--bcher-kva.example", "a-b.example.org", "*.example.co.uk"],
 )
 def test_a_domain_binding_is_one_lowercase_ascii_host_or_a_wildcard(value):
     assert web_sources.binding_problem(value) is None
@@ -71,6 +72,14 @@ def test_a_domain_binding_is_one_lowercase_ascii_host_or_a_wildcard(value):
         "kviff.com/path",
         "*kviff.com",
         "*.com",
+        "*.co.uk",
+        "*.com.au",
+        "*.co.jp",
+        "*.com.br",
+        "*.co.nz",
+        "*.org.uk",
+        "*.ac.uk",
+        "*.gov.uk",
         "*.*.kviff.com",
         "127.0.0.1",
         "1.2.3.4",
@@ -763,3 +772,111 @@ def test_a_fetch_where_every_page_fails_is_rejected_and_says_whether_it_can_be_r
     status["code"] = 503
     down = executor.executor.send(ctx, plan, AttemptRef("i", "a", 1, False))
     assert down.outcome == "rejected" and down.permanent is False and down.provider_ref == "urls:1"
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["<!--", "<a ", "<![CDATA[", "<?", "<!--x-->", "<script>"],
+)
+def test_pathological_html_is_cut_and_parsed_within_a_few_seconds(monkeypatch, unit):
+    body = unit * (web_sources.MAX_BODY_BYTES // len(unit))
+    _serve(monkeypatch, lambda request: _html(body))
+    started = time.monotonic()
+    result = _fetch("https://kviff.com/bomb", seconds=20)
+    assert time.monotonic() - started < 5
+    assert result["status"] == "ok" and result["truncated"] is True
+
+
+def test_html_beyond_the_parse_cap_is_cut_and_says_so(monkeypatch):
+    body = "<p>" + "word " * 100000 + "</p>"
+    _serve(monkeypatch, lambda request: _html(body))
+    result = _fetch("https://kviff.com/long")
+    assert (
+        result["status"] == "ok" and result["truncated"] is True and len(result["text"]) <= web_sources.MAX_TEXT_CHARS
+    )
+
+
+def test_parsing_stops_at_the_per_url_deadline():
+    with pytest.raises(web_sources._Failed) as late:
+        web_sources._extract_html("<p>" + "word " * 30000 + "</p>", time.monotonic() - 1)
+    assert late.value.code == "timeout"
+
+
+def test_dropping_links_to_fit_marks_the_page_truncated():
+    page = {
+        "url": "u",
+        "final_url": "u",
+        "status": "ok",
+        "title": "",
+        "text": "short",
+        "links": [{"text": "x" * 200, "url": "https://kviff.com/" + "a" * 500} for _ in range(50)],
+        "truncated": False,
+        "fetched_at": "now",
+        "content_digest": "",
+    }
+    shaped = web_sources.shape_output([page] * 5, SCOPE)["results"][0]
+    assert len(shaped["links"]) < 50 and shaped["truncated"] is True
+
+
+def test_only_known_charsets_are_decoded_and_anything_else_is_read_as_utf8():
+    assert web_sources._decode("café".encode("iso-8859-1"), "text/html; charset=ISO-8859-1") == "café"
+    assert web_sources._decode("café".encode("cp1250"), "text/html; charset=windows-1250") == "café"
+    assert web_sources._decode(b"caf\xc3\xa9", "text/html; charset=utf-16") == "café"
+    assert web_sources._decode(b"a", "text/html; charset=rot13") == "a"
+    assert "\ufffd" in web_sources._decode(b"\xff\xfe", "text/html; charset=utf-7")
+
+
+def test_a_redirect_status_that_is_not_followed_is_a_permanent_failure(monkeypatch):
+    _serve(monkeypatch, lambda request: httpx.Response(304))
+    result = _fetch("https://kviff.com/cached")
+    assert result["error_code"] == "http_304" and web_sources.is_permanent("http_304")
+    assert web_sources.is_permanent("http_300") and not web_sources.is_permanent("http_503")
+
+
+def test_a_chunk_never_waits_longer_than_two_seconds(monkeypatch):
+    requests = _serve(monkeypatch, lambda request: _html("<p>x</p>"))
+    _fetch("https://kviff.com/a", seconds=30)
+    assert requests[0].extensions["timeout"]["read"] <= web_sources.CHUNK_TIMEOUT_SECONDS
+
+
+def test_a_persons_approval_alone_counts_and_agent_or_person_does_not(switches_on):
+    raw = _base()
+    raw["bindings"]["boss"] = {"person": "boss@example.com"}
+    raw["do"].append(_publish("agent($bindings.analyst) or person($bindings.boss)"))
+    assert "web_write_needs_person" in _codes(raw)
+    raw["do"][-1] = _publish("person($bindings.boss)")
+    assert "web_write_needs_person" not in _codes(raw)
+
+
+def _engine_walk(finished: list):
+    from src.workflows.engine.walk import Walk
+
+    engine = SimpleNamespace(
+        invocations_for_root=lambda root: [{"id": "inv1", "receipts": [{"id": "r1", "provider_ref": "urls:2"}]}],
+        settle_pending=lambda *a, **k: None,
+        finish_step=lambda root, step_id, state, decision, output, fence=None: finished.append((state, output)) or True,
+    )
+    return Walk(co=SimpleNamespace(engine=engine, fence=None), info=SimpleNamespace(run={"root_run_id": "root1"}))
+
+
+def test_a_recovered_web_read_fails_instead_of_finishing_hollow():
+    from src.workflows.engine.evaluate import Scope
+    from src.workflows.engine.executors import EffectPlan
+
+    finished: list = []
+    walk = _engine_walk(finished)
+    plan = EffectPlan("web.fetch", "read", "safe", {}, {})
+    status = walk.finish_recorded("pages", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan)
+    assert status.kind == "failed"
+    assert [state for state, _ in finished] == ["failed"]
+
+
+def test_a_recovered_write_still_carries_the_provider_reference():
+    from src.workflows.engine.evaluate import Scope
+    from src.workflows.engine.executors import EffectPlan
+
+    finished: list = []
+    walk = _engine_walk(finished)
+    plan = EffectPlan("artifact.update", "write", "keyed", {}, {})
+    walk.finish_recorded("publish", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan)
+    assert finished == [("succeeded", {"ref": "urls:2"})]

@@ -48,6 +48,7 @@ PRIVATE_NETWORKS = (
     ipaddress.ip_network("192.168.0.0/16"),
     ipaddress.ip_network("fc00::/7"),
 )
+SITE_LOCAL_NETWORKS = (ipaddress.ip_network("fec0::/10"),)
 INSTANCE_SERVICE_NETWORKS = (ipaddress.ip_network("fd00:ec2::/32"),)
 _PRIVATE_NETWORK_MODES = frozenset({"refuse", "allow", "require"})
 
@@ -115,7 +116,7 @@ def resolve_safe(
             or addr.is_unspecified
         ):
             return False, f"address_in_blocked_range: {ip_str}", ""
-        if require_global and not addr.is_global:
+        if require_global and (not addr.is_global or any(addr in net for net in SITE_LOCAL_NETWORKS)):
             return False, f"address_not_global: {ip_str}", ""
         # AWS / GCP / Azure metadata endpoints fall under is_link_local
         # (169.254.169.254) above — explicit additional check for IPv6

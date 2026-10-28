@@ -31,6 +31,9 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 PER_URL_SECONDS = 10.0
 CALL_SECONDS = 60.0
 MAX_TEXT_CHARS = 20000
+MAX_HTML_CHARS = 256 * 1024
+PARSE_CHUNK_CHARS = 16 * 1024
+CHUNK_TIMEOUT_SECONDS = 2.0
 MAX_TITLE_CHARS = 300
 MAX_LINKS = 50
 MAX_LINK_TEXT_CHARS = 200
@@ -60,6 +63,67 @@ PERMANENT_CODES = frozenset(
         "too_large",
         "parse_error",
         "call_deadline",
+    }
+)
+PUBLIC_SUFFIXES = frozenset(
+    {
+        "co.uk",
+        "org.uk",
+        "ac.uk",
+        "gov.uk",
+        "me.uk",
+        "ltd.uk",
+        "plc.uk",
+        "net.uk",
+        "sch.uk",
+        "com.au",
+        "net.au",
+        "org.au",
+        "edu.au",
+        "gov.au",
+        "co.jp",
+        "ne.jp",
+        "or.jp",
+        "ac.jp",
+        "go.jp",
+        "com.br",
+        "net.br",
+        "org.br",
+        "gov.br",
+        "co.nz",
+        "org.nz",
+        "net.nz",
+        "govt.nz",
+        "ac.nz",
+        "com.cn",
+        "net.cn",
+        "org.cn",
+        "gov.cn",
+        "co.in",
+        "net.in",
+        "org.in",
+        "gov.in",
+        "ac.in",
+        "co.za",
+        "org.za",
+        "com.mx",
+        "co.kr",
+        "or.kr",
+        "com.tr",
+        "com.sg",
+        "com.hk",
+        "com.tw",
+        "co.il",
+        "com.ar",
+        "com.co",
+        "co.id",
+        "com.my",
+        "com.ph",
+        "com.pl",
+        "com.ua",
+        "com.ru",
+        "co.th",
+        "com.vn",
     }
 )
 TRANSIENT_STATUSES = frozenset({408, 425, 429})
@@ -164,6 +228,8 @@ def binding_problem(value: Any) -> str | None:
     host = value.removeprefix("*.")
     if canonical_host(host, allow_unicode=False) != host:
         return message
+    if value.startswith("*.") and host in PUBLIC_SUFFIXES:
+        return f"*.{host} would cover every site under a public suffix; name the site, such as *.example.{host}"
     return None
 
 
@@ -217,7 +283,7 @@ def link_reference_step(value: Any) -> str | None:
 def is_permanent(code: str) -> bool:
     if code.startswith("http_"):
         status = int(code[5:] or 0)
-        return 400 <= status < 500 and status not in TRANSIENT_STATUSES
+        return 300 <= status < 500 and status not in TRANSIENT_STATUSES
     return code in PERMANENT_CODES
 
 
@@ -368,10 +434,13 @@ class _Extractor(HTMLParser):
         return text, _squash("".join(self.title_parts))[:MAX_TITLE_CHARS], self.overflow
 
 
+_CHARSETS = re.compile(r"utf-?8|us-ascii|ascii|iso-8859-(?:[1-9]|1[0-5])|windows-125[0-8]")
+
+
 def _decode(body: bytes, content_type: str) -> str:
     charset = "utf-8"
     match = re.search(r"charset=([\w.\-]+)", content_type, re.IGNORECASE)
-    if match:
+    if match and _CHARSETS.fullmatch(match.group(1).lower()):
         charset = match.group(1)
     try:
         text = body.decode(charset, errors="replace")
@@ -440,8 +509,57 @@ def _read(response: httpx.Response, deadline_at: float) -> bytes:
     return bytes(body)
 
 
+def _sanitize_html(text: str) -> tuple[str, bool]:
+    pieces: list[str] = []
+    position = 0
+    cut = False
+    marker = re.compile(r"<!--|<[!?]")
+    while True:
+        found = marker.search(text, position)
+        if found is None:
+            pieces.append(text[position:])
+            break
+        pieces.append(text[position : found.start()])
+        closer = "-->" if found.group() == "<!--" else ">"
+        end = text.find(closer, found.end())
+        if end == -1:
+            cut = True
+            break
+        position = end + len(closer)
+        pieces.append(" ")
+    clean = "".join(pieces)
+    tail = clean.find("<", clean.rfind(">") + 1)
+    if tail != -1:
+        clean = clean[:tail]
+        cut = True
+    return clean, cut
+
+
+def _extract_html(decoded: str, deadline_at: float) -> tuple[_Extractor, bool]:
+    cut = len(decoded) > MAX_HTML_CHARS
+    clean, unterminated = _sanitize_html(decoded[:MAX_HTML_CHARS])
+    extractor = _Extractor()
+    try:
+        for start in range(0, len(clean), PARSE_CHUNK_CHARS):
+            if time.monotonic() >= deadline_at:
+                raise _Failed("timeout")
+            extractor.feed(clean[start : start + PARSE_CHUNK_CHARS])
+        extractor.close()
+    except _Failed:
+        raise
+    except Exception as exc:
+        raise _Failed("parse_error") from exc
+    return extractor, cut or unterminated
+
+
 def _page(
-    requested: str, logical: str, host: str, response: httpx.Response, body: bytes, scope: list[str]
+    requested: str,
+    logical: str,
+    host: str,
+    response: httpx.Response,
+    body: bytes,
+    scope: list[str],
+    deadline_at: float,
 ) -> dict[str, Any]:
     content_type = response.headers.get("content-type", "")
     media = content_type.split(";")[0].strip().lower()
@@ -450,13 +568,9 @@ def _page(
     anchors: list[tuple[str, str]] = []
     overflow = False
     if media == "text/html":
-        extractor = _Extractor()
-        try:
-            extractor.feed(decoded)
-            extractor.close()
-        except Exception as exc:
-            raise _Failed("parse_error") from exc
+        extractor, cut = _extract_html(decoded, deadline_at)
         text, title, overflow = extractor.finish()
+        overflow = overflow or cut
         anchors = extractor.anchors
     else:
         text = decoded.strip()
@@ -497,7 +611,16 @@ def fetch_one(requested: str, scope: Iterable[str], deadline_at: float) -> dict[
             remaining = deadline_at - time.monotonic()
             if remaining <= 0:
                 return failure(requested, logical, "timeout")
-            request = client.build_request("GET", logical, timeout=httpx.Timeout(remaining))
+            request = client.build_request(
+                "GET",
+                logical,
+                timeout=httpx.Timeout(
+                    connect=remaining,
+                    read=min(remaining, CHUNK_TIMEOUT_SECONDS),
+                    write=min(remaining, CHUNK_TIMEOUT_SECONDS),
+                    pool=remaining,
+                ),
+            )
             response = client.send(request, stream=True)
             try:
                 if response.status_code in REDIRECT_STATUSES:
@@ -517,7 +640,7 @@ def fetch_one(requested: str, scope: Iterable[str], deadline_at: float) -> dict[
                 if not 200 <= response.status_code < 300:
                     return failure(requested, logical, f"http_{response.status_code}")
                 body = _read(response, deadline_at)
-                return _page(requested, logical, host, response, body, scope)
+                return _page(requested, logical, host, response, body, scope, deadline_at)
             finally:
                 response.close()
         return failure(requested, logical, "too_many_redirects")
@@ -558,6 +681,7 @@ def _fit(result: dict[str, Any], allowance: int) -> dict[str, Any]:
     while links and _size(fitted) > allowance:
         links = links[: len(links) // 2]
         fitted["links"] = links
+        fitted["truncated"] = True
     while fitted["text"] and _size(fitted) > allowance:
         excess = _size(fitted) - allowance
         fitted["text"] = fitted["text"][: max(len(fitted["text"]) - max(excess, 1), 0)]

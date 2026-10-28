@@ -155,3 +155,66 @@ def test_domains_that_differ_from_the_activation_pins_are_refused(world, served)
         web_reads.WebFetch().plan(other)
     assert refused.value.code == "destination_changed"
     assert served == []
+
+
+def _chained_definition() -> dict:
+    raw = _definition()
+    raw["do"].append(
+        {
+            "more": {
+                "call": "web.fetch",
+                "input": {"domains": ["$bindings.site"], "urls": ["$pages.output.results[0].links[0].url"]},
+            }
+        }
+    )
+    return raw
+
+
+def _more_ctx(run: dict, link: str) -> StepContext:
+    base = _ctx(run)
+    return dataclasses.replace(
+        base,
+        step_name="more",
+        step_path="more",
+        invocation_key="more#0",
+        body={
+            "call": "web.fetch",
+            "input": {"domains": ["$bindings.site"], "urls": ["$pages.output.results[0].links[0].url"]},
+        },
+        resolved={"input": {"domains": ["kviff.com"], "urls": [link]}},
+    )
+
+
+def _seed_pages(run: dict, *, seeded: bool) -> None:
+    from src.repositories import workflow_engine_repo
+
+    repo = workflow_engine_repo()
+    step = repo.ensure_step(run["root_run_id"], run["id"], "pages", "", 0, 1, fence=None)
+    output = {"results": [{"links": [{"text": "Bank", "url": "https://kviff.com/partners/bank"}]}], "sources": []}
+    decision = {"seeded": True, "from_run": "earlier"} if seeded else {"recovered": True}
+    assert repo.finish_step(run["root_run_id"], step["id"], "succeeded", decision, output, fence=None)
+
+
+def test_a_link_in_a_seeded_web_fetch_output_is_accepted_and_an_invented_one_is_not(world):
+    artifact_id = _save(world, _chained_definition())
+    run = _running_run(
+        act.activate(user_id=OWNER, artifact_id=artifact_id, version_number=1, acknowledged=[], prober=None)
+    )
+    _seed_pages(run, seeded=True)
+    executor = web_reads.WebFetch()
+    plan = executor.plan(_more_ctx(run, "https://kviff.com/partners/bank"))
+    assert plan.payload["input"]["urls"] == ["https://kviff.com/partners/bank"]
+    with pytest.raises(ActionRefused) as invented:
+        executor.plan(_more_ctx(run, "https://kviff.com/secret"))
+    assert invented.value.code == "url_not_from_fetch"
+
+
+def test_a_step_output_that_is_neither_fetched_nor_seeded_vouches_for_no_link(world):
+    artifact_id = _save(world, _chained_definition())
+    run = _running_run(
+        act.activate(user_id=OWNER, artifact_id=artifact_id, version_number=1, acknowledged=[], prober=None)
+    )
+    _seed_pages(run, seeded=False)
+    with pytest.raises(ActionRefused) as forged:
+        web_reads.WebFetch().plan(_more_ctx(run, "https://kviff.com/partners/bank"))
+    assert forged.value.code == "url_not_from_fetch"
