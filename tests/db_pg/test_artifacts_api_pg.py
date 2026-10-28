@@ -882,7 +882,7 @@ def test_design_system_ref_is_canonical_inherited_cleared_and_refused_when_gone(
     assert artifact_ref() is None
     assert publish(3).status_code == 201
     assert artifact_ref() is None
-    assert publish(1).status_code == 201
+    assert publish(1, require_head=False).status_code == 201
     assert artifact_ref() == canonical
 
     assert c.delete("/api/design-systems/house", headers=tok).status_code == 204

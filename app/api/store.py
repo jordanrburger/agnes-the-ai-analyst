@@ -961,9 +961,10 @@ def _find_reusable_approved_verdict(
         # the LLM to validate the bundle under guardrails-on rules).
         if not sub.get("reviewed_by_model"):
             continue
-        if sub.get("reviewed_by_model") != current_review_model:
+        findings = sub.get("llm_findings") if isinstance(sub.get("llm_findings"), dict) else {}
+        if (findings.get("review_model") or sub.get("reviewed_by_model")) != current_review_model:
             continue
-        return sid, sub.get("llm_findings") or {}
+        return sid, findings
     return None
 
 
@@ -2196,6 +2197,22 @@ _STATUS_HINTS: dict = {
     "overridden": "An admin force-published this version — it is live.",
 }
 
+_GATE_HINTS: dict[str, str] = {
+    "security": (
+        "Blocked by the security check: the review found a risk. Fix the findings below and submit an "
+        "update, or ask an admin to override."
+    ),
+    "size": (
+        "Too large to review in full: the automated review could not read the whole submission ({reviewed} "
+        "of {total}), so an admin reviews it. The size itself needs no fix; you get a notification when the "
+        "admin decides, and smaller submissions avoid the wait."
+    ),
+    "content_quality": (
+        "Blocked by the content-quality check: some descriptions are too vague. Rewrite each one (the "
+        "suggested rewrite is accepted next time) and submit an update."
+    ),
+}
+
 _PRIVATE_LIVE_HINT = (
     "Review passed. The item is still Private: only you and groups it is shared with can install it. "
     "Run `agnes store update {entity_id} --access everyone` to publish it to everyone."
@@ -2223,6 +2240,25 @@ def _status_findings(raw: Any) -> list[dict[str, str]]:
             }
         )
     return findings
+
+
+def _status_blocked_by(status: str, findings: Any) -> list[str]:
+    if status != "blocked_llm" or not isinstance(findings, dict):
+        return []
+    stored = findings.get("blocked_by")
+    return [gate for gate in stored if gate in _GATE_HINTS] if isinstance(stored, list) else []
+
+
+def _blocked_hint(gates: list[str], findings: dict) -> str:
+    from app.library_model import _human_size
+
+    raw = findings.get("coverage")
+    coverage = raw if isinstance(raw, dict) else {}
+    sizes = {
+        "reviewed": _human_size(int(coverage.get("reviewed_bytes") or 0)),
+        "total": _human_size(int(coverage.get("total_bytes") or 0)),
+    }
+    return " ".join(_GATE_HINTS[gate].format(**sizes) for gate in gates)
 
 
 def _status_content_quality(raw: Any) -> dict[str, Any] | None:
@@ -2275,9 +2311,11 @@ async def get_entity_status(
     hint = _STATUS_HINTS.get("approved")
     if sub:
         findings = sub.get("llm_findings") or {}
+        blocked_by = _status_blocked_by(sub["status"], findings)
         submission = {
             "id": sub["id"],
             "status": sub["status"],
+            "blocked_by": blocked_by,
             "version": sub.get("version"),
             "error": findings.get("error") if isinstance(findings, dict) else None,
             "risk_level": findings.get("risk_level") if isinstance(findings, dict) else None,
@@ -2289,7 +2327,7 @@ async def get_entity_status(
             "created_at": _to_iso(sub.get("created_at")),
             "updated_at": _to_iso(sub.get("updated_at")),
         }
-        hint = _STATUS_HINTS.get(sub["status"], "")
+        hint = _blocked_hint(blocked_by, findings) if blocked_by else _STATUS_HINTS.get(sub["status"], "")
     if (
         _current_access(entity) == "private"
         and (sub is None or sub["status"] in ("approved", "overridden"))

@@ -44,6 +44,8 @@ def data_disclosure_pairs() -> frozenset[tuple[str, str]]:
         destinations.add("email")
     if switch_value("workflow_jira_actions"):
         destinations.add("jira_project")
+    if switch_value(contract_registry.PHONE_SWITCH) and switch_value("voice_calls"):
+        destinations.add("phone")
     return frozenset((source, destination) for source in DATA_SOURCE_KINDS for destination in destinations)
 
 

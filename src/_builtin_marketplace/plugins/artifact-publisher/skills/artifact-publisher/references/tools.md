@@ -35,7 +35,9 @@ Fields on both create and update: `html` or `markdown` (exactly one),
 `markdown_source` (with `html` only), `title`, `summary`, `keywords`,
 `design_system` (`<id or slug>@<version>`), `queries` (MCP and REST: the
 array of queries; CLI: a `queries.json` file). Update only: `base_version`
-(required), `note`.
+(required), `note`, `require_head` (default true: a base that is no longer
+the latest version is refused with `409 base_not_head`; false, CLI
+`--no-require-head`, publishes from an older version on purpose).
 
 ## Access and settings
 

@@ -3075,6 +3075,7 @@ JOB_POSTURE: dict[str, str] = {
     "agent-job-sweep": "job.run",
     "agent_run": "job.run",
     "voice-call-post": "job.run",
+    "workflow-phone-call-result": "job.run",
     "voice-call-sweep": "job.run",
     "push-deliver": "job.run",
     "push-maintenance": "job.run",

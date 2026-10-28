@@ -581,6 +581,95 @@ def test_a_raised_agent_budget_above_the_run_budget_is_red():
     assert {c.subject for c in run.checks} == {"read", "assess"}
 
 
+def _phone_definition(*, approval="person($bindings.approver)", to="$bindings.branch_head", **over) -> dict:
+    step_input = {
+        "to": to,
+        "agent": "$bindings.caller",
+        "questions": ["When do you open?"],
+        "brief": "Ask about opening hours.",
+        "language": "en",
+    }
+    step_input.update(over)
+    return {
+        "workflow": "branch-call",
+        "version": 1,
+        "owner": "owner@example.com",
+        "goal": "Ask the branch head one question",
+        "trigger": {"schedule": "every 3h"},
+        "bindings": {
+            "approver": {"person": "ann@example.com"},
+            "branch_head": {"phone": "+420000000002"},
+            "caller": {"agent": "scout"},
+        },
+        "do": [{"call": {"action": "phone.call", "input": step_input, "approval": approval}}],
+    }
+
+
+@pytest.fixture
+def phone_on(monkeypatch):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name in {"workflow_phone_calls", "voice_calls"})
+
+
+def test_phone_call_is_unknown_while_either_switch_is_off(monkeypatch):
+    assert "unknown_action" in _codes(_phone_definition())
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "workflow_phone_calls")
+    assert "unknown_action" in _codes(_phone_definition())
+
+
+def test_phone_call_validates_with_a_person_approving(phone_on):
+    assert _codes(_phone_definition()) == []
+    assert _codes(_phone_definition(approval=["agent", "person($bindings.approver)"])) == []
+
+
+@pytest.mark.parametrize("approval", ["none", "agent", "agent($bindings.approver)"])
+def test_phone_call_without_a_person_approval_is_refused(phone_on, approval):
+    assert "approval_person_required" in _codes(_phone_definition(approval=approval))
+
+
+def test_phone_call_refuses_an_unconditional_escape_to_an_agent(phone_on, monkeypatch):
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: name in {"workflow_phone_calls", "voice_calls", "workflow_rework_loops"},
+    )
+    assert "invalid_approval" in _codes(_phone_definition(approval="agent($bindings.approver) or person"))
+
+
+@pytest.mark.parametrize(
+    ("over", "code"),
+    [
+        ({"to": "+420000000002"}, "destination_not_bound"),
+        ({"to": "$bindings.approver"}, "destination_not_bound"),
+        ({"to": "$step.output.number"}, "destination_from_data"),
+        ({"questions": []}, "phone_questions"),
+        ({"questions": ["q"] * 6}, "phone_questions"),
+        ({"language": "de"}, "phone_language"),
+        ({"agent": "scout"}, "phone_agent_binding"),
+        ({"agent": "$bindings.branch_head"}, "phone_agent_binding"),
+    ],
+)
+def test_phone_call_refuses(phone_on, over, code):
+    assert code in _codes(_phone_definition(**over))
+
+
+def test_a_phone_binding_must_be_an_e164_number(phone_on):
+    raw = _phone_definition()
+    raw["bindings"]["branch_head"] = {"phone": "0600 111 222"}
+    assert "invalid_binding" in _codes(raw)
+
+
+def test_data_read_from_linear_may_reach_a_phone_only_with_the_switches_on(phone_on):
+    from src.workflows.validator import supported_disclosure_pairs
+
+    assert ("linear_project", "phone") in supported_disclosure_pairs()
+
+
+def test_phone_call_is_refused_inside_a_rework_block(phone_on, monkeypatch):
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    raw = _phone_definition()
+    raw["do"] = [{"round": {"rework": {"max_repeats": 2, "do": [raw["do"][0]]}}}]
+    assert "phone_in_rework" in _codes(raw)
+
+
 def test_the_jira_event_trigger_validates_without_the_jira_actions_switch_and_refuses_a_bad_site_or_project(
     monkeypatch,
 ):

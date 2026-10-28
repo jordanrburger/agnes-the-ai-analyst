@@ -546,6 +546,10 @@ class Walk:
         tool = body.get("call") or body.get("action")
         contract = contract_registry.get_contract(tool or "")
         if contract is None:
+            held = contract_registry.in_flight_contract(tool or "")
+            if held is not None and self.repo.invocation_exists(self.root_id, self.full_key(sr)):
+                contract = held
+        if contract is None:
             return self.fail_step(sr, f"{tool} has no action contract")
         pinned = (self.info.contract_fingerprints or {}).get(contract.name)
         if pinned is not None and pinned != contract.fingerprint():
@@ -694,6 +698,8 @@ class Walk:
             if current["finished_at"] is not None:
                 return self.replay(name, current, scope)
             if state == "succeeded":
+                if getattr(contract, "asynchronous", False):
+                    return self.observe_async(name, current, scope, executor, sctx, plan, contract, invocation)
                 return self.finish_recorded(name, current, scope, invocation, plan)
             if state == "outcome_unknown":
                 self.repo.update_step(
@@ -713,7 +719,7 @@ class Walk:
                 self.repo.settle_pending(invocation["id"], False, fence=self.co.fence)
                 if self.marked_not_sent(invocation):
                     return self.fail_step(sr, "a person marked it as not sent")
-                if int(current["attempts"]) >= int(current["max_attempts"]):
+                if int(current["attempts"]) >= int(current["max_attempts"]) or decision.get("permanent"):
                     return self.fail_step(sr, decision.get("last_error") or "the action was refused")
                 retry_after = parse_time(decision.get("retry_after"))
                 if retry_after is not None and self.now() < retry_after:
@@ -760,6 +766,56 @@ class Walk:
             if outcome is not None:
                 return outcome
         return S.waiting("dispatch in progress", self.co.after(S.CLAIM_CONTENTION_SECONDS))
+
+    def observe_async(
+        self,
+        name: str,
+        sr: dict[str, Any],
+        scope: Scope,
+        executor: Any,
+        sctx: StepContext,
+        plan: EffectPlan,
+        contract: contract_registry.ActionContract,
+        invocation: dict[str, Any],
+    ) -> Status:
+        observe = getattr(executor, "observe", None)
+        if observe is None:
+            return S.blocked(f"{contract.name} has no observer installed", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+        try:
+            observation = observe(sctx, plan)
+        except LeaseLost:
+            raise
+        except Exception as exc:
+            if is_action_blocked(exc):
+                return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS))
+            logger.warning("workflow step %s: observing the operation raised", sr["step_path"], exc_info=True)
+            return S.waiting("external", self.co.after(S.POLL_AGENT_SECONDS))
+        late = self.guard()
+        if late is not None:
+            return late
+        if observation.status == "pending":
+            decision = dict(sr["decision"] or {})
+            self.repo.update_step(
+                self.root_id,
+                sr["id"],
+                fence=self.co.fence,
+                state="running",
+                decision={**decision, "waiting": "external", "detail": dict(observation.detail or {})},
+            )
+            return S.waiting("external", observation.resume_at or self.co.after(S.POLL_AGENT_SECONDS))
+        if observation.status == "failed":
+            self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
+            return self.fail_step(sr, observation.error or "the operation failed")
+        output = dict(observation.output) if observation.output is not None else {}
+        problems = self.read_problems({}, contract, output)
+        if not problems:
+            problems = self.output_problems(dict(sctx.body), output)
+        if problems:
+            return self.fail_step(sr, "invalid output: " + "; ".join(problems[:3]))
+        self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
+        self.finish(sr, "succeeded", {"asynchronous": True, "invocation_id": invocation["id"]}, output)
+        self.record_step(scope, name, "succeeded", output)
+        return S.DONE
 
     @staticmethod
     def rework_off(sctx: StepContext, plan: EffectPlan) -> bool:
@@ -824,9 +880,18 @@ class Walk:
         last_receipt = receipt["receipts"][-1]["id"] if receipt and receipt["receipts"] else None
         bound = decision.get("receipt_id") is not None and decision.get("receipt_id") == last_receipt
         output = dict(decision.get("unknown_output") or {}) if bound else {}
-        if provider_ref and "ref" not in output:
+        if plan.effect == "write" and provider_ref and "ref" not in output:
             output["ref"] = provider_ref
         output = plan.recovered(output)
+        if plan.effect == "read":
+            contract = contract_registry.get_contract(plan.contract_name)
+            problems = self.read_problems({}, contract, output) if contract else ["the contract is gone"]
+            if problems:
+                return self.fail_step(
+                    sr,
+                    "the answer of this read was lost before it was saved; run the step again",
+                    {"lost_output": True},
+                )
         self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
         self.finish(sr, "succeeded", {"recovered": True, "invocation_id": invocation["id"]}, output)
         self.record_step(scope, name, "succeeded", output)
@@ -938,7 +1003,7 @@ class Walk:
                     outcome, error = "rejected", "invalid output: " + "; ".join(problems[:3])
             elif reject_unstorable(output):
                 output = {}
-            if outcome == "accepted" and result.provider_ref and "ref" not in output:
+            if outcome == "accepted" and result.provider_ref and contract.effect == "write" and "ref" not in output:
                 output = {**output, "ref": result.provider_ref}
         elif outcome not in ("rejected", "unknown"):
             outcome, error = "unknown", f"the executor returned an unknown outcome {result.outcome!r}"
@@ -948,7 +1013,7 @@ class Walk:
         def hook(conn: Any, receipt: dict[str, Any]) -> None:
             if live and outcome in ("rejected", "accepted"):
                 settle_pending_in(conn, claimed["invocation_id"], outcome == "accepted")
-            if outcome == "accepted":
+            if outcome == "accepted" and not getattr(contract, "asynchronous", False):
                 finished_here.append(self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output))
 
         receipt = self.co.dispatcher.record_result(
@@ -963,7 +1028,12 @@ class Walk:
         if any(finished_here):
             self.repo.step_spans([sr["id"]])
         if outcome == "accepted":
-            self.co.last_output[sr["id"]] = output
+            if getattr(contract, "asynchronous", False):
+                self.repo.merge_step_decision(
+                    self.root_id, sr["id"], {"asynchronous": True, "operation": output}, fence=self.co.fence
+                )
+            else:
+                self.co.last_output[sr["id"]] = output
             return None
         if outcome == "unknown":
             current = self.repo.get_step(sr["id"]) or sr
@@ -989,7 +1059,12 @@ class Walk:
             self.root_id,
             sr["id"],
             fence=self.co.fence,
-            decision={**(current["decision"] or {}), "last_error": error, "retry_after": retry_at.isoformat()},
+            decision={
+                **(current["decision"] or {}),
+                "last_error": error,
+                "retry_after": retry_at.isoformat(),
+                "permanent": bool(result.permanent),
+            },
         )
         return None
 

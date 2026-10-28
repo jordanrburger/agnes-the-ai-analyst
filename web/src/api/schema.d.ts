@@ -70388,8 +70388,8 @@ export interface components {
             }[] | null;
             /**
              * Require Head
-             * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version — for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.
-             * @default false
+             * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest live version, so a publish that landed meanwhile is never overwritten. On by default; send false to publish on purpose from an older base.
+             * @default true
              */
             require_head: boolean;
             /** Summary */

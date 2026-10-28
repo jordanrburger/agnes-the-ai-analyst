@@ -76,7 +76,9 @@ EXCLUDED_FROM_SWEEP = {
     "workflow_rework_loops": "its only surfaces are the validator and the engine of a workflow run, and the shared instance has no activated workflow with a rework block",
     "workflow_email_send": "turning it on lets a workflow send real mail through the instance relay",
     "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
+    "workflow_web_reads": "gates a workflow action that only runs inside an activated workflow and reads the public internet, which the shared instance has none of",
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
+    "workflow_phone_calls": "turning it on lets a workflow ring real phone numbers through the Twilio account",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
     "library_xlsm_and_visio": "adds no route; it only widens which file types a Library upload accepts",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
@@ -139,6 +141,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "memory_curator_tools"),
         (StatusProbe("admin", "/api/memory/curated-questions", (404,), (200, 403, 501)),),
     ),
+    "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
@@ -355,6 +358,9 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
+    "knowledge_repository_capture": SweptFlag(
+        ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
+    ),
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),

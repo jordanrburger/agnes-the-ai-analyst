@@ -221,6 +221,14 @@ agnes agent instruction-artifact <slug> --set <artifact-id>
 agnes agent instruction-artifact <slug> --clear          # back to the typed instructions
 ```
 
+## Calls a workflow places
+
+When your admin has turned on workflow phone calls, a [workflow](/documentation/workflows) can have an agent ring a
+person and ask a few questions, after someone approves the exact call. The agent opens by saying it is an AI assistant
+calling on behalf of the workflow's owner and that a written transcript is kept; it does not record the audio. The
+owner finds the transcript in their chat list like any other call. The agent needs voice calls turned on in its
+settings and a number to ring from: its own phone number, or the number your admin set for phone verification.
+
 ## Tips
 
 - Say what you want in the first sentence, as you would on a real call.
