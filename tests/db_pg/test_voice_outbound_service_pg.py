@@ -456,7 +456,7 @@ def test_a_hangup_that_is_not_confirmed_keeps_the_call_stopping_and_publishes_no
     env["twilio"].hangup_result = True
     reconcile(voice_outbound_calls_repo().get(row["id"]), late)
     ended = voice_outbound_calls_repo().get(row["id"])
-    assert ended["state"] in ("ended", "result_pending") and ended["provider_status"] == "time_limit"
+    assert ended["state"] in ("ended", "result_pending") and ended["stop_reason"] == "time_limit"
 
 
 def test_a_deleted_workflow_run_does_not_erase_the_call_or_its_cap_history(env):
@@ -472,3 +472,172 @@ def test_a_deleted_workflow_run_does_not_erase_the_call_or_its_cap_history(env):
     kept = repo.get(row["id"])
     assert kept is not None and kept["root_run_id"] is None and kept["twilio_call_sid"] == SID
     assert repo.count_since(datetime.now(UTC) - timedelta(hours=1)) == 1
+
+
+def test_a_stale_intent_read_before_the_worker_claimed_it_cannot_fail_the_call(env):
+    from src.repositories import voice_outbound_calls_repo
+    from src.voice.outbound import _expire_unplaced
+    from tests.db_pg.test_voice_outbound_calls_pg import _reserve
+
+    repo = voice_outbound_calls_repo()
+    stale = _reserve(repo, env["run"], 9).row
+    assert repo.claim_submit(stale["id"], datetime.now(UTC)) is not None
+    _expire_unplaced(stale)
+    current = repo.get(stale["id"])
+    assert current["state"] == "submitting" and current["result"] is None and current["counts_toward_cap"] is True
+
+
+def _plan_with_ceiling(ceiling: str) -> dict:
+    return {
+        "payload": {
+            "input": {
+                "disclosure": DISCLOSURE,
+                "limits": {"max_call_seconds": 1200, "max_cost_usd": ceiling},
+            }
+        }
+    }
+
+
+def test_a_call_is_refused_when_current_prices_exceed_the_cost_the_person_approved(env):
+    from src.voice.outbound import OutboundRefusal, place
+
+    with pytest.raises(OutboundRefusal) as raised:
+        place(request(env, plan=_plan_with_ceiling("0.10")), env["budget"])
+    assert raised.value.code == "cost_ceiling" and not raised.value.transient
+    assert env["twilio"].created == []
+
+
+def test_a_call_is_shortened_so_that_its_cost_stays_within_the_approved_ceiling(env):
+    from src.voice.config import voice_config
+    from src.voice.outbound import place, reservation_bound
+
+    ceiling = reservation_bound(voice_config().model, 600)
+    row = place(request(env, plan=_plan_with_ceiling(str(ceiling))), env["budget"])
+    assert row["conversation_limit_s"] == 600
+    assert Decimal(str(row["reserved_usd"])) <= ceiling
+
+
+@pytest.mark.parametrize(
+    ("stop", "info", "expected_status", "expected_seconds"),
+    [
+        ("time_limit", {"CallStatus": "completed", "CallDuration": "42"}, "completed", 42),
+        ("timeout_canceled", {"CallStatus": "busy", "CallDuration": "0"}, "busy", 0),
+        ("timeout_canceled", {"CallStatus": "completed", "CallDuration": "42"}, "completed", 42),
+    ],
+)
+def test_the_provider_facts_fetched_while_stopping_are_kept_apart_from_the_local_stop_reason(
+    env, stop, info, expected_status, expected_seconds
+):
+    from src.repositories import voice_outbound_calls_repo
+    from src.voice.outbound import place, reconcile
+    from src.voice.outbound_result import build_result
+
+    row = place(request(env), env["budget"])
+    repo = voice_outbound_calls_repo()
+    if stop == "time_limit":
+        repo.advance(row["id"], "in_progress", provider_status="in-progress", now=datetime.now(UTC))
+    stored = repo.get(row["id"])
+    deadline = stored["conversation_deadline_at"] if stop == "time_limit" else stored["placement_deadline_at"]
+    env["twilio"].info = {**info, "Price": None, "PriceUnit": None}
+    reconcile(stored, deadline + timedelta(seconds=1))
+    ended = repo.get(row["id"])
+    assert ended["stop_reason"] == stop and ended["provider_status"] == expected_status
+    assert ended["call_seconds"] == expected_seconds
+    result = build_result(ended, None, [])
+    if expected_status == "busy":
+        assert result["outcome"] == "busy"
+    else:
+        assert result["outcome"] == "unknown" and result["processing_failed"] is True
+
+
+def test_provider_data_that_arrives_after_the_result_was_published_updates_the_result(env):
+    from src.repositories import voice_outbound_calls_repo
+    from src.voice.outbound import on_status, on_voice_call_finalized, place
+    from src.voice.outbound_result import publish_degraded
+
+    row = place(request(env), env["budget"])
+    on_status(*status(row["correlation_id"], CallStatus="in-progress"))
+    on_voice_call_finalized(row["voice_call_id"])
+    env["twilio"].info = {"CallStatus": "in-progress", "CallDuration": None, "Price": None, "PriceUnit": None}
+    publish_degraded(voice_outbound_calls_repo().get(row["id"]), "post_processing_timeout")
+    published = voice_outbound_calls_repo().get(row["id"])
+    assert published["state"] == "done" and published["result"]["duration_s"] is None
+    on_status(*status(row["correlation_id"], CallStatus="completed", CallDuration="42"))
+    result = voice_outbound_calls_repo().get(row["id"])["result"]
+    assert result["provider_status"] == "completed" and result["duration_s"] == 42
+
+
+def test_the_result_job_waits_for_terminal_provider_data_before_the_deadline(env):
+    from src.repositories import voice_outbound_calls_repo
+    from src.voice.lifecycle import finalize_call
+    from src.voice.outbound import on_status, place
+    from src.voice.outbound_result import ResultNotReady, run_result_job
+
+    row = place(request(env), env["budget"])
+    on_status(*status(row["correlation_id"], CallStatus="in-progress"))
+    finalize_call(row["voice_call_id"], "failed", "hangup")
+    env["twilio"].info = {"CallStatus": "in-progress", "CallDuration": None, "Price": None, "PriceUnit": None}
+    with pytest.raises(ResultNotReady):
+        run_result_job(row["id"])
+    assert voice_outbound_calls_repo().get(row["id"])["result"] is None
+
+
+def test_a_finished_call_whose_invocation_is_marked_unknown_later_is_still_settled(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.repositories import voice_outbound_calls_repo, workflow_dispatch_repo
+    from src.voice import outbound
+    from src.voice.outbound import place
+    from src.voice.outbound_result import publish_degraded
+
+    run = env["run"]
+    invocation, _ = workflow_dispatch_repo().plan_invocation(
+        root_run_id=run["root_run_id"],
+        run_id=run["id"],
+        invocation_key="key-late",
+        contract_name="artifact.update",
+        effect="write",
+        retry="once",
+        payload_hash="h",
+        destination_digest="d",
+    )
+    row = place(request(env, "key-late", invocation_id=invocation["id"]), env["budget"])
+    publish_degraded(voice_outbound_calls_repo().get(row["id"]), "post_processing_timeout")
+    assert voice_outbound_calls_repo().get(row["id"])["state"] == "done"
+    with voice_outbound_calls_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_invocations SET state = 'outcome_unknown' WHERE id = :id"),
+            {"id": invocation["id"]},
+        )
+    settled: list[str] = []
+    monkeypatch.setattr(outbound, "reconcile_invocation", lambda r: settled.append(r["id"]))
+    outbound.sweep()
+    assert row["id"] in settled
+
+
+def test_a_lost_gateway_stops_the_outbound_call_before_it_is_reported_ended(env):
+    import sqlalchemy as sa
+
+    from src.repositories import voice_calls_repo, voice_outbound_calls_repo
+    from src.voice.lifecycle import sweep
+    from src.voice.outbound import on_status, place
+
+    row = place(request(env), env["budget"])
+    on_status(*status(row["correlation_id"], CallStatus="in-progress"))
+    repo = voice_outbound_calls_repo()
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE voice_calls SET started_at = now() - interval '1 hour' WHERE id = :id"),
+            {"id": row["voice_call_id"]},
+        )
+    env["twilio"].hangup_result = False
+    env["twilio"].info = {"CallStatus": "in-progress", "CallDuration": None, "Price": None, "PriceUnit": None}
+    sweep()
+    waiting = repo.get(row["id"])
+    assert waiting["state"] == "stop_pending" and waiting["stop_reason"] == "gateway_lost"
+    assert waiting["result"] is None and waiting["ended_at"] is None
+    assert voice_calls_repo().get(row["voice_call_id"])["state"] == "ringing"
+    env["twilio"].hangup_result = True
+    sweep()
+    assert repo.get(row["id"])["state"] in ("ended", "result_pending")
+    assert voice_calls_repo().get(row["voice_call_id"])["state"] == "failed"

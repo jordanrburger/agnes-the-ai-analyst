@@ -24,11 +24,24 @@ PROVIDER_OUTCOMES = {
 }
 
 
+REAL_TERMINAL = ("completed", "busy", "failed", "no-answer", "canceled")
+
+
+def answered(row: dict[str, Any]) -> bool:
+    return (
+        row.get("answered_at") is not None
+        or int(row.get("call_seconds") or 0) > 0
+        or row.get("provider_status") == "completed"
+    )
+
+
 def provider_outcome(row: dict[str, Any]) -> str | None:
-    provider = row.get("provider_status")
-    if provider == "timeout_canceled":
-        return "no_answer" if row.get("answered_at") is None else "unknown"
-    return PROVIDER_OUTCOMES.get(str(provider))
+    provider = str(row.get("provider_status"))
+    if provider in ("busy", "no-answer", "failed", "refused", "not_placed"):
+        return PROVIDER_OUTCOMES[provider]
+    if row.get("stop_reason") == "timeout_canceled":
+        return None if answered(row) else "no_answer"
+    return PROVIDER_OUTCOMES.get(provider)
 
 
 MAX_QUOTES = 5
@@ -157,6 +170,7 @@ def classify(row: dict[str, Any], chunks: list[dict[str, Any]]) -> dict[str, Any
         extractor = _extractor()
     except ValueError:
         return None
+    _repo().mark_model_called(str(row["id"]))
     questions = "\n".join(f"- {q}" for q in row["questions"])
     prompt = f"Questions asked:\n{questions}\n\nTranscript:\n{transcript_for_prompt(chunks)}"
     try:
@@ -210,7 +224,7 @@ def build_result(row: dict[str, Any], voice: dict[str, Any] | None, chunks: list
         decided = provider_outcome(row)
         if decided is not None:
             return {**base, "outcome": decided}
-        if provider in ("completed", "time_limit", "timeout_canceled"):
+        if provider == "completed" or row.get("stop_reason") in ("time_limit", "timeout_canceled", "gateway_lost"):
             return {**base, "processing_failed": True}
         return {**base, "placement_uncertain": provider is None}
     verdict = classify(row, chunks)
@@ -254,10 +268,12 @@ def summary_component(row: dict[str, Any], llm_called: bool | None) -> Decimal |
     stored = row.get("summary_cost_usd")
     if stored is not None:
         return Decimal(str(stored))
-    if llm_called is False or (llm_called is None and row.get("result") is None):
-        return Decimal(0)
     value = summary_cost(row)
-    return value if value is not None and value > 0 else None
+    if value is not None and value > 0:
+        return value
+    if llm_called or row.get("model_called"):
+        return None
+    return Decimal(0)
 
 
 def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None, llm_called: bool | None = None) -> Costs:
@@ -296,6 +312,8 @@ def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None, llm_called:
 
 
 def estimate_total(row: dict[str, Any], costs: Costs) -> Decimal:
+    from src.voice.outbound import SUMMARY_ALLOWANCE_USD
+
     reserved = Decimal(str(row["reserved_usd"])) if row.get("reserved_usd") is not None else Decimal(0)
     seconds = row.get("call_seconds")
     if seconds is None:
@@ -304,7 +322,8 @@ def estimate_total(row: dict[str, Any], costs: Costs) -> Decimal:
     rate = outbound_config().telephony_usd_per_minute
     twilio = costs.twilio if costs.twilio is not None and costs.currency in (None, "USD") else rate * minutes
     gemini = costs.gemini if costs.gemini is not None else reserved
-    return min(reserved, gemini + twilio + (costs.summary or Decimal(0))) if reserved else gemini + twilio
+    summary = costs.summary if costs.summary is not None else SUMMARY_ALLOWANCE_USD
+    return min(reserved, gemini + twilio + summary) if reserved else gemini + twilio + summary
 
 
 def settle(row: dict[str, Any], voice: dict[str, Any] | None, *, now: datetime, costs: Costs | None = None) -> Costs:
@@ -342,6 +361,7 @@ def publish(row: dict[str, Any], result: dict[str, Any], llm_called: bool = Fals
 
     now = _now()
     voice = voice_calls_repo().get(str(row["voice_call_id"])) if row.get("voice_call_id") else None
+    row = _repo().get(str(row["id"])) or row
     costs = compute_costs(row, voice, llm_called)
     published = _repo().publish_result(
         str(row["id"]),
@@ -382,6 +402,7 @@ def publish(row: dict[str, Any], result: dict[str, Any], llm_called: bool = Fals
 def publish_degraded(row: dict[str, Any], reason: str, *, placement_uncertain: bool = False) -> dict[str, Any] | None:
     from src.repositories import voice_calls_repo
 
+    row = await_provider_data(row, False)
     voice = voice_calls_repo().get(str(row["voice_call_id"])) if row.get("voice_call_id") else None
     chunks = voice_calls_repo().chunks(str(row["voice_call_id"])) if row.get("voice_call_id") else []
     provider = row.get("provider_status")
@@ -414,13 +435,29 @@ def run_result_job(call_id: str) -> dict[str, Any]:
     if row.get("result") is not None or row["state"] in ("done", "failed", "cancelled"):
         return {"skipped": "published", "call_id": call_id}
     voice = voice_calls_repo().get(str(row["voice_call_id"])) if row.get("voice_call_id") else None
-    if voice is not None and voice.get("state") not in TERMINAL_STATES:
-        deadline = row.get("post_processing_deadline_at")
-        if deadline is None or _now() < deadline:
-            raise ResultNotReady(call_id)
+    deadline = row.get("post_processing_deadline_at")
+    waiting = deadline is None or _now() < deadline
+    if voice is not None and voice.get("state") not in TERMINAL_STATES and waiting:
+        raise ResultNotReady(call_id)
+    row = await_provider_data(row, waiting)
     chunks = voice_calls_repo().chunks(str(voice["id"])) if voice is not None else []
     published = publish(row, build_result(row, voice, chunks), bool(_callee_chunks(chunks)))
     return {"call_id": call_id, "published": published is not None}
+
+
+def await_provider_data(row: dict[str, Any], waiting: bool) -> dict[str, Any]:
+    from src.voice.outbound import _provider_info, _seconds
+
+    if row.get("provider_status") in REAL_TERMINAL or not row.get("twilio_call_sid"):
+        return row
+    info = _provider_info(row)
+    status = str((info or {}).get("CallStatus") or "")
+    if info is not None and status in REAL_TERMINAL:
+        _repo().merge_provider(str(row["id"]), status, _seconds(info.get("CallDuration")))
+        return _repo().get(str(row["id"])) or row
+    if waiting:
+        raise ResultNotReady(str(row["id"]))
+    return row
 
 
 def reconcile_costs(now: datetime) -> int:

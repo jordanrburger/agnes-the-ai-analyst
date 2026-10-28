@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 import unicodedata
 
 from src.voice.provider import END_CALL_TOOL
@@ -23,8 +22,6 @@ QUESTIONS_CLOSE = "</questions>"
 MAX_QUESTION_CHARS = 300
 MAX_BRIEF_CHARS = 2000
 MAX_NAME_CHARS = 80
-_DELIMITER_TAG = re.compile(r"<\s*/?\s*(?:brief|questions)\s*>", re.IGNORECASE)
-_HEADING = re.compile(r"(?:^|\s)#{1,6}(?=\s|$)")
 
 
 def language_of(language: str) -> str:
@@ -43,8 +40,8 @@ def disclosure_text(language: str, agent_name: str, owner_name: str) -> str:
 
 def _defang(text: str) -> str:
     plain = "".join(" " if unicodedata.category(ch)[0] == "C" else ch for ch in str(text))
-    plain = _DELIMITER_TAG.sub(lambda m: m.group(0).replace("<", "‹").replace(">", "›"), plain)
-    plain = _HEADING.sub(" ", plain).replace("`", "'").replace("#", "")
+    plain = plain.replace("#", "").replace("`", "'")
+    plain = plain.replace("<", "‹").replace(">", "›")
     return " ".join(plain.split())
 
 

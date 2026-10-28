@@ -72,6 +72,8 @@ class VoiceOutboundCall(Base):
     plan: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'intent'"))
     counts_toward_cap: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sql_text("true"))
+    stop_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    model_called: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sql_text("false"))
     provider_status: Mapped[str | None] = mapped_column(String, nullable=True)
     twilio_call_sid: Mapped[str | None] = mapped_column(String, nullable=True)
     voice_call_id: Mapped[str | None] = mapped_column(String, nullable=True)

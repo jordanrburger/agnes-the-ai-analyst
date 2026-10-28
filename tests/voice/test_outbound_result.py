@@ -34,6 +34,7 @@ def row(**over) -> dict:
 @pytest.fixture(autouse=True)
 def _no_twilio(monkeypatch):
     monkeypatch.setattr(outbound, "_client", lambda: None)
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: None)
 
 
 def test_a_quote_from_the_first_chunk_is_kept():
@@ -59,14 +60,33 @@ def test_a_call_that_used_no_result_model_has_a_known_zero_summary_cost():
     assert compute_costs(row(), None, llm_called=False).final is True
 
 
-@pytest.mark.parametrize("provider", ["completed", "time_limit"])
-def test_a_finished_call_with_no_callee_speech_is_not_reported_as_no_answer(provider):
-    result = build_result(row(provider_status=provider), None, [CHUNKS[1]])
+@pytest.mark.parametrize(
+    "over", [{"provider_status": "completed"}, {"provider_status": "in-progress", "stop_reason": "time_limit"}]
+)
+def test_a_finished_call_with_no_callee_speech_is_not_reported_as_no_answer(over):
+    result = build_result(row(**over), None, [CHUNKS[1]])
     assert result["outcome"] == "unknown" and result["processing_failed"] is True
 
 
 def test_a_timed_out_ring_is_no_answer_only_when_nobody_answered():
-    assert build_result(row(provider_status="timeout_canceled"), None, [])["outcome"] == "no_answer"
-    answered = build_result(row(provider_status="timeout_canceled", answered_at=datetime.now(UTC)), None, [])
-    assert answered["outcome"] == "unknown"
+    unanswered = row(provider_status="canceled", stop_reason="timeout_canceled", call_seconds=None)
+    assert build_result(unanswered, None, [])["outcome"] == "no_answer"
+    answered = row(provider_status="canceled", stop_reason="timeout_canceled", answered_at=datetime.now(UTC))
+    assert build_result(answered, None, [])["outcome"] == "unknown"
+    talked = row(provider_status="completed", stop_reason="timeout_canceled", call_seconds=42)
+    assert build_result(talked, None, [])["outcome"] != "no_answer"
     assert build_result(row(provider_status="busy"), None, [])["outcome"] == "busy"
+
+
+def test_a_recorded_result_model_charge_is_counted_even_when_the_result_was_never_published(monkeypatch):
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.003"))
+    costs = compute_costs(row(result=None), None)
+    assert costs.summary == Decimal("0.003")
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal(0))
+    assert compute_costs(row(result=None, model_called=True), None).summary is None
+
+
+def test_the_day_old_estimate_uses_the_reserved_allowance_for_an_unknown_result_model_cost():
+    costs = outbound_result.Costs(Decimal(0), Decimal("0.1"), "USD", None, False)
+    estimate = outbound_result.estimate_total(row(reserved_usd=Decimal(5), call_seconds=60), costs)
+    assert estimate == Decimal("0.1") + outbound.SUMMARY_ALLOWANCE_USD

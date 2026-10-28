@@ -43,8 +43,6 @@ PROVIDER_TERMINAL = (
     "failed",
     "no-answer",
     "canceled",
-    "timeout_canceled",
-    "time_limit",
     "refused",
     "not_placed",
 )
@@ -237,6 +235,34 @@ class VoiceOutboundCallsPgRepository:
             "AND state IN ('intent', 'submitting')",
         )
 
+    def expire_intent(self, call_id: str, result: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+        return self._update(
+            call_id,
+            "state = 'failed', counts_toward_cap = false, provider_status = 'not_placed', "
+            "result = CAST(:result AS JSONB), result_at = :now, ended_at = :now",
+            {"result": json.dumps(result), "now": now},
+            "AND state = 'intent' AND submitted_at IS NULL",
+        )
+
+    def mark_model_called(self, call_id: str) -> None:
+        self._update(call_id, "model_called = true", {})
+
+    def refresh_result_provider(self, call_id: str) -> None:
+        self._update(
+            call_id,
+            "result = result || jsonb_build_object('provider_status', provider_status, 'duration_s', call_seconds)",
+            {},
+            "AND result IS NOT NULL AND state = 'done'",
+        )
+
+    def terminal_with_unknown_invocation(self, since: datetime, limit: int) -> list[dict[str, Any]]:
+        return self._list(
+            "AS c WHERE c.state IN ('done', 'failed', 'cancelled') AND c.updated_at >= :since AND EXISTS ("
+            "SELECT 1 FROM workflow_invocations i WHERE i.id = c.invocation_id AND i.state = 'outcome_unknown') "
+            "ORDER BY c.updated_at LIMIT :limit",
+            {"since": since, "limit": limit},
+        )
+
     def discard_intent(self, call_id: str) -> bool:
         with self._engine.begin() as conn:
             res = conn.execute(
@@ -255,11 +281,13 @@ class VoiceOutboundCallsPgRepository:
         provider_status: str | None = None,
         now: datetime,
         call_seconds: int | None = None,
+        stop_reason: str | None = None,
     ) -> dict[str, Any] | None:
         rank = _RANK_SQL.format(col="state")
         target = rank_of(state)
         sets = ["state = :state", "provider_status = COALESCE(CAST(:ps AS VARCHAR), provider_status)"]
-        params: dict[str, Any] = {"state": state, "ps": provider_status}
+        sets.append("stop_reason = COALESCE(CAST(:sr AS VARCHAR), stop_reason)")
+        params: dict[str, Any] = {"state": state, "ps": provider_status, "sr": stop_reason}
         if state == "in_progress":
             sets.append("answered_at = COALESCE(answered_at, :now)")
             params["now"] = now

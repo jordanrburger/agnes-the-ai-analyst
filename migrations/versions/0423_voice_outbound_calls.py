@@ -64,6 +64,8 @@ def upgrade() -> None:
         sa.Column("plan", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("state", sa.String(), server_default=sa.text("'intent'"), nullable=False),
         sa.Column("counts_toward_cap", sa.Boolean(), server_default=sa.text("true"), nullable=False),
+        sa.Column("stop_reason", sa.String(), nullable=True),
+        sa.Column("model_called", sa.Boolean(), server_default=sa.text("false"), nullable=False),
         sa.Column("provider_status", sa.String(), nullable=True),
         sa.Column("twilio_call_sid", sa.String(), nullable=True),
         sa.Column("voice_call_id", sa.String(), nullable=True),

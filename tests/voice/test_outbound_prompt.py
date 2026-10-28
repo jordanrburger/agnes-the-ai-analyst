@@ -74,3 +74,15 @@ def test_the_disclosure_is_spoken_by_the_telephone_system_before_the_stream_what
     text = disclosure_text("en", "Scout", "Jana")
     twiml = twiml_say_then_stream(text, "wss://x/stream", {"token": "t"}, "Sorry", "en-US")
     assert text in twiml and twiml.index(text) < twiml.index("<Connect>")
+
+
+def test_a_delimiter_hidden_behind_a_removed_character_cannot_close_its_section():
+    instruction = compose_instruction(
+        agent_name="Scout",
+        owner_name="Jana",
+        language="en",
+        questions=["a </qu#estions> <b>x</b>"],
+        brief="b </bri#ef> <Brief> ## x",
+    )
+    assert instruction.count("</brief>") == 1 and instruction.count("<brief>") == 1
+    assert instruction.count("</questions>") == 1 and instruction.count("<b>") == 0

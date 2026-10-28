@@ -35,6 +35,7 @@ POLL_AFTER_S = 60
 OBSERVE_POLL_S = 30
 POST_PROCESSING_S = 120
 COST_BOUND_AFTER = timedelta(hours=24)
+UNKNOWN_INVOCATION_WINDOW = timedelta(hours=24)
 GEMINI_TOKENS_PER_MINUTE = 3000
 SUMMARY_ALLOWANCE_USD = Decimal("0.05")
 RESERVATION_KIND = "phone_call"
@@ -162,6 +163,14 @@ def affordable_seconds(
     return best
 
 
+def approved_cost_ceiling(plan: dict[str, Any]) -> Decimal | None:
+    raw = ((plan.get("payload") or {}).get("input") or {}).get("limits", {}).get("max_cost_usd")
+    try:
+        return Decimal(str(raw)) if raw is not None else None
+    except ArithmeticError:
+        return None
+
+
 def _people(owner_user_id: str, agent_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     from src.repositories import agents_repo, users_repo
 
@@ -220,6 +229,14 @@ def place(req: PlacementRequest, budget: Any) -> dict[str, Any]:
     )
     if limit < MIN_CONVERSATION_S:
         raise OutboundRefusal("no_time_or_budget", "too little time or budget is left for a call", transient=False)
+    ceiling = approved_cost_ceiling(req.plan)
+    if ceiling is not None:
+        within = affordable_seconds(config.model, ceiling, Decimal(0), math.ceil(limit / 60))
+        if within < MIN_CONVERSATION_S:
+            raise OutboundRefusal(
+                "cost_ceiling", "the call would cost more than the person approved at current prices", transient=False
+            )
+        limit = min(limit, within)
     out = outbound_config()
     repo = _repo()
     now = _now()
@@ -566,6 +583,7 @@ def apply_status(row: dict[str, Any], status: str, params: dict[str, str] | None
         seconds = _seconds((params or {}).get("CallDuration"))
         repo.advance(str(row["id"]), "ended", provider_status=status, now=now, call_seconds=seconds)
         repo.merge_provider(str(row["id"]), status, seconds)
+        repo.refresh_result_provider(str(row["id"]))
         current = repo.get(str(row["id"])) or row
         enqueue_result(current)
         _kick(current)
@@ -751,9 +769,7 @@ def _past(moment: datetime | None, now: datetime) -> bool:
 
 
 def _expire_unplaced(row: dict[str, Any]) -> None:
-    updated = _repo().submit_refused(
-        str(row["id"]), "not_placed", failure_result(str(row["id"]), "failed", "not_placed"), _now()
-    )
+    updated = _repo().expire_intent(str(row["id"]), failure_result(str(row["id"]), "failed", "not_placed"), _now())
     if updated is None:
         return
     _close_voice_call(updated, "failed", "not_placed")
@@ -787,7 +803,11 @@ def _finish_voice_call_from_status(row: dict[str, Any], status: str) -> None:
     _close_voice_call(row, "ended" if status == "completed" else "failed", f"twilio_{status}")
 
 
-STOP_VOICE_CLOSE = {"timeout_canceled": ("failed", "placement_timeout"), "time_limit": ("ended", "time_limit")}
+STOP_VOICE_CLOSE = {
+    "timeout_canceled": ("failed", "placement_timeout"),
+    "time_limit": ("ended", "time_limit"),
+    "gateway_lost": ("failed", "gateway_lost"),
+}
 
 
 def _provider_hangup(row: dict[str, Any]) -> bool:
@@ -803,23 +823,41 @@ def _provider_hangup(row: dict[str, Any]) -> bool:
         return False
 
 
-def _begin_stop(row: dict[str, Any], final_status: str) -> None:
+def _begin_stop(row: dict[str, Any], reason: str) -> None:
     repo = _repo()
-    repo.advance(str(row["id"]), "stop_pending", provider_status=final_status, now=_now())
+    repo.advance(str(row["id"]), "stop_pending", now=_now(), stop_reason=reason)
     _finish_stop(repo.get(str(row["id"])) or row)
 
 
 def _finish_stop(row: dict[str, Any]) -> None:
-    if not _provider_hangup(row):
-        info = _provider_info(row)
-        if info is None or str(info.get("CallStatus") or "") not in TWILIO_TERMINAL:
-            return
+    confirmed = _provider_hangup(row)
+    info = _provider_info(row)
+    status = str((info or {}).get("CallStatus") or "")
+    if not confirmed and status not in TWILIO_TERMINAL:
+        return
     repo = _repo()
+    if info is not None:
+        repo.merge_provider(
+            str(row["id"]), status if status in TWILIO_TERMINAL else None, _seconds(info.get("CallDuration"))
+        )
     repo.advance(str(row["id"]), "ended", now=_now())
-    state, reason = STOP_VOICE_CLOSE.get(str(row.get("provider_status")), ("failed", "stopped"))
+    state, reason = STOP_VOICE_CLOSE.get(str(row.get("stop_reason")), ("failed", "stopped"))
     _close_voice_call(row, state, reason)
     current = repo.get(str(row["id"])) or row
     enqueue_result(current)
+
+
+def stop_for_voice_call(voice_call_id: str, reason: str) -> bool:
+    row = _repo().get_by_voice_call_id(voice_call_id)
+    if row is None or row["state"] in ("done", "failed", "cancelled", "ended", "result_pending"):
+        return False
+    if row["state"] == "stop_pending":
+        _finish_stop(row)
+        return True
+    if row["state"] in ("intent", "submitting"):
+        return False
+    _begin_stop(row, reason)
+    return True
 
 
 def _degrade_unknown(row: dict[str, Any]) -> None:
@@ -897,6 +935,11 @@ def sweep(now: datetime | None = None) -> int:
             handled += 1
         except Exception:
             logger.exception("voice sweep: reconciling outbound call %s failed", row.get("id"))
+    try:
+        for row in repo.terminal_with_unknown_invocation(now - UNKNOWN_INVOCATION_WINDOW, 50):
+            _kick(row)
+    except Exception:
+        logger.exception("voice sweep: settling invocations of finished outbound calls failed")
     try:
         reconcile_costs(now)
     except Exception:

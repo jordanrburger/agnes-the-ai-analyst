@@ -454,6 +454,16 @@ def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
     return True
 
 
+def _stop_outbound(call_id: str) -> bool:
+    from src.voice.outbound import stop_for_voice_call
+
+    try:
+        return stop_for_voice_call(call_id, "gateway_lost")
+    except Exception:
+        logger.exception("voice sweep: stopping outbound call %s failed", call_id)
+        return False
+
+
 def is_outbound_call(call: dict) -> bool:
     return bool((call.get("config_snapshot") or {}).get("outbound"))
 
@@ -639,6 +649,9 @@ def sweep(now: datetime | None = None) -> SweepResult:
     now = now or datetime.now(UTC)
     expired = 0
     for call in repo.expired_leases(now):
+        if is_outbound_call(call) and _stop_outbound(str(call["id"])):
+            expired += 1
+            continue
         if finalize_call(str(call["id"]), "failed", "gateway_lost"):
             expired += 1
             if call.get("channel") == "phone" and call.get("twilio_call_sid"):
