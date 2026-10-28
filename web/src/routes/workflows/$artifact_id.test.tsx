@@ -706,7 +706,9 @@ describe('Workflow detail', () => {
         }),
     })
     const user = userEvent.setup()
-    await waitFor(() => expect(requestsTo('GET', '/api/workflow-runs/run-8').length).toBeGreaterThan(0))
+    await waitFor(() =>
+      expect(requestsTo('GET', '/api/workflow-runs/run-8').length).toBeGreaterThan(0),
+    )
     await user.click(await screen.findByLabelText('Run shown'))
     expect(await screen.findAllByRole('option')).toHaveLength(6)
   })
