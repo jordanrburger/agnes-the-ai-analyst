@@ -654,6 +654,16 @@ def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_
         start(replay_run_id=source["id"])
     assert unguarded.value.code == "activation_inactive"
 
+    monkeypatch.undo()
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_activations SET authority_epoch = authority_epoch + 7 WHERE id = :id"),
+            {"id": engine_runs._active(saved["artifact_id"])["id"]},
+        )
+    with pytest.raises(engine_runs.RunRefused) as stale_authority:
+        start(replay_run_id=source["id"], expected_activation_id=engine_runs._active(saved["artifact_id"])["id"])
+    assert stale_authority.value.code == "activation_inactive"
+
 
 def test_cancelling_a_run_marks_an_in_flight_call_unknown_and_a_late_result_cannot_undo_it(svc):
     from src.repositories import workflow_dispatch_repo, workflow_runs_repo

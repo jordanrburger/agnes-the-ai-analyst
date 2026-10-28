@@ -175,6 +175,14 @@ describe('Workflow runs', () => {
     expect(screen.queryByRole('button', { name: 'Replay as test run' })).toBeNull()
   })
 
+  it('offers no replay when the address names a nested run and the detail shows its root', async () => {
+    renderAt(`${RUNS}&run=run-child`, {
+      'GET /api/workflow-runs/run-child': () => json(RUN_TEST_DETAIL),
+    })
+    await screen.findByText('escalate')
+    expect(screen.queryByRole('button', { name: 'Replay as test run' })).toBeNull()
+  })
+
   it('does not offer to run from a step once another activation is the active one', async () => {
     renderAt(RUNS, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, active_activation_id: 'a-2' }),
