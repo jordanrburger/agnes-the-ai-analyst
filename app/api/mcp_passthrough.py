@@ -139,6 +139,7 @@ class SourceToolDTO(BaseModel):
     mutating: bool
     allowed: bool
     agents_allowed: bool
+    agents_refusal: Literal["no_grant", "mutating_not_allowed"] | None = None
 
 
 class SourceDetailDTO(BaseModel):
@@ -302,12 +303,14 @@ def _may_call(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[
     return True
 
 
-def _agents_may_call(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[str]) -> bool:
+def _agents_refusal(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[str]) -> str | None:
+    if not user_may_use_tool(tool, authority.user_id):
+        return "no_grant"
     try:
         check_mutating(tool, is_admin=False, group_ids=group_ids)
     except MutatingNotAllowed:
-        return False
-    return user_may_use_tool(tool, authority.user_id)
+        return "mutating_not_allowed"
+    return None
 
 
 def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
@@ -320,12 +323,14 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
     tools_by_source: dict[str, list[dict[str, Any]]] = {}
     for tool in _visible_passthrough_tools(authority):
         allowed = _may_call(tool, authority, group_ids)
+        refusal = _agents_refusal(tool, authority, agent_group_ids) if allowed and agents_differ else None
         entry = {
             "name": tool["exposed_name"],
             "description": tool.get("description") or "",
             "mutating": bool(tool.get("mutating")),
             "allowed": allowed,
-            "agents_allowed": allowed and (not agents_differ or _agents_may_call(tool, authority, agent_group_ids)),
+            "agents_allowed": allowed and refusal is None,
+            "agents_refusal": refusal,
         }
         tools_by_source.setdefault(tool["source_id"], []).append(entry)
     if not tools_by_source:

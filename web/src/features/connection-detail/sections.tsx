@@ -14,10 +14,13 @@ import type { SourceDetail, SourceTool } from './types'
 
 const NOT_GRANTED = 'Not granted to your groups'
 
-const notGranted = (tool: SourceTool) => tool.allowed && !tool.agents_allowed
+const writesBlocked = (tool: SourceTool) =>
+  !tool.allowed || (!tool.agents_allowed && tool.agents_refusal === 'mutating_not_allowed')
+
+const notGranted = (tool: SourceTool) => !writesBlocked(tool) && !tool.agents_allowed
 
 function ToolPermission({ tool }: { tool: SourceTool }) {
-  if (!tool.allowed) return <StatusMark tone="unavailable" label="Writes not allowed" />
+  if (writesBlocked(tool)) return <StatusMark tone="unavailable" label="Writes not allowed" />
   if (notGranted(tool)) return <StatusMark tone="unavailable" label={NOT_GRANTED} />
   return tool.mutating ? (
     <Badge variant="pill" color="orange-inverse">
@@ -121,7 +124,7 @@ export function connectionSubtitle(source: SourceDetail): string {
 export function headerFacts(source: SourceDetail): PageHeaderFact[] {
   const count = source.tools.filter((t) => t.allowed).length
   const writes = source.tools.filter((t) => t.allowed && t.mutating).length
-  const blocked = source.tools.filter((t) => !t.allowed).length
+  const blocked = source.tools.filter(writesBlocked).length
   const ungranted = source.tools.filter(notGranted).length
   return [
     { label: 'Tools', value: count },
@@ -132,7 +135,7 @@ export function headerFacts(source: SourceDetail): PageHeaderFact[] {
 }
 
 export function connectionNotes(source: SourceDetail) {
-  const blocked = source.tools.some((t) => !t.allowed)
+  const blocked = source.tools.some(writesBlocked)
   const ungranted = source.tools.some(notGranted)
   if (!blocked && !ungranted) return null
   return (
@@ -140,7 +143,7 @@ export function connectionNotes(source: SourceDetail) {
       {blocked &&
         'Your agents cannot call a tool marked “Writes not allowed”. It changes data, and an admin has not allowed writes for any of your groups. '}
       {ungranted &&
-        `Your agents cannot call a tool marked “${NOT_GRANTED}”. You can call it as an admin, but an agent gets only the tools granted to its owner's groups. Grant it to one of your groups in MCP sources.`}
+        `Agents you create cannot call a tool marked “${NOT_GRANTED}”. You can call it as an admin, in your own chats too, but an agent gets only the tools granted to its owner's groups. Grant it to one of your groups in MCP sources.`}
     </Note>
   )
 }
@@ -176,7 +179,7 @@ export function asideSections(source: SourceDetail): DetailSection[] {
         <p>
           {reaches
             ? 'An admin decides which connections your groups get. Your agents can use this one already.'
-            : 'An admin decides which connections your groups get. None of its tools is granted to your groups yet, so your agents cannot use it.'}
+            : 'An admin decides which connections your groups get. None of its tools is granted to your groups yet, so agents you create cannot use it.'}
         </p>
       ),
     },

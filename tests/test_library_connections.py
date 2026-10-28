@@ -212,13 +212,14 @@ def test_show_lists_the_tools_without_their_schemas(seeded_app):
     assert detail["scope"] == "shared"
     assert detail["state"] is None
     assert detail["tools"] == [
-        {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": False, "agents_allowed": False},
+        {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": False, "agents_allowed": False, "agents_refusal": None},
         {
             "name": "tracker_list_tasks",
             "description": "List the tasks in a project.",
             "mutating": False,
             "allowed": True,
             "agents_allowed": True,
+            "agents_refusal": None,
         },
     ]
 
@@ -236,7 +237,7 @@ def test_a_source_whose_only_tools_need_a_write_grant_is_listed_once_writes_are_
     assert row["description"] == "1 tool · Shared connection"
     shown = seeded_app["client"].get(f"/api/library/mcp_source/{WRITE_ONLY}", headers=headers)
     assert shown.json()["detail"]["tools"] == [
-        {"name": "ledger_post_entry", "description": "Post a ledger entry.", "mutating": True, "allowed": True, "agents_allowed": True}
+        {"name": "ledger_post_entry", "description": "Post a ledger entry.", "mutating": True, "allowed": True, "agents_allowed": True, "agents_refusal": None}
     ]
 
 
@@ -375,7 +376,7 @@ def test_an_admin_is_told_their_agents_get_no_tool_granted_to_none_of_their_grou
     row = _connection_rows(_listing(seeded_app, token_key="admin_token"))[SHARED]
     assert row["access"]["label"] == vocabulary.NOT_GRANTED
     shown = _source_api(seeded_app, SHARED, "admin_token").json()
-    assert {t["name"]: (t["allowed"], t["agents_allowed"]) for t in shown["tools"]} == {
-        "tracker_list_tasks": (True, False),
-        "tracker_create_task": (True, False),
+    assert {t["name"]: (t["allowed"], t["agents_allowed"], t["agents_refusal"]) for t in shown["tools"]} == {
+        "tracker_list_tasks": (True, False, "no_grant"),
+        "tracker_create_task": (True, False, "no_grant"),
     }

@@ -17,9 +17,11 @@ CAN_QUERY = "Agents can query this"
 
 ADD_TOOLTIP = "You can reach this, but your agents cannot use it until you add it."
 NOT_GRANTED = "Not granted to your groups"
+WRITES_NOT_ALLOWED = "Writes not allowed"
 NOT_GRANTED_TOOLTIP = (
-    "You can call these tools as an admin, but your agents cannot: an agent gets only the tools granted to "
-    "its owner's groups. Grant them to one of your groups in MCP sources."
+    "You can call these tools as an admin, in your own chats too, but agents you create cannot: an agent gets "
+    "only the tools, and the permission to change data, granted to its owner's groups. Grant them to one of "
+    "your groups in MCP sources."
 )
 HAS_TOOLTIP = (
     "Your agents can use this — click to remove it. An agent with a narrowed scope still only "

@@ -323,7 +323,8 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
     for_agents = sum(1 for tool in tools if tool["allowed"] and tool["agents_allowed"])
     count = f"{allowed} tool{'' if allowed == 1 else 's'}"
     if for_agents < allowed:
-        count = f"{count} · {for_agents} for your agents"
+        count = f"{count} · {for_agents} for agents you create"
+    refusals = {tool.get("agents_refusal") for tool in tools if tool["allowed"]}
     status_label = _CONNECTION_STATE_LABELS.get(state or "", "") if per_user else ""
     created = source.get("created_at")
     row = _library_row_base(
@@ -349,7 +350,13 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
         owner_key="workspace",
     )
     row["stack_state"] = "in_stack"
-    row["stack_pill"] = _AGENT_HAS if for_agents else vocabulary.NOT_GRANTED
+    row["stack_pill"] = (
+        _AGENT_HAS
+        if for_agents
+        else vocabulary.NOT_GRANTED
+        if "no_grant" in refusals
+        else vocabulary.WRITES_NOT_ALLOWED
+    )
     row["stack_locked"] = True
     row["stack_title"] = _GRANTED_STACK_TOOLTIP if for_agents == allowed else vocabulary.NOT_GRANTED_TOOLTIP
     row["trust_level"] = "org"

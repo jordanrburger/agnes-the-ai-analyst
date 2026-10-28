@@ -3116,13 +3116,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The Library and a connection's page tell an admin which of a connection's tools their agents can "
-            "use. An admin may call every tool themselves, but an agent runs under its owner's group grants, so "
-            "a tool granted to none of the admin's groups never reaches their agents' chats. On: each tool in "
-            "`GET /api/mcp/passthrough/sources/{id}` and the Library's connection detail carries "
-            "`agents_allowed`, the Library row counts the tools agents get, and the connection page marks the "
-            "rest \"Not granted to your groups\" with the fix. Off: an admin sees every tool as usable by their "
-            "agents, as before. Read on every request."
+            "The Library and a connection's page tell an admin which of a connection's tools the agents they "
+            "create can use. An admin may call every tool, in their own default chat too, but a named agent runs "
+            "under its owner's group grants, so a tool granted to none of the admin's groups never reaches its "
+            "chats. On: the run-start tool check lists those tools as unavailable with the reason; each tool in "
+            "`GET /api/mcp/passthrough/sources/{id}` and the Library's connection detail carries `agents_allowed` "
+            "and `agents_refusal`; the Library row counts the tools agents the admin creates get; and the "
+            "connection page marks the rest \"Not granted to your groups\" or \"Writes not allowed\" with the "
+            "fix. Off: an admin sees every tool as usable by their agents, as before. Read on every request."
         ),
     ),
 )
