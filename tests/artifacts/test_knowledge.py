@@ -1,0 +1,66 @@
+from app.artifacts import knowledge
+
+
+def test_outline_skips_headings_inside_a_longer_fence_that_holds_a_shorter_one():
+    doc = "# Real\n````md\n```python\nx\n```\n# Not a heading\n````\n## Second\n~~~\n# no\n~~~\n### Third ###\n"
+    assert [h["text"] for h in knowledge.outline(doc)] == ["Real", "Second", "Third"]
+
+
+def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(monkeypatch):
+    class Repo:
+        @staticmethod
+        def list_versions(aid):
+            return [{"number": n, "note": "n" * 300} for n in range(40, 0, -1)]
+
+    class Decisions:
+        @staticmethod
+        def list_decisions(actor, artifact_id):
+            rows = [
+                {
+                    "id": f"d{i}",
+                    "title": "t" * 200,
+                    "outcome": "accepted",
+                    "statement": "s" * 900,
+                    "superseded": i % 3 == 0,
+                }
+                for i in range(30)
+            ]
+            return {"data": rows}
+
+    class Svc:
+        repo = Repo()
+        decisions = Decisions()
+
+        def head_summary(self, pub):
+            return {"head_summary": "\t" * 1999, "head_keywords": ["k" * 40] * 20}
+
+        def reader_urls(self, pub):
+            return {"url": "https://reader.example/p/abc"}
+
+        def list_comments(self, actor, artifact_id):
+            rows = [
+                {"id": f"c{i}", "status": "open" if i % 2 else "addressed", "body": "b" * 900, "created_at": str(i)}
+                for i in range(60)
+            ]
+            return {"scope": "all", "counts": {}, "data": rows}
+
+    monkeypatch.setattr(
+        knowledge,
+        "_outline_block",
+        lambda svc, pub: (
+            {"version": 1, "representation": "markdown", "total_chars": 10},
+            [{"level": 2, "text": "h" * 80, "offset": i} for i in range(200)],
+        ),
+    )
+    monkeypatch.setattr(
+        knowledge, "_comment_item", lambda svc, pub, r: {"id": r["id"], "body": r["body"][:500], "body_truncated": True}
+    )
+    monkeypatch.setattr(knowledge.links_view, "visible_links", lambda repo, user, aid: {})
+    monkeypatch.setattr(
+        knowledge.links_view, "public_links", lambda links: {"related": [{"id": "x" * 24, "title": "t" * 100}] * 30}
+    )
+    pub = {"id": "abc", "title": "T" * 500, "head_version": 40, "data_mode": "none"}
+    for max_chars in (5_000, 8_000, 30_000):
+        bundle = knowledge.build(Svc(), None, pub, "read", {}, max_chars=max_chars)
+        assert knowledge._size(bundle) <= max_chars
+        assert any(o["section"] == "artifact.head_summary" for o in bundle["omitted"])

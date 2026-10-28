@@ -24,6 +24,9 @@ NOTE_CHARS = 300
 _OMITTED_RESERVE = 3_500
 
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+TITLE_JSON_CHARS = 600
+SUMMARY_JSON_CHARS = 1_500
 
 
 def enabled() -> bool:
@@ -45,9 +48,20 @@ def _clip(text: Any, limit: int) -> tuple[str | None, bool]:
     return value[:limit], True
 
 
+def _clip_json(text: Any, budget: int) -> tuple[str | None, bool]:
+    if text is None:
+        return None, False
+    value = str(text)
+    cut = False
+    while value and _size(value) > budget:
+        value = value[: max(0, int(len(value) * 0.8))]
+        cut = True
+    return value, cut
+
+
 def outline(text: str) -> list[dict]:
     headings: list[dict] = []
-    fence: str | None = None
+    fence: tuple[str, int] | None = None
     lines = text.splitlines(keepends=True)
     start = 0
     if lines and lines[0].strip() == "---":
@@ -57,11 +71,14 @@ def outline(text: str) -> list[dict]:
                 break
     offset = sum(len(line) for line in lines[:start])
     for line in lines[start:]:
-        marker = line.strip()[:3]
-        if marker in ("```", "~~~"):
+        stripped = line.rstrip("\r\n")
+        fenced = _FENCE.match(stripped)
+        if fenced:
+            run = fenced.group(1)
             if fence is None:
-                fence = marker
-            elif marker == fence:
+                if not (run[0] == "`" and "`" in fenced.group(2)):
+                    fence = (run[0], len(run))
+            elif run[0] == fence[0] and len(run) >= fence[1] and not fenced.group(2).strip():
                 fence = None
         elif fence is None:
             match = _HEADING.match(line.rstrip("\r\n"))
@@ -71,18 +88,21 @@ def outline(text: str) -> list[dict]:
     return headings
 
 
-def _artifact_block(svc: Any, pub: dict, latest: int | None) -> dict:
+def _artifact_block(svc: Any, pub: dict, latest: int | None) -> tuple[dict, list[str]]:
     summary = svc.head_summary(pub)
-    return {
+    title, title_cut = _clip_json(pub.get("title"), TITLE_JSON_CHARS)
+    head_summary, summary_cut = _clip_json(summary.get("head_summary"), SUMMARY_JSON_CHARS)
+    cuts = [name for name, cut in (("artifact.title", title_cut), ("artifact.head_summary", summary_cut)) if cut]
+    block = {
         "id": pub["id"],
         "share_id": pub.get("share_id"),
-        "title": pub.get("title"),
+        "title": title,
         "status": pub.get("status"),
         "visibility": pub.get("visibility"),
         "head_mode": pub.get("head_mode"),
         "head_version": pub.get("head_version"),
         "latest_version": latest,
-        "head_summary": summary.get("head_summary"),
+        "head_summary": head_summary,
         "head_keywords": summary.get("head_keywords") or [],
         "design_system_ref": pub.get("design_system_ref"),
         "content_system_ref": pub.get("content_system_ref"),
@@ -91,6 +111,7 @@ def _artifact_block(svc: Any, pub: dict, latest: int | None) -> dict:
         "updated_at": pub.get("updated_at"),
         "url": svc.reader_urls(pub).get("url"),
     }
+    return block, cuts
 
 
 def _outline_block(svc: Any, pub: dict) -> tuple[dict, list[dict]]:
@@ -192,6 +213,7 @@ def _live_data_block(pub: dict, level: str) -> dict | None:
 def _calls(aid: str) -> dict[str, tuple[str, str]]:
     ref = json.dumps(aid)
     return {
+        "artifact": (f"artifact_get(artifact_id={ref})", f"agnes artifact show {aid} --json"),
         "outline": (
             f"artifact_read(artifact_id={ref}, offset=<heading offset>)",
             f"agnes artifact read {aid} --offset N",
@@ -240,8 +262,9 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
     versions = [_version_item(r) for r in versions_all[:MAX_VERSIONS]]
     live = _live_data_block(pub, level)
 
+    artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
     bundle: dict[str, Any] = {
-        "artifact": _artifact_block(svc, pub, latest),
+        "artifact": artifact_block,
         "outline": {**outline_meta, "headings": []},
         "decisions": {"current": [], "superseded_count": superseded},
         "comments": {"scope": listed.get("scope"), "counts": listed.get("counts"), "open": [], "recent": []},
@@ -266,32 +289,47 @@ def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars:
     if live is not None:
         plan.append(("live_data", "live_data.queries", live["queries"], "live_data", "queries"))
 
-    used = _size(bundle) + _OMITTED_RESERVE
-    exhausted = False
-    for call, section, items, key, slot in plan:
-        kept: list = []
-        for item in items:
-            cost = _size(item) + 1
-            if exhausted or used + cost > max_chars:
-                exhausted = True
-                break
-            kept.append(item)
-            used += cost
-        bundle[key][slot] = kept
-        if len(kept) < len(items):
-            omit(call, section, len(items) - len(kept), "budget")
+    def fill(budget: int) -> None:
+        omitted.clear()
+        used = _size({**bundle, "omitted": []})
+        exhausted = False
+        for call, section, items, key, slot in plan:
+            kept: list = []
+            for item in items:
+                cost = _size(item) + 1
+                if exhausted or used + cost > budget:
+                    exhausted = True
+                    break
+                kept.append(item)
+                used += cost
+            bundle[key][slot] = kept
+            if len(kept) < len(items):
+                omit(call, section, len(items) - len(kept), "budget")
+        for section in artifact_cuts:
+            omit("artifact", section, 1, "truncated")
+        if superseded:
+            omit("decisions", "decisions.superseded", superseded, "superseded")
+        if len(closed) > MAX_RECENT_COMMENTS:
+            omit("comments.recent", "comments.recent", len(closed) - MAX_RECENT_COMMENTS, "cap")
+        if len(versions_all) > MAX_VERSIONS:
+            omit("versions", "versions", len(versions_all) - MAX_VERSIONS, "cap")
+        cut_statements = sum(1 for d in bundle["decisions"]["current"] if d["statement_truncated"])
+        if cut_statements:
+            omit("decisions", "decisions.statement", cut_statements, "truncated")
+        cut_bodies = sum(1 for c in bundle["comments"]["open"] + bundle["comments"]["recent"] if c["body_truncated"])
+        if cut_bodies:
+            omit("comment.body", "comments.body", cut_bodies, "truncated")
+        bundle["omitted"] = list(omitted)
 
-    if superseded:
-        omit("decisions", "decisions.superseded", superseded, "superseded")
-    if len(closed) > MAX_RECENT_COMMENTS:
-        omit("comments.recent", "comments.recent", len(closed) - MAX_RECENT_COMMENTS, "cap")
-    if len(versions_all) > MAX_VERSIONS:
-        omit("versions", "versions", len(versions_all) - MAX_VERSIONS, "cap")
-    cut_statements = sum(1 for d in bundle["decisions"]["current"] if d["statement_truncated"])
-    if cut_statements:
-        omit("decisions", "decisions.statement", cut_statements, "truncated")
-    cut_bodies = sum(1 for c in bundle["comments"]["open"] + bundle["comments"]["recent"] if c["body_truncated"])
-    if cut_bodies:
-        omit("comment.body", "comments.body", cut_bodies, "truncated")
-    bundle["omitted"] = omitted
+    budget = max_chars - _OMITTED_RESERVE
+    fill(budget)
+    while _size(bundle) > max_chars and budget > 0:
+        budget -= _size(bundle) - max_chars
+        fill(budget)
+    if _size(bundle) > max_chars:
+        for field, empty in (("head_keywords", []), ("head_summary", None)):
+            if bundle["artifact"].get(field):
+                bundle["artifact"][field] = empty
+                artifact_cuts.append(f"artifact.{field}")
+        fill(0)
     return bundle
