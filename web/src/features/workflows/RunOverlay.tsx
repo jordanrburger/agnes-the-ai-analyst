@@ -8,6 +8,7 @@ import {
   CodeBlock,
   dateTime,
   FactList,
+  ResourceChip,
   SidePanel,
   StateView,
   StatusMark,
@@ -18,7 +19,7 @@ import { durationText } from '../../patterns/moment'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
-import { isForbidden } from './errors'
+import { isForbidden, isRefused } from './errors'
 import { RUN_KEY } from './keys'
 import { summarizeSteps, type StepDetail } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
@@ -76,7 +77,33 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
   })
 }
 
-export function stepFacts(does: { text: string; details: StepDetail[] } | undefined): Fact[] {
+export function CollectionName({ api, id }: { api: ApiClient; id: string }) {
+  const client = useMemo(() => workflowsApi(api), [api])
+  const named = useQuery({
+    queryKey: ['collections', id, 'name'],
+    queryFn: () => client.collectionName(id),
+    retry: (count, error) => !isRefused(error) && count < 2,
+    staleTime: 60_000,
+  })
+  if (named.isPending || (named.isError && !isRefused(named.error)))
+    return <ResourceChip kind="collection" name="Collection" size="sm" title={id} />
+  if (named.isError || !named.data)
+    return (
+      <ResourceChip
+        kind="collection"
+        name="A collection you can't open"
+        size="sm"
+        state="pending"
+        title={id}
+      />
+    )
+  return <ResourceChip kind="collection" name={named.data} size="sm" title={id} />
+}
+
+export function stepFacts(
+  does: { text: string; details: StepDetail[] } | undefined,
+  api: ApiClient,
+): Fact[] {
   if (!does) return [{ label: 'What it does', value: '—' }]
   return [
     { label: 'What it does', value: does.text },
@@ -84,6 +111,8 @@ export function stepFacts(does: { text: string; details: StepDetail[] } | undefi
       label: detail.label,
       value: detail.code ? (
         <CodeBlock code={detail.text} label={detail.label} wrap />
+      ) : detail.collection ? (
+        <CollectionName api={api} id={detail.collection} />
       ) : detail.lines ? (
         detail.lines.map((line, index) => (
           <Fragment key={line}>
@@ -255,7 +284,7 @@ export function RunOverlayDiagram({
         closeLabel="Close step"
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
-          <FactList layout="properties" label="What this step does" facts={stepFacts(does)} />
+          <FactList layout="properties" label="What this step does" facts={stepFacts(does, api)} />
           {mine.length === 0 ? (
             <StateView
               state="empty"

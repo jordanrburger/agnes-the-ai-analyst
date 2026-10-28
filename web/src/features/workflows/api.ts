@@ -142,6 +142,14 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id, deputy_user_id: deputyId } },
         }),
       ),
+    collectionName: async (id: string): Promise<string | null> => {
+      const collection = (await unwrap(
+        api.GET('/api/collections/{collection_id}', {
+          params: { path: { collection_id: id } },
+        }),
+      )) as { name?: unknown }
+      return typeof collection.name === 'string' && collection.name ? collection.name : null
+    },
     eventWebhook: (id: string): Promise<EventWebhook> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/event-webhook', {

@@ -110,6 +110,7 @@ export interface StepDetail {
   text: string
   lines?: string[]
   code?: boolean
+  collection?: string
 }
 
 export interface StepSummary {
@@ -152,10 +153,9 @@ function describe(
       if (call === 'agnes.query')
         return `Runs a read-only data query, ${approvalText(body.approval)}`
       if (call === 'agnes.search_collection') {
-        const collection = resolve(definition, input.collection)
         const query = clip(describeReferences(str(input.query), loops), 80)
         const top = typeof input.top_k === 'number' ? `, top ${input.top_k}` : ''
-        return `Searches ${collection ? `the collection ${collection}` : 'a collection'}${query ? ` for "${query}"` : ''}${top}, ${approvalText(body.approval)}`
+        return `Searches a document collection${query ? ` for "${query}"` : ''}${top}, ${approvalText(body.approval)}`
       }
       return `Calls ${call}, ${approvalText(body.approval)}`
     }
@@ -287,7 +287,12 @@ function details(
     } else if (call === 'agnes.search_collection') {
       const collection = resolve(definition, input.collection)
       const query = describeReferences(str(input.query), loops)
-      if (collection) out.push({ label: 'Collection', text: collection })
+      if (collection)
+        out.push(
+          collection.startsWith('$')
+            ? { label: 'Collection', text: describeReferences(collection, loops) }
+            : { label: 'Collection', text: collection, collection },
+        )
       if (query) out.push({ label: 'Search for', text: query })
       if (typeof input.top_k === 'number')
         out.push({ label: 'Results', text: `The top ${input.top_k} matches` })

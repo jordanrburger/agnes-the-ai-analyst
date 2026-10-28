@@ -64,9 +64,20 @@ describe('step explanations', () => {
     expect(query.text).toContain('read-only')
     expect(query.details).toEqual([{ label: 'Query', text: 'select 1 from t', code: true }])
     const search = find('Background')
-    expect(search.text).toContain('team-notes')
+    expect(search.details[0]).toEqual({
+      label: 'Collection',
+      text: 'team-notes',
+      collection: 'team-notes',
+    })
     expect(search.text).toContain('project')
     expect(search.text).toContain('top 3')
+  })
+
+  it('looks up only a collection its binding names', () => {
+    const unbound = summarizeSteps({
+      do: [{ look: { call: 'agnes.search_collection', input: { collection: '$bindings.x' } } }],
+    } as never)[0]!
+    expect(unbound.details[0]!.collection).toBeUndefined()
   })
 
   it('describes a nested answer shape the way the shorthand compiler reads it', () => {
