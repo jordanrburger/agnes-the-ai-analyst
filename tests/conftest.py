@@ -1578,3 +1578,18 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
     setattr(item, f"rep_{rep.when}", rep)
+
+
+@pytest.fixture
+def isolated_data_app_debounce(monkeypatch):
+    import threading
+
+    from src.data_apps import tables_service
+
+    for name in ("_last_rebuild_at", "_pending_rebuild", "_rebuild_failures", "_appended_tables"):
+        monkeypatch.setattr(tables_service, name, {})
+    yield
+    for thread in threading.enumerate():
+        if isinstance(thread, threading.Timer) and thread.function is tables_service._run_deferred_rebuild:
+            thread.cancel()
+            thread.join(timeout=5)

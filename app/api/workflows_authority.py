@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.api.workflows import people_info, require_workflows_enabled
 from app.artifacts.access import effective_level, human_id
@@ -30,12 +30,26 @@ class WorkflowCheckOut(BaseModel):
     subject: str | None = None
 
 
+class WorkflowStepChangeOut(BaseModel):
+    name: str
+    change: Literal["added", "removed", "changed"]
+
+
+class WorkflowChangesOut(BaseModel):
+    against_version: int | None = None
+    against_activation_id: str | None = None
+    steps: list[WorkflowStepChangeOut]
+    other: list[str]
+
+
 class WorkflowReadinessOut(BaseModel):
     artifact_id: str
     version_number: int | None = None
     digest: str | None = None
     ready: bool
     authority_epoch: int | None = None
+    current_activation_id: str | None = None
+    changes: WorkflowChangesOut | None = None
     checks: list[WorkflowCheckOut]
     disclosure: dict[str, Any]
     duration_ms: int
@@ -49,6 +63,25 @@ class WorkflowActivateBody(BaseModel):
         max_length=50,
         description="pair_id of every disclosure the owner acknowledges, as listed by the readiness check.",
     )
+    note: str | None = Field(
+        default=None,
+        description="Why this version is being activated; at most 500 characters, visible to everyone who can open the workflow.",
+    )
+    expected_active_activation_id: str | None = Field(
+        default=None,
+        description=(
+            "The activation id the readiness check showed as active (null: nothing was active). "
+            "Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed."
+        ),
+    )
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, value: str | None) -> str | None:
+        try:
+            return activation_rules.normalize_note(value)
+        except activation_rules.InvalidNote as exc:
+            raise ValueError(exc.message) from exc
 
 
 class WorkflowActivationOut(BaseModel):
@@ -62,6 +95,7 @@ class WorkflowActivationOut(BaseModel):
     state: str
     acknowledgements: list[dict[str, Any]]
     activated_at: datetime
+    note: str | None = None
 
 
 class WorkflowPauseOut(BaseModel):
@@ -181,6 +215,7 @@ _STATUS: dict[type[Exception], int] = {
     consent_rules.ConsentConnectionUnavailable: 422,
     operators.InvalidDeputy: 422,
     activation_rules.FeatureOff: 404,
+    activation_rules.ActiveChanged: 409,
 }
 
 
@@ -235,6 +270,8 @@ def _reduced_readiness(report: dict) -> dict:
         "digest": None,
         "ready": report["ready"],
         "authority_epoch": report["authority_epoch"],
+        "current_activation_id": None,
+        "changes": None,
         "checks": [
             {"code": c["code"], "status": c["status"], "kind": c["kind"], "message": "", "path": "", "subject": None}
             for c in report["checks"]
@@ -276,7 +313,16 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
     owner = human_id(user)
     try:
         activation = activation_rules.activate(
-            user_id=owner, artifact_id=artifact_id, version_number=body.version, acknowledged=body.acknowledged
+            user_id=owner,
+            artifact_id=artifact_id,
+            version_number=body.version,
+            acknowledged=body.acknowledged,
+            note=body.note,
+            expected_active_activation_id=(
+                body.expected_active_activation_id
+                if "expected_active_activation_id" in body.model_fields_set
+                else activation_rules.NO_PRECONDITION
+            ),
         )
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
@@ -289,6 +335,7 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
             "digest": activation["definition_digest"],
             "authority_epoch": activation["authority_epoch"],
             "acknowledged": len(activation["acknowledgements"]),
+            "note_chars": len(activation["note"] or ""),
         },
     )
     return activation

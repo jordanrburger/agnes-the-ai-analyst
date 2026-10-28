@@ -79,6 +79,7 @@ from cli.v2_client import (
     api_put_bytes,
     api_put_json,
 )
+from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
@@ -1822,7 +1823,10 @@ def data_app_table_declare(
         primary_key: Optional list of column names.
         description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
-    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+    Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``;
+    ``"pending"``: appends work now, queries see the table once its view refresh finishes. When the
+    server is slow to answer, the stored table is read back instead: ``{"view", "table_registry_id",
+    "rebuild", "read_back": true}``.
     Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
     ``agnes app tables declare``.
     """
@@ -1833,12 +1837,23 @@ def data_app_table_declare(
     # the same absent-vs-empty contract as the REST body and the service.
     if description is not None:
         payload["description"] = description
+    path = f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}"
     try:
-        return api_put_json(
-            f"/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}", payload
-        )
+        return api_put_json(path, payload)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_table_declare({slug}, {table})", exc)) from exc
+    except httpx.ReadTimeout:
+        landed = data_app_tables.wait_for_declaration(lambda: _read_data_app_table(path), payload)
+        if landed is None:
+            raise
+        return landed
+
+
+def _read_data_app_table(path: str) -> dict | None:
+    try:
+        return api_get_json(path)
+    except (V2ClientError, httpx.HTTPError):
+        return None
 
 
 @tool(read_only=False)

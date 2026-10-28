@@ -3008,6 +3008,7 @@ JOB_POSTURE: dict[str, str] = {
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
+    "data-app-tables-rebuild": "job.run",
     "corpus-extraction": "job.run",
     # A shard child (2026-09-03 auto-parallel-crawl design §4.3) is the SAME
     # crawl pipeline `corpus-extraction` runs, just planner-enqueued over a

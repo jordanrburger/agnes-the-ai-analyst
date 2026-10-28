@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   CodeBlock,
@@ -22,6 +22,11 @@ function versionLabel(version: WorkflowVersion, active: number | null | undefine
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
 }
 
+function truncated(text: string): string {
+  const chars = Array.from(text)
+  return chars.length > 60 ? `${chars.slice(0, 60).join('')}…` : text
+}
+
 function useVersionYaml(api: ApiClient, show: WorkflowShow, version: number | null) {
   const client = useMemo(() => workflowsApi(api), [api])
   const latest = show.version
@@ -38,17 +43,37 @@ function useVersionYaml(api: ApiClient, show: WorkflowShow, version: number | nu
   }
 }
 
-export function DefinitionTab({ api, show }: { api: ApiClient; show: WorkflowShow }) {
+export function DefinitionTab({
+  api,
+  show,
+  onActivate,
+  blockedReason,
+}: {
+  api: ApiClient
+  show: WorkflowShow
+  onActivate?: (version: number) => void
+  blockedReason?: (version: number) => string | undefined
+}) {
   const client = useMemo(() => workflowsApi(api), [api])
   const latestNumber = show.version?.version_number ?? null
   const [picked, setPicked] = useState<number | null>(null)
   const [compare, setCompare] = useState<number | null>(null)
   const [extra, setExtra] = useState<WorkflowVersion[]>([])
   const [next, setNext] = useState<number | null | undefined>(undefined)
+  const generation = useRef(0)
+  useEffect(() => {
+    generation.current += 1
+    setExtra([])
+    setNext(undefined)
+  }, [show.active_activation_id])
   const nextBefore = next === undefined ? (show.versions_next_before ?? null) : next
   const more = useMutation({
-    mutationFn: () => client.show(show.artifact_id, null, nextBefore),
-    onSuccess: (page) => {
+    mutationFn: async () => {
+      const requestedFor = generation.current
+      return { page: await client.show(show.artifact_id, null, nextBefore), requestedFor }
+    },
+    onSuccess: ({ page, requestedFor }) => {
+      if (requestedFor !== generation.current) return
       setExtra((current) => [...current, ...page.versions])
       setNext(page.versions_next_before ?? null)
     },
@@ -76,6 +101,19 @@ export function DefinitionTab({ api, show }: { api: ApiClient; show: WorkflowSho
   const columns: Column<WorkflowVersion>[] = [
     { id: 'version', header: 'Version', cell: (v) => versionLabel(v, show.active_version) },
     { id: 'saved', header: 'Saved', cell: (v) => <Timestamp value={v.created_at} /> },
+    {
+      id: 'note',
+      header: 'Latest activation note',
+      cell: (v) =>
+        v.last_activation ? (
+          <span title={v.last_activation.note ?? undefined}>
+            {v.last_activation.note ? truncated(v.last_activation.note) : '—'}{' '}
+            <Timestamp value={v.last_activation.activated_at} />
+          </span>
+        ) : (
+          '—'
+        ),
+    },
     {
       id: 'drift',
       header: 'Actions it uses',
@@ -155,6 +193,17 @@ export function DefinitionTab({ api, show }: { api: ApiClient; show: WorkflowSho
                 disabled: v.version_number === shown,
                 onSelect: () => setCompare(v.version_number),
               },
+              ...(onActivate
+                ? [
+                    {
+                      label: blockedReason?.(v.version_number)
+                        ? `Activate this version (${blockedReason(v.version_number)})`
+                        : 'Activate this version',
+                      disabled: blockedReason?.(v.version_number) !== undefined,
+                      onSelect: () => onActivate(v.version_number),
+                    },
+                  ]
+                : []),
             ],
           }}
           messages={{
