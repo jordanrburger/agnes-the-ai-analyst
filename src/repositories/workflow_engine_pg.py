@@ -336,6 +336,13 @@ class WorkflowEnginePgRepository:
                 conn.execute(sa.text("SELECT * FROM workflow_runs WHERE id = :id"), {"id": run_id}).mappings().first()
             )
 
+    def root_input(self, run_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT input FROM workflow_run_inputs WHERE run_id = :id"), {"id": run_id}
+            ).scalar()
+        return value if isinstance(value, dict) else None
+
     def tree(self, root_run_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             return _rows(

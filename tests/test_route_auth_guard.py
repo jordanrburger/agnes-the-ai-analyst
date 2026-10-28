@@ -167,6 +167,11 @@ _EXEMPT: dict[str, str] = {
         "(404 when off, default off). Same webhook class as the Slack and "
         "SharePoint receivers. See app/api/agent_triggers.py::fire_trigger"
     ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "inbound workflow-trigger receiver: an external system is the caller, so there is no session or PAT to "
+        "require. Admission is the delivery's signature under this workflow's own secret, compared with "
+        "hmac.compare_digest on bytes in src/agent_triggers.py, plus the agent_workflows switch (404 when off)"
+    ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver — Graph is the caller, so "
         "there is no session/PAT to require. Admission control is the router-level "

@@ -318,6 +318,8 @@ class _Walk:
                     "a schedule is 'every <N>m', 'every <N>h' or 'cron <minute hour day month weekday>'",
                 )
             return {"schedule": text}
+        if "webhook" in raw:
+            return {"webhook": True}
         manual = raw["manual"]
         if isinstance(manual, dict):
             unknown = sorted(set(manual) - {"by"})
