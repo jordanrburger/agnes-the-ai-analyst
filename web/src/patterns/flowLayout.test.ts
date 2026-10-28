@@ -1,16 +1,24 @@
 import { describe, expect, it } from 'vitest'
+import { EDGES, LANED_NODES, LANES, NODES, SPLIT_EDGES, SPLIT_NODES } from './fixtures/flow'
 import {
+  absolutize,
   buildElkGraph,
   labelOnPath,
+  layoutKey,
   marksStatus,
   narrowViewport,
   narrowZoom,
   nextVertical,
+  nodeSize,
   orthogonal,
+  placeLanes,
   readElkResult,
   roundedPath,
   type FlowEdgeSpec,
+  type FlowLayout,
   type FlowNodeSpec,
+  type PlacedNode,
+  type Point,
 } from './flowLayout'
 
 const card = (id: string, extra: Partial<FlowNodeSpec> = {}): FlowNodeSpec => ({
@@ -239,5 +247,174 @@ describe('narrowViewport', () => {
   it('centres a diagram that fits', () => {
     const view = narrowViewport(layout(200), 390, 'start')
     expect(view.x).toBeCloseTo((390 - 200) / 2, 5)
+  })
+})
+
+function elkLike(nodes: readonly FlowNodeSpec[], vertical = false): FlowLayout {
+  const placed: PlacedNode[] = nodes.map((spec, index) => {
+    const [width, height] = nodeSize(spec, false)
+    const parent = spec.parent
+    return {
+      id: spec.id,
+      x: parent ? 16 : index * 20,
+      y: parent ? 38 + index * 12 : index * 30,
+      width: spec.shape === 'group' ? 240 : width,
+      height: spec.shape === 'group' ? 160 : height,
+      parent,
+      group: spec.shape === 'group',
+    }
+  })
+  return { nodes: placed, edges: [], width: 900, height: 300, vertical }
+}
+
+interface Segment {
+  edge: string
+  a: Point
+  b: Point
+}
+
+function segmentsOf(layout: FlowLayout): Segment[] {
+  return layout.edges.flatMap((edge) =>
+    edge.points.slice(1).map((b, i) => ({ edge: edge.id, a: edge.points[i] as Point, b })),
+  )
+}
+
+function crosses(segment: Segment, node: PlacedNode): boolean {
+  const x1 = Math.min(segment.a.x, segment.b.x)
+  const x2 = Math.max(segment.a.x, segment.b.x)
+  const y1 = Math.min(segment.a.y, segment.b.y)
+  const y2 = Math.max(segment.a.y, segment.b.y)
+  return x1 < node.x + node.width && x2 > node.x && y1 < node.y + node.height && y2 > node.y
+}
+
+describe('absolutize', () => {
+  it('turns coordinates relative to a parent into absolute ones, through nested parents', () => {
+    const out = absolutize([
+      { id: 'outer', x: 100, y: 50, width: 400, height: 300, group: true },
+      { id: 'inner', x: 20, y: 30, width: 200, height: 100, parent: 'outer', group: true },
+      { id: 'leaf', x: 5, y: 6, width: 10, height: 10, parent: 'inner', group: false },
+    ])
+    expect(out.map((n) => [n.id, n.x, n.y])).toEqual([
+      ['outer', 100, 50],
+      ['inner', 120, 80],
+      ['leaf', 125, 86],
+    ])
+  })
+})
+
+describe('layout without lanes', () => {
+  it('returns the layout it was given, untouched, when there are no lanes, no occupied lane or a stacked layout', () => {
+    const base = elkLike(NODES)
+    expect(placeLanes(base, NODES, EDGES, undefined)).toBe(base)
+    expect(placeLanes(base, NODES, EDGES, [])).toBe(base)
+    expect(placeLanes(base, NODES, EDGES, LANES)).toBe(base)
+    expect('lanes' in base).toBe(false)
+    const stacked = elkLike(LANED_NODES, true)
+    expect(placeLanes(stacked, LANED_NODES, EDGES, LANES)).toBe(stacked)
+  })
+
+  it('keeps a layout key that ignores what a run overlay changes', () => {
+    const noted = LANED_NODES.map((n) => ({ ...n, detail: `${n.detail ?? ''} · ran 2 times` }))
+    expect(layoutKey(noted, EDGES, LANES)).toBe(layoutKey(LANED_NODES, EDGES, LANES))
+  })
+})
+
+describe('placeLanes', () => {
+  const placed = placeLanes(elkLike(LANED_NODES), LANED_NODES, EDGES, LANES)
+  const at = (id: string) => placed.nodes.find((n) => n.id === id) as PlacedNode
+
+  it('draws the occupied lanes top to bottom and puts every card inside its own band', () => {
+    expect(placed.lanes?.map((l) => l.label)).toEqual(['People', 'Agents', 'Checks', 'Actions'])
+    const bands = placed.lanes ?? []
+    bands.forEach((band, i) => {
+      if (i > 0)
+        expect(band.y).toBe(
+          (bands[i - 1] as { y: number; height: number }).y +
+            (bands[i - 1] as { height: number }).height,
+        )
+    })
+    for (const spec of LANED_NODES.filter((n) => n.lane)) {
+      const band = bands.find((b) => b.id === spec.lane)!
+      const card = at(spec.id)
+      expect(card.y).toBeGreaterThanOrEqual(band.y)
+      expect(card.y + card.height).toBeLessThanOrEqual(band.y + band.height)
+    }
+    expect(placed.height).toBeGreaterThanOrEqual(4 * 92)
+  })
+
+  it('hides a lane nobody uses and keeps the order the lanes were given in', () => {
+    const only = LANED_NODES.filter((n) => n.lane !== 'checks' && n.id !== 'decide')
+    const out = placeLanes(elkLike(only), only, [], LANES)
+    expect(out.lanes?.map((l) => l.id)).toEqual(['people', 'agents', 'actions'])
+  })
+
+  it('puts the neutral start on the middle lane, in a column of its own', () => {
+    const start = at('start')
+    const middle = (placed.lanes ?? [])[1] as { y: number; height: number }
+    expect(start.y).toBeGreaterThanOrEqual(middle.y)
+    expect(start.y + start.height).toBeLessThanOrEqual(middle.y + middle.height)
+    expect(at('read').x).toBeGreaterThan(start.x + start.width)
+  })
+
+  it('treats an unknown lane id as neutral', () => {
+    const odd = LANED_NODES.map((n) => (n.id === 'read' ? { ...n, lane: 'nope' } : n))
+    const out = placeLanes(elkLike(odd), odd, EDGES, LANES)
+    expect(out.nodes.find((n) => n.id === 'read')?.lane).toBeDefined()
+  })
+
+  const fixtures: [string, FlowNodeSpec[], typeof EDGES][] = [
+    ['the story diagram', LANED_NODES, EDGES],
+    ['a fork whose branches land in different lanes, and a loop', SPLIT_NODES, SPLIT_EDGES],
+  ]
+
+  it.each(fixtures)('routes %s without a line through any card', (_name, nodes, edges) => {
+    const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+    const cards = layout.nodes.filter((n) => !n.anchor)
+    const segments = segmentsOf(layout)
+    expect(segments.length).toBeGreaterThan(0)
+    for (const segment of segments) {
+      expect(segment.a.x === segment.b.x || segment.a.y === segment.b.y).toBe(true)
+      for (const card of cards)
+        expect(crosses(segment, card), `${segment.edge} through ${card.id}`).toBe(false)
+    }
+  })
+
+  it.each(fixtures)('gives parallel vertical runs in %s their own track', (_name, nodes, edges) => {
+    const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+    const vertical = segmentsOf(layout).filter((s) => s.a.x === s.b.x && s.a.y !== s.b.y)
+    for (const [i, one] of vertical.entries()) {
+      for (const two of vertical.slice(i + 1)) {
+        if (one.edge === two.edge || one.a.x !== two.a.x) continue
+        const overlap =
+          Math.min(Math.max(one.a.y, one.b.y), Math.max(two.a.y, two.b.y)) >
+          Math.max(Math.min(one.a.y, one.b.y), Math.min(two.a.y, two.b.y))
+        expect(overlap, `${one.edge} and ${two.edge} share a track`).toBe(false)
+      }
+    }
+  })
+
+  it('joins a group through split and join anchors and keeps one bracket per lane it spans', () => {
+    const layout = placeLanes(elkLike(SPLIT_NODES), SPLIT_NODES, SPLIT_EDGES, LANES)
+    const ends = layout.edges.map((e) => [e.from, e.to])
+    expect(ends).toContainEqual(['plan', 'S:split'])
+    expect(ends).toContainEqual(['J:split', 'S:retry'])
+    expect(ends).toContainEqual(['S:split', 'ask-owner'])
+    expect(ends).toContainEqual(['notify-team', 'J:split'])
+    expect(layout.nodes.some((n) => n.id === 'split')).toBe(false)
+    const split = (layout.brackets ?? []).filter((b) => b.group === 'split')
+    expect(split).toHaveLength(3)
+    expect(split.filter((b) => b.head)).toHaveLength(1)
+    expect((layout.rails ?? []).filter((r) => r.group === 'split')).toHaveLength(2)
+    for (const bracket of split) expect(bracket.width).toBeGreaterThan(8)
+  })
+
+  it('keeps every card in a column to the right of the column of what feeds it', () => {
+    const layout = placeLanes(elkLike(SPLIT_NODES), SPLIT_NODES, SPLIT_EDGES, LANES)
+    const x = (id: string) => (layout.nodes.find((n) => n.id === id) as PlacedNode).x
+    expect(x('plan')).toBeGreaterThan(x('start'))
+    expect(x('ask-owner')).toBeGreaterThan(x('plan'))
+    expect(x('draft')).toBeGreaterThan(x('notify-team'))
+    expect(x('publish')).toBeGreaterThan(x('draft'))
+    expect(x('stop')).toBeGreaterThan(x('publish'))
   })
 })

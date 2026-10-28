@@ -16,7 +16,7 @@ import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import { durationText } from '../../patterns/moment'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
-import { diagramModel, overlayFor, type DiagramModel } from './diagram'
+import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { isForbidden } from './errors'
 import { RUN_KEY } from './keys'
 import { summarizeSteps } from './present'
@@ -201,6 +201,7 @@ export function RunOverlayDiagram({
           label="Workflow diagram"
           nodes={drawn ? nodes : plain.nodes}
           edges={drawn ? model.edges : plain.edges}
+          lanes={WORKFLOW_LANES}
           statuses={drawn ? statuses : undefined}
           selectedId={drawn ? opened : plainSelected}
           onOpen={drawn ? open : onPlainOpen}

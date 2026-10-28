@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diagramModel, overlayFor, stepAnchor } from './diagram'
+import { diagramModel, overlayFor, stepAnchor, WORKFLOW_LANES } from './diagram'
 import { summarizeSteps } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
 
@@ -214,5 +214,61 @@ describe('overlayFor', () => {
 
   it('marks a skipped step as skipped, not as missing', () => {
     expect(run(['read', 'skipped'])[idOf('Read')]).toMatchObject({ skipped: true })
+  })
+})
+
+describe('workflow lanes', () => {
+  const lanesOf = (definition: Parameters<typeof diagramModel>[0]) => {
+    const { nodes } = diagramModel(definition)
+    return nodes.map((n) => [n.kindLabel === 'Approval' ? 'Approval' : n.title, n.lane])
+  }
+
+  it('names the four lanes top to bottom', () => {
+    expect(WORKFLOW_LANES.map((lane) => lane.label)).toEqual([
+      'People',
+      'Agents',
+      'Checks',
+      'Actions',
+    ])
+  })
+
+  it('files each element by its category and keeps the action apart from its approval', () => {
+    expect(
+      lanesOf({
+        do: [
+          { think: { agent: 'a' } },
+          { person: { human: 'p' } },
+          { read: { call: 'agnes.query' } },
+          { send: { call: 'slack.post_message', approval: 'person' } },
+          { wire: { call: 'slack.post_message', approval: 'agent' } },
+          { both: { call: 'slack.post_message', approval: ['agent', 'person'] } },
+          { hand: { call: 'slack.post_message', approval: 'agent or person' } },
+          { pick: { switch: [{ default: 'end' }] } },
+          { once: { by: '$x.id' } },
+          { child: { workflow: 'weekly' } },
+        ],
+      }),
+    ).toEqual([
+      ['Starts when someone runs it', 'people'],
+      ['Think', 'agents'],
+      ['Person', 'people'],
+      ['Read', 'actions'],
+      ['Approval', 'people'],
+      ['Send', 'actions'],
+      ['Approval', 'checks'],
+      ['Wire', 'actions'],
+      ['Approval', 'checks'],
+      ['Both', 'actions'],
+      ['Approval', 'checks'],
+      ['Hand', 'actions'],
+      ['Pick?', 'checks'],
+      ['End', undefined],
+      ['Once', 'checks'],
+      ['Child', 'actions'],
+    ])
+  })
+
+  it('leaves a scheduled start outside the lanes', () => {
+    expect(lanesOf({ trigger: { schedule: 'every 3h' }, do: [] })[0]?.[1]).toBeUndefined()
   })
 })
