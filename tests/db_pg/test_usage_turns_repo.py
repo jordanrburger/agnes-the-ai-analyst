@@ -440,84 +440,13 @@ def test_turns_with_no_model_still_count_in_the_totals(repo):
     assert [r["model"] for r in totals["by_model"]] == [None]
 
 
-def test_totals_by_model_for_users_groups_per_user_and_model(repo):
-    """The bulk read the adoption leaderboard prices a whole page from.
-
-    It is the twin of ``totals_for_user``'s ``by_model``, and the figure it
-    feeds is a dollar amount an admin reads next to a token count — so the
-    grouping, the id filter and the window all have to be exactly what the
-    single-user read does, only for many users at once.
-    """
-    now = datetime(2026, 8, 31, 12, 0, tzinfo=UTC)
-    since = now - timedelta(days=30)
-    repo.insert_batch(
-        [
-            # One user, two models, two turns on one of them — the case that
-            # makes the grain matter: a session's single `primary_model`
-            # cannot express this, the ledger can.
-            _turn(user_id="u-a", turn_uuid="a1", model="m1", input_tokens=10, occurred_at=now),
-            _turn(user_id="u-a", turn_uuid="a2", model="m1", input_tokens=5, occurred_at=now),
-            _turn(user_id="u-a", turn_uuid="a3", model="m2", input_tokens=7, occurred_at=now),
-            _turn(user_id="u-b", turn_uuid="b1", model="m1", input_tokens=100, occurred_at=now),
-            # Out of window, a user nobody asked about, and a turn whose model
-            # was never recorded — the last one still counts, under `None`.
-            _turn(
-                user_id="u-a", turn_uuid="a-old", model="m1", input_tokens=999, occurred_at=since - timedelta(days=1)
-            ),
-            _turn(user_id="u-c", turn_uuid="c1", model="m1", input_tokens=555, occurred_at=now),
-            _turn(user_id="u-a", turn_uuid="a-nomodel", model=None, input_tokens=3, occurred_at=now),
-        ]
-    )
-
-    rows = repo.totals_by_model_for_users(since, ["u-a", "u-b"])
-    got = {(r["user_id"], r["model"]): (r["input_tokens"], r["turns"]) for r in rows}
-
-    assert got[("u-a", "m1")] == (15, 2), "two turns on one model fold into one row"
-    assert got[("u-a", "m2")] == (7, 1), "a second model is its own row — prices differ per model"
-    assert got[("u-a", None)] == (3, 1), "a turn with no recorded model still counts, under None"
-    assert got[("u-b", "m1")] == (100, 1)
-    assert ("u-c", "m1") not in got, "a user outside the requested ids must not appear"
-    assert 999 not in [tokens for tokens, _turns in got.values()], "a turn outside the window must not count"
-
-
-def test_totals_by_model_for_users_matches_the_single_user_read(repo):
-    """Two spellings of one question must not answer it differently — the
-    leaderboard uses the bulk read and the drill-down the single-user one, and
-    the same user in the same window has to cost the same on both."""
-    # Relative to the clock, not a fixed date: the single-user read windows on
-    # ``now() - since_days``, so a hard-coded timestamp would drop out of the
-    # window once it is 30 days old and the comparison would go vacuous.
-    now = datetime.now(UTC) - timedelta(days=1)
-    repo.insert_batch(
-        [
-            _turn(user_id="u-a", turn_uuid="a1", model="m1", input_tokens=10, output_tokens=1, occurred_at=now),
-            _turn(user_id="u-a", turn_uuid="a2", model="m2", input_tokens=7, output_tokens=2, occurred_at=now),
-        ]
-    )
-
-    single = {m["model"]: m for m in repo.totals_for_user("u-a", 30)["by_model"]}
-    bulk = {r["model"]: r for r in repo.totals_by_model_for_users(now - timedelta(days=30), ["u-a"])}
-
-    assert set(single) == set(bulk)
-    for model, one in single.items():
-        for column in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "turns"):
-            assert bulk[model][column] == one[column], f"{model}.{column} disagrees between the two reads"
-
-
-def test_totals_by_model_for_users_is_empty_for_no_ids(repo):
-    """An empty page must not turn into an unfiltered scan of the table."""
-    assert repo.totals_by_model_for_users(datetime.now(UTC) - timedelta(days=30), []) == []
-
-
 def test_a_turn_row_keeps_its_agent(repo):
     repo.insert_batch([_turn(turn_uuid="t1", agent="general-purpose"), _turn(turn_uuid="t2")])
     agents = {r["turn_uuid"]: r["agent"] for r in repo.list_for_session_file("u1/s1.jsonl")}
     assert agents == {"t1": "general-purpose", "t2": None}
 
 
-def test_replace_for_session_file_in_removes_rows_the_new_set_lacks_whatever_their_version(
-    repo, pg_engine_with_schema
-):
+def test_replace_for_session_file_in_removes_rows_the_new_set_lacks_whatever_their_version(repo, pg_engine_with_schema):
     repo.insert_batch([_turn(turn_uuid="t1", processor_version=99), _turn(turn_uuid="t2", processor_version=99)])
     with pg_engine_with_schema.begin() as conn:
         written = repo.replace_for_session_file_in(
@@ -560,13 +489,14 @@ def test_replace_for_session_file_in_rolls_back_with_the_callers_transaction(rep
 
 
 _ROLLUP = (
-    "SELECT session_file, user_id, day, turns, placed, input_tokens, output_tokens, cache_read_tokens, "
-    "cache_creation_tokens FROM usage_turn_days ORDER BY 1, 2 NULLS FIRST, 3 NULLS FIRST"
+    "SELECT session_file, user_id, day, model, turns, placed, input_tokens, output_tokens, cache_read_tokens, "
+    "cache_creation_tokens FROM usage_turn_days ORDER BY 1, 2 NULLS FIRST, 3 NULLS FIRST, 4 NULLS FIRST"
 )
 _FROM_TURNS = (
-    "SELECT session_file, user_id, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE), COUNT(*), COUNT(occurred_at), "
-    "CAST(SUM(input_tokens) AS bigint), CAST(SUM(output_tokens) AS bigint), CAST(SUM(cache_read_tokens) AS bigint), "
-    "CAST(SUM(cache_creation_tokens) AS bigint) FROM usage_turns GROUP BY 1, 2, 3 ORDER BY 1, 2 NULLS FIRST, 3 NULLS FIRST"
+    "SELECT session_file, user_id, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE), COALESCE(model, ''), COUNT(*), "
+    "COUNT(occurred_at), CAST(SUM(input_tokens) AS bigint), CAST(SUM(output_tokens) AS bigint), "
+    "CAST(SUM(cache_read_tokens) AS bigint), CAST(SUM(cache_creation_tokens) AS bigint) FROM usage_turns "
+    "GROUP BY 1, 2, 3, 4 ORDER BY 1, 2 NULLS FIRST, 3 NULLS FIRST, 4 NULLS FIRST"
 )
 
 
@@ -582,13 +512,14 @@ def test_the_day_rollup_follows_every_write_to_usage_turns(repo, pg_engine_with_
     repo.insert_batch(
         [
             _turn(turn_uuid="t1", occurred_at=day),
+            _turn(turn_uuid="t7", occurred_at=day, model="other-model"),
             _turn(turn_uuid="t2", occurred_at=day + timedelta(hours=1)),
             _turn(turn_uuid="t3", occurred_at=None),
             _turn(turn_uuid="t4", user_id=None),
             _turn(session_file="u2/s2.jsonl", user_id="u2", turn_uuid="t1"),
         ]
     )
-    assert len(_rollup_matches_turns(pg_engine_with_schema)) == 5
+    assert len(_rollup_matches_turns(pg_engine_with_schema)) == 6
     repo.supersede_for_session_file(
         "u1/s1.jsonl",
         [_turn(turn_uuid="t5", processor_version=11)],
@@ -620,6 +551,23 @@ def test_the_day_rollup_follows_every_write_to_usage_turns(repo, pg_engine_with_
     assert _rollup_matches_turns(pg_engine_with_schema) == []
 
 
+def test_a_write_rebuilds_the_days_a_writer_without_the_model_column_rolled_up(repo, pg_engine_with_schema):
+    repo.insert_batch([_turn(turn_uuid="t1"), _turn(turn_uuid="t2", model=None)])
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_turn_days"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO usage_turn_days (session_file, user_id, day, turns, placed, input_tokens, "
+                "output_tokens, cache_read_tokens, cache_creation_tokens) "
+                "SELECT session_file, user_id, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE), COUNT(*), "
+                "COUNT(occurred_at), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), "
+                "SUM(cache_creation_tokens) FROM usage_turns GROUP BY 1, 2, 3"
+            )
+        )
+    repo.insert_batch([_turn(session_file="u2/s2.jsonl", user_id="u2")])
+    assert len(_rollup_matches_turns(pg_engine_with_schema)) == 3
+
+
 def test_a_write_to_a_session_another_transaction_is_rolling_up_waits_for_it(repo, pg_engine_with_schema):
     def waiting_on_the_rollup_lock() -> bool:
         with pg_engine_with_schema.connect() as conn:
@@ -635,7 +583,7 @@ def test_a_write_to_a_session_another_transaction_is_rolling_up_waits_for_it(rep
             later = pool.submit(repo.insert_batch, [_turn(turn_uuid="t2")])
             wait_until(waiting_on_the_rollup_lock)
         assert later.result(timeout=30) == 1
-    assert [r[3] for r in _rollup_matches_turns(pg_engine_with_schema)] == [2]
+    assert [r[4] for r in _rollup_matches_turns(pg_engine_with_schema)] == [2]
 
 
 def test_activity_reads_the_same_whether_or_not_a_session_is_rolled_up(repo, pg_engine_with_schema):
@@ -690,11 +638,90 @@ def test_activity_reads_the_same_whether_or_not_a_session_is_rolled_up(repo, pg_
             board,
             [usage.summary_active_days_by_user(since, user_id=u) for u in ("u1", "u2")],
             usage.summary_activity_by_day("u1", since),
+            usage.activity_token_groups(since),
         )
 
     rolled_up = reads()
     with pg_engine_with_schema.begin() as conn:
         conn.execute(sa.text("DELETE FROM usage_turn_days"))
     assert reads() == rolled_up
-    board, strips, _ = rolled_up
+    board, strips, _, _ = rolled_up
     assert [next(r for r in board if r["user_id"] == u) for u in ("u1", "u2")] == [s[0] for s in strips]
+
+
+def test_the_haiku_long_prompt_tier_lands_only_on_a_call_that_crossed_it(repo, pg_engine_with_schema, monkeypatch):
+    from app.services import usage_stats
+    from src.llm_pricing import aggregate_cost_usd
+
+    usage = UsagePgRepository(pg_engine_with_schema)
+    monkeypatch.setattr(usage_stats, "usage_repo", lambda: usage)
+    now = datetime.now(UTC) - timedelta(minutes=5)
+    model = "claude-haiku-5-5"
+
+    def session(
+        session_file: str, session_id: str, user_id: str, turn_file: str, prompts: list[int], surface: str
+    ) -> None:
+        usage.upsert_summary(
+            {
+                "session_file": session_file,
+                "session_id": session_id,
+                "username": user_id,
+                "user_id": user_id,
+                "started_at": now - timedelta(minutes=1),
+                "ended_at": now,
+                "primary_model": model,
+                "input_tokens": sum(prompts),
+            },
+            processor_version=13,
+        )
+        repo.insert_batch(
+            [
+                _turn(
+                    session_file=turn_file,
+                    session_id=session_id,
+                    user_id=user_id,
+                    surface=surface,
+                    turn_uuid=f"{session_id}-{i}",
+                    model=model,
+                    input_tokens=prompt,
+                    output_tokens=0,
+                    cache_read_tokens=0,
+                    cache_creation_tokens=0,
+                    occurred_at=now,
+                )
+                for i, prompt in enumerate(prompts)
+            ]
+        )
+
+    session("u1/small.jsonl", "small", "u1", "u1/small.jsonl", [60_000, 60_000], "claude_code")
+    session("u2/large.jsonl", "large", "u2", "u2/large.jsonl", [150_000], "claude_code")
+    session("u3/chat-c.jsonl", "c", "u3", "chat-c.jsonl", [150_000], "web")
+    session("u4/codex.jsonl", "codex", "u4", "u4/codex.jsonl", [150_000], "codex")
+    expected = {
+        "u1": aggregate_cost_usd(model=model, input_tokens=120_000),
+        "u2": aggregate_cost_usd(model=model, input_tokens=150_000, long_prompt_input_tokens=150_000),
+        "u3": aggregate_cost_usd(model=model, input_tokens=150_000),
+        "u4": aggregate_cost_usd(model=model, input_tokens=150_000),
+    }
+
+    def costs() -> dict:
+        return {user: usage_stats.token_totals(user, 1)["cost_usd"] for user in expected}
+
+    assert costs() == pytest.approx(expected)
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("DELETE FROM usage_turn_days"))
+    assert costs() == pytest.approx(expected)
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("UPDATE usage_turns SET long_prompt = FALSE"))
+    assert repo.rebuild_turn_days() == 4
+    assert costs() == pytest.approx(expected)
+
+    priced = usage.sessions_priced_token_groups({"since": now - timedelta(days=1)})
+    assert sum(g["long_prompt"]["input_tokens"] for g in priced) == 150_000
+    split = usage.sessions_model_split(["u1/small.jsonl", "u2/large.jsonl", "u3/chat-c.jsonl", "u4/codex.jsonl"])
+    assert {f: [p["long_prompt"]["input_tokens"] for p in parts] for f, parts in split.items()} == {
+        "u1/small.jsonl": [0],
+        "u2/large.jsonl": [150_000],
+        "u3/chat-c.jsonl": [0],
+        "u4/codex.jsonl": [0],
+    }

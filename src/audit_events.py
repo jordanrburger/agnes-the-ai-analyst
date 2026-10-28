@@ -982,6 +982,11 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A sandbox in action mode asked the broker for a path outside the MCP passthrough tools and was refused.",
     ),
+    "broker_workflow_step_rejected": AuditEvent(
+        "broker_workflow_step_rejected",
+        "system",
+        "A workflow agent step asked the broker for a leg its step does not allow, or after its step had ended, and was refused.",
+    ),
     "mcp.passthrough_denied": AuditEvent(
         "mcp.passthrough_denied", "system", "A passthrough MCP tool call was denied by grant/mutating/rate-limit gate."
     ),
@@ -1533,6 +1538,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin stopped granting an MCP source's future tools automatically; existing grants stay.",
     ),
+    "mcp_source.instructions.approve": AuditEvent(
+        "mcp_source.instructions.approve",
+        "mutation",
+        "An admin approved the instructions an MCP source sent, so the model receives them with its tools.",
+    ),
+    "mcp_source.instructions.revoke": AuditEvent(
+        "mcp_source.instructions.revoke",
+        "mutation",
+        "An admin stopped delivering an MCP source's instructions to the model.",
+    ),
     "mcp_source.tools.discovered": AuditEvent(
         "mcp_source.tools.discovered",
         "mutation",
@@ -2052,6 +2067,18 @@ CATALOG: dict[str, AuditEvent] = {
     "decision_request.browse": AuditEvent(
         "decision_request.browse", "read", "Someone listed or read decision requests they may see."
     ),
+    "cant_answer_report.file": AuditEvent(
+        "cant_answer_report.file",
+        "mutation",
+        "Someone (person or agent) filed a Can't-Answer Report saying what data or definition was missing.",
+    ),
+    "data_request.list": AuditEvent("data_request.list", "read", "An admin listed the Data Requests."),
+    "data_request.read": AuditEvent(
+        "data_request.read", "read", "An admin read one Data Request with the reports people filed into it."
+    ),
+    "data_request.resolve": AuditEvent(
+        "data_request.resolve", "mutation", "An admin resolved a Data Request as added, a duplicate or declined."
+    ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
         "mutation",
@@ -2515,6 +2542,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
     ),
+    "memory.proposal_cosign": AuditEvent(
+        "memory.proposal_cosign",
+        "mutation",
+        "A domain curator co-signed a waiting memory proposal that names several domains, recording that it looks "
+        "right for one domain they curate; an admin still decides it.",
+    ),
     "memory.proposals_merged": AuditEvent(
         "memory.proposals_merged",
         "mutation",
@@ -2696,9 +2729,9 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.access": AuditEvent(
         "data_app.access",
         "read",
-        "An end user's traffic reached a deployed data app through the "
-        "subdomain proxy. One row per (user, app) per 15-minute window, "
-        "not per request — see app/data_apps_subdomain.py.",
+        "An end user's traffic reached a deployed data app, on its subdomain or under /apps/<slug>/ "
+        "on the main origin. One row per (user, app) per 15-minute window, not per request — see "
+        "app/data_apps_subdomain.py.",
     ),
     "data_app.viewer_query": AuditEvent(
         "data_app.viewer_query",
@@ -2955,6 +2988,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin reset a SharePoint connection's facts ledger entries that carry no claims, "
         "so the next pass re-extracts them.",
+    ),
+    "sharepoint_connection.facts_prune_excluded": AuditEvent(
+        "sharepoint_connection.facts_prune_excluded",
+        "mutation",
+        "An admin removed fact-graph evidence from documents a SharePoint connection's exclude_paths "
+        "keep out of fact extraction, or counted it with a dry run.",
     ),
     # -- Cooperative stop (owner-frustration fix, 2026-09-01) -----------------
     "extraction.stop_requested": AuditEvent(
@@ -3248,6 +3287,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An issue report was mirrored to the external support tracker and is now owned by it",
     ),
+    "issue.external_rebound": AuditEvent(
+        "issue.external_rebound",
+        "mutation",
+        "A reply on an issue report whose ticket was closed moved the report to a follow-up ticket",
+    ),
     "issue.external_unlinked": AuditEvent(
         "issue.external_unlinked",
         "mutation",
@@ -3421,6 +3465,12 @@ CATALOG: dict[str, AuditEvent] = {
         "The browser reported whether the person accepted or rejected an editor assistant proposal "
         "(measurement only; the first outcome of a turn wins).",
     ),
+    "artifact.working_copy.assist_chat_clear": AuditEvent(
+        "artifact.working_copy.assist_chat_clear",
+        "mutation",
+        "The person erased the editor assistant conversation saved with their working copy to start a new one "
+        "(the conversation is also cleared when the draft is published, which the publish row covers).",
+    ),
     "artifact.working_copy.preview_code": AuditEvent(
         "artifact.working_copy.preview_code",
         "auth",
@@ -3467,6 +3517,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
+    ),
+    "artifact.view": AuditEvent(
+        "artifact.view",
+        "read",
+        "A signed-in reader opened an artifact on the artifacts host. One row per (user, artifact) per "
+        "15-minute window, not per request; anonymous public-link visitors and view-as opens write none.",
     ),
     "ui_preview.feedback_submitted": AuditEvent(
         "ui_preview.feedback_submitted",
@@ -3601,6 +3657,158 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
         "the model call itself is in the llm_calls ledger).",
+    ),
+    "workflow.create": AuditEvent(
+        "workflow.create",
+        "mutation",
+        "A person or their agent saved a new workflow as an Artifact: its definition passed validation; "
+        "nothing was activated.",
+    ),
+    "workflow.run.start": AuditEvent(
+        "workflow.run.start",
+        "mutation",
+        "The workflow's owner started a live run of its active version.",
+    ),
+    "workflow.run.test": AuditEvent(
+        "workflow.run.test",
+        "mutation",
+        "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run.",
+    ),
+    "workflow.run.cancel": AuditEvent(
+        "workflow.run.cancel",
+        "mutation",
+        "A workflow run and every run nested in it were asked to stop; an attempt in flight became outcome-unknown.",
+    ),
+    "workflow.invocation.reconcile": AuditEvent(
+        "workflow.invocation.reconcile",
+        "mutation",
+        "A person settled a workflow action whose outcome was unknown as sent or not sent, as the owner, an "
+        "active deputy or the person whose connection made the send; the note is kept with the receipt, "
+        "never in the audit row.",
+    ),
+    "workflow.run.read": AuditEvent(
+        "workflow.run.read",
+        "read",
+        "An Editor read a workflow run with its step outputs, attempts and receipts.",
+    ),
+    "workflow.version.create": AuditEvent(
+        "workflow.version.create",
+        "mutation",
+        "An Editor saved a new version of a workflow: its definition passed validation; nothing was activated.",
+    ),
+    "workflow.version.restore": AuditEvent(
+        "workflow.version.restore",
+        "mutation",
+        "An Editor saved an older version's definition of a workflow as a new version; nothing was activated.",
+    ),
+    "workflow.approval.decide": AuditEvent(
+        "workflow.approval.decide",
+        "mutation",
+        "A person approved or rejected one proposed outside action of a workflow run, as the named approver, "
+        "the owner or an active deputy; the content is identified by its hash, never recorded.",
+    ),
+    "workflow.task.answer": AuditEvent(
+        "workflow.task.answer",
+        "mutation",
+        "A person answered a workflow step that was given to them by name; the answer is never recorded.",
+    ),
+    "workflow.activate": AuditEvent(
+        "workflow.activate",
+        "mutation",
+        "A workflow's owner activated a version after a green readiness check; the pinned digest, authority "
+        "epoch and the disclosures the owner acknowledged are recorded.",
+    ),
+    "workflow.deactivate": AuditEvent(
+        "workflow.deactivate", "mutation", "A workflow's owner retired its active activation."
+    ),
+    "workflow.pause": AuditEvent(
+        "workflow.pause", "mutation", "A workflow was paused by its owner, by an active deputy, or by the workflow watcher after repeated failed runs."
+    ),
+    "workflow.resume": AuditEvent(
+        "workflow.resume", "mutation", "A paused workflow was resumed by its owner or by an active deputy."
+    ),
+    "workflow.consent.grant": AuditEvent(
+        "workflow.consent.grant",
+        "mutation",
+        "A person agreed to lend their own connection to a workflow for named operations; the workflow's "
+        "authority epoch moved and the owner was told.",
+    ),
+    "workflow.consent.revoke": AuditEvent(
+        "workflow.consent.revoke",
+        "mutation",
+        "A consent was withdrawn by the person who gave it or by the workflow's owner; the authority epoch "
+        "moved and an active workflow was paused.",
+    ),
+    "workflow.event_webhook.set": AuditEvent(
+        "workflow.event_webhook.set",
+        "mutation",
+        "A workflow's owner set the HTTPS address that receives its run events and got a new signing secret; "
+        "events still queued for the old address were dropped. Only the host is recorded, never the full address or the secret.",
+    ),
+    "workflow.event_webhook.remove": AuditEvent(
+        "workflow.event_webhook.remove",
+        "mutation",
+        "A workflow's owner removed the address that receives its run events; events still queued were dropped.",
+    ),
+    "workflow.event_webhook.rotate": AuditEvent(
+        "workflow.event_webhook.rotate",
+        "mutation",
+        "A workflow's owner replaced the signing secret of its run-event address; the secret is never recorded.",
+    ),
+    "workflow.event_webhook.reenable": AuditEvent(
+        "workflow.event_webhook.reenable",
+        "mutation",
+        "A workflow's owner turned run-event deliveries back on after repeated failures had stopped them.",
+    ),
+    "workflow.event_webhook.read": AuditEvent(
+        "workflow.event_webhook.read",
+        "read",
+        "A workflow's owner read the address that receives its run events and its delivery health; the secret is never shown.",
+    ),
+    "workflow.webhook_trigger.arm": AuditEvent(
+        "workflow.webhook_trigger.arm",
+        "mutation",
+        "A workflow's owner armed the signed webhook that starts the workflow, or armed it again with a new secret. "
+        "Only the provider and limits are recorded, never the secret.",
+    ),
+    "workflow.webhook_trigger.disarm": AuditEvent(
+        "workflow.webhook_trigger.disarm",
+        "mutation",
+        "A workflow's owner turned off the signed webhook that starts the workflow.",
+    ),
+    "workflow.webhook_trigger.rotate": AuditEvent(
+        "workflow.webhook_trigger.rotate",
+        "mutation",
+        "A workflow's owner replaced the signing secret of its webhook trigger; the secret is never recorded.",
+    ),
+    "workflow.webhook_trigger.read": AuditEvent(
+        "workflow.webhook_trigger.read",
+        "read",
+        "A workflow's owner read its webhook trigger settings and delivery counts; the secret is never shown.",
+    ),
+    "workflow_trigger.fire": AuditEvent(
+        "workflow_trigger.fire",
+        "system",
+        "A signed delivery reached a workflow's webhook trigger and was accepted, ignored, recognised as a repeat "
+        "or refused for a limit. Only the provider, outcome, run id and size are recorded, never the payload.",
+    ),
+    "workflow_trigger.rejected": AuditEvent(
+        "workflow_trigger.rejected",
+        "system",
+        "A delivery to a workflow's webhook trigger failed authentication (bad signature, stale timestamp or "
+        "unreadable secret).",
+    ),
+    "workflow.deputy.set": AuditEvent(
+        "workflow.deputy.set", "mutation", "A workflow's owner named a deputy until an end date."
+    ),
+    "workflow.deputy.remove": AuditEvent(
+        "workflow.deputy.remove", "mutation", "A workflow's owner ended a deputy grant."
+    ),
+    "workflow.handover": AuditEvent(
+        "workflow.handover",
+        "mutation",
+        "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
+        "approvals were voided and consents that do not allow succession lapsed.",
     ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",
@@ -3739,6 +3947,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin tested the artifact object store, writing, reading back and deleting one probe object.",
     ),
+    "workflow.reply_mailbox.set": AuditEvent(
+        "workflow.reply_mailbox.set",
+        "mutation",
+        "The IMAP credentials of the mailbox that receives replies to workflow emails were set or rotated in the vault.",
+    ),
+    "workflow.reply_mailbox.clear": AuditEvent(
+        "workflow.reply_mailbox.clear",
+        "mutation",
+        "The IMAP credentials of the workflow reply mailbox were cleared from the vault.",
+    ),
+    "workflow.reply_mailbox.read": AuditEvent(
+        "workflow.reply_mailbox.read",
+        "read",
+        "The presence of the workflow reply mailbox credentials was read (never a value).",
+    ),
     "artifact.usage_telemetry.test": AuditEvent(
         "artifact.usage_telemetry.test",
         "mutation",
@@ -3872,6 +4095,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.quiet.read": AuditEvent(
         "telemetry.quiet.read", "read", "An admin listed the people whose session telemetry went quiet."
+    ),
+    "telemetry.health.read": AuditEvent(
+        "telemetry.health.read", "read", "An admin read the session telemetry health: refused requests, headroom, report freshness and coverage."
     ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."

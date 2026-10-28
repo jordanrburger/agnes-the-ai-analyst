@@ -76,10 +76,11 @@ from app.instance_config import (
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
+from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
-from src import skill_pitch
 from src.db import get_system_db
+from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, truncate_utf8
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
@@ -113,6 +114,7 @@ from src.store_naming import (
     suffixed_name,
 )
 from src.store_purge import purge_entity_records
+from src.store_versions import review_quarantined
 from src.url_safety import EXTERNAL_HTTP, UrlReason, classify
 
 logger = logging.getLogger(__name__)
@@ -2194,6 +2196,11 @@ _STATUS_HINTS: dict = {
     "overridden": "An admin force-published this version — it is live.",
 }
 
+_PRIVATE_LIVE_HINT = (
+    "Review passed. The item is still Private: only you and groups it is shared with can install it. "
+    "Run `agnes store update {entity_id} --access everyone` to publish it to everyone."
+)
+
 
 def _status_text(value: Any) -> str:
     return value if isinstance(value, str) else ""
@@ -2283,6 +2290,12 @@ async def get_entity_status(
             "updated_at": _to_iso(sub.get("updated_at")),
         }
         hint = _STATUS_HINTS.get(sub["status"], "")
+    if (
+        _current_access(entity) == "private"
+        and (sub is None or sub["status"] in ("approved", "overridden"))
+        and not _entity_review_blocked(entity)
+    ):
+        hint = _PRIVATE_LIVE_HINT.format(entity_id=entity_id)
     return {
         "entity_id": entity_id,
         "name": entity["name"],
@@ -5153,24 +5166,14 @@ async def request_entity_verification(
 # ---------------------------------------------------------------------------
 
 
-def _entity_review_blocked(entity_id: str) -> bool:
-    """True when guardrail review REJECTED any submission for ``entity_id``.
-
-    ``store_entities.visibility_status = 'hidden'`` is written by two very
-    different paths — the author choosing Private, and guardrail quarantine —
-    so the submission history is the only thing that tells them apart. Probes
-    every submission rather than just the latest so an ambiguous chain resolves
-    the safe way. Mirrors the ``NOT EXISTS`` clause in
-    ``user_store_installs.list_for_user``; see
-    ``BLOCKING_SUBMISSION_STATUSES`` for why ``review_error`` is not a
-    rejection.
-    """
+def _entity_review_blocked(entity: dict[str, Any]) -> bool:
+    entity_id = str(entity.get("id") or "")
     try:
         subs = store_submissions_repo().list_for_entity(entity_id)
     except Exception:
         logger.exception("store: could not read submissions for entity %s", entity_id)
-        return True  # unreadable history → refuse, never fail open
-    return any((s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES for s in subs)
+        return True
+    return review_quarantined(entity, subs)
 
 
 def template_review_clear(entity_id: str) -> bool:
@@ -5228,8 +5231,7 @@ def is_own_unflagged_private(entity: dict[str, Any], user_id: str) -> bool:
     entity, so neither lock was the transient state its copy claimed.
 
     Scoped tightly: owner only, ``hidden`` only (``pending`` / ``blocked`` /
-    ``archived`` fall through to the caller's own refusal for everyone), and
-    refused outright once review has rejected any submission for the row.
+    ``archived`` fall through to the caller's own refusal for everyone).
     """
     row_id = entity.get("id") or ""
     # No id to check the submission history against — the exemption cannot be
@@ -5241,7 +5243,22 @@ def is_own_unflagged_private(entity: dict[str, Any], user_id: str) -> bool:
         return False
     if (entity.get("owner_user_id") or "") != user_id:
         return False
-    return not _entity_review_blocked(row_id)
+    return not _entity_review_blocked(entity)
+
+
+def entity_installable(entity: dict[str, Any], user: dict, conn: Any) -> bool:
+    status = entity.get("visibility_status")
+    return (
+        status == "approved"
+        or is_own_unflagged_private(entity, user.get("id") or "")
+        or admin_reads_entity(entity, user, conn)
+        or (
+            status == "hidden"
+            and _is_granted(str(entity.get("id") or ""), user, conn)
+            and not _entity_review_blocked(entity)
+            and granted_entity_readable(entity)
+        )
+    )
 
 
 def add_for_author(entity_id: str) -> bool:
@@ -5375,8 +5392,6 @@ async def delete_entity(
     # crashed" are the author's own not-yet-public upload to withdraw. The
     # submission row, its sha256 and its size survive a withdrawal either way
     # (see src/store_guardrails/purge.py), so forensic correlation is intact.
-    # Every submission, not just the latest — the sibling predicate
-    # `_entity_review_blocked` scans the whole chain for exactly this reason.
     # Reading only the newest row let an author clear an adverse verdict by
     # re-uploading: the fresh, unjudged submission becomes "latest" and the
     # objection stops counting, which is the withdrawal this gate exists to
@@ -5521,18 +5536,7 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
     _enforce_visibility(entity, user, conn)
-    _status = entity.get("visibility_status")
-    if (
-        _status != "approved"
-        and not is_own_unflagged_private(entity, user["id"])
-        and not admin_reads_entity(entity, user, conn)
-        and not (
-            _status == "hidden"
-            and _is_granted(entity_id, user, conn)
-            and not _entity_review_blocked(entity_id)
-            and granted_entity_readable(entity)
-        )
-    ):
+    if not entity_installable(entity, user, conn):
         raise HTTPException(status_code=409, detail="entity_not_approved")
     installs = user_store_installs_repo()
     inserted = installs.install(user["id"], entity_id)
@@ -6176,11 +6180,12 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
         safe_name = Path(upload.filename).name
         if not safe_name or safe_name.startswith("."):
             continue
+        safe_name = fit_filename(safe_name)
         target = _unique_doc_path(docs_dir, safe_name)
         tmp, _ = await _stream_to_temp(
             upload,
             MAX_DOC_SIZE,
-            suffix=Path(safe_name).suffix or ".tmp",
+            suffix=bounded_suffix(safe_name) or ".tmp",
         )
         try:
             tmp.close()
@@ -6219,7 +6224,8 @@ def _unique_doc_path(docs_dir: Path, filename: str) -> Path:
     suffix = target.suffix
     i = 2
     while True:
-        candidate = docs_dir / f"{stem}-{i}{suffix}"
+        tail = f"-{i}{suffix}"
+        candidate = docs_dir / f"{truncate_utf8(stem, NAME_MAX_BYTES - len(tail.encode('utf-8')))}{tail}"
         if not candidate.exists():
             return candidate
         i += 1

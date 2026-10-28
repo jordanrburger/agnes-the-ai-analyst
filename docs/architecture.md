@@ -1471,8 +1471,10 @@ them.
 
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
-unset defaulting to heavy+light+agent (the extraction lane is opt-in; see
-below). A process that lists lanes explicitly and omits `agent` never runs
+unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
+below). The `ingest` lane (4 slots) runs no jobs: it drains the telemetry inbox
+(`otlp_inbox`) with its own capacity, so session telemetry processing never
+queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 

@@ -51,6 +51,8 @@ _REASONS: dict[str, str] = {
     "personal_agent_budget": "Your artifact agent ran out of budget",
     "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
+    "workflow_task": "A workflow step is waiting for your answer",
+    "workflow_approval": "A workflow action is waiting for your approval",
     "artifact_code_review": "You own this artifact",
     "agent_schedule_attention": "You own this schedule",
     "agent_task_failed": "You own this agent",
@@ -85,6 +87,8 @@ _REASONS: dict[str, str] = {
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
     "metric_owner": "You own this metric",
+    "memory_curator": "You curate this memory domain",
+    "memory_curator_role": "Your group was given curation of this memory domain",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -97,11 +101,14 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "template_share_declined",
         "artifact_expiry",
         "artifact_code_review",
+        "workflow_task",
+        "workflow_approval",
         "sharepoint_crawl_overdue",
         "decision_confirmation_requested",
         "decision_request_routed",
         "decision_request_draft",
         "metric_owner",
+        "memory_curator",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

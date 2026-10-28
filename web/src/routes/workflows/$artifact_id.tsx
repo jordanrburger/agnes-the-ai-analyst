@@ -1,0 +1,323 @@
+import { useQuery } from '@tanstack/react-query'
+import { createFileRoute, useRouter, useRouterState } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo } from 'react'
+import { ApiError } from '../../api/errors'
+import {
+  canDesign,
+  DESIGNER_POLL_MS,
+  designerRequested,
+  withDesigner,
+} from '../../features/workflows/designer'
+import { useDesignerShell } from '../../features/workflows/useDesignerShell'
+import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
+import { scheduleNote } from '../../features/workflows/runs'
+import { useRuns } from '../../features/workflows/useRuns'
+import { useRunNow } from '../../features/workflows/useRunNow'
+import { workflowsApi } from '../../features/workflows/api'
+import { ApprovalsTab } from '../../features/workflows/ApprovalsTab'
+import { TasksSection } from '../../features/workflows/TasksSection'
+import { DefinitionTab } from '../../features/workflows/DefinitionTab'
+import { DiagramTab } from '../../features/workflows/DiagramTab'
+import { ownerOf } from '../../features/workflows/columns'
+import { workflowState } from '../../features/workflows/present'
+import { ReadinessTab } from '../../features/workflows/ReadinessTab'
+import { RunsTab } from '../../features/workflows/RunsTab'
+import { SettingsTab } from '../../features/workflows/SettingsTab'
+import type {
+  NextSchedule,
+  Viewer,
+  WorkflowListItem,
+  WorkflowShow,
+} from '../../features/workflows/types'
+import { pausedNote, useWorkflowControls, type Role } from '../../features/workflows/useControls'
+import { BuilderShell } from '../../patterns/BuilderShell'
+import {
+  DetailPage,
+  IconButton,
+  InfoTip,
+  Note,
+  StateView,
+  Timestamp,
+  UrlTabs,
+} from '../../patterns'
+
+function scheduleFactOf(schedule: NextSchedule) {
+  const note = scheduleNote(schedule)
+  return {
+    label: 'Next scheduled opportunity',
+    value: schedule.next_at ? (
+      <>
+        <Timestamp value={schedule.next_at} />
+        {note ? ` · ${note}` : ''}
+      </>
+    ) : (
+      (note ?? '—')
+    ),
+  }
+}
+
+function isGone(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 403)
+}
+
+export const Route = createFileRoute('/workflows/$artifact_id')({
+  component: WorkflowRoute,
+})
+
+function WorkflowRoute() {
+  const { artifact_id: id } = Route.useParams()
+  const { api, bootstrap } = Route.useRouteContext()
+  const client = useMemo(() => workflowsApi(api), [api])
+  const viewer = useMemo<Viewer>(
+    () => ({
+      id: bootstrap.user.id,
+      email: bootstrap.user.email,
+      isAdmin: bootstrap.user.is_admin,
+    }),
+    [bootstrap.user],
+  )
+  const router = useRouter()
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr })
+  const wantsDesigner = designerRequested(searchStr)
+  const query = useQuery({
+    queryKey: SHOW_KEY(id),
+    queryFn: () => client.show(id),
+    refetchInterval: (current) =>
+      wantsDesigner && canDesign(current.state.data) && !isGone(current.state.error)
+        ? DESIGNER_POLL_MS
+        : false,
+  })
+  const show = query.data
+  const openDesigner = useCallback(() => {
+    const { pathname, searchStr: current } = router.state.location
+    void router.navigate({ href: withDesigner(pathname, current, true) })
+  }, [router])
+  const closeDesigner = useCallback(() => {
+    const { pathname, searchStr: current } = router.state.location
+    void router.navigate({ href: withDesigner(pathname, current, false) })
+  }, [router])
+  const deputies = useQuery({
+    queryKey: DEPUTIES_KEY(id),
+    queryFn: () => client.deputies(id),
+    enabled: show !== undefined && show.deputy_view !== true,
+    retry: false,
+  })
+  const role: Role =
+    show?.owner_user_id && show.owner_user_id === viewer.id
+      ? 'owner'
+      : show?.deputy_view || deputies.data?.deputies.some((row) => row.deputy_user_id === viewer.id)
+        ? 'deputy'
+        : 'none'
+  const runsPage = useRuns(client, id, show?.can_manage === true && !query.isError)
+  const runNow = useRunNow(api, id)
+  const state = workflowState(show ?? {})
+  const controls = useWorkflowControls(api, show, state, role)
+  const runNowAvailable =
+    !query.isError && role === 'owner' && show?.active_version != null && state.kind === 'active'
+  const schedule = runsPage.data?.schedule
+  const scheduleFact = schedule ? scheduleFactOf(schedule) : null
+  const runNowButton = (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      <IconButton
+        variant={controls.canActivate ? 'secondary' : 'primary'}
+        label="Run now"
+        disabled={runNow.busy}
+        onClick={runNow.start}
+      >
+        {runNow.busy ? 'Starting…' : 'Run now'}
+      </IconButton>
+      <InfoTip label="About Run now">Starts the workflow now with your rights.</InfoTip>
+    </span>
+  )
+
+  useEffect(() => {
+    if (show)
+      document.title = `${show.title ?? 'Workflow'} — Workflows — ${bootstrap.instance.name}`
+  }, [show, bootstrap.instance.name])
+
+  const latest = show?.versions[0]?.version_number ?? null
+  const strayDesigner = wantsDesigner && show !== undefined && !canDesign(show)
+  useEffect(() => {
+    if (!strayDesigner) return
+    const { pathname, searchStr: current } = router.state.location
+    void router.navigate({ href: withDesigner(pathname, current, false), replace: true })
+  }, [strayDesigner, router])
+  const designerOpen =
+    wantsDesigner && show !== undefined && canDesign(show) && !isGone(query.error)
+  const designer = useDesignerShell({
+    show,
+    api,
+    enabled: designerOpen,
+    status: { label: state.label, tone: state.tone },
+    onDone: closeDesigner,
+  })
+
+  if (designer) return <BuilderShell {...designer} />
+
+  const canOpenDesigner = canDesign(show)
+
+  return (
+    <DetailPage<WorkflowShow>
+      query={query}
+      header={(workflow) => ({
+        eyebrow: 'Workflow',
+        title: workflow.title?.trim() || 'Untitled workflow',
+        back: { href: '/workflows', label: 'All workflows' },
+        status: { label: state.label, tone: state.tone },
+        facts: [
+          ...(scheduleFact ? [scheduleFact] : []),
+          {
+            label: 'Owner',
+            value: ownerOf(
+              {
+                owner_user_id: workflow.owner_user_id,
+                owner_name: workflow.owner_name,
+                owner_email: workflow.owner_email,
+              } as WorkflowListItem,
+              viewer,
+            ),
+          },
+          {
+            label: 'Version',
+            value: workflow.active_version
+              ? `Version ${workflow.active_version} is active`
+              : latest
+                ? `Version ${latest}, not active`
+                : 'None saved',
+          },
+        ],
+        secondaryAction: runNowAvailable && controls.canActivate ? runNowButton : undefined,
+        primaryAction: controls.canActivate ? (
+          <IconButton
+            variant="primary"
+            label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
+            disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
+            onClick={controls.activate}
+          >
+            {controls.activateLabel}
+          </IconButton>
+        ) : runNowAvailable ? (
+          runNowButton
+        ) : undefined,
+        menu: [
+          ...(canOpenDesigner ? [{ label: 'Edit with designer', onSelect: openDesigner }] : []),
+          ...(controls.canPause
+            ? [{ label: 'Pause', disabled: controls.busy, onSelect: controls.pause }]
+            : []),
+          ...(controls.canDeactivate
+            ? [{ label: 'Deactivate…', danger: true, onSelect: controls.deactivate }]
+            : []),
+        ],
+      })}
+      notes={(workflow) => {
+        const text = pausedNote(workflow)
+        return (
+          <>
+            {text && (
+              <Note
+                tone="warn"
+                heading="This workflow is paused"
+                action={
+                  controls.canResume ? { label: 'Resume', onClick: controls.resume } : undefined
+                }
+              >
+                {text}
+              </Note>
+            )}
+            {controls.canActivate && controls.activateBlockedReason && (
+              <Note tone="warn" heading="Not ready to activate">
+                {controls.activateBlockedReason}
+              </Note>
+            )}
+            {workflow.needs_reactivation && !text && (
+              <Note tone="warn" heading="Its authority changed">
+                A consent, a deputy or the owner changed since this version was activated. The owner
+                activates it again before it runs.
+              </Note>
+            )}
+          </>
+        )
+      }}
+      sections={() => []}
+      loading="Loading workflow…"
+      failed={<StateView state="failed" message="Failed to load this workflow." />}
+      notFound={
+        <StateView
+          state="not_found"
+          message="This workflow does not exist or is not shared with you."
+        />
+      }
+    >
+      {show && (
+        <UrlTabs
+          label="Workflow"
+          source={{ param: 'tab' }}
+          defaultTab="diagram"
+          resetParams={['run']}
+          tabs={
+            show.deputy_view
+              ? [
+                  {
+                    id: 'readiness',
+                    title: 'Readiness',
+                    content: <ReadinessTab api={api} show={show} reduced />,
+                  },
+                ]
+              : [
+                  {
+                    id: 'diagram',
+                    title: 'Diagram',
+                    content: (
+                      <DiagramTab
+                        show={show}
+                        api={api}
+                        onDesign={canOpenDesigner ? openDesigner : undefined}
+                      />
+                    ),
+                  },
+                  {
+                    id: 'readiness',
+                    title: 'Readiness',
+                    content: <ReadinessTab api={api} show={show} />,
+                  },
+                  {
+                    id: 'runs',
+                    title: 'Runs',
+                    content: <RunsTab api={api} show={show} isOwner={role === 'owner'} />,
+                  },
+                  {
+                    id: 'approvals',
+                    title: 'Waiting for you',
+                    content: (
+                      <div className="tw:flex tw:flex-col tw:gap-4">
+                        <TasksSection api={api} show={show} />
+                        <ApprovalsTab api={api} show={show} />
+                      </div>
+                    ),
+                  },
+                  {
+                    id: 'definition',
+                    title: 'Definition',
+                    content: <DefinitionTab api={api} show={show} />,
+                  },
+                  {
+                    id: 'settings',
+                    title: 'Settings',
+                    content: (
+                      <SettingsTab
+                        api={api}
+                        show={show}
+                        state={state}
+                        role={role}
+                        viewer={viewer}
+                      />
+                    ),
+                  },
+                ]
+          }
+        />
+      )}
+      {controls.dialogs}
+    </DetailPage>
+  )
+}

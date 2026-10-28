@@ -60,9 +60,9 @@ class Budgeted:
     calls: int = 0
 
     def _cost(self, input_tokens: int, output_tokens: int) -> float:
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import call_cost_usd
 
-        return float(cost_usd(model=self.model, input_tokens=input_tokens, output_tokens=output_tokens) or 0.0)
+        return float(call_cost_usd(model=self.model, input_tokens=input_tokens, output_tokens=output_tokens) or 0.0)
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         sent = len(prompt or "") + len(system or "") + len(json.dumps(json_schema))

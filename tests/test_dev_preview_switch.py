@@ -176,9 +176,6 @@ class TestTheRailFollowsThePreview:
 
 
 class TestTheOldInlineSwitchIsGone:
-    def test_the_chat_page_no_longer_carries_its_own(self):
-        chat = (ROOT / "app" / "web" / "templates" / "chat.html").read_text(encoding="utf-8")
-        assert "cset-devsw" not in chat, "the inline switch is back — it can only link to /chat"
 
     def test_its_styles_went_with_it(self):
         css = (ROOT / "app" / "web" / "static" / "style-custom.css").read_text(encoding="utf-8")

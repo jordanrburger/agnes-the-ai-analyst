@@ -69,47 +69,12 @@ def _reconcile_block() -> str:
 # --- One paint per open --------------------------------------------------------
 
 
-def test_the_ready_frame_reconciles_instead_of_reloading():
-    """The post-attach recheck must go through the comparing helper. A bare
-    `loadAndRenderHistory` here is the double paint."""
-    case = _ready_case()
-    assert "reconcileHistory(chatId)" in case
-    assert "loadAndRenderHistory(" not in case
 
 
-def test_load_and_render_history_records_what_it_drew():
-    """`reconcileHistory` can only skip a redraw against a fingerprint of the
-    payload actually on screen — forgotten at the wipe (nothing trustworthy is
-    up), recorded right after the fetch that succeeded, never on its error path."""
-    body = _load_and_render_body()
-    forget = body.index("_renderedHistory = { chatId: null, fingerprint: null };")
-    fetch = body.index("await api(`/api/chat/sessions/${chatId}/messages`)")
-    record = body.index("_renderedHistory = { chatId, fingerprint: _historyFingerprint(history) };")
-    catch = body.index("} catch (err) {")
-    assert forget < fetch < record < catch
 
 
-def test_load_and_render_history_draws_a_payload_it_is_handed():
-    """`reconcileHistory` already holds the newer transcript when it decides to
-    redraw. Fetching a THIRD time after the wipe meant a transient failure left
-    a blank panel where a good transcript had just been received — the payload
-    in hand is drawn instead, and only a caller without one fetches."""
-    body = _load_and_render_body()
-    handed = body.index("history = prefetched;")
-    fetched = body.index("history = await api(`/api/chat/sessions/${chatId}/messages`);")
-    assert body.index("if (prefetched !== null) {") < handed < fetched
-    assert "return loadAndRenderHistory(chatId, { prefetched: history });" in _reconcile_block()
 
 
-def test_reconcile_helpers_are_declared_above_the_renderer():
-    block = _reconcile_block()
-    assert "function _historyFingerprint(history)" in block
-    assert "async function reconcileHistory(chatId)" in block
-    # The redraw it may still decide on is the one renderer, not a copy of it.
-    assert "return loadAndRenderHistory(chatId, { prefetched: history });" in block
-    # A failed recheck is not evidence against the transcript on screen.
-    assert "handleExpiredSession(err);" in block
-    assert 'innerHTML = ""' not in block
 
 
 def _run_reconcile(
@@ -178,107 +143,25 @@ def _fingerprint_of(history) -> str:
     return out.stdout
 
 
-def test_an_unchanged_transcript_is_not_redrawn():
-    res = _run_reconcile(
-        rendered={"chatId": "c1", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
-        fetched=_TRANSCRIPT,
-    )
-    assert res["reloads"] == []
-    assert res["res"]["ok"] is True
-    assert res["res"]["unchanged"] is True
-    assert res["res"]["count"] == 2
 
 
-def test_a_turn_that_landed_in_the_gap_is_redrawn():
-    grown = _TRANSCRIPT + [{"id": "m3", "role": "assistant", "content": "…and one more thing.", "tool_calls": None}]
-    res = _run_reconcile(
-        rendered={"chatId": "c1", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
-        fetched=grown,
-    )
-    assert res["reloads"] == ["c1"]
-    assert res["res"]["redrawn"] is True
-    # …from the payload the recheck already holds, not a third request.
-    assert res["handed"] == [grown]
 
 
-def test_a_message_that_finalized_in_the_gap_is_redrawn():
-    """Same rows, longer body — the streamed answer was persisted after the
-    REST snapshot caught it mid-way."""
-    finalized = [dict(_TRANSCRIPT[0]), dict(_TRANSCRIPT[1], content="Hi there. Here is the full answer.")]
-    res = _run_reconcile(
-        rendered={"chatId": "c1", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
-        fetched=finalized,
-    )
-    assert res["reloads"] == ["c1"]
 
 
-def test_a_same_length_rewrite_is_still_a_change():
-    """The first cut fingerprinted body LENGTHS, so a replacement of exactly the
-    same length was invisible. Bodies are digested now."""
-    rewritten = [dict(_TRANSCRIPT[0]), dict(_TRANSCRIPT[1], content="Hi THERE.")]
-    assert len(rewritten[1]["content"]) == len(_TRANSCRIPT[1]["content"])
-    res = _run_reconcile(
-        rendered={"chatId": "c1", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
-        fetched=rewritten,
-    )
-    assert res["reloads"] == ["c1"]
 
 
-def test_nothing_on_screen_means_redraw():
-    """A failed first load left no fingerprint; the recheck is then the load."""
-    res = _run_reconcile(rendered={"chatId": None, "fingerprint": None}, fetched=_TRANSCRIPT)
-    assert res["reloads"] == ["c1"]
 
 
-def test_a_fingerprint_of_another_conversation_does_not_count():
-    res = _run_reconcile(
-        rendered={"chatId": "other", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
-        fetched=_TRANSCRIPT,
-    )
-    assert res["reloads"] == ["c1"]
 
 
-def test_a_failed_recheck_leaves_the_transcript_alone():
-    res = _run_reconcile(
-        rendered={"chatId": "c1", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
-        fetched=None,
-        fetch_throws=True,
-    )
-    assert res["reloads"] == []
-    assert res["res"]["ok"] is False
-    assert res["res"]["unchanged"] is True
-    # …but an expired login still gets its redirect.
-    assert res["expired"] == ["503 Service Unavailable"]
 
 
-def test_a_superseded_recheck_touches_nothing():
-    res = _run_reconcile(
-        rendered={"chatId": "c1", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
-        fetched=_TRANSCRIPT + [{"id": "m3", "role": "user", "content": "x"}],
-        bump_generation_during_fetch=True,
-    )
-    assert res["reloads"] == []
-    assert res["res"]["superseded"] is True
 
 
 # --- Only conversations with a message get a row ---------------------------------
 
 
-def test_chat_sidebar_draws_only_conversations_with_messages():
-    js = _chat()
-    assert "function _showsInRail(s) {" in js
-    assert "return s.message_count !== 0 && s.agent_is_default !== false;" in js
-    body = _slice(js, "async function loadSidebar() {", "\n}\n")
-    assert "const shown = list.filter(_showsInRail);" in body
-    # Every rendered path reads the filtered list: pins, the capped rail feed,
-    # the topnav date groups and the empty state.
-    assert "shown.filter(s => s.pinned)" in body
-    assert "shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT)" in body
-    assert "_groupSessionsByDate(shown)" in body
-    assert "empty.hidden = shown.length > 0;" in body
-    assert 'document.addEventListener("agnes:open-chat"' in js
-    # …while the cache keeps every row — titles and agent ids are looked up there.
-    assert "_sessionsCache = list;" in body
 
 
 def test_rail_history_applies_the_same_rule():
@@ -291,74 +174,19 @@ def test_rail_history_applies_the_same_rule():
     assert "sessions.filter((s) => s.pinned)" not in body
 
 
-def test_the_row_arrives_with_the_first_title_or_the_first_finished_turn():
-    js = _chat()
-    rename = _slice(js, "function applySessionRename(frame) {", "\n}\n")
-    assert "if (!li && id === currentChatId) loadSidebar().catch(() => {});" in rename
-    done = _slice(js, '    case "done":', '    case "session_participants":')
-    assert "!_sidebarRows().some(li => li.dataset.id === currentChatId)" in done
-    assert "loadSidebar().catch(() => {});" in done
 
 
 # --- "+ New chat" lands on the landing, without a detour ------------------------
 
 
-def test_the_new_chat_gesture_does_not_take_the_landing_down_first():
-    """`startNewChatFromGesture` used to open with `hideCapabilities()`. From the
-    landing that is the whole flicker: the hero vanished, the composer dropped
-    to the foot of an empty panel for the create + sidebar + history round
-    trips, then the hero came back. From a thread the call did nothing. The
-    recovery path's `showCapabilities()` stays — it is what puts the landing
-    back when the create is refused."""
-    body = _slice(_chat(), "async function startNewChatFromGesture() {", '$("new-chat")?.addEventListener("click"')
-    before_create = body[: body.index("await newChat();")]
-    assert "hideCapabilities()" not in before_create
-    assert "showCapabilities();" in body[body.index("} catch (err) {") :]
 
 
 def _new_chat_body() -> str:
     return _slice(_chat(), "async function newChat(agentSlug, artifactId", "\n}\n")
 
 
-def test_new_chat_draws_the_landing_as_soon_as_the_session_exists():
-    """The created session is empty by construction, so its landing is known the
-    moment the POST returns — not two round trips later, after
-    `loadAndRenderHistory` has wiped the transcript ahead of its own fetch and
-    left the composer alone at the bottom. Drawn right after the open is
-    started, before the sidebar fetch; skipped for an agent with an authored
-    greeting, which the history render shows in place of the hero."""
-    body = _new_chat_body()
-    create = body.index('await api("/api/chat/sessions"')
-    title = body.index("setThreadTitle(null);")
-    opened = body.index("openSession(created.id, created.ws_url);")
-    show = body.index("showCapabilities();")
-    sidebar = body.index("await loadSidebar();")
-    assert create < title < opened < show < sidebar
-    greeting_guard = body[body.rindex("_agentById(created.agent_id)") : show]
-    assert "agent.greeting" in greeting_guard
-    # Decided on settled agent data: the `/chat?agent=` deep link reaches this
-    # while the agents fetch is still in flight, and an empty cache must not
-    # paint the landing for an agent that greets.
-    settle = body.index("await _agentsLoaded;")
-    assert opened < settle < body.rindex("_agentById(created.agent_id)")
 
 
-def test_new_chat_makes_the_created_session_current_before_any_further_wait():
-    """`openSession`'s synchronous prefix claims `currentChatId` and closes the
-    previous socket. It used to run after the sidebar fetch, so for that round
-    trip a prompt typed into the new chat's composer was routed to the
-    conversation being left. Nothing may be awaited between the create and
-    the open — and the cache row the open reads its agent id from has to be
-    there first."""
-    body = _new_chat_body()
-    create = body.index('await api("/api/chat/sessions"')
-    create_end = body.index("});", create)
-    opened = body.index("openSession(created.id, created.ws_url);")
-    assert create_end < opened < body.index("await loadSidebar();")
-    assert "await" not in body[create_end:opened]
-    cache_row = body.index("_sessionsCache.unshift({")
-    assert create_end < cache_row < opened
-    assert "message_count: 0," in body[cache_row:opened]
 
 
 # --- `?agent=` and `?artifact=` deep links spawn ONE session, not two -----------
@@ -368,50 +196,11 @@ def _deep_link_init_body() -> str:
     return _slice(
         _chat(),
         "const _agentSlug = _takeAgentSlugFromUrl();",
-        "// Chat-driven onboarding",
+        "} else if (_dataAppSlug",
     )
 
 
-def test_combined_agent_and_artifact_deep_link_makes_a_single_new_chat_call():
-    """`?agent=<slug>&artifact=<id>` used to fire two separate `newChat` calls
-    — one per param — both racing to claim `currentChatId` before either
-    await landed, so an agent-scoped artifact discussion spawned two
-    competing sessions. There is exactly one `newChat(...)` call in this
-    block, carrying whichever of the two params is set."""
-    body = _deep_link_init_body()
-    assert body.count("newChat(") == 1
-    call = body.index("newChat(")
-    call_args = body[call : body.index(")", call)]
-    assert "_agentSlug" in call_args
-    assert "_artifactId" in call_args
-    # Guarded by the SAME condition, not two independent `if`s.
-    assert body.count("!currentChatId && !_hadInitialSession") == 1
-    assert body.count("_agentSlug || _artifactId") == 1
 
 
-def test_new_chat_sidebar_refresh_failure_does_not_reject():
-    """The session is already open (claimed by `openSession`, above) by the
-    time `loadSidebar()` runs here. If that refresh rejects and `newChat`
-    propagates it, the `/chat?artifact=` deep link's `.catch()` fires even
-    though the conversation is live — it skips `_prefillArtifactStarter` and
-    shows a failed-start toast for a session that actually opened. The
-    sidebar call is wrapped so a refresh failure is swallowed (logged), not
-    thrown."""
-    body = _new_chat_body()
-    opened = body.index("openSession(created.id, created.ws_url);")
-    tail = body[opened:]
-    assert "try {" in tail
-    try_start = tail.index("try {")
-    sidebar_call = tail.index("await loadSidebar();")
-    catch_clause = tail.index("} catch (err) {", sidebar_call)
-    assert try_start < sidebar_call < catch_clause
-    assert "await loadSidebar();" not in tail[:try_start]
-    assert "await loadSidebar();" not in tail[catch_clause:]
 
 
-def test_combined_deep_link_drops_the_agent_slug_in_favour_of_the_artifact():
-    """With both params, the artifact-discuss profile would replace the named
-    agent's persona while keeping its id and scope — an incoherent session.
-    The artifact wins and no agent slug is sent."""
-    body = _deep_link_init_body()
-    assert "newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)" in body

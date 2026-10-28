@@ -1,0 +1,3 @@
+### Added
+
+- **A run console for workflows.** The owner can start a live run with Run now in the workflow header. The Runs list shows who or what started each run, how long it took and the budget accounted (reserved parts are named as such), refreshes by itself, and shows the next scheduled opportunity or why the schedule is not starting. A run shows a progress line and an Activity list of recorded milestones, and the Diagram can show the state of each step of a chosen run, drawn from the version that run used, with a panel for each step. Everything follows the existing `agent_workflows` switch.

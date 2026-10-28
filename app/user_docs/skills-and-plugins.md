@@ -82,6 +82,18 @@ opening its row shows them and marks the ones that can change data in that
 system. A tool marked **Writes not allowed** is one your agents cannot call
 until an admin allows writes for one of your groups.
 
+If you are an admin, you can call every connection's tools yourself, in your
+own chats too, but the agents you create cannot: an agent gets only the tools,
+and the permission to change data, granted to its owner's groups, in web chat,
+Slack, scheduled runs and the agent API alike. When an instance has **Show which
+connection tools agents get** turned on, a tool granted to none of your groups
+is marked **Not granted to your groups** (or **Writes not allowed** when only
+the permission to change data is missing), and the connection's row says how
+many of its tools agents you create get. Grant the tool to one of your groups
+in MCP sources to let them use it. With the same setting on, the agent is told
+about the missing tool when a conversation starts, so it says so instead of
+looking for it.
+
 You do not add or remove connections yourself. An admin decides which ones
 your groups get, so if one you expected is missing, ask your admin.
 
@@ -163,7 +175,11 @@ or changed only by you, not by an agent working inside a chat.
 
 A skill, agent template or plugin you published can be updated in place:
 the new version goes through the same review, and people keep getting the
-previous approved version until the new one passes. Its type (skill, agent,
+previous approved version until the new one passes. The same holds for an
+item you keep to yourself (**Only me**): a version the review blocks is never
+used, you keep the last version that passed, and the next one that passes
+replaces it. Passing the review does not publish an item you kept to yourself;
+`agnes store update <id> --access everyone` does. Its type (skill, agent,
 plugin) cannot change.
 
 Plugins that your organization curates in a git repository are updated by

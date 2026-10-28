@@ -301,6 +301,10 @@ _Avoid_: Stuck review, paused review
 The git credential an admin stores for a private curated-marketplace repository. The vault holds the value and the registry only the name of the variable that carries it; Agnes records who set it, when, and when it expires, warns from seven days before that date (**expiring**, then **expired**), and reports a sync the host refuses as a rejected credential. Agnes never rotates it.
 _Avoid_: PAT (one host's name for one kind of it), secret, API key
 
+**Manifest Folder**:
+The folder of a curated-marketplace repository whose `.claude-plugin/marketplace.json` Agnes reads instead of the one at the repository root, set as `manifest_dir`. It is the marketplace root in Claude Code's sense, so the plugin sources in that manifest resolve from it.
+_Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the file, not the folder)
+
 ## Artifacts
 
 **Artifact**:
@@ -490,8 +494,12 @@ A table an App declares and fills with the rows it collects, such as a form's re
 _Avoid_: Data app table, app database, form table
 
 **App usage**:
-The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Off by default per App, switched on as Usage tracking by the owner or an Admin, and visible to them only. Not Access analytics, which is the Artifact equivalent.
+The record of how often an App was opened and by whom, shown as Usage on the App's page. An open is a signed-in person loading the App's page, counted at most once per person per 15 minutes; assets, background requests and a waking App's holding page are not opens. Who opened it is recorded only while Usage tracking is on, which the owner, a Collaborator or an Admin switches on per App, and only they see it. How many times it was opened, without names, is its Open count. Not Access analytics, which is the Artifact equivalent.
 _Avoid_: Telemetry, readership, views, hits, page views
+
+**Open count**:
+How many times an Artifact or an App was opened and by how many different people, without names, shown in the Opens column of the Artifacts list, the Apps list and Admin › Apps. Where the instance counts every open, every item has one and everyone who can see the item sees it; otherwise only items with Access analytics or Usage tracking on have one, and only their owner, managers and Admins see it. Who opened an item is Access analytics for an Artifact and App usage for an App.
+_Avoid_: Views, hits, page views, readership
 
 **Deployment**:
 One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
@@ -514,7 +522,7 @@ The mark on a Memory Signal or Improvement Proposal whose knowledge an external 
 _Avoid_: Pre-approved
 
 **Memory Item**:
-One statement Agnes keeps between conversations, with a Memory Scope and immutable revisions. In an organizational scope it is approved knowledge — a definition, a source of truth, a business rule — with domains, approved through an Improvement Proposal; in a person's or an agent's scope it is a Memory Note, and its owner approves it. A person can dismiss an organizational item they receive; it then stops reaching them, and only them.
+One statement Agnes keeps between conversations, with a Memory Scope and immutable revisions. In an organizational scope it is approved knowledge — a definition, a source of truth, a business rule — with domains, approved through an Improvement Proposal; in a person's or an agent's scope it is a Memory Note, and its owner approves it. A person can dismiss an organizational item they receive; it then stops reaching them, and only them. A retired item keeps a record of who retired it, the proposal that did, if any, and why.
 _Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
 
 **Disputed Memory Item**:
@@ -522,15 +530,19 @@ An organizational Memory Item that an open Improvement Proposal says was never t
 _Avoid_: Contested, conflicted, Attribute Conflict (a different thing in the fact graph)
 
 **Memory Scope**:
-Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**.
+Who a memory item is kept for and delivered to: everyone, one group, one person, an agent for everyone who runs it, or an agent for one person who runs it. A group is named by its id, so renaming the group changes nothing. Domains are a separate axis: a scope says who, a domain says about what. The admin pages show the result of both as **Reaches** (Everyone, the groups, or Admins only), next to the item's **Domain**. In the approve dialog the organization-wide scope reads **No extra limit**, because the item's domains still limit who it reaches; **Reaches** there shows the result before approval.
 _Avoid_: Audience (the field's old name), visibility, share
 
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it. One piece of knowledge waits in one proposal: knowledge about the same task as an open proposal of the same domains and Memory Scope, such as a caveat to a recipe, is combined into it with the evidence of both, and a reviewer can merge one such proposal into another. The one merged away is a **merged proposal**: it is closed, names the proposal that now holds its knowledge, and never changes an item.
 _Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged proposal)
 
+**Review Status**:
+The one line a waiting Improvement Proposal shows on the Review list: the next step for the person looking at it, worked out from whether they may decide it (**Ready to approve**, **Wait for the checks**, **Needs a Finance curator**), with its check result as a second line. It groups the Waiting list: Ready to approve, Needs your input, Needs a fix, Waiting for checks, Someone else decides. It is not the proposal's decision state (Waiting, Applied, Rejected) and not its check state alone.
+_Avoid_: Next step column, Check column (as two columns for one status)
+
 **Memory Curator**:
-Someone who may decide improvement proposals and retire items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain.
+Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. Curating a domain is not holding its decision rights.
 _Avoid_: Moderator, knowledge admin
 
 **Memory Domain**:
@@ -545,9 +557,21 @@ _Avoid_: Curator (a person), memory bot, extractor
 How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page, Improvement, whose Corporate memory tab is the approved knowledge itself; the loop also carries proposed semantic-layer edits, so the page is named for the loop, not for memory.
 _Avoid_: Learning pipeline, memory pipeline, feedback loop (alone)
 
+**Waiting Count**:
+How many improvement proposals wait for a decision on Review: the open memory proposals plus the open semantic-layer edits, which Review shows with the action *Edit*. The Review tab, the admin Overview, the *Proposals to review* Inbox item and the Improvement badge show this one number, under one name; the badge adds open questions and source gaps, and its label names each part. Review's filters and the counts beside them cover every proposal, not the page loaded so far, and a proposal with no domain is filtered as *No domain*.
+_Avoid_: Queue size, backlog (alone), pending count
+
 **Source Gap**:
-Something a conversation showed to be wrong or missing in the data or in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
-_Avoid_: Data gap, documentation bug, knowledge gap
+Something a conversation showed to be wrong in the data Agnes has, or wrong or missing in what is written down about it. It is either a fix to make, something someone must correct in the data or the documents, which goes to the owner of what it names when there is one and to the admins otherwise and never becomes memory; or knowledge, a rule a later answer must follow, which an admin may promote into a memory proposal.
+_Avoid_: Data gap, documentation bug, knowledge gap, Data Request (the data is not in Agnes)
+
+**Can't-Answer Report**:
+What an agent files when it cannot answer because something is missing: the question, what is missing and where it looked, never an answer. Each one goes to the queue for what is missing, such as a Data Request, and only its reporter and the admins see it.
+_Avoid_: IDK tool, gap report
+
+**Data Request**:
+A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. An admin resolves it as added, a duplicate of another request or declined.
+_Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
 Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
@@ -630,7 +654,7 @@ A question the organization has not decided, routed to the Decision Owners who m
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
 **Decision Owner**:
-A person who may record, supersede and retire Company Decisions and answer Decision Requests for one Memory Domain, by belonging to a group that holds Decision Rights on it; admins are Decision Owners everywhere. Curating a domain's knowledge does not make someone its Decision Owner.
+A person granted Decision Rights on a Memory Domain, through a group that holds them, who may record, supersede and retire Company Decisions and answer Decision Requests for it. Admins may do the same in every domain but are not Decision Owners unless they hold Decision Rights, so an admin's own statement never settles a Disputed Memory Item by itself. Curating a domain's knowledge does not make someone its Decision Owner.
 _Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
 
 **Decision Rights**:
@@ -819,6 +843,18 @@ _Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
 A person who holds a telemetry token and had a Claude Code or Codex session uploaded within the quiet window, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
 _Avoid_: stale telemetry (that is a Required Telemetry member with no session in N days), silent telemetry, dead telemetry
 
+**Telemetry Health**:
+The admin view of whether session telemetry reaches the instance for one period: what the receiver refused, how close it is to its limit, how far the usage reports are behind and who is covered. Its verdict is Refusing, Missing Events, Close to the limit or Nothing refused, and it says whether missing events are measured, so a good verdict never claims nothing was lost.
+_Avoid_: telemetry monitoring, telemetry dashboard (that is the page), data loss report
+
+**Request Outcome**:
+How the receiver answered one request carrying session telemetry: accepted, refused because every slot was busy or the database did not answer, refused for size or an undecodable body, turned away for its token, or left unanswered because the client gave up (the batch was stored or not confirmed). Counted per minute, per signal.
+_Avoid_: status code, result, response kind
+
+**Session Projection**:
+The worker job that rebuilds a telemetry session's usage rows (its turns, usage events and session summary) from the events received for it. With the `session_projection_incremental` switch on it re-reads only the events after the session's projection checkpoint, 15 minutes of event time behind the newest event it projected, and projects the whole session when it cannot prove the result equal; each job result names the path it took.
+_Avoid_: reprocess (the admin action that re-runs every projection), sync, rebuild
+
 **Merged Session**:
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
@@ -826,6 +862,14 @@ _Avoid_: duplicate session, combined session
 **Client OS**:
 The operating system a coding-agent client reports with its telemetry (`os.type`: `darwin`, `linux` or `windows`), kept on the session so sessions from one kind of machine can be told apart.
 _Avoid_: platform, device
+
+**Folder Fingerprint**:
+A hash of the path of the folder a coding-agent session runs in, sent with its telemetry or computed from an uploaded transcript's working directory, so Projects can count folders without storing the path. Pseudonymous: a guessable path can be hashed and matched.
+_Avoid_: folder hash, project id, anonymous folder
+
+**Telemetry Inbox**:
+Where Agnes keeps a batch of session telemetry between receiving it and processing it, when store-first ingest is on. The sender gets its answer once the batch is stored there; the worker then turns it into sessions and events and removes it. A batch that cannot be processed stays in it as failed for seven days and an admin sees it in the ingest status.
+_Avoid_: Inbox (that is a person's list of Notifications), queue, backlog, buffer
 
 ## Session Analysis
 
@@ -1007,6 +1051,14 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes. An Operator is not by that fact a Maintainer: a Maintainer is a member of the Maintainer group, which an Operator typically reaches through a service account.
 _Avoid_: Vendor, host admin, sysadmin
 
+**Identity-only policy**:
+A table access policy whose row filter reads no column of the table, only who is asking (their groups, email or user ID) and fixed values, and which passes the table's columns through unmasked. Each person therefore sees either every row or none, so a policy preview answers it with a Row verdict rather than sample rows. A policy that compares the person's groups with a column of the table is not one.
+_Avoid_: Group-only policy, table-level policy
+
+**Row verdict**:
+What a policy preview concludes for one person or group under an Identity-only policy: sees every row, or sees none, read from that persona's exact row count over the whole table. Never derived from a sample.
+_Avoid_: Verdict (alone), access result
+
 ## Administration
 
 How an admin shapes the instance itself, apart from who may reach what.
@@ -1094,6 +1146,10 @@ _Avoid_: MCP integration, connector, data source
 **Per-user MCP Source**:
 An MCP Source whose tools run with each person's own credential instead of one shared credential; each person connects it under My connections. Once it has enabled tools, the admin list shows its status as *Per user*, because whether it is connected depends on the person, not on the source.
 _Avoid_: personal source, user-scoped connection
+
+**MCP Source instructions**:
+The text an MCP Source's server sends Agnes when Agnes connects, telling the model how to use that server's tools. Agnes keeps the latest text and delivers it only once an admin has approved that exact text, labelled as coming from the source, and only to people and agents who can use the source's tools. A change upstream waits for a new approval while the approved text stays in use.
+_Avoid_: server instructions, source prompt, upstream instructions
 
 **Member Access**:
 An admin's standing rule on one MCP Source: these groups get every tool it offers, including tools found later when one of them connects their account. Write tools are included only when the admin allows them. Members of those groups can connect to the source before any of its tools are known.
@@ -1187,6 +1243,10 @@ _Avoid_: Activity feed, run log, daily report
 An agent used as a colleague that works without anyone typing to it: it starts from a schedule or a trigger, reports into the Agent Conversation or an Agent Topic of the person it works for, and, where the instance allows it, also sends that person one Slack direct message carrying only the conversation title and a link. It is not a separate kind of agent: any agent can run unattended, and the word describes how a run was started. Not the Personal Agent that watches a person's artifacts and wakes on its own batches of events (that one has its own settings and its own owner). Exists only where autonomous agents are turned on.
 _Avoid_: Background agent, bot, assistant (Agnes calls the thing a person talks to an agent), robot colleague
 
+**Agent Runtime**:
+Where an agent's unattended runs (agent API calls, schedules, triggers, delegations) execute, chosen per agent by its owner: sandbox, the default, starts a Chat Sandbox per run; tools only runs it inside Agnes with just the Agnes tools the agent reaches, under the same authority, approvals, limits and records. Conversations always use a Chat Sandbox, and tools only exists only where the in-process LLM runtime is on.
+_Avoid_: Engine (the kai engine and the native runner are engines), sandbox mode, provider (a sandbox provider runs sandboxes), headless mode
+
 **Agent Schedule**:
 A repeating run of one agent: a name, a cadence and a saved prompt. It runs as the agent's owner, so it belongs to the owner alone: only the owner, in an interactive session, can switch it on or off, run it now, edit or delete it, and nobody the agent is shared with sees it. It is not a digest setting (when a personal agent summarises for its person) or a scheduled post in a Chat Channel (run on the channel's shared access); each of those has its own owner and its own settings.
 _Avoid_: Routine, job (a job is one unit of background work), cron (that is one way to write a cadence), automation
@@ -1262,6 +1322,118 @@ _Avoid_: Hook, automation, subscription
 **Payload Filter**:
 The conditions a trigger checks against a delivery's JSON payload before starting a run. Every condition must hold; a delivery that fails one is recorded as ignored, starts no run and does not count toward the trigger's rate limit. Works alongside the event filter, which checks only the event type.
 _Avoid_: Rule, payload match, where clause
+
+## Workflows
+
+Processes written in a declarative language, stored as Artifacts, checked before they can run and run by Agnes with the rights of one named person.
+
+**Workflow**:
+A process written in the Agnes workflow language: a goal, a trigger, bindings and steps. It is a kind of Artifact, so it has versions, sharing and comments. Agents decide freely inside a step; the shape of the process and its goal are fixed by the definition. It is not an Agent Task and not a Report action.
+_Avoid_: Flow, pipeline, automation, playbook
+
+**Workflow Version**:
+One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.
+_Avoid_: Revision, draft, release
+
+**Workflow Activation**:
+The owner's confirmation that one Workflow Version may run with their rights. It pins the version and everything it depends on, and it stops being valid when the authority behind it changes, so it is made again after a consent changes or the workflow is handed over.
+_Avoid_: Publish, deploy, enable
+
+**Workflow Run**:
+One execution of an activated Workflow Version, started by hand, by a schedule or as a Nested Workflow. _(not built yet)_
+_Avoid_: Job, execution, instance
+
+**Workflow Step**:
+One unit of a Workflow: an agent step, a call, a human step, a nested workflow or a dedupe, arranged by do, switch, fork and for. Distinct from a Report action.
+_Avoid_: Task, node, stage
+
+**Workflow Lane**:
+One of the horizontal bands a Workflow's diagram is drawn in, grouping its steps by who or what kind of work does them: People (a manual start, person steps, person-only approvals), Agents (agent steps), Checks (switches, dedupe steps and agent or mixed approvals) and Actions (calls and nested workflows). A scheduled or webhook start and End sit between the lanes. It describes the drawing only; it never changes how a Workflow runs.
+_Avoid_: Swimlane (in user-facing text), column, track
+
+**Run Event**:
+A signed message Agnes sends to the one HTTPS address a Workflow's owner has set, when a root run starts, opens a new wait for a person or finishes. It carries ids, states, times and counts, never workflow text, and may arrive more than once or late, so a receiver dedupes on its event id and orders by its sequence.
+_Avoid_: Callback, notification, hook
+
+**Webhook Trigger**:
+A signed web address that starts a live run of a Workflow when another system calls it, after the owner arms it. The call's body becomes the run's input and is read as content, never as instructions; it can be repeated safely, and a call is limited per hour and by how many runs it may keep open.
+_Avoid_: Inbound hook, callback URL
+
+**Event Start**:
+A Workflow that starts by itself when something happens in another system; today a new Jira issue in one project of one Jira Cloud site, delivered through the Webhook Trigger the owner arms. The run's input is a short summary of the issue, read as content, never as instructions, and each issue starts one run at most.
+_Avoid_: Jira trigger, listener, poller
+
+**Rework Block**:
+A part of a Workflow that starts again from its first step when an approval inside it is rejected, with the rejection reason handed to its steps, up to a declared number of repeats. Writes it already sent are not sent again. Distinct from a loop, which repeats by its own rule rather than by a rejection.
+_Avoid_: Retry, redo, feedback loop
+
+**Action Contract**:
+The reviewed description of one outside action a call step may use: whether it reads or writes, whose credentials it uses, which fields choose its destination, what it accepts and returns, and how it may be retried. A call to anything without a contract is refused, and a changed contract is reported as drift.
+_Avoid_: Connector, integration, tool schema
+
+**Workflow Data Read**:
+A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches an agent step only as its input. An agent step never calls it as a tool.
+_Avoid_: Data tool, data access step
+
+**Validation Check**:
+The deterministic check of a Workflow definition before it is saved: its structure, references, destinations, approvals, loops, nesting and step profiles. Every problem comes back with a code and a place. Distinct from a rule inside a step that checks that step's output.
+_Avoid_: Lint, preflight
+
+**Readiness Check**:
+The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. It must be green, and every disclosure acknowledged, before the owner can activate.
+_Avoid_: Health check, preflight
+
+**Test Run**:
+A Workflow Run that sends nothing and shows what would have been sent. _(not built yet)_
+_Avoid_: Dry run, simulation
+
+**Workflow Approval**:
+A decision by a named person, or by an approver agent, on the exact content of one outside action; it is used once and expires. A timeout never counts as approval. It can only be approved or rejected, never edited: to change the content, reject it and fix the Workflow.
+_Avoid_: Sign-off, confirmation
+
+**Workflow Task**:
+A question a human step of a Workflow asks one named person. Only that person answers it, in their own signed-in session, in the shape the step declares; the run goes on with the answer. It expires if unanswered and is closed by a cancel or a handover. It is not a Workflow Approval, which decides one outside action.
+_Avoid_: To-do, assignment, ticket. The web app calls it a question: "Questions for you".
+
+**Workflow Consent**:
+Permission a person gives one Workflow to use their own connection for named operations and outputs, or to lend one of their own agents to run or approve named steps; lending also agrees that the agent's instructions are copied into the Workflow's runs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
+_Avoid_: Delegation, grant, impersonation
+
+**Sender Consent**:
+Permission a person gives one Workflow to send email in their name, tied to the exact recipients, the version of the email action and the data that can reach the email. It ends if any of them changes, and the person still approves each email's exact text.
+_Avoid_: Impersonation, delegation
+
+**Reply Mailbox**:
+The technical mailbox of an instance where replies to workflow emails arrive. A workflow reads it, read-only, for the direct replies to one email it sent; a reply proves the sender's domain passed a check, not who the person is.
+_Avoid_: Inbox, shared mailbox
+
+**Workflow Deputy**:
+A person the owner names, optionally until a date, to look after the Workflow's runs while the owner is away. A deputy never activates, never changes consents and never runs it under their own accounts; each thing a deputy does is recorded under their name and the owner is told.
+_Avoid_: Delegate, substitute, backup owner
+
+**Workflow Handover**:
+The owner giving a Workflow to another person. It is paused, its authority moves on, approvals and tasks waiting are cancelled, consents that do not allow succession end and deputies are removed; the new owner activates it again.
+_Avoid_: Transfer, reassignment
+
+**Workflow Watcher**:
+A person's agent that explains failures of the Workflows they own or look after, pauses a Workflow after repeated failures by a plain counter, and proposes fixes as new Workflow Versions; it never activates or approves anything.
+_Avoid_: Monitor, supervisor
+
+**Nested Workflow**:
+An activated Workflow with the same owner that another Workflow runs as one of its steps, pinned by digest, to a depth of three and never in a loop.
+_Avoid_: Sub-workflow, child flow
+
+**Step Profile**:
+The sandbox template and limits an agent step asks for. It can only narrow what the agent already has: omitted values are inherited, numbers take the smaller, hosts only shrink, and the template must be one an admin allows.
+_Avoid_: Step sandbox, step config
+
+**Outcome Unknown**:
+The state of an outside action whose result Agnes cannot tell: the request may or may not have been accepted. Nothing is sent again by itself; a person or a reconciliation decides. _(not built yet)_
+_Avoid_: Timeout, failed (these state something known)
+
+**Designer Agent**:
+The agent that writes a Workflow from a conversation, a template or another process description, for a person to review. It never activates what it writes.
+_Avoid_: Builder agent, workflow generator
 
 ## Usage
 
@@ -1362,6 +1534,10 @@ _Avoid_: Status (that word is the editorial label), enabled, entitlement
 ## Support Mirror
 
 An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back.
+
+**Follow-up Ticket**:
+The ticket an issue report moves to when someone replies after support closed its ticket for good. The same report keeps its number and thread; the closed ticket stays linked to the new one, and the report shows the keys it moved through ("follows AGNES-17"). A ticket that is only resolved, not closed, takes the reply itself.
+_Avoid_: Reopened ticket (the closed ticket stays closed), new report (the report is the same), rebind (the contract operation's name, not a word for users)
 
 **Ignored Change**:
 A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.

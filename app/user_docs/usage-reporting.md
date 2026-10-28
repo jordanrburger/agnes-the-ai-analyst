@@ -40,7 +40,9 @@ receiver can tell instances apart.
 - You send a message in chat: which surface it came from (web, Slack, Teams, the
   API, MCP) and its length.
 - An answer ends: whether it completed, failed, was cancelled or ran out of
-  budget, how long it took, how many tokens went in and out, and the model.
+  budget, how long it took, how long until the first words appeared, how many
+  tokens went in and out, and the model. A question that never gets an answer is
+  recorded as not answered after 30 minutes.
 - You rate an answer up or down.
 
 **Artifacts**
@@ -64,7 +66,9 @@ receiver can tell instances apart.
 - An MCP tool is called: the tool's name, how long it took, whether it worked and
   which client made the call. The arguments are never recorded, only a
   fingerprint of them, so repeated calls can be recognized. When an agent
-  makes the call for a person, the person is recorded as a hashed id.
+  makes the call for a person, the person is recorded as a hashed id. A call
+  made while {{ brand }} chat is answering carries the id of that answer, so a
+  tool call can be matched to the answer it was part of.
 
 **Coding-agent sessions**
 

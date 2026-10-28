@@ -1,13 +1,15 @@
-"""Rebuild ``usage_turn_days``, the per-day rollup of ``usage_turns`` (migration
-``0393_usage_turn_days``), on an instance whose ``usage_turns`` was too large
-for the migration to populate in place.
+"""Rebuild ``usage_turn_days``, the per-day rollup of ``usage_turns`` (migrations
+``0393_usage_turn_days``, ``0409_usage_turn_days_model`` and
+``0418_usage_turn_days_long_prompt``), on an instance whose
+``usage_turns`` was too large for the migration to populate in place.
 
 Postgres only. Run it once, off-peak, from inside the app container::
 
     python scripts/backfill_usage_turn_days.py [--batch-size 500]
 
-Recomputes the rollup one batch of session files at a time, one short
-transaction per batch, under the same per-file lock the writers take, so it is
+Recomputes each session file's long-prompt marks and its rollup one batch of
+session files at a time, one short transaction per batch, under the same
+per-file lock the writers take, so it is
 idempotent and safe to interrupt, re-run, or run while sessions are being
 processed. Activity reads stay correct throughout: a session file not yet
 rolled up is read from ``usage_turns``.

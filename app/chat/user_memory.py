@@ -80,7 +80,7 @@ def _session(session_id: str) -> Any:
 def _agent(agent_id: str) -> dict[str, Any] | None:
     from src.repositories import agents_repo
 
-    return agents_repo().get_by_id(agent_id)
+    return agents_repo().get_by_id(agent_id, include_managed=True)
 
 
 _ORGANIZATION_MESSAGE = (
@@ -242,6 +242,13 @@ _LOCAL_SUGGESTED_MESSAGE = (
 )
 
 
+def _refused(exc: Any) -> dict[str, Any]:
+    refused: dict[str, Any] = {"ok": False, "code": exc.code}
+    if exc.hint:
+        refused["hint"] = exc.hint
+    return refused
+
+
 def _remember_from_local(
     caller: dict[str, Any],
     *,
@@ -269,7 +276,7 @@ def _remember_from_local(
             surface="mcp",
         )
     except MemoryWriteRefused as exc:
-        return {"ok": False, "code": exc.code}
+        return _refused(exc)
     message = (
         _LOCAL_SUGGESTED_MESSAGE if written["status"] == "suggested" else _LOCAL_SAVED_MESSAGE.format(id=written["id"])
     )
@@ -349,7 +356,7 @@ def remember_from_chat(
             confirm_line=True,
         )
     except MemoryWriteRefused as exc:
-        return {"ok": False, "code": exc.code}
+        return _refused(exc)
     message = _ORGANIZATION_MESSAGE if written.get("scope") == "organization" else _OUTCOME_MESSAGES[written["status"]]
     return {
         "ok": True,

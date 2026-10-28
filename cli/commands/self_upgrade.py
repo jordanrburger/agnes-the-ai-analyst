@@ -3,15 +3,19 @@ roll back on failure."""
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import importlib.util
 import json
 import os
+import platform
 import re
 import shutil
 import site
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import Optional, Union
 from urllib.parse import urlparse
@@ -21,15 +25,17 @@ import typer
 from cli.config import _config_dir, get_server_url
 from cli.lib.hooks import maybe_refresh_claude_hooks
 from cli.lib.windows_install import (
+    AGNES_UV_DIRS,
     agnes_uv_env,
     container_only_family,
     package_family,
     path_is_within,
+    repair_command,
     unredirected_path,
     user_profile,
 )
 from cli.update_check import UpdateInfo, check, format_outdated_notice
-from cli.upgrade_status import record_outcome, stage_pending_hint
+from cli.upgrade_status import MAX_REASON_LEN, record_outcome, stage_pending_hint
 from cli.win_app_control import block_reason, is_app_control_block
 from cli.win_app_control import hint as app_control_hint
 
@@ -270,7 +276,7 @@ def _uv_tool_bin_path() -> Optional[Path]:
     bin_dir: Optional[Path] = None
     try:
         out = subprocess.run(
-            ["uv", "tool", "dir", "--bin"],
+            [_uv_executable() or "uv", "tool", "dir", "--bin"],
             capture_output=True,
             text=True,
             timeout=5,
@@ -371,6 +377,8 @@ def _python_is_uv_tool_install() -> bool:
     (``No module named pip``). ``sys.prefix`` is the real venv dir and is not a
     symlink to elsewhere, so it stays inside the uv tree.
     """
+    if _uv_receipt()[0]:
+        return True
     if not shutil.which("uv"):
         return False
     if _in_agnes_uv_tool_dir():
@@ -409,10 +417,69 @@ def _in_agnes_uv_tool_dir() -> bool:
     return sys.platform == "win32" and path_is_within(sys.prefix, _agnes_uv_dirs()["UV_TOOL_DIR"])
 
 
-def _uv_env() -> dict[str, str] | None:
-    if not _in_agnes_uv_tool_dir():
+def _uv_receipt() -> tuple[bool, str | None]:
+    return _read_uv_receipt(sys.prefix)
+
+
+@functools.cache
+def _read_uv_receipt(prefix: str) -> tuple[bool, str | None]:
+    receipt = Path(prefix) / "uv-receipt.toml"
+    if not receipt.is_file():
+        return False, None
+    return True, _receipt_bin_dir(receipt)
+
+
+def _receipt_bin_dir(receipt: Path) -> str | None:
+    try:
+        tool = tomllib.loads(receipt.read_text(encoding="utf-8")).get("tool")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
-    return {**os.environ, **_agnes_uv_dirs()}
+    entrypoints = tool.get("entrypoints") if isinstance(tool, dict) else None
+    if not isinstance(entrypoints, list):
+        return None
+    for entry in entrypoints:
+        path = entry.get("install-path") if isinstance(entry, dict) else None
+        if isinstance(path, str) and path:
+            return os.path.dirname(path)
+    return None
+
+
+def _uv_executable() -> str | None:
+    if shutil.which("uv"):
+        return "uv"
+    _, receipt_bin = _uv_receipt()
+    if sys.platform == "win32":
+        name, agnes_bin = "uv.exe", _agnes_uv_dirs()["UV_TOOL_BIN_DIR"]
+    else:
+        name, agnes_bin = "uv", str(Path.home().joinpath(*AGNES_UV_DIRS["UV_TOOL_BIN_DIR"]))
+    for bin_dir in filter(None, (receipt_bin, agnes_bin)):
+        candidate = os.path.join(bin_dir, name)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _uv_on_path(uv: str) -> dict[str, str]:
+    if shutil.which("uv"):
+        return {}
+    return {"PATH": os.pathsep.join(filter(None, [os.path.dirname(uv), os.environ.get("PATH", "")]))}
+
+
+def _uv_env() -> dict[str, str] | None:
+    dirs: dict[str, str] = {}
+    has_receipt, bin_dir = _uv_receipt()
+    if _in_agnes_uv_tool_dir():
+        dirs = _agnes_uv_dirs()
+    elif has_receipt:
+        dirs = {"UV_TOOL_DIR": str(Path(sys.prefix).parent)}
+        if bin_dir:
+            dirs["UV_TOOL_BIN_DIR"] = bin_dir
+    uv = _uv_executable()
+    if uv:
+        dirs.update(_uv_on_path(uv))
+    if not dirs:
+        return None
+    return {**os.environ, **dirs}
 
 
 def _is_editable_install() -> bool:
@@ -494,8 +561,28 @@ def _running_base_python() -> str:
     return f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
+def _is_intel_mac() -> bool:
+    return sys.platform == "darwin" and platform.machine() == "x86_64"
+
+
 def _uv_tool_install(target: str) -> list[str]:
-    return ["uv", "tool", "install", "--force", "--python", _running_base_python(), target]
+    no_build = ["--no-build-package", "cryptography"] if _is_intel_mac() else []
+    uv = _uv_executable() or "uv"
+    return [uv, "tool", "install", "--force", "--python", _running_base_python(), *no_build, target]
+
+
+def _pip_install(target: str, *, user: bool) -> list[str]:
+    only_binary = ["--only-binary", "cryptography"] if _is_intel_mac() else []
+    return [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--force-reinstall",
+        *only_binary,
+        *(["--user"] if user else []),
+        target,
+    ]
 
 
 def _install_with_uv(download_url: str, *, quiet: bool) -> int:
@@ -519,11 +606,7 @@ def _install_with_pip(download_url: str, *, quiet: bool, user: bool = False) -> 
         rc = subprocess.run(["curl", "-fsSL", "-o", str(wheel_path), download_url], stdout=out).returncode
         if rc != 0:
             return rc
-        cmd = [sys.executable, "-m", "pip", "install", "--force-reinstall"]
-        if user:
-            cmd.append("--user")
-        cmd.append(str(wheel_path))
-        return subprocess.run(cmd, stdout=out).returncode
+        return subprocess.run(_pip_install(str(wheel_path), user=user), stdout=out).returncode
 
 
 def _download_wheel(url: str, dest_dir: Path, *, quiet: bool) -> Optional[Path]:
@@ -546,11 +629,7 @@ def _install_local_wheel(wheel: Path, *, method: str, quiet: bool, user: bool) -
     out = subprocess.DEVNULL if quiet else None
     if method == "uv":
         return subprocess.run(_uv_tool_install(str(wheel)), stdout=out, env=_uv_env()).returncode
-    cmd = [sys.executable, "-m", "pip", "install", "--force-reinstall"]
-    if user:
-        cmd.append("--user")
-    cmd.append(str(wheel))
-    return subprocess.run(cmd, stdout=out).returncode
+    return subprocess.run(_pip_install(str(wheel), user=user), stdout=out).returncode
 
 
 def _helper_interpreter() -> Optional[str]:
@@ -601,7 +680,7 @@ def _spawn_windows_deferred_update(
     place). Returns True if the helper was spawned; False if we couldn't stage
     safely — the caller then fails safe and never attempts the corrupting
     in-place swap."""
-    if not shutil.which("uv"):
+    if not _uv_executable():
         return False
     py = _helper_interpreter()
     if py is None:
@@ -716,9 +795,9 @@ def relocate_out_of_package(*, quiet: bool) -> dict | None:
         return None
     if _deferred_update_pending():
         return _relocation_row("staged", f"agnes is already moving out of the private folder of {family}")
-    uv = shutil.which("uv")
+    uv = shutil.which("uv") or _uv_executable()
     if not uv:
-        return _relocation_failed(f"agnes lives in the private folder of {family} and uv is not on PATH")
+        return _relocation_failed(f"agnes lives in the private folder of {family} and uv was not found")
     info = _resolve_info(force=True)
     if isinstance(info, _Redirected):
         record_outcome(success=False, reason=info.reason)
@@ -737,7 +816,7 @@ def relocate_out_of_package(*, quiet: bool) -> dict | None:
             f"the running {info.installed}, so it moves once the server serves {info.installed} or newer",
         )
     dirs = _agnes_uv_dirs()
-    env = {**os.environ, **dirs}
+    env = {**os.environ, **dirs, **_uv_on_path(uv)}
     python = _relocation_python(env)
     _share_uv(uv, Path(dirs["UV_TOOL_BIN_DIR"]))
     if not _spawn_windows_deferred_update(
@@ -971,6 +1050,69 @@ def _live_installed_version() -> str | None:
     return tokens[1]
 
 
+def _bootstrap_recovery_cmd() -> str:
+    if sys.platform == "win32":
+        return repair_command(get_server_url())
+    return f"curl -fsSL {get_server_url().rstrip('/')}/cli/install.sh | bash"
+
+
+def _roll_back(prior_meta: dict, prior_url: str | None, failed_url: str, method: str, user: bool) -> str:
+    version = prior_meta.get("version")
+    cached = _cached_wheel_for(prior_meta)
+    if cached is not None:
+        sys.stderr.write(f"  rolling back to cached {version}\n")
+        rb_rc = _install_local_wheel(cached, method=method, quiet=True, user=user)
+    elif prior_url and prior_url != failed_url:
+        sys.stderr.write(f"  no cached wheel; rolling back via URL {prior_url}\n")
+        rb_rc = (
+            _install_with_uv(prior_url, quiet=True)
+            if method == "uv"
+            else _install_with_pip(prior_url, quiet=True, user=user)
+        )
+    else:
+        sys.stderr.write("  no usable cached wheel for rollback; skipped.\n")
+        return _recovery_hint("no rollback wheel")
+    if rb_rc != 0:
+        sys.stderr.write(f"  rollback ALSO failed (rc={rb_rc}); CLI is in a broken state.\n")
+        return _recovery_hint("rollback failed")
+    if version:
+        restored, detail = _smoke_test_new_binary(method, expected_version=version, user=user)
+        if not restored:
+            sys.stderr.write(f"  rolled-back binary failed smoke test ({detail}); CLI is in a broken state.\n")
+            return _recovery_hint("rollback failed")
+    return f"rolled back to {version}" if version else "rolled back to the previous version"
+
+
+def _install_refusal(method: str) -> tuple[str, str] | None:
+    if method == "uv-tool":
+        if _uv_executable() is not None:
+            return None
+        return (
+            "agnes is a uv tool install and uv was not found",
+            "install uv (https://docs.astral.sh/uv/), then run `agnes self-upgrade`",
+        )
+    if not _pip_available():
+        return "the Python environment agnes runs in has no pip", _bootstrap_recovery_cmd()
+    return None
+
+
+def _pip_available() -> bool:
+    return importlib.util.find_spec("pip") is not None
+
+
+def _with_recovery(outcome: str, recovery: str) -> str:
+    reason = f"{outcome}; recover with {recovery}"
+    if len(reason) <= MAX_REASON_LEN:
+        return reason
+    return f"{outcome}; reinstall the CLI with the guided setup on the How it works page"
+
+
+def _recovery_hint(outcome: str) -> str:
+    recovery = _bootstrap_recovery_cmd()
+    sys.stderr.write(f"  Manual recovery: {recovery}\n")
+    return _with_recovery(outcome, recovery)
+
+
 def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool, force: bool = False) -> int:
     from filelock import FileLock, Timeout
 
@@ -1036,17 +1178,23 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
         record_outcome(success=False, reason="editable install: self-upgrade refused")
         return _INSTALL_FAIL
     if method == "system":
-        server = get_server_url().rstrip("/")
         sys.stderr.write(
             "agnes self-upgrade: refusing to modify a system/base Python "
             "(sys.prefix == sys.base_prefix). Reinstall into a managed "
-            f"environment: curl -fsSL {server}/cli/install.sh | bash\n"
+            f"environment: {_bootstrap_recovery_cmd()}\n"
         )
         record_outcome(success=False, reason="system python: self-upgrade refused")
         return _INSTALL_FAIL
 
     is_user = bool(ctx.get("user"))
     smoke_method = "uv" if method == "uv-tool" else "pip"
+
+    refusal = _install_refusal(method)
+    if refusal is not None:
+        reason, recovery = refusal
+        sys.stderr.write(f"agnes self-upgrade: nothing installed: {reason} ({sys.prefix}). Recover with: {recovery}\n")
+        record_outcome(success=False, reason=_with_recovery(f"nothing installed: {reason}", recovery))
+        return _INSTALL_FAIL
 
     # WINDOWS + uv-tool: a running .exe and its loaded DLLs are locked, so
     # `uv tool install --force` fails removing the venv (os error 5) and a
@@ -1063,11 +1211,9 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
                     err=True,
                 )
             return _INSTALL_STAGED
-        server = get_server_url().rstrip("/")
         sys.stderr.write(
             "agnes self-upgrade: could not stage the Windows deferred update; "
-            "leaving the current install untouched. Recover with "
-            f"curl -fsSL {server}/cli/install.sh | bash\n"
+            f"leaving the current install untouched. Recover with {_bootstrap_recovery_cmd()}\n"
         )
         record_outcome(success=False, reason="windows: deferred-update staging failed")
         return _INSTALL_FAIL
@@ -1117,7 +1263,13 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
 
     if rc != 0:
         sys.stderr.write(f"agnes self-upgrade: install failed with exit {rc}\n")
-        record_outcome(success=False, reason=f"install rc={rc} ({method})")
+        still_ok, _ = _smoke_test_new_binary(smoke_method, expected_version=info.installed, user=is_user)
+        if still_ok:
+            state = f"agnes {info.installed} still installed"
+        else:
+            sys.stderr.write("  the failed install removed agnes.\n")
+            state = f"agnes was removed; {_roll_back(prior_meta, prior_url, info.download_url, smoke_method, is_user)}"
+        record_outcome(success=False, reason=f"install rc={rc} ({method}); {state}")
         return _INSTALL_FAIL
 
     ok, detail = _smoke_test_new_binary(smoke_method, expected_version=info.latest, user=is_user)
@@ -1130,32 +1282,8 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
             # unsigned trampoline, so it cannot be relied on — say what this
             # is and what the operator can actually do about it (#2342).
             sys.stderr.write(app_control_hint())
-        server = get_server_url().rstrip("/")
-        bootstrap_recovery = f"  Manual recovery: curl -fsSL {server}/cli/install.sh | bash\n"
-        cached = _cached_wheel_for(prior_meta)
-        if cached is not None:
-            sys.stderr.write(f"  rolling back to cached {prior_meta.get('version')}\n")
-            rb_rc = _install_local_wheel(cached, method=smoke_method, quiet=True, user=is_user)
-            if rb_rc != 0:
-                sys.stderr.write(f"  rollback ALSO failed (rc={rb_rc}); CLI is in a broken state.\n")
-                sys.stderr.write(bootstrap_recovery)
-        elif prior_url and prior_url != info.download_url:
-            # No cached artifact (e.g. upgraded from a pre-cache version) — fall
-            # back to the recorded URL. It may 404 if the server rotated its
-            # wheel; that surfaces below and the recovery hint is printed.
-            sys.stderr.write(f"  no cached wheel; rolling back via URL {prior_url}\n")
-            rb_rc = (
-                _install_with_uv(prior_url, quiet=True)
-                if smoke_method == "uv"
-                else _install_with_pip(prior_url, quiet=True, user=is_user)
-            )
-            if rb_rc != 0:
-                sys.stderr.write(f"  rollback ALSO failed (rc={rb_rc}); CLI is in a broken state.\n")
-                sys.stderr.write(bootstrap_recovery)
-        else:
-            sys.stderr.write("  no usable cached wheel for rollback; skipped.\n")
-            sys.stderr.write(bootstrap_recovery)
-        record_outcome(success=False, reason=f"smoke: {detail}")
+        rolled = _roll_back(prior_meta, prior_url, info.download_url, smoke_method, is_user)
+        record_outcome(success=False, reason=f"{rolled}; smoke: {detail}")
         return _INSTALL_FAIL
 
     # Success: record the wheel cache entry. If we already staged the wheel

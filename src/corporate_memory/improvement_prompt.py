@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from src.corporate_memory.retrieval import Candidate
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 
 DECISION_ACTIONS = ("create", "update", "retire", "resolve_conflict", "attach", "no_change")
 STATEMENT_RULE = "rule"
@@ -107,6 +108,12 @@ def _domain_line(domain: dict) -> str:
     )
 
 
+def _reported_item_line(signal: dict) -> list[str]:
+    if signal.get("source") != ITEM_REPORT_SOURCE or not signal.get("thread_id"):
+        return []
+    return [f"- reports a problem with the existing memory item [item {collapse(signal.get('thread_id'))}]"]
+
+
 def build_decision_prompt(signal: dict, ranked: Sequence[tuple[Candidate, float]], domains: Sequence[dict]) -> str:
     items = [c for c, _ in ranked if c.kind == "item"]
     proposals = [c for c, _ in ranked if c.kind == "proposal"]
@@ -118,6 +125,7 @@ def build_decision_prompt(signal: dict, ranked: Sequence[tuple[Candidate, float]
         f"- kind: {collapse(signal.get('signal_kind'))}",
         f"- subject: {collapse(signal.get('subject'))}",
         f"- statement: {collapse(signal.get('statement'))}",
+        *_reported_item_line(signal),
         f'- supporting quote: "{collapse(signal.get("evidence_quote"))}"',
         f"- entities: {entities or 'none'}",
         f"- audience hint: {collapse(signal.get('audience_hint')) or 'unknown'}",

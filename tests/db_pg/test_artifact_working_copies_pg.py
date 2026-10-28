@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import threading
 from io import BytesIO
 
@@ -454,7 +455,7 @@ def _code_path(env, wc) -> str:
 def _page_title(html: str) -> str:
     import re
 
-    found = re.search(r"<title>(.*?)</title>", html, re.S)
+    found = re.search(r"<title>(.*?)</title>", html, re.DOTALL)
     assert found is not None
     return found.group(1).strip()
 
@@ -526,6 +527,25 @@ def test_preview_equals_the_published_page_for_an_existing_artifact(env, reader)
     html = service().read_html_text(first["artifact_id"], published["version"])
     assert "<title>A different heading</title>" in html and "data:font/woff2;base64," in html
     assert page.text.startswith(html)
+
+
+def test_an_illustration_saves_reopens_and_publishes_unchanged(env, reader):
+    import json
+    from pathlib import Path
+
+    from src.artifacts import diagram_svg
+    from src.artifacts.service import service
+
+    cases = json.loads((Path(__file__).parents[1] / "fixtures" / "diagram_svg_cases.json").read_text(encoding="utf-8"))
+    svg = next(entry["svg"] for entry in cases if entry["name"].startswith("an illustration with"))
+    figure = diagram_svg.build_figure("Sunrise", svg)
+    wc = _new(env, markdown=f"# Plan\n\n{figure}\n\nafter")
+    reopened = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"])
+    assert reopened.status_code == 200 and figure in reopened.json()["markdown"]
+    page = reader.get(_code_path(env, wc))
+    published = _publish(env, wc).json()
+    html = service().read_html_text(published["artifact_id"], published["version"])
+    assert figure in html and page.text.startswith(html)
 
 
 def test_preview_redemption_rechecks_the_switch(env, reader, switch):
@@ -951,3 +971,186 @@ def test_the_publish_route_has_its_own_small_body_cap(env):
     ok = _publish(env, wc, snapshot_cover=large)
     assert ok.status_code == 200, ok.text
     assert _version_cover(ok.json()["artifact_id"], 1)[0] is not None
+
+
+def _chat_svc():
+    from types import SimpleNamespace
+
+    from src.repositories import artifact_working_copies_repo
+
+    return SimpleNamespace(repo=artifact_working_copies_repo())
+
+
+def _store_turn(wc, generation, n=1, owner="analyst1", **over):
+    from src.artifacts import editor_assistant_chat as chat
+
+    turn = chat.make_turn(
+        turn_id=over.pop("turn_id", f"t{n}"),
+        kind=over.pop("kind", "rewrite"),
+        asked=over.pop("asked", f"ask {n}"),
+        answered=over.pop("answered", f"answer {n}"),
+        proposal=over.pop("proposal", f"proposal {n}"),
+    )
+    return chat.record_turn(_chat_svc(), owner, wc["id"], generation, turn) == chat.SAVED
+
+
+def _chat_of(env, wc, who="owner"):
+    return env["c"].get(f"{BASE}/{wc['id']}/assist/chat", headers=env[who])
+
+
+def test_publishing_clears_the_saved_conversation_and_a_retry_of_that_revision_keeps_a_newer_one(env):
+    wc = _new(env)
+    assert _chat_of(env, wc).json() == {"generation": 0, "turns": []}
+    assert _store_turn(wc, 0)
+    assert [t["turn_id"] for t in _chat_of(env, wc).json()["turns"]] == ["t1"]
+
+    assert _publish(env, wc).status_code == 200
+    after = _chat_of(env, wc).json()
+    assert after == {"generation": 1, "turns": []}
+
+    assert _store_turn(wc, 1, n=2)
+    retried = _publish(env, wc)
+    assert retried.status_code == 200
+    kept = _chat_of(env, wc).json()
+    assert kept["generation"] == 1 and [t["turn_id"] for t in kept["turns"]] == ["t2"]
+
+    later = _save(env, wc, markdown="# Plan\n\nsecond draft")
+    assert later.status_code == 200
+    assert _publish(env, later.json()).status_code == 200
+    assert _chat_of(env, wc).json() == {"generation": 2, "turns": []}
+
+
+def test_a_failed_publish_leaves_the_conversation_alone(env):
+    wc = _new(env)
+    assert _store_turn(wc, 0)
+    _save(env, wc, markdown="# Plan\n\nnewer")
+    stale = _publish(env, wc)
+    assert stale.status_code == 409
+    assert _chat_of(env, wc).json()["generation"] == 0
+    assert len(_chat_of(env, wc).json()["turns"]) == 1
+
+
+def test_a_publish_that_went_live_but_lost_its_receipt_clears_the_conversation_when_it_is_recorded(env):
+    from src.repositories import artifact_working_copies_repo
+
+    wc = _new(env)
+    first = _publish(env, wc)
+    assert first.status_code == 200
+    with artifact_working_copies_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_working_copies SET artifact_id = NULL, base_version = NULL, "
+                "published_revision = NULL, published_version = NULL WHERE id = :id"
+            ),
+            {"id": wc["id"]},
+        )
+    assert _store_turn(wc, 1)
+    assert [t["turn_id"] for t in _chat_of(env, wc).json()["turns"]] == ["t1"]
+
+    recovered = _publish(env, wc)
+    assert recovered.status_code == 200
+    assert _chat_of(env, wc).json() == {"generation": 2, "turns": []}
+
+
+def test_two_concurrent_appends_both_survive(env):
+    wc = _new(env)
+    barrier = threading.Barrier(8)
+    saved: list[bool] = []
+
+    def append(n: int) -> None:
+        barrier.wait()
+        saved.append(_store_turn(wc, 0, n=n))
+
+    threads = [threading.Thread(target=append, args=(n,)) for n in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert all(saved)
+    assert sorted(t["turn_id"] for t in _chat_of(env, wc).json()["turns"]) == sorted(f"t{n}" for n in range(8))
+
+
+def test_the_same_turn_id_is_saved_once(env):
+    wc = _new(env)
+    assert _store_turn(wc, 0, turn_id="same") and _store_turn(wc, 0, turn_id="same", answered="again")
+    turns = _chat_of(env, wc).json()["turns"]
+    assert [t["turn_id"] for t in turns] == ["same"] and turns[0]["answered"] == "answer 1"
+
+
+def test_a_turn_for_an_old_generation_is_not_saved_and_a_discarded_copy_is_not_recreated(env):
+    from src.repositories import artifact_working_copies_repo
+
+    wc = _new(env)
+    cleared = env["c"].delete(f"{BASE}/{wc['id']}/assist/chat", headers=env["owner"])
+    assert cleared.status_code == 200 and cleared.json() == {"generation": 1}
+    assert _store_turn(wc, 0) is False
+    assert _chat_of(env, wc).json() == {"generation": 1, "turns": []}
+    assert _store_turn(wc, None) is False
+
+    assert env["c"].delete(f"{BASE}/{wc['id']}", headers=env["owner"]).status_code == 204
+    assert _store_turn(wc, 1) is False
+    assert artifact_working_copies_repo().get(wc["id"]) is None
+
+
+def test_the_saved_conversation_is_bounded_by_turns_and_bytes(env):
+    wc = _new(env)
+    for n in range(60):
+        assert _store_turn(wc, 0, n=n, proposal="x")
+    turns = _chat_of(env, wc).json()["turns"]
+    assert len(turns) == 50 and turns[0]["turn_id"] == "t10" and turns[-1]["turn_id"] == "t59"
+
+    big = _new(env)
+    for n in range(40):
+        assert _store_turn(big, 0, n=n, proposal="é" * 8000)
+    kept = _chat_of(env, big).json()["turns"]
+    assert 1 <= len(kept) < 40 and kept[-1]["turn_id"] == "t39"
+    assert len(json.dumps(kept, ensure_ascii=False).encode()) <= 200_000
+    assert all(len(t["proposal"]) <= 8000 for t in kept)
+
+
+def test_saving_the_document_does_not_touch_the_conversation_and_chat_writes_do_not_touch_the_revision(env):
+    wc = _new(env)
+    assert _store_turn(wc, 0)
+    saved = _save(env, wc, markdown="# Plan\n\nedited")
+    assert saved.status_code == 200
+    assert len(_chat_of(env, wc).json()["turns"]) == 1
+    before = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()
+    assert _store_turn(wc, 0, n=2)
+    env["c"].delete(f"{BASE}/{wc['id']}/assist/chat", headers=env["owner"])
+    after = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()
+    assert (after["revision"], after["updated_at"]) == (before["revision"], before["updated_at"])
+    assert "assistant_chat" not in after
+
+
+def test_nobody_else_and_no_agent_can_read_or_clear_a_conversation(env):
+    wc = _new(env)
+    assert _store_turn(wc, 0)
+    for who in ("other",):
+        assert _chat_of(env, wc, who).status_code == 404
+        assert env["c"].delete(f"{BASE}/{wc['id']}/assist/chat", headers=env[who]).status_code == 404
+    agent = AgentPrincipal(
+        session_id="s1",
+        agent_id="agent-1",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={},
+        caller_user_id="analyst1",
+        caller_email="analyst@test.com",
+    )
+    env["c"].app.dependency_overrides[get_current_user] = lambda: agent
+    try:
+        assert _chat_of(env, wc).status_code == 403
+        assert env["c"].delete(f"{BASE}/{wc['id']}/assist/chat", headers=env["owner"]).status_code == 403
+    finally:
+        env["c"].app.dependency_overrides.pop(get_current_user, None)
+    assert [t["turn_id"] for t in _chat_of(env, wc).json()["turns"]] == ["t1"]
+
+
+def test_the_chat_routes_answer_like_their_siblings_when_the_switch_is_off(env, switch):
+    wc = _new(env)
+    assert _store_turn(wc, 0)
+    switch["on"] = False
+    read = _chat_of(env, wc)
+    cleared = env["c"].delete(f"{BASE}/{wc['id']}/assist/chat", headers=env["owner"])
+    for answer in (read, cleared):
+        assert answer.status_code == 404 and answer.json()["detail"]["error"] == "artifact_web_editor_disabled"
+    switch["on"] = True
+    assert len(_chat_of(env, wc).json()["turns"]) == 1

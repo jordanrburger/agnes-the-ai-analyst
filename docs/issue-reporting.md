@@ -152,7 +152,16 @@ and one that fails is logged and never fails the push.
 
 Admins are told about each waiting report through the admin-queue
 notifications (`app/services/admin_queue_notify.py`): the report's title,
-then its tracker key or "Report #N", then the reporter. The report's `kind`
+then its tracker key or "Report #N", then the reporter. A report waits on an
+admin while it is not resolved (`src/repositories/admin_queue_items_pg.py`,
+the `issue_reports` queue), and the `/admin` "Needs you" count reads the same
+predicate. With the rollout switch `admin_queue_skips_linked_reports` on
+(`features.admin_queue_skips_linked_reports`, off by default, #5736), a report
+with an `external_key` does not wait: the support tracker handles it, an item
+already open for it is marked handled with "Sent to the support tracker", and
+clearing the link on a still-open report brings it back as new. Linking, a
+push from the tracker and an unlink each ask for a queue refresh, so the item
+follows within seconds. The report's `kind`
 is not shown: the report surfaces never set it, so it is `bug` on nearly
 every report. The column and the API field stay.
 
@@ -163,26 +172,90 @@ comment thread, and a box to add a comment. It is a static page: everything
 on it comes from the same JSON API the CLI and MCP tools use below, fetched
 client-side — there is no separate web-only endpoint.
 
-**A closed report takes no more replies.** When the support tracker closes
-a report for good (it pushes `replies_closed`, see
-[`api-reference.md`](api-reference.md) under `/api/support/changes`), the
-report stays **Resolved**, its panel's badge row adds **Replies closed**, and
-its reply box is replaced by an info alert: "This report is closed. If you
-still need help, report a new problem.", with a **Report a new problem**
-button under it that closes the report's panel and opens the same **Report a
-problem** dialog as everywhere else, with nothing prefilled. The admin's
-report panel shows the same badge and an alert reading "This report is closed
-in the support tracker, so replies are turned off." instead, with no button. The API refuses a comment or a comment upload on such a report
-with `409 replies_closed`, for the reporter and for an admin, so `agnes issue
-comment`, `agnes admin issue reply` and the MCP comment tools say the same; a
-panel that meets the refusal shows it and swaps the reply box for the notice.
-A resolved report the tracker has not closed keeps taking replies, and a
-reply there reopens it. A comment posted moments before the close arrived is
-still sent, but a file uploaded onto it after the close is refused, so the
-comment goes without it. `agnes issue show` prints `replies closed` in its
-header line. Clearing the external link (`POST
+**A reply on a closed ticket.** When the support tracker closes a ticket for
+good it pushes `replies_closed` (see [`api-reference.md`](api-reference.md)
+under `/api/support/changes`). What a reply does then depends on the rollout
+switch `issue_reply_follow_up` (`features.issue_reply_follow_up`, off by
+default; turn it on only once the support intake answers `op: "rebind"`).
+
+With the switch off, a closed report takes no more replies. The report stays
+**Resolved**, its panel's badge row adds **Replies closed**, and its reply box
+is replaced by an info alert: "This report is closed. If you still need help,
+report a new problem.", with a **Report a new problem** button under it that
+closes the report's panel and opens the same **Report a problem** dialog as
+everywhere else, with nothing prefilled. The admin's report panel shows the
+same badge and an alert reading "This report is closed in the support tracker,
+so replies are turned off." instead, with no button. The API refuses a comment
+or a comment upload on such a report with `409 replies_closed`, for the
+reporter and for an admin, so `agnes issue comment`, `agnes admin issue reply`
+and the MCP comment tools say the same; a panel that meets the refusal shows
+it and swaps the reply box for the notice. A file uploaded after the close onto a
+comment posted moments before it is refused, so the comment goes without it. The same refusal
+holds with the switch on for a report the tracker closed without naming a
+ticket, since there is no ticket to follow up.
+
+With the switch on, a closed report that has a ticket keeps its reply box: the
+reporter and an admin can comment and attach files as on any report, the box
+reads "Support closed this ticket. A reply opens a follow-up ticket.", and the
+admin's External tracker panel says the next reply moves the report on. The
+detail response carries `replies_open`, which the panels read to choose
+between the two. `agnes issue show` prints `ticket closed` in its header line
+in both cases.
+
+The reply is stored as usual and waits in the outbound queue. Before the sender
+delivers any comment or comment file of a report with `replies_closed`, with the
+switch on or off, it asks
+the support intake to move the report (`op: "rebind"`, below) and waits for the
+answer; the upload queue skips such a report until then. Only after the new key
+is recorded does it deliver the queued replies, with the ordinary `comment` and
+`comment_attachment` operations, which now land on the new ticket. So no reply
+is in flight while the key changes, and the guard that refuses to record a
+comment against a key the report no longer holds never fires for it. Both
+senders (the write path's background task and the retry worker) do this; the
+intake answers both with the same key and the write below makes the second a
+no-op. The switch decides only whether a reply is accepted: a reply accepted
+while it was on, and one posted moments before the close arrived, both go to
+the follow-up ticket, even if the switch is off by the time they are sent.
+
+The support contract operation:
+
+```json
+{ "contract_version": 1, "op": "rebind", "issue_id": "iss_4f2a...", "from_key": "AGNES-17", "issue_number": 42 }
+```
+
+`issue_number` is the report's local number, optional, so the intake's internal
+notes on the two tickets can name the report.
+
+answers `{ "ok": true, "issue_key": "AGNES-42", "replayed": false }`. The
+intake files a follow-up ticket for the same report, links it to the closed
+one, and answers its key; a retry on the same `issue_id` and `from_key` answers
+the same key. When the old ticket turns out not to be closed it files nothing
+and answers `from_key` itself. On the answer the sender writes, in one
+statement guarded on the report still holding `from_key`: `external_key` set
+to the answer, `from_key` appended to `external_key_history`, `replies_closed`
+cleared, and a report showing **Resolved** reopened. Files of unsent replies
+that already reached the old ticket are re-armed, so they are sent again to the
+new one, and the list of files support removed is cleared with the old
+ticket. When the answer is `from_key` itself, only `replies_closed` is cleared
+and the reply goes to the same ticket. When the guard fails, another sender has
+already moved the report, and this one delivers to whichever key the report
+holds now. A retryable refusal leaves the replies queued and backs the thread
+off like a failed comment; a refusal the intake marks non-retryable is stamped
+on the reply as `external_error`, the way a refused comment is, for an admin to
+see. Each move is audited as `issue.external_rebound`. Same report, same
+number, same thread: only the key changes. The reporter's page and the admin
+drawer show the earlier keys next to the current one ("#42 · follows
+AGNES-17"), and so does `agnes issue show`.
+
+Reports filed by session analysis (`app/worker/kinds_session_failure_issues.py`)
+do not reply to a closed ticket: the repository refuses a comment on a closed
+report unless its caller asks for the follow-up, and only the two API routes
+do, so their evidence comment is still refused with `IssueRepliesClosed` and a
+new report is filed instead, as before. Clearing the external link (`POST
 /api/admin/issues/{id}/unlink-external`, the External tracker section of the
-admin's report panel) clears the flag with the rest of the link.
+admin's report panel) clears the flag and `external_key_history` with the rest
+of the link: the report may be filed again to a ticket that follows none of
+them.
 
 **Files over 3.5 MB reach support as a link.** A reply may carry up to five
 files of up to 50 MB each. The link between Agnes and the support tracker is

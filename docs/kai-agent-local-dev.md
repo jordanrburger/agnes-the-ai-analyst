@@ -93,6 +93,7 @@ default turn, which names the others.
 | `composing`        | a tool call announced (`tool-input-start`) well before its arguments arrive — the gap where the wait indicator names the tool beside the dots instead of leaving a caret on a finished sentence |
 | `wall`             | six CONSECUTIVE calls, three failing, before the first sentence — the #1974 shape: the tool-call group, the failure diagnosis on the header line, and an internal endpoint that must stay text |
 | `table`            | a 400-row result, to see the preview cap and the "show all rows" route |
+| `onenumber`        | a one-row, one-column query result, to see the answer's Pin to Home action |
 | `fail`             | a tool that fails with `tool-output-error` — red card, its error on the header line |
 | `notconnected`     | a tool that fails because the person has not connected their own account to a per-person connection — the failed step carries a **Connect …** link to `/settings/connections` |
 | `approval`         | a `tool-approval-request`; the turn blocks until you Allow or Deny |

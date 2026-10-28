@@ -14,6 +14,8 @@ is given. Reach it only through ``src.repositories.agent_execution_profiles_repo
 
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged
+
 import json
 from typing import Any
 
@@ -77,6 +79,7 @@ class AgentExecutionProfilesPgRepository:
         updated_by: str | None,
         max_run_minutes: int | None = None,
     ) -> dict[str, Any]:
+        assert_unmanaged(agent_id)
         """Replace the agent's profile (PUT semantics — every field is written)."""
         params = {
             "a": agent_id,
@@ -112,6 +115,7 @@ class AgentExecutionProfilesPgRepository:
         return _row(r)
 
     def delete(self, agent_id: str) -> bool:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             r = conn.execute(
                 sa.text("DELETE FROM agent_execution_profiles WHERE agent_id = :a RETURNING 1"), {"a": agent_id}
@@ -119,6 +123,7 @@ class AgentExecutionProfilesPgRepository:
         return r is not None
 
     def delete_for_agent(self, agent_id: str) -> None:
+        assert_unmanaged(agent_id)
         """Agent-delete cascade (agents are soft-deleted, so the FK's
         ``ON DELETE CASCADE`` never fires on the normal path)."""
         self.delete(agent_id)

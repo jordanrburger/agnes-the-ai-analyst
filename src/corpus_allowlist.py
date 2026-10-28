@@ -49,6 +49,8 @@ TIER1_EXTENSIONS: frozenset[str] = frozenset(
     }
 )
 
+SWITCHED_TIER1_EXTENSIONS: frozenset[str] = frozenset({"xlsm", "vsdx"})
+
 # ``msg`` (Outlook) is deliberately absent, for the same reason TIFF is absent
 # from tier 2 below: no extractor can read it on ANY build, so accepting it
 # would mean an upload that succeeds and is rejected a minute later — and
@@ -107,6 +109,12 @@ MAX_UPLOAD_BYTES: int = 100 * 1024 * 1024
 # ---------------------------------------------------------------------------
 
 
+def switched_formats_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("library_xlsm_and_visio"))
+
+
 def classify(filename: str) -> Optional[str]:
     """Return ``'tier1'``, ``'tier2'``, ``'bundle'``, or ``None`` (unsupported / reject).
 
@@ -131,6 +139,8 @@ def classify(filename: str) -> Optional[str]:
     if not ext:
         return None
     if ext in TIER1_EXTENSIONS:
+        return "tier1"
+    if ext in SWITCHED_TIER1_EXTENSIONS and switched_formats_enabled():
         return "tier1"
     if ext in TIER2_EXTENSIONS:
         return "tier2"

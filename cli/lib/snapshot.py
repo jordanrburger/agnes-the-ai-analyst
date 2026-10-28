@@ -228,7 +228,7 @@ def create_snapshot_core(
     if from_query is not None:
         req["from_query"] = from_query
         req["as"] = name
-        no_estimate = True
+        no_estimate = not estimate
     else:
         if select:
             req["select"] = [c.strip() for c in select.split(",") if c.strip()]

@@ -239,6 +239,12 @@
 	handle_errors 502 503 {
 		header Retry-After 15
 		header X-Agnes-Maintenance upgrading
+		@otlp_down path /api/otlp/*
+		handle @otlp_down {
+			header Retry-After 1
+			header -X-Agnes-Maintenance
+			respond 503
+		}
 		@maintenance_html header Accept *text/html*
 		handle @maintenance_html {
 			root * /caddy-static
@@ -376,6 +382,18 @@
 	# browser (Accept: text/html included) still hits `@mcp` above, not the
 	# notice page below — they get the app's JSON 401 challenge instead.
 	# Only paths outside the MCP surface reach the browser/API split here.
+
+	@otlp path /api/otlp/*
+	handle @otlp {
+		reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host {host}
+			header_up X-Forwarded-For {remote_host}
+			flush_interval -1
+			lb_try_duration 5s
+			lb_try_interval 1s
+		}
+	}
 
 	# Browser navigation → the notice page. HEAD is included so a probe sees
 	# the same status as the GET it precedes.

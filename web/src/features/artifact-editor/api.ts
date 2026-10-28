@@ -21,6 +21,8 @@ export type DiagramTurn = components['schemas']['DiagramTurnOut']
 export type MessageRequest = components['schemas']['MessageRequest']
 export type MessageTurn = components['schemas']['MessageTurnOut']
 export type AssistOutcome = components['schemas']['AssistOutcomeRequest']['outcome']
+export type AssistChat = components['schemas']['ChatOut']
+export type AssistChatTurn = components['schemas']['ChatTurn']
 
 export const KEYS = {
   mine: ['artifact-editor', 'mine'] as const,
@@ -181,11 +183,33 @@ export function editorApi(api: ApiClient) {
           signal,
         }),
       ),
-    assistOutcome: (id: string, turnId: string, outcome: AssistOutcome) =>
+    assistOutcome: (
+      id: string,
+      turnId: string,
+      outcome: AssistOutcome,
+      generation?: number | null,
+    ) =>
       unwrap(
         api.POST('/api/artifacts/working-copies/{working_copy_id}/assist/{turn_id}/outcome', {
           params: { path: { working_copy_id: id, turn_id: turnId } },
-          body: { outcome },
+          body: {
+            outcome,
+            ...(generation === null || generation === undefined
+              ? {}
+              : { conversation_generation: generation }),
+          },
+        }),
+      ),
+    assistChat: (id: string) =>
+      unwrap(
+        api.GET('/api/artifacts/working-copies/{working_copy_id}/assist/chat', {
+          ...workingCopyPath(id),
+        }),
+      ),
+    clearAssistChat: (id: string) =>
+      unwrap(
+        api.DELETE('/api/artifacts/working-copies/{working_copy_id}/assist/chat', {
+          ...workingCopyPath(id),
         }),
       ),
     versions: (artifactId: string) =>

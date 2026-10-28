@@ -954,6 +954,17 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "workflow_activate": "Activate A Workflow",
+    "workflow_restore": "Restore A Workflow Version",
+    "workflow_deactivate": "Deactivate A Workflow",
+    "workflow_pause": "Pause A Workflow",
+    "workflow_resume": "Resume A Workflow",
+    "workflow_consent_grant": "Grant A Workflow Consent",
+    "workflow_consent_revoke": "Revoke A Workflow Consent",
+    "workflow_runs_summary": "Show A Workflow Runs Summary",
+    "workflow_deputy_set": "Name A Workflow Deputy",
+    "workflow_handover": "Hand Over A Workflow",
+    "workflow_reconcile": "Set A Workflow Action Outcome",
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",
@@ -1033,6 +1044,10 @@ TITLE_OVERRIDES: dict[str, str] = {
     "flag_semantic_issue": "Open Semantic Layer Issue Report",
     "certification_request_suggest": "Search Certified Answer Suggestions",
     "certification_request_file": "Open Certification Request",
+    "report_cant_answer": "Open Can't-Answer Report",
+    "data_request_list": "List Data Requests",
+    "data_request_get": "Get Data Request",
+    "data_request_resolve": "Close Data Request",
     "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
@@ -1075,6 +1090,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_job_file_download": "Download Agent Job File",
     "agent_session_files": "List Agent Session Files",
     "agent_session_file_download": "Download Agent Session File",
+    "workflow_import_bpmn": "Read A BPMN File As A Workflow Draft",
 }
 
 

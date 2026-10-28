@@ -44,6 +44,7 @@ const PickerAgentSchema = z.object({
   name: z.string().nullish(),
   slug: z.string().nullish(),
   role: z.string().nullish(),
+  greeting: z.string().nullish(),
   status: z.string().nullish(),
   is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),
@@ -176,6 +177,36 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createDataAppDiscuss: (slug: string): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'data-app-discuss',
+            profile_context: { data_app_slug: slug },
+          },
+        }),
+      ),
+    createWorkflowDesigner: (artifact: string): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'workflow-designer',
+            profile_context: { artifact_id: artifact },
+          },
+        }),
+      ),
+    workflowSessions: async (artifact: string): Promise<SessionRow[]> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'workflow-designer', subject: artifact } },
+        }),
+      )
+      return Array.isArray(body) ? body : body.sessions
+    },
     createForAction: (
       action_preview: components['schemas']['ActionPreviewRef'],
     ): Promise<CreatedSession> =>

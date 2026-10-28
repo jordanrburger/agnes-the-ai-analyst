@@ -13,7 +13,7 @@ from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
 from src.registry_view_name import display_name_for_registry_row
-from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables
+from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables, switched_off_table
 from src.repositories import (
     data_packages_repo,
     profile_repo,
@@ -197,7 +197,9 @@ def list_catalog_tables(
     # round-trips per table over ~115 tables). ``None`` means admin/all.
     _accessible_ids = get_accessible_tables(user, conn)
     _allowed = None if _accessible_ids is None else set(_accessible_ids)
-    all_tables = [t for t in all_tables if _allowed is None or t["id"] in _allowed]
+    all_tables = [
+        t for t in all_tables if (_allowed is None or t["id"] in _allowed) and not switched_off_table(t["id"])
+    ]
 
     # Sync-freshness fields (#2535, ``agnes watch`` polling). Same batched
     # read as ``app.api.admin._read_registry`` — one ``get_all_states()``

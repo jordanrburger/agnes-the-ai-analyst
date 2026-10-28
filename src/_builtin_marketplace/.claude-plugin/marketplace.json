@@ -27,9 +27,15 @@
       "source": "./plugins/agent-wallet"
     },
     {
+      "name": "workflow-designer",
+      "description": "Design an Agnes workflow from a conversation: interview the user about a repeating or multi-step process, write the definition, check it with the validator until it is clean, show a plain description and diagram, and save it as a draft the owner reviews and activates. Ships a Linear-watch example with placeholder bindings. Only listed while agentic workflows are on.",
+      "version": "1.0.0",
+      "source": "./plugins/workflow-designer"
+    },
+    {
       "name": "data-app-builder",
       "description": "Build and deploy hosted data apps from chat: the Agnes cadence (scaffold-first, draft branch, in-chat preview, promote), the nodejs-dashboard starter scaffold carried inside the skill, and the general data-app development guidance (app types, storage access, authentication, styling, troubleshooting). Only listed while hosted data apps are on.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "source": "./plugins/data-app-builder"
     }
   ]

@@ -1,0 +1,501 @@
+from __future__ import annotations
+
+from typing import Any
+
+from src.workflows import contracts as contract_registry
+from src.workflows.canonical import DefinitionParseError, parse_definition_text, to_yaml
+from src.workflows.dsl import DSL_VERSION, workflow_json_schema
+from src.workflows.validator import (
+    ResolvedWorkflow,
+    ValidationContext,
+    ValidationResult,
+    iter_steps,
+    validate_definition,
+)
+
+
+class DefinitionInvalid(Exception):
+    def __init__(self, result: ValidationResult):
+        super().__init__("the workflow definition is not valid")
+        self.result = result
+
+
+class NotAWorkflow(Exception):
+    pass
+
+
+class BadInput(Exception):
+    pass
+
+
+class VersionNotFound(Exception):
+    pass
+
+
+def parse_input(definition: Any, yaml_text: str | None) -> Any:
+    if (definition is None) == (yaml_text is None):
+        raise BadInput("send exactly one of definition or yaml")
+    if yaml_text is not None:
+        try:
+            return parse_definition_text(yaml_text)
+        except DefinitionParseError as exc:
+            raise BadInput(str(exc)) from exc
+    return definition
+
+
+def _resolver(actor: dict[str, Any] | None):
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo, workflows_repo
+
+    subject = (actor or {}).get("principal") or actor
+
+    def resolve(artifact_id: str, digest: str) -> ResolvedWorkflow | None:
+        repo = workflows_repo()
+        workflow = repo.get(artifact_id)
+        version = repo.get_version_by_digest(artifact_id, digest) if workflow else None
+        if workflow is None or version is None:
+            return None
+        artifact = artifacts_repo().get(artifact_id)
+        if artifact is None or subject is None or effective_level(subject, artifact) is None:
+            return None
+        return ResolvedWorkflow(artifact_id, workflow["owner_user_id"], version["definition"], version["digest"])
+
+    return resolve
+
+
+def _agent_profile_resolver(owner_user_id: str | None):
+    if owner_user_id is None:
+        return None
+
+    def resolve(slug: str, owner_email: str | None = None) -> dict[str, Any] | None:
+        from app.agent_execution_policy import load_effective_profile
+        from src.repositories import agents_repo, users_repo
+
+        agent_owner = owner_user_id
+        if owner_email:
+            person = users_repo().get_by_email_ci(owner_email)
+            if person is None:
+                return None
+            agent_owner = str(person["id"])
+        agent = agents_repo().get_by_slug(agent_owner, slug)
+        return load_effective_profile(agent["id"]) if agent else None
+
+    return resolve
+
+
+def build_context(
+    owner_user_id: str | None, artifact_id: str | None, actor: dict[str, Any] | None = None
+) -> ValidationContext:
+    from app.agent_execution_policy import get_execution_policy
+
+    return ValidationContext(
+        policy=get_execution_policy(),
+        resolve_workflow=_resolver(actor),
+        resolve_agent_profile=_agent_profile_resolver(owner_user_id),
+        owner_user_id=owner_user_id,
+        artifact_id=artifact_id,
+    )
+
+
+def validate(
+    raw: Any, *, owner_user_id: str | None, artifact_id: str | None = None, actor: dict[str, Any] | None = None
+) -> ValidationResult:
+    return validate_definition(raw, build_context(owner_user_id, artifact_id, actor))
+
+
+def _kind_label(body: dict[str, Any]) -> str:
+    for key, label in (
+        ("agent", "agent step"),
+        ("call", "call"),
+        ("human", "human step"),
+        ("workflow", "nested workflow"),
+        ("by", "dedupe"),
+        ("switch", "switch"),
+        ("fork", "fork"),
+        ("for", "loop"),
+        ("rework", "rework block"),
+        ("do", "sequence"),
+    ):
+        if key in body:
+            return label
+    return "step"
+
+
+def render_markdown(normalized: dict[str, Any], digest: str) -> str:
+    trigger = normalized.get("trigger", {})
+    if "schedule" in trigger:
+        trigger_line = f"schedule `{trigger['schedule']}`"
+    elif "webhook" in trigger:
+        trigger_line = "webhook"
+    elif "event" in trigger:
+        event = trigger["event"]
+        trigger_line = f"Jira issue created in `{event['project']}` on `{event['site']}`"
+    else:
+        trigger_line = "manual"
+    outline = [
+        f"- `{name}`: {_kind_label(body)}" + (f" `{body['call']}`" if "call" in body else "")
+        for name, body in iter_steps(normalized["do"])
+    ]
+    body_yaml = to_yaml(normalized)
+    fence = "~~~~~~"
+    while fence in body_yaml:
+        fence += "~~"
+    return "\n".join(
+        [
+            f"# {normalized['workflow']}",
+            "",
+            f"Definition digest `{digest}`. Trigger: {trigger_line}. Steps: {len(outline)}.",
+            "",
+            "## Outline",
+            "",
+            *outline,
+            "",
+            "## Definition",
+            "",
+            f"{fence}yaml",
+            body_yaml.rstrip("\n"),
+            fence,
+            "",
+        ]
+    )
+
+
+def dsl_description() -> dict[str, Any]:
+    from src.workflows.rework import rework_enabled
+
+    schema = workflow_json_schema()
+    if not rework_enabled():
+        schema["$defs"]["step_body"]["properties"].pop("rework", None)
+    return {
+        "dsl_version": DSL_VERSION,
+        "json_schema": schema,
+        "contracts": [c.public() for c in contract_registry.list_contracts()],
+    }
+
+
+def _in_txn_creating(owner_user_id: str, result: ValidationResult, created_by: str | None):
+    def hook(conn: Any, artifact_id: str, number: int) -> None:
+        from src.repositories import workflows_repo
+
+        repo = workflows_repo()
+        repo.create_in(conn, artifact_id, owner_user_id, DSL_VERSION)
+        repo.add_version_in(
+            conn,
+            artifact_id=artifact_id,
+            version_number=number,
+            definition=result.normalized or {},
+            digest=result.digest or "",
+            schema_version=DSL_VERSION,
+            contract_fingerprints=result.contracts,
+            created_by=created_by,
+        )
+
+    return hook
+
+
+def _in_txn_versioning(result: ValidationResult, created_by: str | None, restored_from: int | None = None):
+    def hook(conn: Any, artifact_id: str, number: int) -> None:
+        from src.repositories import workflows_repo
+
+        workflows_repo().add_version_in(
+            conn,
+            artifact_id=artifact_id,
+            version_number=number,
+            definition=result.normalized or {},
+            digest=result.digest or "",
+            schema_version=DSL_VERSION,
+            contract_fingerprints=result.contracts,
+            created_by=created_by,
+            restored_from=restored_from,
+        )
+
+    return hook
+
+
+def create_workflow(*, actor: dict[str, Any], title: str | None, raw: Any, artifacts_service: Any) -> dict[str, Any]:
+    from app.instance_config import artifacts_config
+    from src.artifacts.service import RefChange
+
+    owner = str(actor["id"])
+    result = validate(raw, owner_user_id=owner, actor=actor)
+    if not result.valid:
+        raise DefinitionInvalid(result)
+    assert result.normalized is not None and result.digest is not None
+    cfg = artifacts_config()
+    created = artifacts_service.create(
+        actor=actor,
+        title=title or result.normalized["workflow"],
+        content={"markdown": render_markdown(result.normalized, result.digest)},
+        visibility="instance",
+        instance_audience="shared",
+        reader_menu=cfg["reader_menu_default"],
+        password=None,
+        design_system_ref=RefChange.of(None),
+        in_version_txn=_in_txn_creating(owner, result, owner),
+    )
+    return {
+        "artifact_id": created["id"],
+        "version_number": created.get("head_version") or 1,
+        "digest": result.digest,
+        "warnings": [i.public() for i in result.warnings],
+    }
+
+
+def add_version(
+    *,
+    actor: dict[str, Any],
+    artifact_id: str,
+    raw: Any,
+    base_version: int,
+    note: str | None,
+    artifacts_service: Any,
+    restored_from: int | None = None,
+) -> dict[str, Any]:
+    from src.artifacts.service import RefChange
+    from src.repositories import workflows_repo
+
+    workflow = workflows_repo().get(artifact_id)
+    if workflow is None:
+        raise NotAWorkflow(artifact_id)
+    result = validate(raw, owner_user_id=workflow["owner_user_id"], artifact_id=artifact_id, actor=actor)
+    if not result.valid:
+        raise DefinitionInvalid(result)
+    assert result.normalized is not None and result.digest is not None
+    written = artifacts_service.submit_version(
+        actor=actor,
+        artifact_id=artifact_id,
+        content={"markdown": render_markdown(result.normalized, result.digest)},
+        note=note,
+        base_version=base_version,
+        title=None,
+        design_system_ref=RefChange.of(None),
+        require_head=True,
+        in_version_txn=_in_txn_versioning(result, str(actor["id"]), restored_from),
+    )
+    return {
+        "artifact_id": artifact_id,
+        "version_number": written["number"],
+        "digest": result.digest,
+        "warnings": [i.public() for i in result.warnings],
+    }
+
+
+def restore_version(
+    *, actor: dict[str, Any], artifact_id: str, version_number: int, base_version: int, artifacts_service: Any
+) -> dict[str, Any]:
+    from src.repositories import workflows_repo
+
+    if workflows_repo().get(artifact_id) is None:
+        raise NotAWorkflow(artifact_id)
+    source = workflows_repo().get_version(artifact_id, version_number)
+    if source is None:
+        raise VersionNotFound(version_number)
+    origin = root_origin(workflows_repo().restored_from_map(artifact_id), version_number)
+    saved = add_version(
+        actor=actor,
+        artifact_id=artifact_id,
+        raw=source["definition"],
+        base_version=base_version,
+        note=f"Restored from version {version_number}",
+        artifacts_service=artifacts_service,
+        restored_from=origin,
+    )
+    return {**saved, "restored_from": origin}
+
+
+def root_origin(lineage: dict[int, int | None], number: int) -> int:
+    seen: set[int] = set()
+    current = number
+    while current not in seen:
+        seen.add(current)
+        origin = lineage.get(current)
+        if origin is None or origin >= current:
+            break
+        current = origin
+    return current
+
+
+def undo_target_in(lineage: dict[int, int | None]) -> int | None:
+    if not lineage:
+        return None
+    from bisect import bisect_left
+
+    numbers = sorted(lineage)
+    current = numbers[-1]
+    seen: set[int] = set()
+    while current not in seen:
+        seen.add(current)
+        origin = lineage.get(current)
+        if origin is not None and origin < current:
+            current = origin
+            continue
+        below = bisect_left(numbers, current)
+        return numbers[below - 1] if below else None
+    return None
+
+
+def undo_target(artifact_id: str) -> int | None:
+    from src.repositories import workflows_repo
+
+    return undo_target_in(workflows_repo().restored_from_map(artifact_id))
+
+
+def _version_view(row: dict[str, Any], *, with_definition: bool) -> dict[str, Any]:
+    drift = contract_registry.detect_drift(row.get("contract_fingerprints") or {})
+    out = {
+        "version_number": row["version_number"],
+        "digest": row["digest"],
+        "created_by": row.get("created_by"),
+        "restored_from": row.get("restored_from"),
+        "created_at": row["created_at"],
+        "contract_drift": [d.public() for d in drift],
+    }
+    if with_definition:
+        out["definition"] = row["definition"]
+        out["yaml"] = to_yaml(row["definition"])
+    return out
+
+
+def show_workflow(
+    artifact: dict[str, Any],
+    version_number: int | None,
+    versions_before: int | None = None,
+    versions_limit: int = 50,
+) -> dict[str, Any]:
+    from src.repositories import workflow_activations_repo, workflows_repo
+
+    repo = workflows_repo()
+    workflow = repo.get(artifact["id"])
+    if workflow is None:
+        raise NotAWorkflow(artifact["id"])
+    versions = repo.list_versions(artifact["id"], versions_limit, versions_before)
+    chosen = (
+        repo.get_version(artifact["id"], version_number)
+        if version_number is not None
+        else repo.latest_version(artifact["id"])
+    )
+    if version_number is not None and chosen is None:
+        raise VersionNotFound(version_number)
+    active = workflow_activations_repo().get_active(artifact["id"])
+    return {
+        "artifact_id": artifact["id"],
+        "title": artifact.get("title"),
+        "artifact_status": artifact.get("status"),
+        "owner_user_id": workflow["owner_user_id"],
+        "authority_epoch": workflow["authority_epoch"],
+        "paused": (
+            {"at": workflow["paused_at"], "reason": workflow["paused_reason"]} if workflow["paused_at"] else None
+        ),
+        "active_version": active["version_number"] if active else None,
+        "versions": [_version_view(v, with_definition=False) for v in versions],
+        "versions_next_before": versions[-1]["version_number"] if len(versions) == versions_limit else None,
+        "version": _version_view(chosen, with_definition=True) if chosen else None,
+    }
+
+
+WORKFLOW_LIST_CAP = 10000
+_ARTIFACT_BATCH = 500
+_SCAN_CAP = 10 * WORKFLOW_LIST_CAP
+
+
+def list_workflows(user: Any, limit: int = WORKFLOW_LIST_CAP) -> list[dict[str, Any]]:
+    return list_visible_workflows(user, limit)[0]
+
+
+def list_visible_workflows(user: Any, cap: int = WORKFLOW_LIST_CAP) -> tuple[list[dict[str, Any]], bool]:
+    from datetime import UTC, datetime
+
+    from app.artifacts.access import effective_level, human_id
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+
+    person = None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
+    deputy_of = workflow_authority_repo().deputy_artifact_ids(person, datetime.now(UTC)) if person else set()
+    out: list[dict[str, Any]] = []
+    after = None
+    scanned = 0
+    while scanned < _SCAN_CAP:
+        batch = workflows_repo().list_workflows_after(_ARTIFACT_BATCH, after)
+        if not batch:
+            return out, False
+        scanned += len(batch)
+        after = (batch[-1]["updated_at"], batch[-1]["artifact_id"])
+        artifacts = artifacts_repo().get_many([row["artifact_id"] for row in batch])
+        for row in batch:
+            artifact = artifacts.get(row["artifact_id"])
+            if artifact is None or (
+                effective_level(user, artifact) is None
+                and (row["artifact_id"] not in deputy_of or artifact.get("status") == "trashed")
+            ):
+                continue
+            if len(out) >= cap:
+                return out, True
+            out.append(
+                {
+                    "artifact_id": row["artifact_id"],
+                    "title": artifact.get("title"),
+                    "owner_user_id": row["owner_user_id"],
+                    "latest_version": row["latest_version"],
+                    "active_version": row["active_version"],
+                    "paused_reason": row["paused_reason"],
+                    "updated_at": row["updated_at"],
+                }
+            )
+        if len(batch) < _ARTIFACT_BATCH:
+            return out, False
+    return out, True
+
+
+def start_seeded_test_run(
+    *, user: Any, activation_id: str, seed_run_id: str, trigger_key: str
+) -> tuple[dict[str, Any], bool]:
+    from src.repositories import workflow_activations_repo, workflow_runs_repo
+    from src.workflows.errors import SeedNotAllowed
+    from src.workflows.grants import SeedGrant
+
+    runs = workflow_runs_repo()
+    seed = runs.get(seed_run_id)
+    activation = workflow_activations_repo().get(activation_id)
+    if seed is None or activation is None or seed["artifact_id"] != activation["artifact_id"]:
+        raise SeedNotAllowed("the seed run belongs to another workflow")
+    grant = SeedGrant.from_principal(user, seed["artifact_id"])
+    _require_run_access(user, seed)
+    return runs.create_seeded_test_run(
+        grant=grant, activation_id=activation_id, seed_run_id=seed_run_id, trigger_key=trigger_key
+    )
+
+
+def read_seed_outputs(*, user: Any, run_id: str) -> dict[str, Any]:
+    from src.repositories import workflow_runs_repo
+    from src.workflows.errors import SeedNotAllowed
+    from src.workflows.grants import SeedGrant
+
+    runs = workflow_runs_repo()
+    run = runs.get(run_id)
+    if run is None:
+        raise SeedNotAllowed("no such run")
+    grant = SeedGrant.from_principal(user, run["artifact_id"])
+    source = runs.get(run["seeded_from_run_id"]) if run.get("seeded_from_run_id") else None
+    if source is None:
+        return {}
+    _require_run_access(user, source)
+    return runs.seed_outputs(run_id, grant=grant)
+
+
+def _require_run_access(user: Any, run: dict[str, Any]) -> None:
+    from datetime import UTC, datetime
+
+    from app.artifacts.access import at_least, effective_level, human_id
+    from src.repositories import artifacts_repo, workflow_authority_repo
+    from src.workflows.errors import SeedNotAllowed
+
+    artifact = artifacts_repo().get(run["artifact_id"])
+    level = effective_level(user, artifact) if artifact else None
+    caller = human_id(user)
+    if (
+        at_least(level, "owner")
+        or run.get("initiator_user_id") == caller
+        or workflow_authority_repo().is_active_deputy(run["artifact_id"], caller, datetime.now(UTC))
+    ):
+        return
+    raise SeedNotAllowed("this run belongs to someone else; its outputs are not yours to read")

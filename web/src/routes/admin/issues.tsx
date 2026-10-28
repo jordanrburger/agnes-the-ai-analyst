@@ -139,7 +139,7 @@ function AdminIssuesRoute() {
     postComment: client.comment,
     onChanged: refresh,
     toast,
-    repliesClosed: Boolean(detail.data?.external_replies_closed),
+    repliesClosed: detail.data?.replies_open === false,
     maxUploadBytes: detail.data?.max_upload_bytes,
   })
 

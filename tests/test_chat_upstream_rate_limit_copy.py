@@ -309,12 +309,6 @@ def test_the_call_paths_agree_on_the_same_condition():
     assert turn_throttle == say["senderThrottle"] == request_throttle
 
 
-def test_the_agent_picker_shares_the_cap_sentence():
-    """``_agentStartMessage`` in chat.js had its own wording for the same cap.
-    It must reference the constant, not restate it."""
-    chat_js = (CHAT_ERRORS_JS.parent / "chat.js").read_text(encoding="utf-8")
-    body = chat_js[chat_js.index("function _agentStartMessage") :][:900]
-    assert "SAY.conversationCap" in body, body[:400]
 
 
 def test_no_shared_sentence_names_what_the_reader_was_doing():

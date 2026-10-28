@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.db_pg._parity_sweep_util import build_seeded_client
+
+pytestmark = pytest.mark.pg_only
+
+FILE = "/api/cant-answer-reports"
+QUEUE = "/api/admin/data-requests"
+
+
+def _h(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch, pg_engine):
+    from app import switches
+
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+    from app.auth.jwt import create_access_token
+    from src.repositories import table_registry_repo, users_repo
+
+    users_repo().create(id="analyst2", email="analyst2@test.com", name="Second Analyst")
+    table_registry_repo().register(id="payroll_tbl", name="payroll", source_type="local", query_mode="local")
+    return (
+        client,
+        admin_token,
+        create_access_token("analyst1", "analyst@test.com"),
+        create_access_token("analyst2", "analyst2@test.com"),
+    )
+
+
+def _report(http, token, **body):
+    payload = {
+        "question": "How many refunds per country last week?",
+        "missing": "data",
+        "what": "daily refunds by country",
+    }
+    return http.post(FILE, json={**payload, **body}, headers=_h(token))
+
+
+def _notify(monkeypatch):
+    from app.services import admin_queue_notify as aqn
+    from app.services.admin_dashboard import ResolvedSignal
+    from app.web.admin_signals import Signal
+    from src.repositories import admin_queue_items_repo
+
+    def resolve():
+        waiting = len(admin_queue_items_repo().waiting_ids("data_requests"))
+        if not waiting:
+            return []
+        signal = Signal(count=waiting, href="/admin/improvement/data-requests", blurb="waiting")
+        return [
+            ResolvedSignal(
+                key="data_requests", title="Data requests", zone="needs_you", severity="action", signal=signal
+            )
+        ]
+
+    monkeypatch.setattr("app.services.admin_dashboard.resolve_waiting_decisions", resolve)
+    aqn.run_admin_queue_notifications()
+
+
+def _admin_items(user_id: str) -> list[dict]:
+    from src.repositories import notifications_inbox_repo
+
+    return [
+        row
+        for row in notifications_inbox_repo().list_for_user(user_id, limit=100)
+        if row["kind"] == "admin_queue" and row["target_type"] == "data_requests"
+    ]
+
+
+def test_one_request_per_missing_thing_reaches_the_admins_and_closes(env, monkeypatch):
+    client, admin_token, analyst, analyst2 = env
+    _notify(monkeypatch)
+    assert _report(client, analyst).status_code == 201
+    assert (
+        _report(client, analyst2, what="Daily refunds, by country!", question="Refunds by day per market?").status_code
+        == 201
+    )
+
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    assert request["people"] == 2 and request["reports"] == 2
+
+    _notify(monkeypatch)
+    [item] = _admin_items("admin1")
+    assert item["target_id"] == request["id"] and "2 people" in item["body"]
+
+    resolved = client.post(f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
+    assert resolved.status_code == 200 and resolved.json()["state"] == "added"
+    _notify(monkeypatch)
+    [handled] = _admin_items("admin1")
+    assert handled["resolved_at"] is not None
+
+
+def test_filing_reveals_nothing_about_other_reporters(env):
+    client, _admin_token, analyst, analyst2 = env
+    first = _report(client, analyst)
+    joined = _report(client, analyst2)
+    assert first.status_code == joined.status_code == 201
+    assert set(first.json()) == set(joined.json()) == {"outcome", "report_id", "message"}
+    assert first.json()["outcome"] == joined.json()["outcome"] == "recorded"
+    assert first.json()["message"] == joined.json()["message"]
+
+
+def test_a_non_admin_reads_no_request(env):
+    client, admin_token, analyst, _analyst2 = env
+    _report(client, analyst)
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    assert client.get(QUEUE, headers=_h(analyst)).status_code == 403
+    assert client.get(f"{QUEUE}/{request['id']}", headers=_h(analyst)).status_code == 403
+    assert (
+        client.post(
+            f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(analyst)
+        ).status_code
+        == 403
+    )
+
+
+def test_an_unreadable_table_is_refused_like_an_unknown_one(env):
+    client, admin_token, analyst, _analyst2 = env
+    unreadable = _report(client, analyst, table_ids=["payroll_tbl"])
+    unknown = _report(client, analyst, table_ids=["no_such_tbl"])
+    assert unreadable.status_code == unknown.status_code == 422
+    assert unreadable.json() == unknown.json()
+    assert _report(client, admin_token, table_ids=["no_such_tbl"]).json() == unknown.json()
+
+
+def test_a_data_request_never_reaches_memory_review(env):
+    from src.corporate_memory.review import ReviewError, decide
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo
+
+    client, admin_token, analyst, _analyst2 = env
+    _report(client, analyst)
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    assert improvement_proposals_repo().get(request["id"], reader=MemoryReader.organisation()) is None
+    with pytest.raises(ReviewError) as refused:
+        decide(request["id"], decision="approve", actor_id="admin1")
+    assert refused.value.code == "proposal_not_found"
+
+
+def test_a_conversation_files_each_question_once_and_at_most_three(env):
+    client, _admin_token, analyst, _analyst2 = env
+    session = {"client": "claude_code", "client_session_id": "sess-1"}
+    first = _report(client, analyst, **session)
+    again = _report(client, analyst, **session)
+    assert again.json()["report_id"] == first.json()["report_id"]
+    for n in (2, 3):
+        assert _report(client, analyst, question=f"Question {n}?", **session).status_code == 201
+    refused = _report(client, analyst, question="Question 4?", **session)
+    assert refused.status_code == 429 and refused.json()["detail"]["code"] == "cant_answer_rate_limited"
+
+
+def test_search_ignores_case_and_accents(env):
+    client, admin_token, analyst, _analyst2 = env
+    _report(client, analyst, what="Café sales by day")
+    found = client.get(QUEUE, params={"q": "CAFE day"}, headers=_h(admin_token)).json()["items"]
+    assert [r["what"] for r in found] == ["Café sales by day"]
+    assert client.get(QUEUE, params={"q": "tea"}, headers=_h(admin_token)).json()["items"] == []

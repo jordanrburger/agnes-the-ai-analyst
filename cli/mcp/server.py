@@ -1225,9 +1225,11 @@ def data_apps_list(
         query: Optional words to find in an app's name, slug, description or
               owner (case and accent insensitive, every word must match);
               empty lists all.
-        view: ``"all"`` (default: apps you own, collaborate on, or were
-              granted), ``"mine"``, ``"shared"`` or ``"instance"`` (every app,
-              admins only).
+        view: ``"all"`` (default: everything you can see; for an admin
+              every app, with ``visible_as_admin`` on the ones only
+              an admin sees), ``"mine"`` (you own or collaborate on),
+              ``"shared"`` (reachable through a grant only) or
+              ``"instance"`` (every app, admins only; same as ``all`` for an admin).
 
     Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
@@ -1461,10 +1463,11 @@ def data_app_logs(slug: str, tail: int = 200) -> dict:
 def data_app_usage(slug: str, days: int = 30) -> dict:
     """Show how often a hosted data app was opened and by whom - owner/Admin only.
 
-    Usage is recorded only while the app's ``usage_tracking`` setting is on
-    (``data_app_set_settings``); an app with tracking off reports zeros. An open
-    is one signed-in person loading the app's page, counted at most once per
-    person per 15 minutes.
+    Opens are counted for every app while the instance's ``open_counts`` switch
+    is on, otherwise only while the app's ``usage_tracking`` setting is on
+    (``data_app_set_settings``); ``viewers`` lists only opens recorded with
+    tracking on. An open is one signed-in person loading the app's page, counted
+    at most once per person per 15 minutes.
 
     Args:
         slug: The app's slug.
@@ -2016,8 +2019,8 @@ def data_app_set_settings(
         size:              Size class: ``xsmall``, ``small``, ``medium`` or ``large`` (Admin only).
         env:               ``{NAME: value}`` to set; names starting ``AGNES_`` are reserved.
         unset_env:         Names to remove.
-        usage_tracking:    ``True`` records who opens the app and how often (off by default,
-                           read with ``data_app_usage``); ``False`` stops recording.
+        usage_tracking:    ``True`` records who opens the app (off by default, read with
+                           ``data_app_usage``); ``False`` stops recording who opens it.
 
     Returns the updated app dict plus ``redeploy_required`` and
     ``redeploy_required_fields``. Mirrors ``PATCH /api/data-apps/{slug}`` and
@@ -2647,11 +2650,20 @@ def run() -> None:
         import sys as _sys
 
         print(f"[agnes mcp] dynamic passthrough registration skipped: {exc}", file=_sys.stderr)
+    try:
+        from cli.mcp._dynamic_passthrough import add_source_instructions
+
+        add_source_instructions(mcp)
+    except Exception as exc:
+        import sys as _sys
+
+        print(f"[agnes mcp] MCP Source instructions skipped: {exc}", file=_sys.stderr)
     if os.environ.get("AGNES_ACTION_MODE", "").strip() == "1":
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
-    install_client_record(mcp)
+    else:
+        install_client_record(mcp)
     mcp.run()
 
 

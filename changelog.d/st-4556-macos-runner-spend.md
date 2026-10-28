@@ -1,0 +1,2 @@
+### Internal
+- The `macOS desktop` workflow no longer runs on a pull request that only changes `pyproject.toml` or `uv.lock`, which cut macOS runner minutes (10x the cost of Linux). It still runs on changes to the desktop app, its shared code and fixtures, on a pull request labelled `macos`, and every night, so a dependency that loses a macOS wheel is no longer caught on the pull request. The `main` build then publishes the image without the macOS app and records a warning in its run summary, and the nightly run fails until the dependency is fixed.

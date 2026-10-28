@@ -1,0 +1,2 @@
+### Internal
+- A `guards` test lane (`pytest tests/ connectors/ --lane guards`, list in `scripts/dev/guards_lane.txt`) runs the cheap whole-surface guards and registry sweeps in under a minute. A Claude Code hook runs it before `gh pr create` and `gh pr ready` and blocks the command while it is red, and CI runs it as its own `guards` job on every pull request that is not documentation-only, part of the required `test` check.

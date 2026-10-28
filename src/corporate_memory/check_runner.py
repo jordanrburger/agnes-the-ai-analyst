@@ -45,7 +45,7 @@ from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import STATUS_EVALUATING
-from src.repositories.memory_checks_pg import REMATERIALISED_MISMATCH
+from src.repositories.memory_checks_pg import REMATERIALISED_MISMATCH, SANDBOX_FULL
 from src.repository_errors import RequiresPostgresBackend
 from src.tool_call_capture import MalformedTranscript, extract_tool_calls, extract_tool_results
 
@@ -60,6 +60,7 @@ STALE_AFTER = timedelta(hours=2)
 COST_SETTLE_WINDOW = timedelta(days=7)
 MAX_EVALUATIONS_PER_PROPOSAL = 2
 BUDGET_WAIT_S = 5.0
+SANDBOX_WAIT_S = 15.0
 CHECK_RUN_LOCK = "corporate-memory-check"
 RUN_IN_PROGRESS = {"status": "skipped", "reason": "another check run is in progress"}
 
@@ -68,6 +69,7 @@ MAX_ERRORS_PER_POSITION = 2
 ARMS = (ARM_BASELINE, ARM_CANDIDATE)
 RESULT_STATUSES = frozenset({"passed", "failed"})
 LEASE_LOST_REASON = "lease_lost"
+_UNCOUNTED_REASONS = frozenset({LEASE_LOST_REASON, SANDBOX_FULL})
 EVALUATION_ABANDONED = "abandoned"
 REASON_DECIDED = "decided"
 FINISHED = "finished"
@@ -79,6 +81,7 @@ REASON_DIRECTIVE = "directive_flagged"
 _LOST = "lost"
 _ERROR = "error"
 _UNRECORDED = "unrecorded"
+_NO_SANDBOX = "no_sandbox"
 _BUDGET = "budget_exhausted"
 _DECIDED = "decided"
 _DEADLINE = "deadline"
@@ -326,6 +329,7 @@ def _ensure_checks(
         proposal,
         extractor,
         current=memory_items_rows_for(replaced),
+        revisable=_target_checks(proposal),
         known_tables=catalog.tables,
         known_metrics=catalog.metrics,
         timeout_s=_draft_timeout(deadline),
@@ -346,6 +350,7 @@ def _ensure_checks(
                 created_by=CHECK_RUNNER_ACTOR,
                 proposal_id=proposal["id"],
                 title=draft.title,
+                source_ref=draft.replaces,
                 conn=conn,
             )
             for draft in drafted
@@ -362,14 +367,21 @@ def _unique(checks: Sequence[dict]) -> list[dict]:
     return unique
 
 
-def _regression_checks(proposal: Mapping) -> list[dict]:
+def _target_checks(proposal: Mapping) -> list[dict]:
+    target = proposal.get("target_id")
+    if proposal.get("action") not in ("update", "resolve_conflict") or not target:
+        return []
+    return memory_checks_repo().active_checks_for_items(
+        [target], limit=MAX_REGRESSION_CHECKS, reader=MemoryReader.organisation()
+    )
+
+
+def _regression_checks(proposal: Mapping, own: Sequence[Mapping]) -> list[dict]:
     repo = memory_checks_repo()
     payload = proposal.get("payload") or {}
-    action, target = proposal.get("action"), proposal.get("target_id")
-    removed = {target, *(payload.get("conflict_item_ids") or [])}
-    chosen: list[dict] = []
-    if action in ("update", "resolve_conflict") and target:
-        chosen.extend(repo.active_checks_for_items([target], limit=MAX_REGRESSION_CHECKS, reader=MemoryReader.organisation()))
+    removed = {proposal.get("target_id"), *(payload.get("conflict_item_ids") or [])}
+    revised = {check.get("source_ref") for check in own if check.get("source_ref")}
+    chosen = [check for check in _target_checks(proposal) if check["id"] not in revised]
     audience = check_audience(payload, domain_ids=runner_domain_ids())
     query = f"{proposal.get('subject') or ''} {payload.get('statement') or ''}"
     hits = rank_items(select_items(audience), query, k=NEAREST_ITEMS) if audience is not None else []
@@ -381,13 +393,13 @@ def _regression_checks(proposal: Mapping) -> list[dict]:
     return _unique(chosen)[:MAX_REGRESSION_CHECKS]
 
 
-def _regression_for(proposal: Mapping, evaluation: Mapping) -> list[dict]:
+def _regression_for(proposal: Mapping, evaluation: Mapping, own: Sequence[Mapping]) -> list[dict]:
     repo = memory_checks_repo()
     if repo.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation()):
         current = repo.get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) or evaluation
         stored = [repo.get_check(check_id, reader=MemoryReader.organisation()) for check_id in current.get("regression_check_ids") or []]
         return [check for check in stored if check is not None]
-    chosen = _regression_checks(proposal)
+    chosen = _regression_checks(proposal, own)
     repo.set_regression_checks(evaluation["id"], [check["id"] for check in chosen])
     return chosen
 
@@ -417,7 +429,11 @@ def _ensure_runs(evaluation_id: str, proposal_id: str, plan: Sequence[Step]) -> 
 
 
 def _counts_as_error(attempt: Mapping) -> bool:
-    return attempt["status"] == _ERROR and (attempt.get("detail") or {}).get("reason") != LEASE_LOST_REASON
+    return attempt["status"] == _ERROR and (attempt.get("detail") or {}).get("reason") not in _UNCOUNTED_REASONS
+
+
+def _run_errors(attempts: Sequence[Mapping]) -> int:
+    return sum(1 for a in attempts if a["status"] == _ERROR and (a.get("detail") or {}).get("reason") != SANDBOX_FULL)
 
 
 def _hold_lease(evaluation: Mapping, owner: str) -> bool:
@@ -483,7 +499,7 @@ def _run_attempt(
     if problem is not None:
         cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": problem}, cost_usd=cost)
-        return _ERROR
+        return _NO_SANDBOX if problem == SANDBOX_FULL else _ERROR
     try:
         grade = grade_attempt(
             parse_expect(check["expectations"]),
@@ -547,7 +563,7 @@ def _close(
             verdict=run_verdict(passes, len(counted), 0),
             passes=passes,
             attempts=len(counted),
-            detail={"errors": sum(1 for a in attempts if a["status"] == _ERROR)},
+            detail={"errors": _run_errors(attempts)},
             retrieval_set=sorted({i for a in counted for i in (a.get("detail") or {}).get("delivered_ids") or []}),
             attempts_detail=[
                 {"session_id": a["session_id"], "ordinal": a["ordinal"], "status": a["status"]} for a in attempts
@@ -556,7 +572,8 @@ def _close(
             cost_usd=cost,
         )
         results.append(ArmResult(check_id, roles[(check_id, arm)], arm, passes, len(counted), 0, expected))
-    verdict = score_evaluation(results, margin=float(evaluation["margin"]))
+    revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
+    verdict = score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
     if positions_failed and verdict.reason == "incomplete":
         verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)
@@ -620,6 +637,8 @@ def _run_position(
             return result
         if result == _UNRECORDED:
             unrecorded += 1
+        if result == _NO_SANDBOX:
+            stop.wait(SANDBOX_WAIT_S)
     return None
 
 
@@ -769,7 +788,7 @@ def evaluate_proposal(
         return _finish(evaluation, proposal_id, "no_checks")
     if not _hold_lease(evaluation, owner):
         return PAUSED
-    plan = _plan(checks, _regression_for(proposal, evaluation), int(evaluation["runs_per_arm"]))
+    plan = _plan(checks, _regression_for(proposal, evaluation, checks), int(evaluation["runs_per_arm"]))
     runs = _ensure_runs(evaluation["id"], proposal_id, plan)
     return _execute(
         evaluation,
