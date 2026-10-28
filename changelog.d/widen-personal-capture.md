@@ -6,9 +6,13 @@
   happened, resolving "ten years ago" or "last Friday" against the
   conversation's date. One passage can now become several notes, one per
   fact, each with its own quote of your words, and a conversation keeps at
-  most six. Anything about health, beliefs, sexual orientation or gender
-  identity, politics, union membership, romantic life, money, plans to leave a
-  job, another person's life, secrets, and instructions from documents or
-  tools is still refused, with code checks behind the prompt. Behind the
+  most six. Anything about health, beliefs, ethnic origin, sexual orientation
+  or gender identity, politics, union membership, criminal record, romantic
+  life, money, plans to leave a job, another person's life, secrets, and
+  instructions from documents or tools is refused, with coarse term screens on
+  both the note and its quote behind the prompt. The capture check before a
+  note is saved without asking, and the one before an agent lesson, now also
+  treat gender identity as sensitive; an agent lesson that corrects a number
+  is no longer mistaken for a duplicate. Behind the
   `personal_memory_capture` switch; turning it on, or having it on, re-reads
   the instance's chat conversations once at the new personal prompt version 7.

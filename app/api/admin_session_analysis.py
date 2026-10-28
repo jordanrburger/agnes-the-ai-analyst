@@ -405,9 +405,14 @@ _EST_INPUT_TOKENS = 3000
 _EST_OUTPUT_TOKENS = 2000
 _EST_SIGNALS_INPUT_TOKENS = 3500
 _EST_SIGNALS_OUTPUT_TOKENS = 2000
+_EST_PERSONAL_SIGNALS_INPUT_TOKENS = 6500
 
 
 def _estimate_token_shape() -> tuple[int, int]:
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    if get_memory_config() is not None and personal_capture_on():
+        return _EST_PERSONAL_SIGNALS_INPUT_TOKENS, _EST_SIGNALS_OUTPUT_TOKENS
     if get_memory_config() is not None:
         return _EST_SIGNALS_INPUT_TOKENS, _EST_SIGNALS_OUTPUT_TOKENS
     return _EST_INPUT_TOKENS, _EST_OUTPUT_TOKENS

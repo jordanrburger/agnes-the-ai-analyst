@@ -579,8 +579,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Session analysis proposes notes to each person from what they said about themselves, their work "
-            "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
-            "messages). Under the person's Save automatically setting a note is saved when a model check of "
+            "and the people they work with, including lasting facts about their own life and dated events in it, "
+            "up to six a conversation, in conversations they typed themselves (web chat and Slack direct "
+            "messages). Never health, beliefs, ethnic origin, sexual orientation or gender identity, politics, "
+            "union membership, criminal record, romantic life, money, plans to leave a job or another person's "
+            "own life. Under the person's Save automatically setting a note is saved when a model check of "
             "the note alone finds a fact about them, not an instruction and not a sensitive topic; any other "
             "note, and every note under Ask before saving, waits on their notes page. "
             "Requires corporate memory, session "

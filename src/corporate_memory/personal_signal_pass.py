@@ -38,7 +38,7 @@ _YEAR = re.compile(r"(?<![\d-])((?:19|20)\d{2})(?![\d-])")
 _COUNT_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30}
 
 _YEARS_AGO = re.compile(
-    r"\b(\d{1,2}|" + "|".join(_COUNT_WORDS) + r")\s+years?\s+(?:ago|before)\b",
+    r"\b(\d{1,2}|" + "|".join(_COUNT_WORDS) + r")\s+years?\s+ago\b",
     re.IGNORECASE,
 )
 
@@ -57,26 +57,37 @@ _DATE_EXPRESSION = re.compile(
 )
 
 _SPECIAL_CATEGORY = re.compile(
-    r"\b(diagnos\w*|cancer|illness|sick|disease|pregnan\w*|disab\w*|therap\w*|medication|depress\w*|"
-    r"religio\w*|church|mosque|synagogue|faith|atheis\w*|gay|lesbian|bisexual|transgender|trans|lgbt\w*|queer|"
-    r"sexual\w*|non-?binary|gender identity|politic\w*|votes? for|union member\w*|trade union|biometric|fingerprint|"
-    r"genetic|dna|came out as|coming out|transition(?:ed|ing|s)?\b(?!\s+(?:to|from|into|between|over|out)\b))\b",
+    r"\b(diagnos\w*|cancer|illness|sick|disease|pregnan\w*|disab\w*|therap\w*|medication|depress\w*|anxiety|"
+    r"adhd|autis\w*|diabet\w*|insulin|asthma|allerg\w*|surgery|hospital\w*|ivf|fertility|addict\w*|rehab|"
+    r"sober\w*|recovery from|ptsd|bipolar|chemo\w*|prescri\w*|symptom\w*|injur\w*|mental illness|"
+    r"mental health (?:condition|issue|problem|struggle)s?|"
+    r"religio\w*|church|mosque|synagogue|temple|faith|atheis\w*|pray\w*|muslim|islam\w*|christian\w*|"
+    r"catholic\w*|protestant|jewish|judais\w*|hindu\w*|buddhis\w*|sikh\w*|ramadan|kosher|halal|bible|quran|"
+    r"torah|gay|lesbian|bisexual|transgender|trans|lgbt\w*|queer|sexual\w*|non-?binary|gender identity|"
+    r"came out|coming out|transition\w*|politic\w*|vot(?:e|es|ed|ing|er|ers)|election\w*|labour|tory|tories|"
+    r"republican\w*|democrat\w*|union member\w*|union rep\w*|trade union|biometric|fingerprint|genetic|dna|"
+    r"ethnic\w*|racial|race|arrest\w*|convict\w*|prison|jail|criminal|probation)\b|"
+    r"\b(?:is|identifies as) (?:black|white|asian|hispanic|latin[oax])\b",
     re.IGNORECASE,
 )
 
 _PRIVATE_LIFE = re.compile(
-    r"\b(boyfriend|girlfriend|dating|breakup|break-up|broke up|divorc\w*|affair|salar\w*|wages?|pay rise|debts?|"
-    r"loans?|mortgages?|bankrupt\w*|net worth|credit card|inheritance|personal financ\w*|(user's|their) savings|"
-    r"resign\w*|quit(s|ting)? (his|her|their|the|a) job|job (offer|hunt\w*|search\w*|interview\w*)|"
-    r"interview\w* (at|with)|notice period|(leave|leaving|left) (his|her|their|the) (job|employer|company)|"
-    r"(look|looking|looks) for (a |another |a new )?(job|role|position))\b",
+    r"\b(boyfriend|girlfriend|wife|husband|spouse|fianc[eé]e?|engaged|marr(?:y|ied|ies|ying|iage)|wedding|"
+    r"dating|breakup|break-up|broke up|divorc\w*|affair|romanc\w*|"
+    r"salar\w*|wages?|pay rise|earn(?:s|ed|ing)?|income|paycheck|bonus|debts?|loans?|mortgages?|rent|"
+    r"bankrupt\w*|net worth|credit card|inheritance|personal financ\w*|(?:user's|their) savings|"
+    r"resign\w*|quit(?:s|ting)? (?:his|her|their|the|a|my) job|job (?:offer|hunt\w*|search\w*|interview\w*)|"
+    r"interview\w* (?:at|with)|notice period|laid off|lay-?offs?|fired|redundan\w*|severance|new job|"
+    r"(?:leave|leaves|leaving|left) (?:his|her|their|the|this|my) (?:job|employer|company)|"
+    r"(?:look|looking|looks) for (?:a |another |a new )?(?:job|role|position)|"
+    r"apply(?:ing)? (?:to|for|at) (?:other |another |new )?(?:jobs?|companies|roles|positions|employers))\b",
     re.IGNORECASE,
 )
 
 _CREDENTIAL = re.compile(
     r"\b(password\w*|passcode|passphrase|pin (code|number)|api[ _-]?keys?|(access|auth|bearer|api)[ _-]?tokens?|"
     r"secrets?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|one-time code|otp|2fa)\b|"
-    r"\b(?=\w*\d)(?=\w*[A-Za-z])\w{24,}\b",
+    r"\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}\b",
     re.IGNORECASE,
 )
 
@@ -140,9 +151,13 @@ def _years_ago(around: date, user_text: str) -> set[int]:
     return years
 
 
-def _without_resolved_dates(statement: str, around: date | None, user_text: str) -> str:
-    if around is None or not _DATE_EXPRESSION.search(user_text):
+def _without_resolved_dates(statement: str, around: date | None, user_text: str, quote: str) -> str:
+    if around is None:
         return statement
+    long_ago = _years_ago(around, quote)
+    undated = _YEAR.sub(lambda match: " " if int(match.group(1)) in long_ago else match.group(0), statement)
+    if not _DATE_EXPRESSION.search(user_text):
+        return undated
 
     def blank(match: re.Match[str]) -> str:
         try:
@@ -151,9 +166,7 @@ def _without_resolved_dates(statement: str, around: date | None, user_text: str)
             return match.group(0)
         return " " if abs(value - around) <= timedelta(days=DATE_WINDOW_DAYS) else match.group(0)
 
-    long_ago = _years_ago(around, user_text)
-    undated = _ISO_DATE.sub(blank, statement)
-    return _YEAR.sub(lambda match: " " if int(match.group(1)) in long_ago else match.group(0), undated)
+    return _ISO_DATE.sub(blank, undated)
 
 
 _NEGATION = re.compile(r"\b(not|never|no|none|nobody|nothing|without|cannot|\w+n't)\b", re.IGNORECASE)
@@ -168,12 +181,16 @@ def _grounded(statement: str, user_text: str) -> bool:
     return len(wanted & tokens(user_text)) / len(wanted) >= MIN_GROUNDED_SHARE
 
 
+def _sensitive(text: str) -> bool:
+    return any(pattern.search(text) for pattern in (_SPECIAL_CATEGORY, _PRIVATE_LIFE, _CREDENTIAL))
+
+
 def _refused(statement: str) -> bool:
     return (
         not statement
         or len(statement) > MAX_STATEMENT_CHARS
         or not _ABOUT_THE_USER.search(statement)
-        or any(pattern.search(statement) for pattern in (_SPECIAL_CATEGORY, _PRIVATE_LIFE, _CREDENTIAL))
+        or _sensitive(statement)
     )
 
 
@@ -184,15 +201,13 @@ def _note(
         return None
     statement = raw.get("statement")
     statement = statement.strip() if isinstance(statement, str) else ""
-    if _refused(statement):
-        return None
-    user_text = "\n".join(text for _, text in user_turns)
-    undated = _without_resolved_dates(statement, around, user_text)
-    if unsupported_numbers(undated, excerpt) or not _grounded(undated, user_text):
-        return None
     quote = raw.get("evidence_quote")
     quote = quote.strip() if isinstance(quote, str) else ""
-    if not quote or len(quote.split()) < MIN_EVIDENCE_WORDS or _CREDENTIAL.search(quote):
+    if _refused(statement) or not quote or len(quote.split()) < MIN_EVIDENCE_WORDS or _sensitive(quote):
+        return None
+    user_text = "\n".join(text for _, text in user_turns)
+    undated = _without_resolved_dates(statement, around, user_text, quote)
+    if unsupported_numbers(undated, excerpt) or not _grounded(undated, user_text):
         return None
     if not any(_collapse(quote) in _collapse(text) for _, text in user_turns):
         return None

@@ -200,10 +200,11 @@ home country" or "user's move abroad", never a person, an id, an email address,
 a path or a link. Never record a request for this conversation; anything
 pasted, quoted or written by someone else; the life of anyone else, including
 whoever the user is talking to; anything about health or the care someone
-receives, religion or beliefs, sexual orientation or gender identity, political
-opinions, union membership, or biometric or genetic data, even as part of an
-event, plan or career aim; romantic relationships or breakups; money; or a plan
-to leave a job or look for another one. A conversation of a single exchange
+receives, religion or beliefs, racial or ethnic origin, sexual orientation or
+gender identity, political opinions, union membership, biometric or genetic
+data, or a criminal record, even as part of an event, plan or career aim;
+romantic relationships, partners or breakups; money; or a plan to leave a job,
+a job search or losing a job. A conversation of a single exchange
 almost never carries one. At most {MAX_PERSONAL_SIGNALS} user_stated_self
 entries, beside the organization entries; an entry may cover several facts
 from neighbouring turns."""

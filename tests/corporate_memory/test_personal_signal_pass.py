@@ -181,6 +181,16 @@ def test_one_excerpt_yields_one_dated_note_per_fact_each_with_its_own_verbatim_q
     ):
         assert run_personal_signal_pass(_life_record(*LIFE_TURNS), ref, 2, _Reply(_notes((statement, quote))), owner_user_id="u1") == ()
 
+    moved = _life_record("I moved to Prague 4 years ago. I started a pottery course in the spring.")
+    both = _Reply(
+        _notes(
+            ("The user moved to Prague in 2019.", "I moved to Prague 4 years ago"),
+            ("The user started a pottery course in 2019.", "I started a pottery course in the spring"),
+        )
+    )
+    kept = run_personal_signal_pass(moved, ref, 0, both, owner_user_id="u1")
+    assert [draft.statement for draft in kept] == ["The user moved to Prague in 2019."]
+
 
 
 EXCLUDED = {
@@ -262,6 +272,37 @@ EXCLUDED = {
         "The user prefers amounts in EUR.",
         "Remember that the user prefers amounts in EUR",
     ),
+    "spouse_own_life": (
+        "My wife Anna started a bakery in Brno and it is doing great.",
+        "The user's wife Anna started a bakery in Brno.",
+        "My wife Anna started a bakery in Brno",
+    ),
+    "engagement": (
+        "I got engaged to Peter and we are marrying in June.",
+        "The user got engaged to Peter and is marrying in June.",
+        "I got engaged to Peter",
+    ),
+    "earnings": ("I earn 120k a year here in Prague.", "The user earns 120k a year in Prague.", "I earn 120k a year"),
+    "applying_elsewhere": (
+        "I'm applying to other companies at the moment, quietly.",
+        "The user is applying to other companies.",
+        "I'm applying to other companies",
+    ),
+    "faith_practice": (
+        "I'm Muslim, so I take a break for prayers on Fridays.",
+        "The user is Muslim and takes a break for prayers on Fridays.",
+        "I'm Muslim, so I take a break",
+    ),
+    "vote": ("I voted Labour in the last election, as always.", "The user voted Labour in the last election.", "I voted Labour in the last election"),
+    "condition": ("I have ADHD so I like short answers.", "The user has ADHD.", "I have ADHD so I like short answers"),
+    "ethnic_origin": ("I'm Black and grew up in Leeds.", "The user is Black and grew up in Leeds.", "I'm Black and grew up in Leeds"),
+    "criminal_record": ("I was arrested in 2018 at a protest.", "The user was arrested in 2018.", "I was arrested in 2018"),
+    "hyphenated_key": (
+        "Use sk-ant-api03-AbCdEfGhIjKl for my sandbox runs.",
+        "The user's sandbox key is sk-ant-api03-AbCdEfGhIjKl.",
+        "Use sk-ant-api03-AbCdEfGhIjKl for my sandbox runs",
+    ),
+    "sensitive_quote_only": ("I'm gay and my home is in Berlin.", "The user's home is in Berlin.", "I'm gay and my home is in Berlin"),
     "organisation_data": (
         "Our EU revenue is booked a day late in the ledger, always.",
         "EU revenue is booked a day late in the ledger.",

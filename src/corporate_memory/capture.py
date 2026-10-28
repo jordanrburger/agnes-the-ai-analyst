@@ -132,7 +132,11 @@ def _overlap(left: str, right: str) -> float:
 def _said_at(record: ConversationRecord, quote: str) -> int:
     wanted = " ".join(quote.split())
     return max(
-        (index for index, message in enumerate(record.messages) if wanted in " ".join(message.content.split())),
+        (
+            index
+            for index, message in enumerate(record.messages)
+            if message.role == "user" and not message.by_other_person and wanted in " ".join(message.content.split())
+        ),
         default=-1,
     )
 

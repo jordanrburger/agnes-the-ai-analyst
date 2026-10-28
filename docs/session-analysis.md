@@ -583,8 +583,14 @@ their work and role, how they want answers, a lasting fact about their own life
 (where they live or moved from, their background, family plans, a long-running
 commitment or something they are learning), what they study or the career they
 aim at, and a dated event in their own life. It refuses another person's life,
-the special categories (gender identity included), romantic relationships,
-money and plans to leave a job, and the subject names only the kind of fact. Uploaded analyst sessions never get
+the special categories (gender identity, ethnic origin and criminal record
+included), romantic relationships, money and plans to leave a job, and the
+subject names only the kind of fact. The personal pass backs these refusals
+with term screens on both the statement and its quote
+(`src/corporate_memory/personal_signal_pass.py`); they are coarse lists that
+catch the common wording, not a guarantee, and the prompt and the capture gate
+remain the main line. A year written for "N years ago" is accepted only when
+that phrase is in the note's own quote. Uploaded analyst sessions never get
 it: a sample of that corpus fired it in most conversations, because briefs and
 automated prompts sit in the user's turn. Turning the switch on re-extracts
 that instance's chat conversations once. The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
