@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import re
 import secrets
 import time
@@ -283,6 +284,14 @@ async def _read_bounded_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
+def _encodable(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def payload_problem(payload: Any) -> str | None:
     stack: list[tuple[Any, int]] = [(payload, 1)]
     nodes = 0
@@ -293,13 +302,19 @@ def payload_problem(payload: Any) -> str | None:
             return f"nesting deeper than {MAX_JSON_DEPTH} levels"
         if nodes > MAX_JSON_NODES:
             return f"more than {MAX_JSON_NODES} values"
+        if isinstance(value, float) and not math.isfinite(value):
+            return "a number that is not finite"
         if isinstance(value, str):
             if "\x00" in value:
                 return "text with a null character"
+            if not _encodable(value):
+                return "text that is not valid Unicode"
         elif isinstance(value, dict):
             for key, item in value.items():
                 if "\x00" in key:
                     return "a key with a null character"
+                if not _encodable(key):
+                    return "a key that is not valid Unicode"
                 stack.append((item, depth + 1))
         elif isinstance(value, list):
             stack.extend((item, depth + 1) for item in value)
@@ -386,9 +401,19 @@ async def fire_workflow_trigger(artifact_id: str, request: Request):
         raise _refuse(400, "invalid_payload", f"the body has {problem}")
 
     key = dedupe_key(provider, request.headers, body, delivery.payload)
-    result = await run_in_threadpool(
-        lambda: repo.admit(artifact_id, dedupe_key=key, size_bytes=len(body), payload=delivery.payload)
-    )
+    try:
+        result = await run_in_threadpool(
+            lambda: repo.admit(
+                artifact_id,
+                dedupe_key=key,
+                size_bytes=len(body),
+                payload=delivery.payload,
+                generation=trigger["generation"],
+            )
+        )
+    except Exception as exc:
+        logger.error("workflow_trigger: admission failed for workflow %s (%s)", artifact_id, type(exc).__name__)
+        raise _refuse(500, "admission_failed", "the delivery could not be recorded; retry it") from None
     outcome = result["outcome"]
     if outcome == "unknown":
         raise _not_found()

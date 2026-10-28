@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -755,6 +756,7 @@ class WorkflowTrigger(Base):
         String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), primary_key=True
     )
     secret_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
     provider: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'agnes'"))
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     armed_by: Mapped[str] = mapped_column(String, nullable=False)

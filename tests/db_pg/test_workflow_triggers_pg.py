@@ -93,8 +93,14 @@ def _world(svc, *, armed: bool = True) -> tuple[dict, str]:
     return saved, aid
 
 
-def _admit(aid: str, key: str, payload: dict | None = None) -> dict:
-    return _triggers().admit(aid, dedupe_key=key, size_bytes=10, payload=payload or {"message": "hello"})
+def _admit(aid: str, key: str, payload: dict | None = None, generation: int | None = None) -> dict:
+    return _triggers().admit(
+        aid,
+        dedupe_key=key,
+        size_bytes=10,
+        payload=payload or {"message": "hello"},
+        generation=_triggers().get(aid)["generation"] if generation is None else generation,
+    )
 
 
 def _webhook_runs(aid: str) -> list[dict]:
@@ -218,7 +224,18 @@ def test_parallel_fires_cannot_pass_the_hourly_limit_or_the_open_run_cap(svc, sw
     engine = workflow_engine_repo()
     assert engine.set_run_state(run, run, ("queued",), "running")
     assert engine.set_run_state(run, run, ("running",), "succeeded")
+    from src.repositories import workflow_activations_repo, workflow_runs_repo
+
+    manual, _ = workflow_runs_repo().create_root_run(
+        activation_id=workflow_activations_repo().get_active(aid)["id"],
+        initiator_user_id=OWNER,
+        trigger_kind="manual",
+        trigger_key=None,
+    )
     _arm(aid, rate=100, cap=1)
+    assert _admit(aid, "sha256:capped")["outcome"] == "rejected"
+    assert engine.set_run_state(manual["id"], manual["id"], ("queued",), "running")
+    assert engine.set_run_state(manual["id"], manual["id"], ("running",), "succeeded")
     assert _race(aid) == ["accepted", "rejected"]
     assert len(_webhook_runs(aid)) == 2
 
@@ -235,8 +252,9 @@ def test_a_paused_workflow_records_the_delivery_as_ignored_and_nothing_runs_afte
 
     operators.resume(user_id=OWNER, artifact_id=aid)
     assert _webhook_runs(aid) == []
-    assert _admit(aid, "sha256:p")["outcome"] == "accepted"
-    assert len(_webhook_runs(aid)) == 1
+    assert _admit(aid, "sha256:p") == {"outcome": "duplicate", "run_id": None}
+    assert _webhook_runs(aid) == []
+    assert _admit(aid, "sha256:q")["outcome"] == "accepted"
 
 
 def test_a_handover_removes_the_trigger_and_the_old_owner_can_no_longer_arm(svc, switch, pg_engine):
@@ -324,3 +342,29 @@ def test_an_editor_gets_403_on_every_owner_route_and_the_owner_arms_with_a_secre
     assert rotated["secret"] != armed.json()["secret"]
     assert c.delete(path, headers=owner).status_code == 204
     assert c.get(path, headers=owner).json()["armed"] is False
+
+
+def test_a_secret_replaced_after_verification_cannot_start_a_run(svc, switch):
+    _, aid = _world(svc)
+    old = _triggers().get(aid)["generation"]
+    from app.secrets_vault import encrypt_secret
+
+    assert _triggers().rotate_secret(aid, encrypt_secret("rotated-secret-0123456789"), OWNER)
+    assert _triggers().get(aid)["generation"] > old
+    assert _admit(aid, "sha256:stale", generation=old)["outcome"] == "unknown"
+    assert _webhook_runs(aid) == []
+    with _triggers().engine.connect() as conn:
+        outcomes = [r[0] for r in conn.execute(sa.text("SELECT outcome FROM workflow_trigger_deliveries"))]
+    assert outcomes == ["rejected"]
+    assert _admit(aid, "sha256:stale")["outcome"] == "accepted"
+    _arm(aid)
+    assert _triggers().get(aid)["generation"] > old
+
+
+def test_non_finite_numbers_and_lone_surrogates_are_refused_before_any_run(svc, seeded_app_both, switch):
+    _, aid = _world(svc)
+    client = seeded_app_both["client"]
+    for body in (b'{"n": 1e400}', b'{"n": NaN}', b'{"n": -Infinity}', b'{"x": "\\ud800"}'):
+        refused = _fire(client, aid, body, _signed(body))
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (400, "invalid_payload"), body
+    assert _webhook_runs(aid) == []

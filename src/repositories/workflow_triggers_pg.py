@@ -133,9 +133,11 @@ class WorkflowTriggersPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "INSERT INTO workflow_triggers (workflow_artifact_id, secret_enc, provider, armed_by, "
-                        "rate_limit_per_hour, max_concurrent_runs) VALUES (:a, :secret, :provider, :by, :rate, :cap) "
+                        "INSERT INTO workflow_triggers (workflow_artifact_id, secret_enc, generation, provider, armed_by, "
+                        "rate_limit_per_hour, max_concurrent_runs) VALUES (:a, :secret, "
+                        "nextval('workflow_trigger_generation_seq'), :provider, :by, :rate, :cap) "
                         "ON CONFLICT (workflow_artifact_id) DO UPDATE SET secret_enc = EXCLUDED.secret_enc, "
+                        "generation = EXCLUDED.generation, "
                         "provider = EXCLUDED.provider, enabled = true, armed_by = EXCLUDED.armed_by, "
                         "armed_at = CURRENT_TIMESTAMP, rate_limit_per_hour = EXCLUDED.rate_limit_per_hour, "
                         "max_concurrent_runs = EXCLUDED.max_concurrent_runs, updated_at = CURRENT_TIMESTAMP "
@@ -160,7 +162,8 @@ class WorkflowTriggersPgRepository:
             assert_owner_in(conn, artifact_id, expected_owner)
             result = conn.execute(
                 sa.text(
-                    "UPDATE workflow_triggers SET secret_enc = :secret, updated_at = CURRENT_TIMESTAMP "
+                    "UPDATE workflow_triggers SET secret_enc = :secret, "
+                    "generation = nextval('workflow_trigger_generation_seq'), updated_at = CURRENT_TIMESTAMP "
                     "WHERE workflow_artifact_id = :a"
                 ),
                 {"a": artifact_id, "secret": secret_enc},
@@ -175,7 +178,9 @@ class WorkflowTriggersPgRepository:
             )
         return bool(result.rowcount)
 
-    def admit(self, artifact_id: str, *, dedupe_key: str, size_bytes: int, payload: dict[str, Any]) -> dict[str, Any]:
+    def admit(
+        self, artifact_id: str, *, dedupe_key: str, size_bytes: int, payload: dict[str, Any], generation: int
+    ) -> dict[str, Any]:
         from src.repositories import workflow_runs_repo
 
         runs = workflow_runs_repo()
@@ -184,7 +189,7 @@ class WorkflowTriggersPgRepository:
             trigger = (
                 conn.execute(
                     sa.text(
-                        "SELECT t.enabled, t.armed_by, t.rate_limit_per_hour, t.max_concurrent_runs, "
+                        "SELECT t.enabled, t.generation, t.armed_by, t.rate_limit_per_hour, t.max_concurrent_runs, "
                         "w.owner_user_id, w.paused_at FROM workflow_triggers t "
                         "JOIN workflows w ON w.artifact_id = t.workflow_artifact_id "
                         "WHERE t.workflow_artifact_id = :a"
@@ -195,6 +200,9 @@ class WorkflowTriggersPgRepository:
                 .first()
             )
             if trigger is None or not trigger["enabled"] or trigger["armed_by"] != trigger["owner_user_id"]:
+                return {"outcome": UNKNOWN, "run_id": None}
+            if trigger["generation"] != generation:
+                _record(conn, artifact_id, REJECTED, None, size_bytes, None)
                 return {"outcome": UNKNOWN, "run_id": None}
             conn.execute(
                 sa.text(
@@ -224,7 +232,7 @@ class WorkflowTriggersPgRepository:
                 .first()
             )
             if active is None or trigger["paused_at"] is not None or not declares_webhook(active["definition"]):
-                _record(conn, artifact_id, IGNORED, None, size_bytes, None)
+                _record(conn, artifact_id, IGNORED, dedupe_key, size_bytes, None)
                 return {"outcome": IGNORED, "run_id": None}
             accepted = conn.execute(
                 sa.text(
@@ -238,8 +246,7 @@ class WorkflowTriggersPgRepository:
                 return {"outcome": RATE_LIMITED, "run_id": None, "limit": trigger["rate_limit_per_hour"]}
             open_runs = conn.execute(
                 sa.text(
-                    "SELECT count(*) FROM workflow_runs WHERE artifact_id = :a AND trigger_kind = 'webhook' "
-                    "AND parent_run_id IS NULL AND state = ANY(CAST(:states AS VARCHAR[]))"
+                    "SELECT count(*) FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL AND state = ANY(CAST(:states AS VARCHAR[]))"
                 ),
                 {"a": artifact_id, "states": list(OPEN_RUN_STATES)},
             ).scalar_one()
@@ -268,7 +275,7 @@ class WorkflowTriggersPgRepository:
                     input_value=payload,
                 )
             except (WorkflowPaused, ActivationInactive):
-                _record(conn, artifact_id, IGNORED, None, size_bytes, None)
+                _record(conn, artifact_id, IGNORED, dedupe_key, size_bytes, None)
                 return {"outcome": IGNORED, "run_id": None}
             _record(conn, artifact_id, ACCEPTED, dedupe_key, size_bytes, run_id)
         return {"outcome": ACCEPTED, "run_id": run_id}

@@ -26,10 +26,12 @@ def upgrade() -> None:
         "workflow_runs",
         "trigger_kind IN ('manual', 'schedule', 'nested', 'rerun', 'webhook')",
     )
+    op.execute("CREATE SEQUENCE workflow_trigger_generation_seq")
     op.create_table(
         "workflow_triggers",
         sa.Column("workflow_artifact_id", sa.String(), nullable=False),
         sa.Column("secret_enc", sa.LargeBinary(), nullable=False),
+        sa.Column("generation", sa.BigInteger(), nullable=False),
         sa.Column("provider", sa.String(), server_default=sa.text("'agnes'"), nullable=False),
         sa.Column("enabled", sa.Boolean(), server_default=sa.text("true"), nullable=False),
         sa.Column("armed_by", sa.String(), nullable=False),
@@ -91,6 +93,7 @@ def downgrade() -> None:
     op.drop_index("ix_workflow_trigger_deliveries_window", table_name="workflow_trigger_deliveries")
     op.drop_table("workflow_trigger_deliveries")
     op.drop_table("workflow_triggers")
+    op.execute("DROP SEQUENCE workflow_trigger_generation_seq")
     op.execute("DELETE FROM workflow_runs WHERE trigger_kind = 'webhook'")
     op.drop_constraint("ck_workflow_runs_trigger_kind", "workflow_runs", type_="check")
     op.create_check_constraint(
