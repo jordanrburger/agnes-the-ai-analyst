@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import { ChevronRightIcon } from '@keboola/design/icons'
 import { useId, type ReactElement, type ReactNode } from 'react'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
@@ -11,6 +11,7 @@ interface ActivityItemBase {
   id: string
   tone: StatusTone
   title: string
+  tag?: string
   context?: string
   contextHint?: string
   detail?: ReactNode
@@ -98,7 +99,17 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
   const panelId = useId()
   const name = (
     <span className="activity-row__main">
-      <span className="activity-row__title">{item.title}</span>
+      <span className="activity-row__title">
+        {item.title}
+        {item.tag ? (
+          <>
+            {' '}
+            <Badge variant="tag" color="gray-inverse">
+              {item.tag}
+            </Badge>
+          </>
+        ) : null}
+      </span>
       {item.context ? (
         <span className="activity-row__context" title={item.contextHint}>
           {item.context}
