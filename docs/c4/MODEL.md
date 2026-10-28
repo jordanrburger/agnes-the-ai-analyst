@@ -1816,7 +1816,7 @@ Buys and provisions prepaid access credentials through access adapters and execu
 
 *Component · Python*
 
-Phone and browser voice sessions with an agent: bridges resampled audio to the Gemini Live API, admits a call against instance, per-agent and per-minute limits and holds a per-call lease on its voice_calls row, verifies Twilio signatures, stores calls and transcripts and reads the Gemini and Twilio secrets from the vault on every call. Behind workflow_phone_calls it also places the calls of workflow phone.call steps: one voice_outbound_calls record per call keeps the intent before the Twilio request, binds the call SID from the correlated status callback or the stream start, enforces the daily cap, the per-number cooldown and the ringing, conversation and result deadlines, and the workflow-phone-call-result job turns the transcript into the outcome, summary and quotes.
+Phone and browser voice sessions with an agent: bridges resampled audio to the Gemini Live API, admits a call against instance, per-agent and per-minute limits and holds a per-call lease on its voice_calls row, verifies Twilio signatures, stores calls and transcripts and reads the Gemini and Twilio secrets from the vault on every call. Behind workflow_phone_calls it also places the calls of workflow phone.call steps: one voice_outbound_calls record per call keeps the intent before the Twilio request, binds the call SID from the correlated status callback or the stream start, enforces the daily cap and the ringing, conversation and result deadlines, and the workflow-phone-call-result job turns the transcript into the outcome, summary and quotes.
 
 - Uses:
   - → `geminiLive` Gemini Live API — Bidirectional audio and text [WebSocket]

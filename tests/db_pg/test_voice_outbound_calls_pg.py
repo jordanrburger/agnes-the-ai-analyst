@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 
@@ -16,7 +16,7 @@ from tests.db_pg.test_workflows_pg import (  # noqa: F401
 pytestmark = pytest.mark.pg_only
 
 
-def _reserve(repo, run, n, *, to="+420111222333", max_per_day=20, cooldown=0, now=None):
+def _reserve(repo, run, n, *, to="+420111222333", max_per_day=20, now=None):
     return repo.reserve(
         call_id=f"call{n}",
         correlation_id=f"corr{n}",
@@ -36,7 +36,6 @@ def _reserve(repo, run, n, *, to="+420111222333", max_per_day=20, cooldown=0, no
         plan={"payload": {}},
         conversation_limit_s=600,
         max_per_day=max_per_day,
-        cooldown_minutes=cooldown,
         now=now or datetime.now(UTC),
     )
 
@@ -56,16 +55,15 @@ def test_parallel_reservations_never_exceed_the_daily_cap(run):
     assert {r.reason for r in results if not r.created} == {"daily_cap"}
 
 
-def test_same_invocation_reserves_once_and_cooldown_blocks_the_same_number(run):
+def test_same_invocation_reserves_once_and_the_same_number_may_be_reserved_again_at_once(run):
     from src.repositories import voice_outbound_calls_repo
 
     repo = voice_outbound_calls_repo()
-    first = _reserve(repo, run, 1, cooldown=10)
-    again = _reserve(repo, run, 1, cooldown=10)
+    first = _reserve(repo, run, 1)
+    again = _reserve(repo, run, 1)
     assert first.created and not again.created and again.row["id"] == first.row["id"]
-    assert _reserve(repo, run, 2, cooldown=10).reason == "cooldown"
-    later = _reserve(repo, run, 3, cooldown=10, now=datetime.now(UTC) + timedelta(minutes=11))
-    assert later.created
+    second = _reserve(repo, run, 2)
+    assert second.created and second.row["to_e164"] == first.row["to_e164"]
 
 
 def test_submit_is_claimed_once_and_states_never_regress(run):

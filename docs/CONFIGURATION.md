@@ -750,7 +750,6 @@ restart; a running call keeps the settings it started with.
 | Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |
 | Seconds a stopping process lets running calls finish | `voice.drain_timeout_s` | `120` | `voice_config()` |
 | Calls workflows may start in 24 hours, unanswered and uncertain ones included | `voice.outbound.max_calls_per_day` | `20` | `outbound_config()` |
-| Minutes before the same number may be rung again | `voice.outbound.cooldown_minutes` | `10` | `outbound_config()` |
 | Telephony allowance (US dollars per minute) a workflow call reserves in the budget before it is placed | `voice.outbound.telephony_usd_per_minute` | `0.15` | `outbound_config()` |
 | Latest chat messages and maximum characters given to the voice agent when a call starts from an open chat | `voice.context_turns`, `voice.context_max_chars` | `12`, `6000` | `conversation_context_limits()` |
 

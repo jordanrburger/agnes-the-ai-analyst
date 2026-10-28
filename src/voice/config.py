@@ -125,7 +125,6 @@ def require_voice_ready(*, phone: bool = False) -> tuple[VoiceConfig, VoiceCrede
 @dataclass(frozen=True)
 class OutboundConfig:
     max_calls_per_day: int
-    cooldown_minutes: int
     telephony_usd_per_minute: Decimal
 
 
@@ -139,7 +138,6 @@ def outbound_config() -> OutboundConfig:
         rate = Decimal("0.15")
     return OutboundConfig(
         max_calls_per_day=_outbound_int("max_calls_per_day", 20),
-        cooldown_minutes=_outbound_int("cooldown_minutes", 10),
         telephony_usd_per_minute=rate,
     )
 

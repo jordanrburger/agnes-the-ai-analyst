@@ -93,7 +93,6 @@ class VoiceOutboundCallsPgRepository:
         plan: dict[str, Any],
         conversation_limit_s: int,
         max_per_day: int,
-        cooldown_minutes: int,
         now: datetime,
     ) -> Reservation:
         with self._engine.begin() as conn:
@@ -110,16 +109,6 @@ class VoiceOutboundCallsPgRepository:
             ).scalar_one()
             if int(counted) >= max_per_day:
                 return Reservation(None, False, "daily_cap")
-            if cooldown_minutes > 0:
-                recent = conn.execute(
-                    sa.text(
-                        "SELECT 1 FROM voice_outbound_calls WHERE counts_toward_cap AND to_e164 = :to "
-                        "AND created_at >= :since LIMIT 1"
-                    ),
-                    {"to": to_e164, "since": now - timedelta(minutes=cooldown_minutes)},
-                ).first()
-                if recent is not None:
-                    return Reservation(None, False, "cooldown")
             row = conn.execute(
                 sa.text(
                     "INSERT INTO voice_outbound_calls (id, correlation_id, root_run_id, run_id, step_run_id, "

@@ -130,7 +130,7 @@ def test_an_approved_call_is_placed_once_with_the_approved_content(ready):
 def test_a_transient_refusal_blocks_and_a_permanent_one_rejects(ready, monkeypatch):
     def refuse(transient):
         def place(request, budget):
-            raise outbound.OutboundRefusal("cooldown", "held back", transient=transient)
+            raise outbound.OutboundRefusal("daily_cap", "held back", transient=transient)
 
         return place
 

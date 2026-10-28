@@ -259,7 +259,6 @@ def place(req: PlacementRequest, budget: Any) -> dict[str, Any]:
         plan=req.plan,
         conversation_limit_s=limit,
         max_per_day=out.max_calls_per_day,
-        cooldown_minutes=out.cooldown_minutes,
         now=now,
     )
     if reserved.row is None:

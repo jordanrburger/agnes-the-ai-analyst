@@ -106,7 +106,6 @@ def upgrade() -> None:
         sa.UniqueConstraint("twilio_call_sid", name="uq_voice_outbound_calls_sid"),
     )
     op.create_index("ix_voice_outbound_calls_created", "voice_outbound_calls", ["created_at"])
-    op.create_index("ix_voice_outbound_calls_destination", "voice_outbound_calls", ["to_e164", "created_at"])
     op.create_index(
         "ix_voice_outbound_calls_open",
         "voice_outbound_calls",
@@ -132,6 +131,5 @@ def downgrade() -> None:
     )
     op.drop_index("ix_voice_outbound_calls_voice_call", table_name="voice_outbound_calls")
     op.drop_index("ix_voice_outbound_calls_open", table_name="voice_outbound_calls")
-    op.drop_index("ix_voice_outbound_calls_destination", table_name="voice_outbound_calls")
     op.drop_index("ix_voice_outbound_calls_created", table_name="voice_outbound_calls")
     op.drop_table("voice_outbound_calls")

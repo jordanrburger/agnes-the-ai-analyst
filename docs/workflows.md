@@ -572,8 +572,8 @@ settlement do not read the switch, and a step whose call is in flight still obse
 - Anti-abuse: there is no number list. The protection is the person approval on every call, the rollout switch, the
   audit trail (`voice.outbound.place`, `.outcome`, `.cancel`, `.quarantine`), a cap on dial attempts per 24 hours
   (`voice.outbound.max_calls_per_day`, default 20, reserved atomically under an advisory lock, counting unanswered
-  and uncertain attempts) and a cooldown per number (`voice.outbound.cooldown_minutes`, default 10). A held-back
-  call blocks the run and is retried; a call is never dialled twice.
+  and uncertain attempts); the same number may be rung again right away. A call held back by the cap blocks the run
+  and is retried; a call is never dialled twice.
 - Engine: an action contract with `asynchronous` goes through plan, authorize, approve and dispatch as any write. An
   accepted dispatch does not finish the step; the step then waits (`StepWaiting` reason `external`), observes the
   operation on every wake (`kick_run` from the Twilio callbacks and the result job) and on its periodic poll (30

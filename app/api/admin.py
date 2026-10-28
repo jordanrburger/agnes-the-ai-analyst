@@ -6283,11 +6283,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 20,
                     "hint": "Most calls the instance may start in 24 hours, counting unanswered and uncertain ones.",
                 },
-                "cooldown_minutes": {
-                    "kind": "int",
-                    "default": 10,
-                    "hint": "Minutes before the same number may be rung again, counting unanswered and uncertain calls.",
-                },
                 "telephony_usd_per_minute": {
                     "kind": "float",
                     "default": 0.15,

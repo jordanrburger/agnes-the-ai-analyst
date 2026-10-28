@@ -246,15 +246,26 @@ def test_an_unknown_cost_is_kept_unknown_and_never_released_as_zero(env):
     assert reservation_states(env) == ["settled"]
 
 
-def test_the_daily_cap_and_cooldown_refuse_before_any_dial(env):
+def test_the_same_number_may_be_rung_again_right_away(env):
+    from src.voice.outbound import place
+
+    first = place(request(env, "k1"), env["budget"])
+    second = place(request(env, "k2"), env["budget"])
+    assert first["id"] != second["id"] and len(env["twilio"].created) == 2
+
+
+def test_the_daily_cap_refuses_before_any_dial(env, monkeypatch):
+    from src.voice import outbound
+    from src.voice.config import OutboundConfig
     from src.voice.outbound import OutboundRefusal, place
 
+    monkeypatch.setattr(outbound, "outbound_config", lambda: OutboundConfig(1, Decimal("0.15")))
     place(request(env, "k1"), env["budget"])
-    with pytest.raises(OutboundRefusal) as cooldown:
-        place(request(env, "k2"), env["budget"])
-    assert cooldown.value.code == "cooldown" and cooldown.value.transient
+    with pytest.raises(OutboundRefusal) as capped:
+        place(request(env, "k2", to_e164="+420600999888"), env["budget"])
+    assert capped.value.code == "daily_cap" and capped.value.transient
     assert len(env["twilio"].created) == 1
-    assert [s for s in reservation_states(env)] == ["reserved"]
+    assert reservation_states(env) == ["reserved"]
 
 
 def test_an_outbound_call_still_writes_its_transcript_session(env):

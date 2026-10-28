@@ -2474,7 +2474,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflow phone calls: the `phone.call` action lets an agent ring a person and ask fixed questions, "
             "after a person approves the exact number, questions and brief. The number comes from a `phone` binding. "
-            "A daily cap and a per-number cooldown bound dialling. The step's output is the outcome, a short "
+            "A daily cap on dial attempts bounds dialling. The step's output is the outcome, a short "
             "summary and quotes from the written transcript. Needs `agent_workflows` and `voice_calls`, the Twilio "
             "and Gemini secrets, and an extraction model. Off by default. Off: the action does not exist and no "
             "new call is placed; callbacks, cancellation, cost accounting and results of calls already placed keep "

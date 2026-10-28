@@ -3902,14 +3902,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "calls",
         "help": "The most calls workflows may start in 24 hours, counting unanswered ones.",
     },
-    "voice.outbound.cooldown_minutes": {
-        "label": "Wait before ringing a number again",
-        "area": "ai",
-        "group": "Voice calls",
-        "tier": "advanced",
-        "unit": "minutes",
-        "help": "How long a workflow waits before it rings the same number again, counting unanswered calls.",
-    },
     "voice.outbound.telephony_usd_per_minute": {
         "label": "Telephony allowance per minute",
         "area": "ai",

@@ -113,7 +113,6 @@ class VoiceOutboundCall(Base):
         UniqueConstraint("root_run_id", "invocation_key", name="uq_voice_outbound_calls_root_key"),
         UniqueConstraint("twilio_call_sid", name="uq_voice_outbound_calls_sid"),
         Index("ix_voice_outbound_calls_created", "created_at"),
-        Index("ix_voice_outbound_calls_destination", "to_e164", "created_at"),
         Index(
             "ix_voice_outbound_calls_open",
             "state",
