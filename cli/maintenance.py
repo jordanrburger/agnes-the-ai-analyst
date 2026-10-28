@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -26,11 +27,22 @@ WAITING_NOTICE = "Agnes server is upgrading — waiting for it to come back (up 
 _sleep: Callable[[float], None] = time.sleep
 _clock: Callable[[], float] = time.monotonic
 _wait_enabled = True
+_blip_retries = False
 
 
 def disable_wait() -> None:
     global _wait_enabled
     _wait_enabled = False
+
+
+@contextlib.contextmanager
+def blip_retries() -> Iterator[None]:
+    global _blip_retries
+    previous, _blip_retries = _blip_retries, True
+    try:
+        yield
+    finally:
+        _blip_retries = previous
 
 
 def _header(resp: Any, name: str) -> str | None:
@@ -104,7 +116,13 @@ def _send_through_blips(method: str, send: Callable[[float | None], Any], *, wai
         try:
             return send(None)
         except BLIP_ERRORS:
-            if not wait or not _wait_enabled or not is_retryable(method) or _clock() - started >= BLIP_WINDOW_S:
+            if (
+                not _blip_retries
+                or not wait
+                or not _wait_enabled
+                or not is_retryable(method)
+                or _clock() - started + backoff > BLIP_WINDOW_S
+            ):
                 raise
         _sleep(backoff)
     return send(None)
@@ -129,7 +147,7 @@ def send_with_maintenance_wait(method: str, send: Callable[[float | None], Any],
             return last_maintenance
         try:
             resp = send(remaining)
-        except (httpx.ConnectError, httpx.TimeoutException):
+        except (*BLIP_ERRORS, httpx.TimeoutException):
             delay = MIN_RETRY_S
             continue
         if not _should_wait(resp):

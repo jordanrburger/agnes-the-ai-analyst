@@ -51,12 +51,11 @@ run.
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 import os
 import re
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO, cast
@@ -79,18 +78,31 @@ _CAUSE_MAX_CHARS = 300
 class _StderrTail:
     def __init__(self, stream: TextIO) -> None:
         self._stream = stream
-        self._tail = ""
+        self._last = ""
+        self.encoding = stream.encoding
+        self.errors = stream.errors
 
     def write(self, text: str) -> int:
-        self._tail = (self._tail + text)[-4 * _CAUSE_MAX_CHARS :]
+        if text.strip():
+            self._last = text
         return self._stream.write(text)
 
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._stream, name)
+    def writelines(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def isatty(self) -> bool:
+        return self._stream.isatty()
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
 
     def cause(self) -> str:
-        text = " ".join(self._tail.split())
-        return text if len(text) <= _CAUSE_MAX_CHARS else "..." + text[3 - _CAUSE_MAX_CHARS :]
+        text = " ".join(self._last.split())
+        return text if len(text) <= _CAUSE_MAX_CHARS else text[: _CAUSE_MAX_CHARS - 3] + "..."
 
 
 @contextlib.contextmanager
@@ -241,9 +253,10 @@ def _run_step(name: str, fn: Callable[[], None], report: list[dict]) -> None:
     recorded outcome, not a fatal error.
     """
     from cli.client import RedirectHardStop
+    from cli.maintenance import blip_retries
 
     try:
-        with _stderr_tail() as tail:
+        with _stderr_tail() as tail, blip_retries():
             fn()
     except typer.Exit as exc:  # reused internals signal via exit codes
         code = getattr(exc, "exit_code", 0)

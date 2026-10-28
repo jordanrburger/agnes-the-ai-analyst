@@ -81,6 +81,7 @@ def test_run_step_names_the_cause_a_typer_exit_printed(capsys):
     report: list[dict] = []
 
     def fails():
+        typer.echo("warn: could not check for subscribed plugins", err=True)
         typer.echo("HTTP 401: auth_failed\n  hint: Token expired", err=True)
         raise typer.Exit(1)
 

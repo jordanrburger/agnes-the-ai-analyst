@@ -3,6 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+import cli.commands.update as upd
 from cli import client as cli_client
 from cli import maintenance, v2_client
 
@@ -114,31 +115,38 @@ class TestClientPath:
         assert out.out == ""
         assert out.err.count("waiting for it to come back") == 1
 
-    def test_connect_error_after_maintenance_keeps_waiting(self, monkeypatch, clock):
-        calls = _scripted_get_client(monkeypatch, [_json_503(), httpx.ConnectError("refused"), _ok()])
+    @pytest.mark.parametrize("error", [httpx.ConnectError("refused"), httpx.RemoteProtocolError("disconnected")])
+    def test_connection_error_after_maintenance_keeps_waiting(self, monkeypatch, clock, error):
+        calls = _scripted_get_client(monkeypatch, [_json_503(), error, _ok()])
         assert cli_client.api_get("/api/thing").status_code == 200
         assert len(calls) == 3
 
-    def test_persistent_connect_error_is_the_same_transport_error_after_the_blip_retries(self, monkeypatch, clock):
-        calls = _scripted_get_client(monkeypatch, [httpx.ConnectError("refused")])
+    def test_connect_error_without_maintenance_is_a_transport_error(self, monkeypatch, clock):
+        calls = _scripted_get_client(monkeypatch, [httpx.ConnectError("refused"), _ok()])
         with pytest.raises(cli_client.AgnesTransportError) as exc:
             cli_client.api_get("/api/thing")
         assert not isinstance(exc.value, cli_client.AgnesMaintenanceError)
+        assert calls == ["GET"]
+        assert clock.sleeps == []
+
+    def test_persistent_connect_error_is_the_same_transport_error_after_the_blip_retries(self, monkeypatch, clock):
+        calls = _scripted_get_client(monkeypatch, [httpx.ConnectError("refused")])
+        with maintenance.blip_retries(), pytest.raises(cli_client.AgnesTransportError) as exc:
+            cli_client.api_get("/api/thing")
         assert exc.value.user_message == "Can't reach the agnes server for GET /api/thing."
         assert calls == ["GET"] * 4
         assert clock.sleeps == list(maintenance.BLIP_BACKOFFS_S)
 
-    def test_a_blip_that_took_longer_than_the_window_is_not_retried(self, monkeypatch, clock):
-        calls = _scripted_get_client(
-            monkeypatch, [httpx.RemoteProtocolError("disconnected"), _ok()], clock=clock, latency=6.0
-        )
-        with pytest.raises(cli_client.AgnesTransportError):
+    def test_no_retry_starts_after_the_window(self, monkeypatch, clock):
+        calls = _scripted_get_client(monkeypatch, [httpx.RemoteProtocolError("disconnected")], clock=clock, latency=1.2)
+        with maintenance.blip_retries(), pytest.raises(cli_client.AgnesTransportError):
             cli_client.api_get("/api/thing")
-        assert calls == ["GET"]
+        assert calls == ["GET"] * 3
+        assert clock.now - 3 * 1.2 <= maintenance.BLIP_WINDOW_S
 
     def test_a_read_timeout_is_not_retried(self, monkeypatch, clock):
         calls = _scripted_get_client(monkeypatch, [httpx.ReadTimeout("slow"), _ok()])
-        with pytest.raises(cli_client.AgnesTransportError):
+        with maintenance.blip_retries(), pytest.raises(cli_client.AgnesTransportError):
             cli_client.api_get("/api/thing")
         assert calls == ["GET"]
 
@@ -147,7 +155,7 @@ class TestClientPath:
         calls = _scripted_get_client(monkeypatch, [httpx.ConnectError("refused"), _ok()])
         if call == "wait_disabled":
             monkeypatch.setattr(maintenance, "_wait_enabled", False)
-        with pytest.raises(cli_client.AgnesTransportError):
+        with maintenance.blip_retries(), pytest.raises(cli_client.AgnesTransportError):
             if call == "post":
                 cli_client.api_post("/api/upload/sessions", json={})
             else:
@@ -307,7 +315,11 @@ class TestUpdatePathBlips:
             else httpx.Response(200, json=body)
         )
         hits = _blip_once_per_path(monkeypatch, {path: resp})
-        assert step(tmp_path) == expected
+        results: list = []
+        report: list[dict] = []
+        upd._run_step("demo", lambda: results.append(step(tmp_path)), report)
+        assert report == []
+        assert results == [expected]
         assert hits.count(path) == 2
         assert clock.sleeps[0] == maintenance.BLIP_BACKOFFS_S[0]
 
