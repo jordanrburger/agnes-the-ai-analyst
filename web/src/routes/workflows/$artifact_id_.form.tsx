@@ -48,7 +48,7 @@ function WorkflowFormRoute() {
     const input = formAnswers(form.fields, values)
     if (test) {
       const run = await client.startTestRun(id, undefined, input).catch((error: unknown) => {
-        throw new Error(workflowError(error))
+        throw new Error(workflowError(error), { cause: error })
       })
       toast.success('Test run started')
       await queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
@@ -74,9 +74,10 @@ function WorkflowFormRoute() {
           await queryClient.invalidateQueries({ queryKey: FORM_KEY(id) })
           throw new Error(
             'The form changed while you were filling it in. It has been reloaded: check your answers and send again.',
+            { cause: error },
           )
         }
-        throw new Error(workflowError(error))
+        throw new Error(workflowError(error), { cause: error })
       }
     }
   }

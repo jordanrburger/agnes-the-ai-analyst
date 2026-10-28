@@ -299,6 +299,24 @@ class WorkflowApprovalsPgRepository:
                 decided_by_user_id is None or not self._eligible(conn, row, decided_by_user_id, now)
             ):
                 raise NotEligible("this person may not decide the approval")
+            if via == "person" and approve:
+                submitted = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT initiator_user_id, owner_user_id FROM workflow_runs "
+                            "WHERE id = :root AND trigger_kind = 'form'"
+                        ),
+                        {"root": root},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if (
+                    submitted is not None
+                    and submitted["initiator_user_id"] == decided_by_user_id
+                    and decided_by_user_id != submitted["owner_user_id"]
+                ):
+                    raise NotEligible("the person who submitted this form cannot approve its actions")
             updated = (
                 conn.execute(
                     sa.text(

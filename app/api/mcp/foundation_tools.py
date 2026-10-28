@@ -14264,7 +14264,7 @@ def register_foundation_tools(
         }
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/test-runs", json=payload)
 
-    @tool(read_only=True, title="Show A Workflow Form")
+    @tool(read_only=True)
     async def workflow_form(artifact_id: str) -> dict:
         """Read the form that starts a workflow: its fields and the activation they belong to. Only the owner or a person named to submit it; anyone else gets not found.
 
@@ -14277,7 +14277,7 @@ def register_foundation_tools(
         """
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/form")
 
-    @tool(read_only=False, title="Submit A Workflow Form")
+    @tool(read_only=False)
     async def workflow_form_submit(
         artifact_id: str, activation_id: str, input: dict[str, Any], idempotency_key: str
     ) -> dict:
@@ -14295,7 +14295,7 @@ def register_foundation_tools(
         payload = {"activation_id": activation_id, "input": input, "idempotency_key": idempotency_key}
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/form-runs", json=payload)
 
-    @tool(read_only=True, title="List Workflow Form Submissions")
+    @tool(read_only=True)
     async def workflow_form_runs(artifact_id: str, limit: int = 50) -> dict:
         """List your submissions of a workflow's form as receipts: run id, state and times, nothing else. The owner sees everyone's.
 

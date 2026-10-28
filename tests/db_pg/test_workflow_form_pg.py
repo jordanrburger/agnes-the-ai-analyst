@@ -278,3 +278,51 @@ def test_an_undeclared_key_is_refused_and_a_repeat_with_a_huge_number_is_the_sam
     assert first.status_code == 201, first.text
     again = _submit(client, aid, OTHER, activation["id"], "k2", big)
     assert (again.status_code, again.json()["run_id"]) == (200, first.json()["run_id"])
+
+
+def test_the_person_who_submitted_cannot_approve_but_may_reject(svc):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import workflow_approvals_repo, workflow_dispatch_repo, workflow_runs_repo
+    from src.workflows.errors import NotEligible
+
+    _aid, activation = _world(svc)
+    run, _ = workflow_runs_repo().create_root_run(
+        activation_id=activation["id"],
+        initiator_user_id=OTHER,
+        trigger_kind="form",
+        trigger_key="form:k",
+        mode="live",
+    )
+    invocation = workflow_dispatch_repo().plan_invocation(
+        root_run_id=run["root_run_id"],
+        run_id=run["id"],
+        invocation_key="send",
+        contract_name="slack.post_message",
+        effect="write",
+        retry="once",
+        payload_hash="h",
+        destination_digest="d",
+        approvals_required=1,
+        evidence_digest="e",
+        policy_digest="p",
+    )[0]
+    approval, _ = workflow_approvals_repo().request(
+        root_run_id=run["id"],
+        invocation_id=invocation["id"],
+        policy="person",
+        stage=0,
+        payload_hash="h",
+        evidence_digest="e",
+        policy_digest="p",
+        authority_epoch=activation["authority_epoch"],
+        assignee_user_id=OTHER,
+        owner_routed=False,
+        approver_agent_id=None,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    repo = workflow_approvals_repo()
+    with pytest.raises(NotEligible):
+        repo.decide(approval["id"], approve=True, decided_by_user_id=OTHER, via="person", now=datetime.now(UTC))
+    rejected = repo.decide(approval["id"], approve=False, decided_by_user_id=OTHER, via="person", now=datetime.now(UTC))
+    assert rejected["state"] == "denied"

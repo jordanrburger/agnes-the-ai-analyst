@@ -1,4 +1,4 @@
-import { ActivityList, Note, relativeAgo } from '../../patterns'
+import { ActivityList, Note, relativeAgo, StateView } from '../../patterns'
 import { runMark } from './runs'
 import type { FormReceipt } from './types'
 
@@ -16,7 +16,7 @@ export function FormReceipts({
       </Note>
     )
   }
-  if (receipts === undefined) return <Note tone="neutral">Loading your submissions…</Note>
+  if (receipts === undefined) return <StateView state="loading" message="Loading your submissions…" />
   if (receipts.length === 0) {
     return <Note tone="neutral">You have not submitted this form yet.</Note>
   }

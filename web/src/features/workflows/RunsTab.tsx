@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { ApiError } from '../../api/errors'
 import {
   ActivityList,
   dateTime,
@@ -89,6 +90,7 @@ export function RunsTab({
     enabled: isOwner && show.active_version != null,
     retry: false,
   })
+  const hasNoForm = form.error instanceof ApiError && form.error.status === 404
   const start = useMutation({
     mutationFn: () => client.startTestRun(id),
     onSuccess: async (run) => {
@@ -160,12 +162,16 @@ export function RunsTab({
             type="button"
             variant="secondary"
             size="small"
-            disabled={start.isPending}
-            onClick={() =>
-              form.data
-                ? void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form?test=1` })
-                : start.mutate()
-            }
+            disabled={start.isPending || form.isPending}
+            onClick={() => {
+              if (form.data) {
+                void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form?test=1` })
+              } else if (form.isError && !hasNoForm) {
+                toast.error(workflowError(form.error))
+              } else {
+                start.mutate()
+              }
+            }}
           >
             {start.isPending ? 'Starting…' : 'Start test run'}
           </Button>

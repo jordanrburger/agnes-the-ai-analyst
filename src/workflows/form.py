@@ -48,21 +48,38 @@ def submitter_bindings(spec: dict[str, Any]) -> list[str]:
 
 def approver_bindings(definition: Any) -> set[str]:
     found: set[str] = set()
-    stack: list[Any] = [definition]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key == "approval":
-                    for stage in parse_policy(value):
-                        if stage.mode == "person" and stage.binding:
-                            found.add(stage.binding)
-                        if stage.or_binding:
-                            found.add(stage.or_binding)
-                else:
-                    stack.append(value)
-        elif isinstance(node, list):
-            stack.extend(node)
+
+    def steps(items: Any) -> None:
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if isinstance(item, dict):
+                for body in item.values():
+                    visit(body)
+
+    def visit(body: Any) -> None:
+        if not isinstance(body, dict):
+            return
+        for stage in parse_policy(body.get("approval")):
+            if stage.mode == "person" and stage.binding:
+                found.add(stage.binding)
+            if stage.or_binding:
+                found.add(stage.or_binding)
+        steps(body.get("do"))
+        cases = body.get("switch")
+        for case in cases if isinstance(cases, list) else []:
+            if isinstance(case, dict):
+                steps(case.get("do"))
+                steps(case.get("default"))
+        branches = body.get("fork")
+        for branch in branches.values() if isinstance(branches, dict) else []:
+            visit(branch)
+        for key in ("for", "rework"):
+            inner = body.get(key)
+            if isinstance(inner, dict):
+                steps(inner.get("do"))
+
+    steps((definition or {}).get("do") if isinstance(definition, dict) else None)
     return found
 
 

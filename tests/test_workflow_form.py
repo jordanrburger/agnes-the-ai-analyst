@@ -121,3 +121,15 @@ def test_every_person_named_as_an_approver_is_found_including_the_rework_alterna
         ]
     }
     assert form_rules.approver_bindings(definition) == {"one", "two"}
+
+
+def test_only_approvals_of_real_steps_name_an_approver():
+    definition = {
+        "trigger": {"form": {"fields": {"who": ["person($bindings.alice)", "x"]}}},
+        "do": [
+            {"approval": {"call": "slack.post_message", "input": {"text": "x"}, "approval": "person($bindings.bob)"}},
+            {"ctl": {"switch": [{"when": "true", "do": [{"s": {"approval": "person($bindings.carol)"}}]}]}},
+            {"loop": {"for": {"max_iterations": 2, "do": [{"t": {"approval": "person($bindings.dave)"}}]}}},
+        ],
+    }
+    assert form_rules.approver_bindings(definition) == {"bob", "carol", "dave"}
