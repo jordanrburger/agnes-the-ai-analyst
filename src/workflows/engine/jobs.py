@@ -182,6 +182,16 @@ def close_task_notices() -> int:
         return 0
 
 
+def close_approval_notices() -> int:
+    from src.workflows.approvals import close_stale_approval_notices
+
+    try:
+        return close_stale_approval_notices()
+    except Exception:
+        logger.warning("workflow sweep: the notices of closed approvals could not be resolved", exc_info=True)
+        return 0
+
+
 def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
     from app.instance_config import get_agent_workflows_enabled
     from src.repositories import use_pg, workflow_approvals_repo, workflow_engine_repo, workflow_human_tasks_repo
@@ -207,4 +217,5 @@ def run_sweep_job(payload: dict[str, Any]) -> dict[str, Any]:
         summary["kicked"] += 1
     summary["reconciled"] = reconcile_finished_runs()
     summary["task_notices"] = close_task_notices()
+    summary["approval_notices"] = close_approval_notices()
     return summary

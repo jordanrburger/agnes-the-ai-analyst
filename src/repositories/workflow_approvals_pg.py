@@ -176,6 +176,23 @@ class WorkflowApprovalsPgRepository:
             raise ApprovalClosed("this approval was already used")
         return dict(row), inserted is not None
 
+    def closed_with_open_notice(self, now: datetime, limit: int = 200) -> dict[str, list[str]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.id, CASE WHEN a.state = 'pending' THEN 'expired' ELSE a.state END AS state "
+                    "FROM workflow_approvals a WHERE (a.state <> 'pending' OR a.expires_at <= :now) AND EXISTS ("
+                    "SELECT 1 FROM notifications n WHERE n.kind = 'workflow_approval' "
+                    "AND n.target_type = 'workflow_approval' AND n.target_id = a.id AND n.resolved_at IS NULL) "
+                    "ORDER BY a.id LIMIT :limit"
+                ),
+                {"now": now, "limit": limit},
+            ).all()
+        grouped: dict[str, list[str]] = {}
+        for approval_id, state in rows:
+            grouped.setdefault(state, []).append(approval_id)
+        return grouped
+
     def get(self, approval_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _row(

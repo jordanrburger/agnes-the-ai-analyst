@@ -49,6 +49,15 @@ APPROVER_FRAMING_TOKENS = 2000
 MAX_AGENT_POLICY_CHARS = 4000
 VERDICT_KEY = "workflow_approval"
 MAX_REASON_CHARS = 500
+APPROVAL_KIND = "workflow_approval"
+APPROVAL_TARGET = "workflow_approval"
+NOTICE_RESOLUTIONS = {
+    "approved": "Approved",
+    "consumed": "Approved",
+    "denied": "Rejected",
+    "rejected": "Rejected",
+    "cancelled": "Cancelled",
+}
 
 _VERDICT_SCHEMA = {
     "type": "object",
@@ -270,6 +279,53 @@ def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, r
         logger.warning("the owner could not be told about a denied approval", exc_info=True)
 
 
+def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
+    from src.repositories import workflow_authority_repo
+    from src.workflows.notify import deliver
+
+    if row.get("assignee_user_id"):
+        recipients = [str(row["assignee_user_id"])]
+    else:
+        try:
+            deputies = workflow_authority_repo().active_deputies(ctx.artifact_id, _now())
+        except Exception:
+            logger.warning(
+                "the deputies of %s could not be read for an approval notice", ctx.artifact_id, exc_info=True
+            )
+            deputies = []
+        recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
+    for user in dict.fromkeys(recipients):
+        if not deliver(
+            user,
+            {
+                "kind": APPROVAL_KIND,
+                "title": "A workflow action waits for your approval",
+                "body": f"Step {ctx.step_name}",
+                "url": f"/workflows/{ctx.artifact_id}?tab=approvals",
+                "event_key": f"workflow-approval:{row['id']}:open",
+                "target_type": APPROVAL_TARGET,
+                "target_id": str(row["id"]),
+            },
+        ):
+            logger.warning("%s could not be told about workflow approval %s", user, row["id"])
+
+
+def resolve_approval_notices(approval_ids: list[str], resolution: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    for approval_id in approval_ids:
+        resolve_target_notifications(APPROVAL_KIND, APPROVAL_TARGET, approval_id, resolution)
+
+
+def close_stale_approval_notices(limit: int = 200) -> int:
+    from src.repositories import workflow_approvals_repo
+
+    closed = workflow_approvals_repo().closed_with_open_notice(_now(), limit)
+    for state, ids in closed.items():
+        resolve_approval_notices(ids, NOTICE_RESOLUTIONS.get(state, "Expired"))
+    return sum(len(ids) for ids in closed.values())
+
+
 def _pick(rows: list[dict[str, Any]], stage: int) -> dict[str, Any] | None:
     mine = [r for r in rows if r["stage"] == stage]
     for state in ("consumed", "approved", "pending"):
@@ -387,7 +443,7 @@ class WorkflowApprovalGate:
                 raise _Refused("an agent approval needs an approver agent: approval: agent($bindings.<name>)")
             agent_id = _approver_agent_id(ctx, spec.approver_binding)
         try:
-            row, _ = workflow_approvals_repo().request(
+            row, created = workflow_approvals_repo().request(
                 root_run_id=ctx.root_run_id,
                 invocation_id=invocation["id"],
                 policy=spec.policy,
@@ -404,6 +460,8 @@ class WorkflowApprovalGate:
             )
         except (PayloadConflict, ApprovalClosed) as exc:
             raise _Refused(exc.message) from exc
+        if created and spec.policy == "person":
+            notify_approvers(ctx, row)
         return row
 
     @staticmethod
@@ -787,6 +845,7 @@ def decide_by_person(
         in_txn=record,
         reason=cleaned or None,
     )
+    resolve_approval_notices([approval_id], "Approved" if approve else "Rejected")
     if deputy and events:
         from src.workflows.operators import Operator, notify_deputy_action
 
