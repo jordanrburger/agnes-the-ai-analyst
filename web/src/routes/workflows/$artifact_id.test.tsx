@@ -133,14 +133,16 @@ describe('Workflow detail', () => {
 
   it('returns to an earlier version from the versions table and shows its note afterwards', async () => {
     let activated = false
-    const noted = () => ({
+    const shown = () => ({
       ...SHOW,
+      active_version: activated ? 1 : 2,
+      active_activation_id: activated ? 'a-3' : 'a-2',
       versions: SHOW.versions.map((v) =>
         v.version_number === 1 && activated
           ? {
               ...v,
               last_activation: {
-                activation_id: 'a-2',
+                activation_id: 'a-3',
                 activated_at: '2026-10-27T10:00:00Z',
                 activated_by: OWNER.id,
                 note: 'Back to the stable one',
@@ -151,11 +153,13 @@ describe('Workflow detail', () => {
       ),
     })
     renderAt(`${PAGE}?tab=definition`, {
-      [`GET /api/workflows/${WF_ID}`]: () => json(noted()),
+      [`GET /api/workflows/${WF_ID}`]: () => json(shown()),
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({ ...READINESS_RED, current_activation_id: 'a-2' }),
       [`POST /api/workflows/${WF_ID}/activation`]: () => {
         activated = true
         return json({
-          id: 'a-2',
+          id: 'a-3',
           artifact_id: WF_ID,
           version_number: 1,
           definition_digest: 'sha256:1',
@@ -172,9 +176,9 @@ describe('Workflow detail', () => {
     const trigger = await screen.findByRole('button', { name: 'Actions for version 1' })
     trigger.focus()
     fireEvent.keyDown(trigger, { key: 'Enter' })
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Activate this version/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Activate this version' }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByRole('heading', { name: 'Return to version 1?' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Return to version 1?')).toBeInTheDocument()
     await within(dialog).findByText('Support Desk comments reach #support-alerts')
     fireEvent.click(within(dialog).getByRole('checkbox'))
     fireEvent.change(within(dialog).getByRole('textbox'), {
@@ -182,18 +186,51 @@ describe('Workflow detail', () => {
     })
     const confirm = within(dialog).getByRole('button', { name: 'Return to version 1' })
     await waitFor(() => expect(confirm).toBeEnabled())
-    window.dispatchEvent(new Event('focus'))
     fireEvent.click(confirm)
     await waitFor(() =>
       expect(requestsTo('POST', `/api/workflows/${WF_ID}/activation`)).toHaveLength(1),
     )
     expect(await bodyOf('POST', `/api/workflows/${WF_ID}/activation`)).toMatchObject({
       version: 1,
-      expected_active_activation_id: 'a-1',
+      expected_active_activation_id: 'a-2',
     })
     const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
     expect(asked.some((url) => url.searchParams.get('version') === '1')).toBe(true)
     expect(await screen.findByText(/Back to the stable one/)).toBeInTheDocument()
+  })
+
+  it('shows why an earlier version cannot be returned to and keeps confirm disabled', async () => {
+    renderAt(`${PAGE}?tab=definition`, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({ ...SHOW, active_version: 2, active_activation_id: 'a-2' }),
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({
+          ...READINESS_RED,
+          current_activation_id: 'a-2',
+          checks: [
+            {
+              code: 'contract_drift',
+              status: 'red',
+              kind: 'local',
+              message: 'action slack.post_message has changed since the version was saved',
+              path: '',
+              subject: 'slack.post_message',
+            },
+          ],
+        }),
+    })
+    const trigger = await screen.findByRole('button', { name: 'Actions for version 1' })
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Activate this version' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      await within(dialog).findByText(
+        'action slack.post_message has changed since the version was saved',
+      ),
+    ).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Back' } })
+    expect(within(dialog).getByRole('button', { name: 'Return to version 1' })).toBeDisabled()
   })
 
   it('counts the note in characters, not UTF-16 units', async () => {

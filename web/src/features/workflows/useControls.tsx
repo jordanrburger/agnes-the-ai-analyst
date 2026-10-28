@@ -103,6 +103,9 @@ export function useWorkflowControls(
   }, [baseline, seenBaseline])
   const required = disclosuresOf(dialogReadiness.data)
   const changes = dialogReadiness.data?.changes
+  const dialogBlocking = (dialogReadiness.data?.checks ?? []).filter(
+    (c) => (c.status === 'red' || c.status === 'unknown') && c.code !== 'disclosure_unacknowledged',
+  )
   const blocking = readiness.data?.checks.find(
     (c) => (c.status === 'red' || c.status === 'unknown') && c.code !== 'disclosure_unacknowledged',
   )
@@ -224,7 +227,12 @@ export function useWorkflowControls(
         confirmLabel={targetLabel}
         busyLabel="Activating…"
         busy={activate.isPending}
-        confirmDisabled={dialogReadiness.isFetching || !allAcknowledged || !noteValid}
+        confirmDisabled={
+          dialogReadiness.isFetching ||
+          dialogBlocking.length > 0 ||
+          !allAcknowledged ||
+          !noteValid
+        }
         tone="primary"
         error={problem}
         onCancel={close}
@@ -237,6 +245,16 @@ export function useWorkflowControls(
           })
         }
       >
+        {dialogBlocking.length > 0 && (
+          <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
+            <p className="tw:m-0 tw:font-semibold">This version cannot be activated yet</p>
+            <ul className="tw:m-0 tw:pl-5">
+              {dialogBlocking.map((check) => (
+                <li key={`${check.code}-${check.subject ?? ''}-${check.path}`}>{check.message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {changes && (
           <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
             <p className="tw:m-0 tw:font-semibold">{changesSummary(changes)}</p>

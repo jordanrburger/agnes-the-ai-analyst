@@ -20,7 +20,18 @@ function detailOf(error: unknown): { error?: string; message?: string } | null {
     : null
 }
 
+function notReadyReason(error: unknown): string | null {
+  const detail = detailOf(error) as { error?: string; readiness?: { checks?: unknown } } | null
+  if (detail?.error !== 'not_ready' || !Array.isArray(detail.readiness?.checks)) return null
+  const first = (detail.readiness.checks as { status?: string; message?: string }[]).find(
+    (c) => (c.status === 'red' || c.status === 'unknown') && c.message,
+  )
+  return first?.message ?? null
+}
+
 export function workflowError(error: unknown): string {
+  const reason = notReadyReason(error)
+  if (reason) return `Not ready to activate: ${reason}`
   const detail = detailOf(error)
   if (detail?.message) return detail.message
   if (detail?.error && KNOWN[detail.error]) return KNOWN[detail.error]!
