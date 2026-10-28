@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { EDGES, LANED_NODES, LANES, NODES, SPLIT_EDGES, SPLIT_NODES } from './fixtures/flow'
+import {
+  CYCLE_EDGES,
+  CYCLE_NODES,
+  EDGES,
+  LANED_NODES,
+  LANES,
+  NESTED_EDGES,
+  NESTED_NODES,
+  NODES,
+  PARALLEL_EDGES,
+  PARALLEL_NODES,
+  SIBLING_EDGES,
+  SIBLING_NODES,
+  SPLIT_EDGES,
+  SPLIT_NODES,
+} from './fixtures/flow'
 import {
   absolutize,
   buildElkGraph,
+  captionFor,
+  edgeTitles,
   labelOnPath,
+  labelSize,
   layoutKey,
   marksStatus,
   narrowViewport,
@@ -31,8 +49,11 @@ const card = (id: string, extra: Partial<FlowNodeSpec> = {}): FlowNodeSpec => ({
 })
 
 describe('nextVertical', () => {
-  it('keeps a diagram with lanes in a row on every screen that is not narrow', () => {
+  it('keeps a diagram with lanes in a row until it is three times wider than the screen', () => {
     expect(nextVertical(false, 1600, 4000, true)).toBe(false)
+    expect(nextVertical(false, 1600, 6000, true)).toBe(true)
+    expect(nextVertical(true, 1600, 5000, true)).toBe(true)
+    expect(nextVertical(true, 1600, 4200, true)).toBe(false)
     expect(nextVertical(true, 1600, null, true)).toBe(false)
     expect(nextVertical(false, 500, 400, true)).toBe(true)
   })
@@ -308,6 +329,25 @@ describe('absolutize', () => {
   })
 })
 
+describe('captions and metadata', () => {
+  it('names the lane after the kind unless it only repeats it', () => {
+    expect(captionFor('Agent', 'Agents')).toBe('Agent')
+    expect(captionFor('Slack', 'Actions')).toBe('Slack · Actions')
+    expect(captionFor(undefined, 'Checks')).toBe('Checks')
+    expect(captionFor('Check', undefined)).toBe('Check')
+  })
+
+  it('re-lays out when a geometry input changes and not when only a tooltip does', () => {
+    const grouped = NODES.map((n) => (n.id === 'fan' ? { ...n, branches: true } : n))
+    expect(layoutKey(grouped, EDGES, LANES)).not.toBe(layoutKey(NODES, EDGES, LANES))
+    const renamed = LANES.map((l) => ({ ...l, label: `${l.label}!` }))
+    expect(layoutKey(NODES, EDGES, renamed)).not.toBe(layoutKey(NODES, EDGES, LANES))
+    const retitled = EDGES.map((e) => ({ ...e, title: 'another expression' }))
+    expect(layoutKey(NODES, retitled, LANES)).toBe(layoutKey(NODES, EDGES, LANES))
+    expect(edgeTitles(retitled).get('e0')).toBe('another expression')
+  })
+})
+
 describe('layout without lanes', () => {
   it('returns the layout it was given, untouched, when there are no lanes, no occupied lane or a stacked layout', () => {
     const base = elkLike(NODES)
@@ -354,23 +394,39 @@ describe('placeLanes', () => {
     expect(out.lanes?.map((l) => l.id)).toEqual(['people', 'agents', 'actions'])
   })
 
-  it('puts the neutral start on the middle lane, in a column of its own', () => {
-    const start = at('start')
-    const middle = (placed.lanes ?? [])[1] as { y: number; height: number }
-    expect(start.y).toBeGreaterThanOrEqual(middle.y)
-    expect(start.y + start.height).toBeLessThanOrEqual(middle.y + middle.height)
-    expect(at('read').x).toBeGreaterThan(start.x + start.width)
+  it('keeps neutral nodes off every lane id, between the bands and clear of other cards', () => {
+    const cards = placed.nodes.filter((n) => !n.anchor)
+    for (const id of ['start', 'end']) {
+      const node = at(id)
+      expect(node.lane, id).toBeUndefined()
+      const centre = node.y + node.height / 2
+      expect(centre).toBeGreaterThan((placed.lanes ?? [])[0]!.y)
+      expect(centre).toBeLessThan(placed.height)
+      for (const other of cards.filter((c) => c.id !== id)) {
+        const apart =
+          node.x + node.width <= other.x ||
+          other.x + other.width <= node.x ||
+          node.y + node.height <= other.y ||
+          other.y + other.height <= node.y
+        expect(apart, `${id} against ${other.id}`).toBe(true)
+      }
+    }
+    expect(at('read').x).toBeGreaterThan(at('start').x + at('start').width)
   })
 
   it('treats an unknown lane id as neutral', () => {
     const odd = LANED_NODES.map((n) => (n.id === 'read' ? { ...n, lane: 'nope' } : n))
     const out = placeLanes(elkLike(odd), odd, EDGES, LANES)
-    expect(out.nodes.find((n) => n.id === 'read')?.lane).toBeDefined()
+    expect(out.nodes.find((n) => n.id === 'read')?.lane).toBeUndefined()
   })
 
   const fixtures: [string, FlowNodeSpec[], typeof EDGES][] = [
     ['the story diagram', LANED_NODES, EDGES],
     ['a fork whose branches land in different lanes, and a loop', SPLIT_NODES, SPLIT_EDGES],
+    ['a group inside a group', NESTED_NODES, NESTED_EDGES],
+    ['two sibling groups in one lane', SIBLING_NODES, SIBLING_EDGES],
+    ['two edges between the same steps', PARALLEL_NODES, PARALLEL_EDGES],
+    ['a group whose steps form a cycle', CYCLE_NODES, CYCLE_EDGES],
   ]
 
   it.each(fixtures)('routes %s without a line through any card', (_name, nodes, edges) => {
@@ -420,6 +476,75 @@ describe('placeLanes', () => {
         expect(overlap, `${one.edge} and ${two.edge} share a track`).toBe(false)
       }
     }
+  })
+
+  it.each(fixtures)(
+    'keeps every label on the first horizontal run of its edge in %s',
+    (_name, nodes, edges) => {
+      const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+      const labelled = layout.edges.filter((e) => e.label)
+      for (const edge of labelled) {
+        const [a, b] = [edge.points[0] as Point, edge.points[1] as Point]
+        const w = labelSize(edge.label as string)[0]
+        const at = edge.labelAt as Point
+        expect(a.y, edge.id).toBe(b.y)
+        expect(at.y, edge.id).toBe(a.y)
+        expect(at.x - w / 2, edge.id).toBeGreaterThanOrEqual(Math.min(a.x, b.x))
+        expect(at.x + w / 2, edge.id).toBeLessThanOrEqual(Math.max(a.x, b.x))
+      }
+    },
+  )
+
+  it.each(fixtures)(
+    'keeps every bracket clear of cards that are not its members in %s',
+    (_name, nodes, edges) => {
+      const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+      const parentOf = new Map(nodes.map((n) => [n.id, n.parent]))
+      const within = (id: string, group: string): boolean => {
+        for (let at = parentOf.get(id); at; at = parentOf.get(at)) if (at === group) return true
+        return false
+      }
+      for (const bracket of layout.brackets ?? []) {
+        for (const card of layout.nodes.filter((n) => !n.anchor && !within(n.id, bracket.group))) {
+          const hit =
+            bracket.x < card.x + card.width &&
+            bracket.x + bracket.width > card.x &&
+            bracket.y < card.y + card.height &&
+            bracket.y + bracket.height > card.y
+          expect(hit, `${bracket.group} bracket over ${card.id}`).toBe(false)
+        }
+      }
+    },
+  )
+
+  it('gives a header row to every level of nesting', () => {
+    const layout = placeLanes(elkLike(NESTED_NODES), NESTED_NODES, NESTED_EDGES, LANES)
+    const outer = (layout.brackets ?? []).find((b) => b.group === 'outer')!
+    const inner = (layout.brackets ?? []).find((b) => b.group === 'inner')!
+    const work = layout.nodes.find((n) => n.id === 'work')!
+    expect(inner.y - outer.y).toBeGreaterThanOrEqual(40)
+    expect(work.y - inner.y).toBeGreaterThanOrEqual(40)
+    expect(inner.y + inner.height).toBeLessThan(outer.y + outer.height)
+    expect(inner.x).toBeGreaterThan(outer.x)
+  })
+
+  it('draws two edges between the same steps on different routes with their own labels', () => {
+    const layout = placeLanes(elkLike(PARALLEL_NODES), PARALLEL_NODES, PARALLEL_EDGES, LANES)
+    const [one, two] = layout.edges
+    expect(JSON.stringify(one!.points)).not.toBe(JSON.stringify(two!.points))
+    expect(one!.labelAt).not.toEqual(two!.labelAt)
+    expect(Math.abs((one!.labelAt as Point).y - (two!.labelAt as Point).y)).toBeGreaterThanOrEqual(
+      20,
+    )
+  })
+
+  it('still joins the steps of a group that form a cycle', () => {
+    const layout = placeLanes(elkLike(CYCLE_NODES), CYCLE_NODES, CYCLE_EDGES, LANES)
+    const ends = layout.edges.map((e) => [e.from, e.to])
+    expect(ends).toContainEqual(['S:g', 'a'])
+    expect(ends).toContainEqual(['b', 'J:g'])
+    expect(ends).toContainEqual(['x', 'S:g'])
+    expect(ends).toContainEqual(['J:g', 'y'])
   })
 
   it('joins a group through split and join anchors and keeps one bracket per lane it spans', () => {

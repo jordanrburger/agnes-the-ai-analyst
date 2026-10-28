@@ -319,14 +319,17 @@ button.flow-diagram__node:focus-visible {
 
 .flow-diagram__lane-label {
   position: absolute;
-  top: 14px;
-  left: 14px;
-  max-width: 92px;
+  top: var(--flow-lane-pad);
+  left: var(--flow-lane-pad);
+  max-width: calc(var(--flow-lane-label-w) - 2 * var(--flow-lane-pad));
+  overflow: hidden;
   color: var(--ds-text-secondary);
   font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.06em;
+  text-overflow: ellipsis;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .flow-diagram__bracket {
@@ -341,8 +344,8 @@ button.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__bracket .flow-diagram__group-head {
-  right: 10px;
-  left: 14px;
+  right: var(--flow-lane-pad);
+  left: var(--flow-lane-pad);
 }
 
 .flow-diagram__rail {
@@ -353,8 +356,8 @@ button.flow-diagram__node:focus-visible {
 
 .flow-diagram__anchor {
   display: block;
-  width: 10px;
-  height: 10px;
+  width: var(--flow-anchor-size);
+  height: var(--flow-anchor-size);
   box-sizing: border-box;
   border: 2px solid var(--ds-text-muted);
   border-radius: 50%;

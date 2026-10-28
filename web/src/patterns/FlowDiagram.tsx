@@ -29,13 +29,26 @@ import {
   ZapIcon,
   FlagIcon,
 } from '@keboola/design/icons'
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { LogoOrMonogram } from './LogoOrMonogram'
 import { StateView } from './StateView'
 import { StatusMark } from './StatusMark'
 import {
+  ANCHOR_SIZE,
+  LANE_LABEL_W,
+  LANE_PAD,
   MAX_FLOW_NODES,
   NARROW_PX,
+  captionFor,
+  edgeTitles,
   layoutFlow,
   layoutKey,
   marksStatus,
@@ -153,7 +166,7 @@ function CardBody({ spec, laneLabel }: { spec: FlowNodeSpec; laneLabel: string |
       </>
     )
   }
-  const kind = [spec.kindLabel, laneLabel].filter(Boolean).join(' · ')
+  const kind = captionFor(spec.kindLabel, laneLabel)
   return (
     <>
       <Mark spec={spec} />
@@ -175,10 +188,7 @@ function CardNode({ data }: NodeProps<FlowCard>) {
     'data-unreached': unreached || undefined,
     'data-skipped': status?.skipped || undefined,
     'data-selected': selected || undefined,
-    title:
-      laneLabel && (spec.shape === 'pill' || spec.shape === 'end')
-        ? `${spec.title} (${laneLabel})`
-        : undefined,
+    title: inLane ? `${spec.title}, in ${inLane}` : undefined,
   }
   return (
     <>
@@ -235,7 +245,9 @@ function LanesNode({ data }: NodeProps<FlowBackdrop>) {
           data-first={index === 0 || undefined}
           style={{ top: lane.y, height: lane.height }}
         >
-          <span className="flow-diagram__lane-label">{lane.label}</span>
+          <span className="flow-diagram__lane-label" title={lane.label}>
+            {lane.label}
+          </span>
         </div>
       ))}
       {rails.map((rail) => (
@@ -348,6 +360,7 @@ interface Overlay {
   selectedId: string | null | undefined
   onOpen: FlowDiagramProps['onOpen']
   lanes: FlowDiagramProps['lanes']
+  titles: ReadonlyMap<string, string | undefined>
 }
 
 function toFlow(
@@ -440,7 +453,11 @@ function toFlow(
     focusable: false,
     selectable: false,
     deletable: false,
-    data: { points: edge.points, labelAt: edge.labelAt, title: edge.title } satisfies LinkData,
+    data: {
+      points: edge.points,
+      labelAt: edge.labelAt,
+      title: props.titles.has(edge.id) ? props.titles.get(edge.id) : edge.title,
+    } satisfies LinkData,
     markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
   }))
   return { nodes, edges }
@@ -462,6 +479,7 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number {
 function Canvas({
   label,
   nodes,
+  edges,
   lanes,
   statuses,
   selectedId,
@@ -470,16 +488,20 @@ function Canvas({
   layout,
   height,
   width,
-}: Pick<FlowDiagramProps, 'label' | 'nodes' | 'lanes' | 'statuses' | 'selectedId' | 'onOpen'> & {
+}: Pick<
+  FlowDiagramProps,
+  'label' | 'nodes' | 'edges' | 'lanes' | 'statuses' | 'selectedId' | 'onOpen'
+> & {
   height: number
   width: number
   narrow: boolean
   layout: FlowLayout
 }) {
   const specs = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
+  const titles = useMemo(() => edgeTitles(edges), [edges])
   const flow = useMemo(
-    () => toFlow(layout, specs, { statuses, selectedId, onOpen, lanes }),
-    [layout, specs, statuses, selectedId, onOpen, lanes],
+    () => toFlow(layout, specs, { statuses, selectedId, onOpen, lanes, titles }),
+    [layout, specs, statuses, selectedId, onOpen, lanes, titles],
   )
   const { fitView, setViewport } = useReactFlow()
   const overflowing = narrow && overflowsNarrow(width, layout.width)
@@ -528,9 +550,15 @@ function Canvas({
   )
 }
 
+const FRAME_VARS = {
+  '--flow-lane-label-w': `${LANE_LABEL_W}px`,
+  '--flow-lane-pad': `${LANE_PAD}px`,
+  '--flow-anchor-size': `${ANCHOR_SIZE}px`,
+} as CSSProperties
+
 function Frame({ children, height }: { children: ReactNode; height: number }) {
   return (
-    <div className="flow-diagram__canvas" style={{ height }}>
+    <div className="flow-diagram__canvas" style={{ ...FRAME_VARS, height }}>
       {children}
     </div>
   )
@@ -632,6 +660,7 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
           key={`${layout.vertical}:${layout.width}:${layout.height}:${height}`}
           label={label}
           nodes={nodes}
+          edges={edges}
           lanes={lanes}
           statuses={statuses}
           selectedId={selectedId}

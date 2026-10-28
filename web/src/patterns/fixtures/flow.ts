@@ -176,3 +176,67 @@ export const SPLIT_EDGES: FlowEdgeSpec[] = [
   { from: 'draft', to: 'publish', label: 'approved' },
   { from: 'retry', to: 'stop', label: 'when done' },
 ]
+
+export const NESTED_NODES: FlowNodeSpec[] = [
+  step('start', 'people', { tone: 'trigger', glyph: 'start' }),
+  step('outer', undefined, {
+    shape: 'group',
+    tone: 'flow',
+    glyph: 'fork',
+    detail: 'at the same time',
+  }),
+  step('inner', undefined, {
+    shape: 'group',
+    tone: 'flow',
+    glyph: 'repeat',
+    detail: 'repeat up to 2 times',
+    parent: 'outer',
+  }),
+  step('work', 'agents', { parent: 'inner' }),
+  step('after', 'actions', { tone: 'action', glyph: 'action' }),
+]
+
+export const NESTED_EDGES: FlowEdgeSpec[] = [
+  { from: 'start', to: 'outer' },
+  { from: 'outer', to: 'after' },
+]
+
+export const SIBLING_NODES: FlowNodeSpec[] = [
+  step('src', 'agents'),
+  step('g', undefined, { shape: 'group', tone: 'flow', glyph: 'fork' }),
+  step('a', 'agents', { parent: 'g' }),
+  step('b', 'agents', { parent: 'g' }),
+  step('h', undefined, { shape: 'group', tone: 'flow', glyph: 'fork' }),
+  step('c', 'agents', { parent: 'h' }),
+  step('out', 'actions', { tone: 'action', glyph: 'action' }),
+]
+
+export const SIBLING_EDGES: FlowEdgeSpec[] = [
+  { from: 'src', to: 'g' },
+  { from: 'src', to: 'h' },
+  { from: 'a', to: 'b' },
+  { from: 'g', to: 'out' },
+  { from: 'h', to: 'out' },
+]
+
+export const PARALLEL_NODES: FlowNodeSpec[] = [step('p', 'agents'), step('q', 'checks')]
+
+export const PARALLEL_EDGES: FlowEdgeSpec[] = [
+  { from: 'p', to: 'q', label: 'yes' },
+  { from: 'p', to: 'q', label: 'no' },
+]
+
+export const CYCLE_NODES: FlowNodeSpec[] = [
+  step('x', 'people'),
+  step('g', undefined, { shape: 'group', tone: 'flow', glyph: 'repeat' }),
+  step('a', 'agents', { parent: 'g' }),
+  step('b', 'actions', { parent: 'g', tone: 'action', glyph: 'action' }),
+  step('y', 'checks'),
+]
+
+export const CYCLE_EDGES: FlowEdgeSpec[] = [
+  { from: 'x', to: 'g' },
+  { from: 'g', to: 'y' },
+  { from: 'a', to: 'b' },
+  { from: 'b', to: 'a', label: 'again' },
+]

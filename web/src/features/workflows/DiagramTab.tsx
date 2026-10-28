@@ -29,15 +29,6 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
   const definition = show.version?.definition as Definition | null | undefined
   const model = useMemo(() => (definition ? diagramModel(definition) : null), [definition])
   const steps = useMemo(() => (definition ? summarizeSteps(definition) : []), [definition])
-  const laneOf = useMemo(() => {
-    const out = new Map<string, string>()
-    for (const node of model?.nodes ?? []) {
-      const info = model?.info.get(node.id)
-      const label = WORKFLOW_LANES.find((lane) => lane.id === node.lane)?.label
-      if (label && info?.stepKey && !info.gate && !out.has(info.path)) out.set(info.path, label)
-    }
-    return out
-  }, [model])
   const search = useRouterState({ select: (state) => state.location.search }) as Record<
     string,
     unknown
@@ -109,7 +100,7 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
       <FactList
         facts={steps.map((step) => ({
           label: step.path,
-          value: laneOf.has(step.path) ? `${step.text} · ${laneOf.get(step.path)}` : step.text,
+          value: step.text,
           id: stepAnchor(step.path),
           title: step.exact || undefined,
         }))}
