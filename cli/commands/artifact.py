@@ -1021,7 +1021,7 @@ def show(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     if version is not None:
-        typer.echo(f"v{row.get('number')} — {row.get('state')} — {row.get('created_at')}")
+        typer.echo(f"v{row.get('number')} — {row.get('state')} — {row.get('finalized_at') or '-'}")
         return
     typer.echo(f"id={row.get('id')}")
     typer.echo(f"title={row.get('title')!r}")
@@ -2174,7 +2174,7 @@ def knowledge(
     if versions.get("data"):
         typer.echo(f"\nVersions ({versions.get('total')}):")
         for v in versions["data"]:
-            typer.echo(f"  v{v.get('number')}  {v.get('created_at')}  {v.get('note') or ''}")
+            typer.echo(f"  v{v.get('number')}  {v.get('finalized_at') or '-'}  {v.get('note') or ''}")
     live = body.get("live_data")
     if live and live.get("queries"):
         typer.echo(f"\nLive data ({live.get('mode')}):")
