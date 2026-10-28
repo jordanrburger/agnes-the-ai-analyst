@@ -234,10 +234,16 @@ export function useWorkflowControls(
         busyLabel="Activating…"
         busy={activate.isPending}
         confirmDisabled={
-          dialogReadiness.isFetching || dialogBlocking.length > 0 || !allAcknowledged || !noteValid
+          !dialogReadiness.isSuccess ||
+          dialogReadiness.isFetching ||
+          dialogBlocking.length > 0 ||
+          !allAcknowledged ||
+          !noteValid
         }
         tone="primary"
-        error={problem}
+        error={
+          problem ?? (dialogReadiness.isError ? workflowError(dialogReadiness.error) : undefined)
+        }
         onCancel={close}
         onConfirm={() =>
           activate.mutate({

@@ -80,10 +80,10 @@ def _echo_readiness(body: dict[str, Any]) -> None:
             typer.echo(f"  No step changes against the active v{changes['against_version']}.")
         else:
             typer.echo(f"  Changes against the active v{changes['against_version']}:")
-            for item in changes["steps"]:
-                typer.echo(f"    {item['change']}: {item['name']}")
-            if changes["other"]:
-                typer.echo(f"    other settings changed: {', '.join(changes['other'])}")
+        for item in changes["steps"]:
+            typer.echo(f"    {item['change']}: {item['name']}")
+        if changes["other"]:
+            typer.echo(f"    other settings changed: {', '.join(changes['other'])}")
     for check in body["checks"]:
         if check["status"] != "ok":
             where = f" {check['path']}" if check["path"] else ""

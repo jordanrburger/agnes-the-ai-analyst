@@ -233,6 +233,25 @@ describe('Workflow detail', () => {
     expect(within(dialog).getByRole('button', { name: 'Return to version 1' })).toBeDisabled()
   })
 
+  it('keeps confirm disabled and shows the error when the target version cannot be checked', async () => {
+    let calls = 0
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () => {
+        calls += 1
+        return calls === 1
+          ? json(READINESS_RED)
+          : json({ detail: { error: 'boom', message: 'The check could not run' } }, 500)
+      },
+    })
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('The check could not run')).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
+    expect(within(dialog).getByRole('button', { name: 'Activate version 2' })).toBeDisabled()
+  })
+
   it('counts the note in characters, not UTF-16 units', async () => {
     renderAt(PAGE)
     const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })

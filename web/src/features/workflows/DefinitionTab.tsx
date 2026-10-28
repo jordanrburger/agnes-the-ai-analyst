@@ -65,17 +65,23 @@ export function DefinitionTab({
     setNext(undefined)
   }, [show.active_activation_id])
   const nextBefore = next === undefined ? (show.versions_next_before ?? null) : next
+  const generation = show.active_activation_id ?? null
   const more = useMutation({
-    mutationFn: () => client.show(show.artifact_id, null, nextBefore),
-    onSuccess: (page) => {
+    mutationFn: async (requestedFor: string | null) => ({
+      page: await client.show(show.artifact_id, null, nextBefore),
+      requestedFor,
+    }),
+    onSuccess: ({ page, requestedFor }) => {
+      if (requestedFor !== generation) return
       setExtra((current) => [...current, ...page.versions])
       setNext(page.versions_next_before ?? null)
     },
   })
   const [term, setTerm] = useState('')
   useEffect(() => {
-    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
-  }, [term, nextBefore, more])
+    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError)
+      more.mutate(generation)
+  }, [term, nextBefore, more, generation])
   const versions = useMemo(() => {
     const seen = new Set<number>()
     return [...show.versions, ...extra].filter((v) => {
@@ -212,7 +218,7 @@ export function DefinitionTab({
                 variant="secondary"
                 size="small"
                 disabled={more.isPending}
-                onClick={() => more.mutate()}
+                onClick={() => more.mutate(generation)}
               >
                 {more.isPending ? 'Loading…' : 'Show older versions'}
               </Button>
