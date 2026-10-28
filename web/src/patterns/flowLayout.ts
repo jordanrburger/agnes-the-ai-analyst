@@ -328,7 +328,10 @@ export function layoutKey(
 ): string {
   return [
     nodes
-      .map((n) => `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.lane ?? ''}|${n.branches ? 1 : 0}`)
+      .map(
+        (n) =>
+          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.lane ?? ''}|${n.branches ? 1 : 0}`,
+      )
       .join(';'),
     edges.map((e) => `${e.from}>${e.to}|${e.label ?? ''}`).join(';'),
     (lanes ?? []).map((l) => `${l.id}=${l.label}`).join(','),
