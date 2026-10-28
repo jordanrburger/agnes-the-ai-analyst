@@ -698,7 +698,7 @@ class Walk:
             if current["finished_at"] is not None:
                 return self.replay(name, current, scope)
             if state == "succeeded":
-                if contract.asynchronous:
+                if getattr(contract, "asynchronous", False):
                     return self.observe_async(name, current, scope, executor, sctx, plan, contract, invocation)
                 return self.finish_recorded(name, current, scope, invocation, plan)
             if state == "outcome_unknown":
@@ -1013,7 +1013,7 @@ class Walk:
         def hook(conn: Any, receipt: dict[str, Any]) -> None:
             if live and outcome in ("rejected", "accepted"):
                 settle_pending_in(conn, claimed["invocation_id"], outcome == "accepted")
-            if outcome == "accepted" and not contract.asynchronous:
+            if outcome == "accepted" and not getattr(contract, "asynchronous", False):
                 finished_here.append(self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output))
 
         receipt = self.co.dispatcher.record_result(
@@ -1028,7 +1028,7 @@ class Walk:
         if any(finished_here):
             self.repo.step_spans([sr["id"]])
         if outcome == "accepted":
-            if contract.asynchronous:
+            if getattr(contract, "asynchronous", False):
                 self.repo.merge_step_decision(
                     self.root_id, sr["id"], {"asynchronous": True, "operation": output}, fence=self.co.fence
                 )

@@ -112,7 +112,7 @@ def upgrade() -> None:
         "ix_voice_outbound_calls_open",
         "voice_outbound_calls",
         ["state", "updated_at"],
-        postgresql_where=sa.text("state NOT IN ('done', 'failed', 'cancelled')"),
+        postgresql_where=sa.text("state <> 'done' AND state <> 'failed' AND state <> 'cancelled'"),
     )
     op.create_index("ix_voice_outbound_calls_voice_call", "voice_outbound_calls", ["voice_call_id"])
     op.drop_constraint("ck_workflow_budget_kind", "workflow_budget_reservations", type_="check")

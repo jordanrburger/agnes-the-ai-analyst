@@ -1,48 +1,36 @@
 from __future__ import annotations
 
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg.test_workflows_pg import (  # noqa: F401
-    _activate,
-    _artifacts_env,
-    _running_run,
-    _save,
-    svc,
-)
-
 pytestmark = pytest.mark.pg_only
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PREVIOUS = "0422_mcp_source_instructions"
+PREVIOUS = "0425_cant_answer_reports"
 
 
-def test_downgrade_keeps_phone_call_reservations_as_model_call_and_upgrade_restores_the_table(
-    pg_engine_at_head,
-    svc,  # noqa: F811
-):
+def test_downgrade_keeps_phone_call_reservations_as_model_call_and_upgrade_restores_the_table(pg_engine):
     from alembic import command
     from alembic.config import Config
 
-    from src.repositories import workflow_budget_repo
-
-    run = _running_run(_activate(_save(svc)))
-    reservation = workflow_budget_repo().reserve(
-        root_run_id=run["root_run_id"], run_id=run["id"], invocation_id="inv", kind="phone_call", bound_usd=Decimal(1)
-    )
-    assert reservation is not None
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine_at_head.url)
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_budget_reservations (id, root_run_id, run_id, invocation_id, kind, reserved_usd) "
+                "VALUES ('wfb-phone', 'run-x', 'run-x', 'inv-x', 'phone_call', 1)"
+            )
+        )
     command.downgrade(cfg, PREVIOUS)
-    with pg_engine_at_head.connect() as conn:
-        kind = conn.execute(
-            sa.text("SELECT kind FROM workflow_budget_reservations WHERE id = :id"), {"id": reservation}
-        ).scalar()
+    with pg_engine.connect() as conn:
+        kind = conn.execute(sa.text("SELECT kind FROM workflow_budget_reservations WHERE id = 'wfb-phone'")).scalar()
         tables = sa.inspect(conn).get_table_names()
     assert kind == "model_call" and "voice_outbound_calls" not in tables
     command.upgrade(cfg, "head")
-    assert "voice_outbound_calls" in sa.inspect(pg_engine_at_head).get_table_names()
+    assert "voice_outbound_calls" in sa.inspect(pg_engine).get_table_names()

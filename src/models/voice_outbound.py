@@ -119,7 +119,7 @@ class VoiceOutboundCall(Base):
             "ix_voice_outbound_calls_open",
             "state",
             "updated_at",
-            postgresql_where=sql_text("state NOT IN ('done', 'failed', 'cancelled')"),
+            postgresql_where=sql_text("state <> 'done' AND state <> 'failed' AND state <> 'cancelled'"),
         ),
         Index("ix_voice_outbound_calls_voice_call", "voice_call_id"),
     )
