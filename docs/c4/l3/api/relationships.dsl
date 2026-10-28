@@ -293,6 +293,7 @@ apiWorkflows -> replyMailbox "Reads the direct replies to a sent workflow email,
 apiWorkflows -> apiMcpConnector "Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names" "in-process"
 apiWorkflows -> apiQuery "Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation" "in-process"
 apiWorkflows -> apiVoice "Places an approved phone.call through the voice service and observes, cancels and settles it until its result is published" "in-process"
+apiWorkflows -> publicWeb "Reads the pages of a workflow's web.fetch step from its bound domains, over https port 443 only, through the SSRF-guarded client without credentials or cookies" "HTTPS"
 apiWorkflows -> apiKnowledgeSearch "Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope" "in-process"
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"

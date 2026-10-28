@@ -134,6 +134,10 @@ smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expir
     tags "Vendor" "Messaging"
 }
 
+publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies." {
+    tags "Vendor"
+}
+
 replyMailbox = softwareSystem "Reply mailbox" "The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only." {
     tags "Vendor" "Messaging"
 }

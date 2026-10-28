@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
-from src.workflows import rights, shared_agents
+from src.workflows import rights, shared_agents, web_sources
 from src.workflows.rework import rework_enabled
 
 logger = logging.getLogger(__name__)
@@ -254,6 +254,7 @@ def _evaluate(
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
     _data_read_checks(run, report, definition, owner)
+    _web_read_checks(run, report, definition)
     agents = _agent_checks(run, report, definition, owner)
     loans, loaned_agents = _borrowed_checks(run, definition, owner)
     agents.update(loaned_agents)
@@ -399,6 +400,12 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_connection", result.message, path=path)
         elif kind in ("agent", "collection"):
             continue
+        elif kind == "web_domain":
+            problem = web_sources.binding_problem(value)
+            if problem is None:
+                run.ok("binding_web_domain", f"public pages of {value} may be read", path=path)
+            else:
+                run.red("binding_web_domain", problem, path=path)
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
 
@@ -454,6 +461,33 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
             run.red("binding_collection", f"the owner cannot read collection {collection}", path=path)
     report.pins["tables"] = tables
     report.pins["collections"] = collections
+
+
+def _web_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any]) -> None:
+    domains: dict[str, list[str]] = {}
+    for name, contract_name, call_input in view.call_steps(definition):
+        if contract_name != web_sources.FETCH:
+            continue
+        where = f"do.{name}.input.domains"
+        if not web_sources.enabled():
+            run.red("web_reads_off", "web reads are switched off on this instance", path=where, subject=name)
+            continue
+        scope: set[str] = set()
+        for ref in (call_input.get("domains") if isinstance(call_input, dict) else None) or []:
+            found = view.binding_entry(definition, ref) if isinstance(ref, str) else None
+            if found and found[0] == web_sources.BINDING_KIND and web_sources.binding_problem(found[1]) is None:
+                scope.add(found[1])
+        if not scope:
+            run.red("web_domains_missing", f"{name} names no valid web_domain binding", path=where, subject=name)
+            continue
+        domains[name] = sorted(scope)
+        run.ok(
+            "web_domains_pinned",
+            f"{name} may read pages of {', '.join(domains[name])}, pinned at activation",
+            path=where,
+            subject=name,
+        )
+    report.pins["web_domains"] = domains
 
 
 def _agent_owner(definition: dict[str, Any], step: view.AgentStep, owner: str) -> tuple[str | None, str | None]:

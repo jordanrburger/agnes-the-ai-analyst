@@ -2440,6 +2440,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_web_reads",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-28",
+        config_keys=("features", "workflow_web_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web pages for workflow agents: the `web.fetch` action reads up to five public https pages from "
+            "domains the workflow binds with `web_domain` bindings, and hands their text and links to an agent "
+            "step as input. No credentials, cookies or search provider are involved. Needs "
+            "`features.agent_workflows`. Off by default. Off: the action is unknown to workflows, a "
+            "`web_domain` binding is refused and a run that reaches such a step stops. Read on every call."
+        ),
+    ),
+    Switch(
         name="workflow_jira_actions",
         purpose="rollout",
         issue=5670,

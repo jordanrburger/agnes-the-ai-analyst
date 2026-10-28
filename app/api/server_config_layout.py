@@ -2103,6 +2103,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
         "result to an agent step. Needs agentic workflows. Off by default.",
     },
+    "features.workflow_web_reads": {
+        "label": "Web pages for workflow agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows read public web pages from domains they bind, and hand the text to an agent "
+        "step. Needs agentic workflows. Off by default.",
+    },
     "features.workflow_jira_actions": {
         "label": "Workflow Jira action",
         "area": "server",

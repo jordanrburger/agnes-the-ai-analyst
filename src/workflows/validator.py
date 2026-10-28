@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 from app.agent_execution_policy import ExecutionPolicy, ProfileValidationError
 from src.agents_managed import MANAGED_SLUG_PREFIX
 from src.workflows import contracts as contract_registry
-from src.workflows import data_sources
+from src.workflows import data_sources, web_sources
 from src.workflows import rework as rework_rules
 from src.workflows.approval_policy import parse_stage
 from src.workflows.canonical import canonical_json, definition_digest
@@ -121,7 +121,7 @@ def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
         pairs = pairs | PHONE_DISCLOSURE_PAIRS
         if reply_disclosure_enabled():
             pairs = pairs | {("email_reply", "phone")}
-    return pairs | data_sources.data_disclosure_pairs()
+    return pairs | data_sources.data_disclosure_pairs() | web_sources.web_disclosure_pairs()
 
 
 @dataclass(frozen=True)
@@ -204,6 +204,27 @@ def _children(body: dict[str, Any]):
         yield from iter_steps(block["do"])
 
 
+def has_person_stage(approval: Any) -> bool:
+    items = approval if isinstance(approval, list) else [approval]
+    for item in items:
+        stage = parse_stage(item)
+        if stage is not None and stage.mode == "person":
+            return True
+    return False
+
+
+def unguarded_writes(definition: dict[str, Any]) -> list[str]:
+    found: list[str] = []
+    for name, body in iter_steps(list(definition.get("do") or [])):
+        if not isinstance(body, dict):
+            continue
+        tool = body.get("call") or body.get("action")
+        contract = contract_registry.get_contract(tool) if isinstance(tool, str) else None
+        if contract is not None and contract.effect == "write" and not has_person_stage(body.get("approval")):
+            found.append(f"{name} ({tool})")
+    return found
+
+
 def nested_references(definition: dict[str, Any]) -> list[tuple[str, str]]:
     found = []
     for _name, body in iter_steps(definition.get("do") or []):
@@ -234,6 +255,8 @@ class _Walk:
         self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.nested_sources: list[dict[str, Any]] = []
         self.rework_stack: list[dict[str, bool]] = []
+        self.write_approvals: list[tuple[str, str, Any]] = []
+        self.nested_unguarded: list[str] = []
 
     def error(self, code: str, path: str, message: str) -> None:
         self.errors.append(Issue(code, path, message))
@@ -387,6 +410,13 @@ class _Walk:
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
             if kind == "collection" and not data_sources.enabled():
                 self.error("invalid_binding", path, "collection bindings are not turned on for this instance")
+            if kind == web_sources.BINDING_KIND:
+                if not web_sources.enabled():
+                    self.error("invalid_binding", path, "web_domain bindings are not turned on for this instance")
+                else:
+                    problem = web_sources.binding_problem(value)
+                    if problem is not None:
+                        self.error("invalid_binding", path, problem)
             self.bindings[name] = kind
             self.binding_values[name] = value
             out[name] = dict(binding)
@@ -604,6 +634,7 @@ class _Walk:
             self.check_destinations(contract, input_value, path)
         self.step_calls[name] = (tool, out["input"])
         self.check_data_read(contract, input_value, path)
+        self.check_web_read(contract, input_value, path)
         if contract.effect == "write":
             for ref in references_in(input_value):
                 if ref.root in self.untyped_agents:
@@ -622,6 +653,8 @@ class _Walk:
             self.check_expression(body["dedupe_by"], scope, f"{path}.dedupe_by")
             out["dedupe_by"] = body["dedupe_by"]
         out["approval"] = self.approval(contract, body.get("approval"), path)
+        if contract.effect == "write":
+            self.write_approvals.append((f"{path}.approval", tool, out["approval"]))
         if self.rework_stack and contract.effect == "write":
             if out["approval"] != "none":
                 self.rework_stack[-1]["approval"] = True
@@ -717,6 +750,73 @@ class _Walk:
         problem = data_sources.static_sql_problem(sql)
         if problem is not None:
             self.error("sql_not_select", where, problem)
+
+    def check_web_read(self, contract, input_value: dict[str, Any], path: str) -> None:
+        if contract.name != web_sources.FETCH:
+            return
+        urls = input_value.get("urls")
+        where = f"{path}.input.urls"
+        if not isinstance(urls, list):
+            return
+        if not 1 <= len(urls) <= web_sources.MAX_URLS:
+            self.error("url_count", where, f"a web read takes 1 to {web_sources.MAX_URLS} urls, not {len(urls)}")
+        named = _values_at(input_value, "domains[]") or []
+        if len(named) > web_sources.MAX_DOMAINS:
+            self.error(
+                "domain_count", f"{path}.input.domains", f"a web read names at most {web_sources.MAX_DOMAINS} domains"
+            )
+        scope: list[str] = []
+        for item in named:
+            match = _BINDING_REF.match(item) if isinstance(item, str) else None
+            if match is not None and self.bindings.get(match.group(1)) == web_sources.BINDING_KIND:
+                scope.append(self.binding_values[match.group(1)])
+        for index, item in enumerate(urls):
+            spot = f"{where}[{index}]"
+            if not isinstance(item, str):
+                continue
+            if item.startswith("$"):
+                step = web_sources.link_reference_step(item)
+                called = self.step_calls.get(step) if step else None
+                if called is None or called[0] != web_sources.FETCH:
+                    self.error(
+                        "url_not_fixed",
+                        spot,
+                        "a url is written in the workflow or is $<step>.output.results[N].links[M].url "
+                        "of an earlier web.fetch step, nothing else",
+                    )
+                continue
+            if "$" in item:
+                self.error("url_not_fixed", spot, "a url does not embed references")
+                continue
+            try:
+                _url, host = web_sources.check_url(item)
+            except web_sources.UrlRefused as exc:
+                self.error(exc.code, spot, exc.message)
+                continue
+            if scope and not web_sources.host_in_scope(host, scope):
+                self.error("url_domain_not_bound", spot, f"{host} is not one of the domains bound for this step")
+
+    def check_web_writes(self) -> None:
+        web = web_sources.FETCH in self.read_contracts or any(
+            source.get("kind") == web_sources.SOURCE_KIND for source in self.nested_sources
+        )
+        if not web:
+            return
+        for where, tool, approval in self.write_approvals:
+            if not has_person_stage(approval):
+                self.error(
+                    "web_write_needs_person",
+                    where,
+                    f"{tool} writes outside in a workflow that reads web pages: it needs approval: person "
+                    "(a person's approval, not an agent's or 'agent or person')",
+                )
+        if self.nested_unguarded:
+            self.error(
+                "web_write_needs_person",
+                "do",
+                "a nested workflow writes outside without a person's approval, and web pages are read here: "
+                f"{', '.join(sorted(set(self.nested_unguarded)))}",
+            )
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
         for destination in contract.destinations:
@@ -1009,6 +1109,7 @@ class _Walk:
             from src.workflows.actions.disclosure import read_sources_of
 
             self.nested_sources.extend(read_sources_of(resolved.definition))
+            self.nested_unguarded.extend(unguarded_writes(resolved.definition))
             for grand_ref, grand_digest in nested_references(resolved.definition):
                 expand(grand_ref, grand_digest, (*chain, child_ref), depth + 1)
 
@@ -1416,6 +1517,7 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
     normalized = walk.top_level()
     scope: set[str] = set()
     normalized["do"] = walk.steps(raw["do"], "do", scope, 0, 0)
+    walk.check_web_writes()
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
     for tool in walk.used_contracts:
