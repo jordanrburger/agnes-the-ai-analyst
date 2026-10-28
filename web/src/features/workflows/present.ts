@@ -202,12 +202,13 @@ const TYPE_WORDS: Record<string, string> = {
 const MAX_SHAPE_DEPTH = 6
 
 function isTypeToken(value: unknown): boolean {
-  return typeof value === 'string' && value.trim() in TYPE_WORDS
+  return typeof value === 'string' && Object.hasOwn(TYPE_WORDS, value)
 }
 
 function shapeText(spec: unknown, depth: number): string {
   if (depth > MAX_SHAPE_DEPTH) return '…'
-  if (typeof spec === 'string') return TYPE_WORDS[spec.trim()] ?? spec
+  if (typeof spec === 'string')
+    return Object.hasOwn(TYPE_WORDS, spec.trim()) ? TYPE_WORDS[spec.trim()]! : spec
   if (Array.isArray(spec)) {
     const [first] = spec
     if (spec.length === 1 && (isObj(first) || Array.isArray(first) || isTypeToken(first)))

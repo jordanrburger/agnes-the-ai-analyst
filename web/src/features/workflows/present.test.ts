@@ -91,6 +91,13 @@ describe('step explanations', () => {
     )
   })
 
+  it('reads a one-value list as a type only when the compiler does', () => {
+    const odd = summarizeSteps({
+      do: [{ ask: { human: 'a@b.c', output_schema: { choice: [' string '], other: ['constructor'] } } }],
+    } as never)[0]!
+    expect(odd.details.find((d) => d.label === 'Answer')!.text).toBe('choice:  string ; other: constructor')
+  })
+
   it('keeps every input of a call, clipping each long one', () => {
     const long = 'x'.repeat(200)
     const call = summarizeSteps({
