@@ -590,7 +590,8 @@ with term screens on both the statement and its quote
 (`src/corporate_memory/personal_signal_pass.py`); they are coarse lists that
 catch the common wording, not a guarantee, and the prompt and the capture gate
 remain the main line. A year written for "N years ago" is accepted only when
-that phrase is in the note's own quote. Uploaded analyst sessions never get
+that phrase is in the note's own quote, in the same clause as the event the
+note dates. Uploaded analyst sessions never get
 it: a sample of that corpus fired it in most conversations, because briefs and
 automated prompts sit in the user's turn. Turning the switch on re-extracts
 that instance's chat conversations once. The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
@@ -675,10 +676,11 @@ notebook's gates. A conversation offers at most three references to the
 person, its own `user_stated_self` references first. The personal pass writes
 one note per distinct fact of a reference's excerpt, at most four, each with its
 own verbatim quote from a user turn, and a conversation keeps at most six
-(`MAX_PERSONAL_NOTES`). Two notes of one conversation whose content words
-mostly overlap are one note: the fuller wording is kept, or, when their numbers
-or dates differ, the one the person said later, so a correction made in the same
-conversation wins. The notebook's own duplicate check never counts a note whose
+(`MAX_PERSONAL_NOTES`). Two notes of one conversation whose words, apart from
+numbers, match as closely as the notebook's duplicate check asks are one note:
+the fuller wording is kept, or, when their numbers or dates differ, the one the
+person said later, so a correction made in the same conversation wins. A note
+that adds a second fact to another is kept beside it. The notebook's own duplicate check never counts a note whose
 numbers differ as a duplicate, so a later correction is still proposed beside
 the old note. The ledger
 looks the same whether or not it became a note: what happens to a personal

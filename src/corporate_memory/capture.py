@@ -122,11 +122,13 @@ def _offer_personal(
         _keep_personal(dispatch.personal, draft, record)
 
 
-def _overlap(left: str, right: str) -> float:
-    a, b = tokens(left) - {"user"}, tokens(right) - {"user"}
-    if not a or not b:
-        return 0.0
-    return len(a & b) / min(len(a), len(b))
+def _words(statement: str) -> set[str]:
+    return {word for word in tokens(statement) if word != "user" and not word.isdigit()}
+
+
+def _same_fact(left: str, right: str) -> bool:
+    a, b = _words(left), _words(right)
+    return bool(a and b) and len(a & b) / len(a | b) >= NEAR_DUPLICATE_SCORE
 
 
 def _said_at(record: ConversationRecord, quote: str) -> int:
@@ -143,7 +145,7 @@ def _said_at(record: ConversationRecord, quote: str) -> int:
 
 def _keep_personal(kept: list[MemorySignalDraft], draft: MemorySignalDraft, record: ConversationRecord) -> None:
     for index, other in enumerate(kept):
-        if _overlap(draft.statement, other.statement) >= NEAR_DUPLICATE_SCORE:
+        if _same_fact(draft.statement, other.statement):
             if same_numbers(draft.statement, other.statement):
                 wins = len(tokens(draft.statement)) > len(tokens(other.statement))
             else:

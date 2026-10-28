@@ -299,13 +299,13 @@ def test_a_conversation_keeps_at_most_six_personal_notes_its_own_first_no_near_d
     moved = "The user moved from their home country to Prague with their partner in {}."
     statements = {
         3: [
-            ("The user is learning the piano.", "q q q"),
+            ("The user is learning the piano as a creative outlet.", "q q q"),
             ("The user's home country is Sweden.", "q q q"),
             (moved.format(2019), "how many on bench?"),
             ("The user runs every morning before work.", "q q q"),
         ],
         4: [
-            ("The user is learning the piano as a creative outlet.", "q q q"),
+            ("The user is learning the piano as a creative outlet in the evenings.", "q q q"),
             (moved.format(2018), "bench is the is_bench flag"),
             ("The user's 18th birthday was in 2013.", "q q q"),
             ("The user is learning Czech at an evening course.", "q q q"),
@@ -335,7 +335,7 @@ def test_a_conversation_keeps_at_most_six_personal_notes_its_own_first_no_near_d
     )
     assert passes == [3, 4]
     assert [row["statement"] for row in repo.personal] == [
-        "The user is learning the piano as a creative outlet.",
+        "The user is learning the piano as a creative outlet in the evenings.",
         "The user's home country is Sweden.",
         moved.format(2018),
         "The user runs every morning before work.",
@@ -343,6 +343,9 @@ def test_a_conversation_keeps_at_most_six_personal_notes_its_own_first_no_near_d
         "The user is learning Czech at an evening course.",
     ]
     assert len({row["content_hash"] for row in repo.personal}) == 6
+    assert not capture_mod._same_fact("The user lives in Prague.", "The user's sister lives in Prague.")
+    assert not capture_mod._same_fact("The user lives in Prague.", "The user lives in Prague and studies Czech.")
+    assert capture_mod._same_fact("The user moved to Prague in 2018.", "The user moved to Prague in 2019.")
     assert repo.calls[0]["rows"] == []
 
 

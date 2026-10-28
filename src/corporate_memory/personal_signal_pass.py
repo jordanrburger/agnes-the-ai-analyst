@@ -143,9 +143,23 @@ def _conversation_date(record: ConversationRecord) -> date | None:
     return moment.date() if moment is not None else None
 
 
-def _years_ago(around: date, user_text: str) -> set[int]:
+_CLAUSE_BREAK = re.compile(r"[.;,:!?]|\b(?:and|but|then|while|whereas|after|before|since)\b", re.IGNORECASE)
+
+
+def _clause_around(quote: str, start: int, end: int) -> str:
+    breaks = [match for match in _CLAUSE_BREAK.finditer(quote)]
+    left = max((match.end() for match in breaks if match.end() <= start), default=0)
+    right = min((match.start() for match in breaks if match.start() >= end), default=len(quote))
+    return quote[left:right]
+
+
+def _years_ago(around: date, quote: str, statement: str) -> set[int]:
+    wanted = {word for word in tokens(statement) if word != "user" and not word.isdigit()}
     years: set[int] = set()
-    for match in _YEARS_AGO.finditer(user_text):
+    for match in _YEARS_AGO.finditer(quote):
+        shared = wanted & tokens(_clause_around(quote, match.start(), match.end()))
+        if len(shared) < min(2, len(wanted)):
+            continue
         count = match.group(1).lower()
         years.add(around.year - (int(count) if count.isdigit() else _COUNT_WORDS[count]))
     return years
@@ -154,7 +168,7 @@ def _years_ago(around: date, user_text: str) -> set[int]:
 def _without_resolved_dates(statement: str, around: date | None, user_text: str, quote: str) -> str:
     if around is None:
         return statement
-    long_ago = _years_ago(around, quote)
+    long_ago = _years_ago(around, quote, statement)
     undated = _YEAR.sub(lambda match: " " if int(match.group(1)) in long_ago else match.group(0), statement)
     if not _DATE_EXPRESSION.search(user_text):
         return undated
