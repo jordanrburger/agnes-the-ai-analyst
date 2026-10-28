@@ -104,6 +104,15 @@ describe('step explanations', () => {
     )
   })
 
+  it('names list and object inputs such as email recipients', () => {
+    const mail = summarizeSteps({
+      do: [{ send: { call: 'email.send', input: { to: ['ann@x.io', 'bob@x.io'], subject: 'Hi' } } }],
+    } as never)[0]!
+    const input = mail.details.find((d) => d.label === 'Input')!.text
+    expect(input).toContain('ann@x.io, bob@x.io')
+    expect(input).toContain('Hi')
+  })
+
   it('keeps every input of a call, clipping each long one', () => {
     const long = 'x'.repeat(200)
     const call = summarizeSteps({

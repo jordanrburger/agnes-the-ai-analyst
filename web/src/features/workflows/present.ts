@@ -237,15 +237,22 @@ function answerFields(schema: unknown): string {
   return isObj(schema) ? fieldsText(schema, 0, '; ') : ''
 }
 
+function valueText(definition: Definition, value: unknown, loops: ReadonlySet<string>): string {
+  if (typeof value === 'string') return describeReferences(resolve(definition, value), loops)
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (Array.isArray(value)) return value.map((item) => valueText(definition, item, loops)).join(', ')
+  if (isObj(value))
+    return Object.entries(value)
+      .map(([key, item]) => `${humanize(key).toLowerCase()} ${valueText(definition, item, loops)}`)
+      .join(', ')
+  return ''
+}
+
 function inputText(definition: Definition, input: Obj, loops: ReadonlySet<string>): string {
   const parts: string[] = []
   for (const [key, value] of Object.entries(input)) {
-    if (typeof value === 'string')
-      parts.push(
-        `${humanize(key).toLowerCase()}: ${clip(describeReferences(resolve(definition, value), loops), 60)}`,
-      )
-    else if (typeof value === 'number' || typeof value === 'boolean')
-      parts.push(`${humanize(key).toLowerCase()}: ${String(value)}`)
+    const text = valueText(definition, value, loops)
+    if (text) parts.push(`${humanize(key).toLowerCase()}: ${clip(text, 60)}`)
   }
   return parts.join('; ')
 }
@@ -362,7 +369,7 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
           path,
           kind,
           text,
-          line: cases ? clip(`Chooses the first matching case: ${cases.join('; ')}`, 240) : text,
+          line: cases ? `Chooses the first matching case: ${cases.join('; ')}` : text,
           exact,
           details: found,
         })
