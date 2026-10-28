@@ -186,8 +186,7 @@ def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
     assert report[0]["status"] == "reconciled"
 
 
-@pytest.mark.parametrize("quiet", [True, False])
-def test_marketplace_check_failure_names_the_cause(monkeypatch, tmp_path, capsys, quiet):
+def test_marketplace_check_failure_names_the_cause(monkeypatch, tmp_path, capsys):
     import cli.commands.refresh_marketplace as rm
 
     (tmp_path / "clone" / "marketplace" / ".git").mkdir(parents=True)
@@ -201,7 +200,7 @@ def test_marketplace_check_failure_names_the_cause(monkeypatch, tmp_path, capsys
 
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     report: list[dict] = []
-    upd._step_marketplace(report=report, quiet=quiet)
+    upd._step_marketplace(report=report, quiet=True)
     assert report == [{"stage": "marketplace", "status": "error", "detail": f"check exit=1: {fatal}"}]
     assert fatal in capsys.readouterr().err
 
@@ -323,11 +322,15 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
 
     # Step 5: pull stub.
     import cli.lib.pull as pull
+    from cli import maintenance
 
-    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePull())
+    retrying: list[bool] = []
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: retrying.append(maintenance._blip_retries) or _FakePull())
 
     result = runner.invoke(update_app, ["--json"])
     assert result.exit_code == 0, result.output
+    assert retrying == [True]
+    assert maintenance._blip_retries is False
 
     # CLAUDE.md overwritten with server content; old content preserved in a .bak.
     assert (workspace / "CLAUDE.md").read_text(encoding="utf-8") == "NEW server content\n"

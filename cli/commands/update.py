@@ -83,7 +83,7 @@ class _StderrTail:
         self.errors = stream.errors
 
     def write(self, text: str) -> int:
-        if text.strip():
+        if text and not text.isspace():
             self._last = text
         return self._stream.write(text)
 
@@ -253,10 +253,9 @@ def _run_step(name: str, fn: Callable[[], None], report: list[dict]) -> None:
     recorded outcome, not a fatal error.
     """
     from cli.client import RedirectHardStop
-    from cli.maintenance import blip_retries
 
     try:
-        with _stderr_tail() as tail, blip_retries():
+        with _stderr_tail() as tail:
             fn()
     except typer.Exit as exc:  # reused internals signal via exit codes
         code = getattr(exc, "exit_code", 0)
@@ -1046,6 +1045,7 @@ def update(
 ) -> None:
     """Converge the workspace + CLI; safe to run repeatedly and from any cwd."""
     from cli.lib.push_lock import acquire_path_or_skip
+    from cli.maintenance import blip_retries
 
     # Disable nested auto-update detection in this process AND its children
     # (run_pull / refresh-marketplace / the smoke-test `agnes --version`).
@@ -1072,7 +1072,7 @@ def update(
                 typer.echo(f"  [{step['status']}] {step['stage']}: {step['detail']}")
         raise typer.Exit(0)
 
-    with acquire_path_or_skip(lock_file) as lock:
+    with acquire_path_or_skip(lock_file) as lock, blip_retries():
         if lock is None:
             if not quiet and not as_json:
                 typer.echo("Another `agnes update` is already running — exiting.")

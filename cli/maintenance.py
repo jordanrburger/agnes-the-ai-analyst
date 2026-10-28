@@ -111,21 +111,22 @@ def _should_wait(resp: Any) -> bool:
 
 
 def _send_through_blips(method: str, send: Callable[[float | None], Any], *, wait: bool) -> Any:
+    global _blip_retries
+    if not (_blip_retries and wait and _wait_enabled and is_retryable(method)):
+        return send(None)
     started = _clock()
-    for backoff in BLIP_BACKOFFS_S:
-        try:
-            return send(None)
-        except BLIP_ERRORS:
-            if (
-                not _blip_retries
-                or not wait
-                or not _wait_enabled
-                or not is_retryable(method)
-                or _clock() - started + backoff > BLIP_WINDOW_S
-            ):
-                raise
-        _sleep(backoff)
-    return send(None)
+    try:
+        for backoff in BLIP_BACKOFFS_S:
+            try:
+                return send(None)
+            except BLIP_ERRORS:
+                if _clock() - started + backoff > BLIP_WINDOW_S:
+                    raise
+            _sleep(backoff)
+        return send(None)
+    except BLIP_ERRORS:
+        _blip_retries = False
+        raise
 
 
 def send_with_maintenance_wait(method: str, send: Callable[[float | None], Any], *, wait: bool = True) -> Any:
