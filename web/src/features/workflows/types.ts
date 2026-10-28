@@ -19,6 +19,7 @@ export type WorkflowPause = components['schemas']['WorkflowPauseOut']
 export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
 
 export type WorkflowRun = components['schemas']['RunConsoleOut']
+export type RunsSummary = components['schemas']['RunsSummaryOut']
 export type WorkflowRunDetail = components['schemas']['RunDetailConsoleOut']
 export type RunConsole = components['schemas']['RunConsoleDetailOut']
 export type RunBudget = components['schemas']['RunBudgetOut']

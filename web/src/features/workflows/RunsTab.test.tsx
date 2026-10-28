@@ -5,6 +5,7 @@ import {
   RUN_LIVE_DETAIL,
   RUN_TEST,
   RUN_TEST_DETAIL,
+  RUNS_SUMMARY,
   SHOW,
   WF_ID,
 } from './testing/fixtures'
@@ -29,6 +30,50 @@ const manyRuns = (from: number, count: number) =>
   Array.from({ length: count }, (_, i) => ({ ...RUN_TEST, id: `run-${from + i}` }))
 
 describe('Workflow runs', () => {
+  it('shows the summary above the list and tags test runs', async () => {
+    renderAt(RUNS)
+    const list = await runList()
+    expect(await screen.findByText('Steps executed')).toBeInTheDocument()
+    expect(screen.getByText('$1.50')).toBeInTheDocument()
+    expect(within(list).getAllByText('Test')).toHaveLength(1)
+  })
+
+  it('keeps the filters in the address and asks the server for them', async () => {
+    renderAt(`${RUNS}&mode=test&status=failed,running`)
+    await runList()
+    await waitFor(() => {
+      const last = requestsTo('GET', RUNS_PATH).at(-1)!
+      const params = new URL(last.url).searchParams
+      expect(params.get('mode')).toBe('test')
+      expect(params.getAll('status')).toEqual(['running', 'failed'])
+      expect(params.get('since')).toBeTruthy()
+    })
+    const summary = requestsTo('GET', `${RUNS_PATH}/summary`).at(-1)!
+    expect(new URL(summary.url).searchParams.getAll('status')).toEqual(['running', 'failed'])
+  })
+
+  it('tells a workflow that never ran from a filter that matches nothing', async () => {
+    renderAt(RUNS, {
+      [`GET ${RUNS_PATH}`]: () => json({ data: [] }),
+      [`GET ${RUNS_PATH}/summary`]: () =>
+        json({ ...RUNS_SUMMARY, runs: 0, has_runs: false, total_usd: '0', average_usd: null }),
+    })
+    expect(await screen.findByText(/has not run yet/)).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Runs to show' })).toBeNull()
+  })
+
+  it('keeps the toolbar and offers to clear the filters when nothing matches', async () => {
+    renderAt(`${RUNS}&mode=live`, {
+      [`GET ${RUNS_PATH}`]: () => json({ data: [] }),
+      [`GET ${RUNS_PATH}/summary`]: () =>
+        json({ ...RUNS_SUMMARY, runs: 0, total_usd: '0', average_usd: null }),
+    })
+    expect(await screen.findByText('No runs match these filters.')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Runs to show' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(screen.queryByText('No runs match these filters.')).toBeNull())
+  })
+
   it('labels live and test runs and opens one to show how a test run went', async () => {
     renderAt(RUNS)
     const list = await runList()
