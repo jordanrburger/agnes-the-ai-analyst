@@ -105,10 +105,9 @@ def test_a_later_turn_is_refused_once_the_editor_lost_access(state_backend, seed
     from app.chat.manager import CompanionTurnRefused, enforce_profile_access
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
-    from src.db import get_system_db
 
     c, owner, wf = _world(seeded_app_both)
-    repo = ChatRepository(get_system_db())
+    repo = ChatRepository(None)
     session = repo.create_session(
         user_email="analyst@test.com",
         surface=Surface.WEB,
@@ -133,11 +132,10 @@ def test_a_later_turn_is_refused_once_the_editor_lost_access(state_backend, seed
 def test_each_editor_resumes_only_their_own_session_for_this_workflow(state_backend, seeded_app_both, switch):
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
-    from src.db import get_system_db
 
     c, owner, wf = _world(seeded_app_both)
     _other_user(state_backend)
-    repo = ChatRepository(get_system_db())
+    repo = ChatRepository(None)
     mine = repo.create_session(
         user_email="analyst@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
     )
