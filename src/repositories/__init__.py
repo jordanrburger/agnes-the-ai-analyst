@@ -325,12 +325,14 @@ __all__ = [
     "workflow_budget_repo",
     "workflow_events_repo",
     "workflow_engine_repo",
+    "workflow_event_webhooks_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     "client_sessions_repo",
+    "otlp_inbox_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
@@ -1227,6 +1229,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "workflow_engine": {
         PG: ("src.repositories.workflow_engine_pg", "WorkflowEnginePgRepository"),
     },
+    "workflow_event_webhooks": {
+        PG: ("src.repositories.workflow_event_webhooks_pg", "WorkflowEventWebhooksPgRepository"),
+    },
     "workflow_watch": {
         PG: ("src.repositories.workflow_watch_pg", "WorkflowWatchPgRepository"),
     },
@@ -1283,6 +1288,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "client_sessions": {
         PG: ("src.repositories.client_sessions_pg", "ClientSessionsPgRepository"),
+    },
+    "otlp_inbox": {
+        PG: ("src.repositories.otlp_inbox_pg", "OtlpInboxPgRepository"),
     },
     # Human annotations on a session (0138_session_annotations) —
     # POSTGRES-ONLY under the A3 ratchet, same shape as session_facets above.
@@ -2377,6 +2385,10 @@ def workflow_engine_repo() -> Any:
     return _build("workflow_engine")
 
 
+def workflow_event_webhooks_repo() -> Any:
+    return _build("workflow_event_webhooks")
+
+
 def report_action_runs_repo() -> Any:
     return _build("report_action_runs")
 
@@ -2393,6 +2405,10 @@ def session_facets_repo() -> Any:
 
 def client_sessions_repo() -> Any:
     return _build("client_sessions")
+
+
+def otlp_inbox_repo() -> Any:
+    return _build("otlp_inbox")
 
 
 # Human annotations on a session (0138_session_annotations) — POSTGRES-ONLY.

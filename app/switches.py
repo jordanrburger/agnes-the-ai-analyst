@@ -3056,6 +3056,53 @@ SWITCHES: tuple[Switch, ...] = (
             "cited. Off: both are refused at upload as before. Live, read on every upload."
         ),
     ),
+    Switch(
+        name="facts_exclude_paths",
+        purpose="rollout",
+        issue=5803,
+        introduced="2026-10-27",
+        config_keys=("features", "facts_exclude_paths"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Fact-extraction path exclusions: a SharePoint connection's `exclude_paths` (case-insensitive "
+            "globs, set with `agnes admin sharepoint facts-config --exclude-path`) keeps matching documents "
+            "out of every facts-extraction pass, counted as `docs_skipped_excluded`, and "
+            "`agnes admin sharepoint facts-prune-excluded` removes the claims those documents already "
+            "contributed, then sweeps the nodes and edges left without evidence. Off: the setting is "
+            "refused, ignored if already stored, and the prune route answers 404. Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="otlp_store_first",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-10-27",
+        config_keys=("features", "otlp_store_first"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Store-first session telemetry ingest: `POST /api/otlp/v1/logs` and `/traces` authenticate, bound the "
+            "size, store the batch in the database inbox with a synchronous commit and answer `200`; the "
+            "worker's own `ingest` lane then decodes it and does the session, event and owner work within "
+            "seconds. A batch is no longer refused or timed out because that work is slow, and one that "
+            "cannot be decoded is answered `200` too and kept as failed for seven days. The receiver answers "
+            "`503` with `Retry-After: 1` only while the inbox holds more than 512 MiB of unprocessed batches. "
+            "`GET /api/admin/telemetry/ingest` (`agnes admin telemetry ingest-status`, MCP "
+            "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
+            "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
+            "emptying whatever is still in the inbox, so turning it off strands nothing. Needs the `ingest` "
+            "worker lane, which is on by default. Postgres only. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

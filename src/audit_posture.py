@@ -242,6 +242,9 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims": (
         "sharepoint_connection.facts_reset_no_claims"
     ),
+    "POST /api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "sharepoint_connection.facts_prune_excluded"
+    ),
     "POST /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_confirm",
     # Bulk scope-add (split-a-large-site workflow) and connection clone both
     # write their own row with richer params than the fallback could derive
@@ -1190,6 +1193,10 @@ POSTURE: dict[str, str] = {
     "PUT /api/workflows/{artifact_id}/deputies/{deputy_user_id}": "workflow.deputy.set",
     "DELETE /api/workflows/{artifact_id}/deputies/{deputy_user_id}": "workflow.deputy.remove",
     "POST /api/workflows/{artifact_id}/handover": "workflow.handover",
+    "PUT /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.set",
+    "DELETE /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.remove",
+    "POST /api/workflows/{artifact_id}/event-webhook/rotate-secret": "workflow.event_webhook.rotate",
+    "POST /api/workflows/{artifact_id}/event-webhook/reenable": "workflow.event_webhook.reenable",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -2549,6 +2556,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflows/{artifact_id}/readiness": "artifact.read",
     "GET /api/workflows/{artifact_id}/consents": "artifact.read",
     "GET /api/workflows/{artifact_id}/deputies": "artifact.read",
+    "GET /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2947,6 +2955,7 @@ JOB_POSTURE: dict[str, str] = {
     "agent-task-sweep": "job.run",
     "workflow-run": "job.run",
     "workflow-sweep": "job.run",
+    "workflow-event-deliveries": "job.run",
     "workflow-watch": "job.run",
     "personal-agent-digest": "job.run",
     "personal-agent-deliver": "job.run",

@@ -36,7 +36,15 @@ def enabled() -> bool:
 def data_disclosure_pairs() -> frozenset[tuple[str, str]]:
     if not enabled():
         return frozenset()
-    return frozenset((source, destination) for source in DATA_SOURCE_KINDS for destination in DATA_DESTINATION_KINDS)
+    from app.switches import switch_value
+    from src.workflows import contracts as contract_registry
+
+    destinations = set(DATA_DESTINATION_KINDS)
+    if switch_value(contract_registry.EMAIL_SWITCH):
+        destinations.add("email")
+    if switch_value("workflow_jira_actions"):
+        destinations.add("jira_project")
+    return frozenset((source, destination) for source in DATA_SOURCE_KINDS for destination in destinations)
 
 
 def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:

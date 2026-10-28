@@ -1383,6 +1383,20 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflows/{artifact_id}/event-webhook": (
+        "the owner points a workflow's run events at an outside address with `agnes workflow event-webhook "
+        "set|show|remove`; no MCP tool, because an agent that could redirect where a person's run events are "
+        "delivered would be a data-exfiltration seam, on the same reasoning as the credential-provisioning exemption "
+        "in CONTRIBUTING.md"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow event-webhook rotate`; no MCP tool, on the same "
+        "reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/reenable": (
+        "the owner turns deliveries back on with `agnes workflow event-webhook reenable`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
     "/api/workflow-tasks/{task_id}": (
         "the page a person opens from their Inbox to answer one task; it shows only what `agnes workflow tasks` "
         "and `workflow_tasks` already list for that person, so there is no separate CLI command or MCP tool"
@@ -4011,6 +4025,11 @@ _EXEMPT: dict[str, str] = {
         "but deliberately not MCP-exposed: it mutates per-document extraction "
         "state and can trigger a re-extraction spend on the next pass, an "
         "operator decision no analyst query needs"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "admin/ops cleanup that deletes fact-graph evidence of excluded paths — CLI-reachable "
+        "(agnes admin sharepoint facts-prune-excluded) but deliberately not MCP-exposed: a bulk, "
+        "destructive operator decision no analyst query needs"
     ),
     # The config drawer's "Preview redaction" panel: paste a sample, see what
     # the anonymizer would do to it before a crawl runs over thousands of

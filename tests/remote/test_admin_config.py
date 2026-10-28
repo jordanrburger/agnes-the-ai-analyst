@@ -46,6 +46,7 @@ EXCLUDED_FROM_SWEEP = {
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
+    "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
     "product_events_unfinished_turns": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
@@ -348,6 +349,7 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),

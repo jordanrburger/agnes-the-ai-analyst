@@ -1,3 +1,4 @@
+import { describeApproval, describeReferences, loopScope } from './plain'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { Definition, WorkflowCheck, WorkflowConsent, WorkflowStateKind, Viewer } from './types'
 
@@ -86,9 +87,8 @@ export function clip(text: string, max: number): string {
 }
 
 function approvalText(value: unknown): string {
-  const parts = (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(str)
-  const spoken = parts.filter((part) => part && part !== 'none')
-  return spoken.length === 0 ? 'no approval needed' : `approved by ${spoken.join(' and ')}`
+  const said = describeApproval(value)
+  return said ? `approved by ${said.who}` : 'no approval needed'
 }
 
 export type StepKind =
@@ -107,6 +107,7 @@ export interface StepSummary {
   path: string
   kind: StepKind
   text: string
+  exact: string
 }
 
 export function stepKind(body: Obj): StepKind {
@@ -122,10 +123,15 @@ export function stepKind(body: Obj): StepKind {
   return 'group'
 }
 
-function describe(definition: Definition, kind: StepKind, body: Obj): string {
+function describe(
+  definition: Definition,
+  kind: StepKind,
+  body: Obj,
+  loops: ReadonlySet<string>,
+): string {
   switch (kind) {
     case 'agent': {
-      const task = clip(str(body.task), 140)
+      const task = clip(describeReferences(str(body.task), loops), 140)
       const who = resolve(definition, body.agent)
       return task ? `Agent ${who} works on: ${task}` : `Agent ${who} works on this step`
     }
@@ -149,7 +155,7 @@ function describe(definition: Definition, kind: StepKind, body: Obj): string {
     }
     case 'rework': {
       const block = isObj(body.rework) ? body.rework : {}
-      return `Goes back to its start with the reason when an approval inside is rejected, up to ${typeof block.max_repeats === 'number' ? block.max_repeats : '?'} times`
+      return `Repeats up to ${typeof block.max_repeats === 'number' ? block.max_repeats : '?'} times when rejected, passing on the reviewer's feedback`
     }
     default:
       return 'Runs its steps in order'
@@ -185,17 +191,21 @@ function children(body: Obj): [string, [string, Obj][]][] {
 
 export function summarizeSteps(definition: Definition): StepSummary[] {
   const out: StepSummary[] = []
-  const visit = (entries: [string, Obj][], prefix: string) => {
+  const visit = (entries: [string, Obj][], prefix: string, loops: ReadonlySet<string>) => {
     for (const [name, body] of entries) {
       const kind = stepKind(body)
       const path = prefix ? `${prefix} › ${humanize(name)}` : humanize(name)
       if (kind !== 'group' || !Array.isArray(body.do)) {
-        out.push({ path, kind, text: describe(definition, kind, body) })
+        const exact = [str(body.task), describeApproval(body.approval)?.exact ?? '']
+          .filter(Boolean)
+          .join(' | ')
+        out.push({ path, kind, text: describe(definition, kind, body, loops), exact })
       }
-      for (const [, nested] of children(body)) visit(nested, path)
+      const inner = isObj(body.for) ? loopScope(loops, body.for) : loops
+      for (const [, nested] of children(body)) visit(nested, path, inner)
     }
   }
-  visit(items(definition.do), '')
+  visit(items(definition.do), '', new Set())
   return out
 }
 

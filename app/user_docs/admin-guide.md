@@ -493,6 +493,10 @@ policy is read-only here: it changes only in the instance's
 `instance.yaml` (`observability.content_export`). The same checks are
 available as `agnes admin telemetry otlp-test` and `agnes admin telemetry
 otlp-status`.
+When workflows are on, the same export also carries one span per finished
+workflow run and per finished step: names, states, times and counts only,
+never goals, outputs, errors or people. A span lost to a crash is not
+replayed.
 Clearing the address stops the export. The collector must be reachable at
 a public https address, unless whoever runs the server pins its address
 for the instance: a pinned collector may sit on the organization's private
@@ -1055,6 +1059,33 @@ or unassigned.
   a Codex session that is the whole session; for a Claude Code session only
   telemetry the transcript never covered remains.
 
+### The telemetry inbox
+
+Normally a received batch is processed while the client waits, and when that
+is slow the client gives up and the batch is lost. With the `otlp_store_first`
+switch on in [Instance settings](/admin/server-config), {{ brand }} instead
+stores each batch first, answers the client at once and processes the batch
+within seconds in the background. The place where a batch waits is the
+telemetry inbox.
+
+- `agnes admin telemetry ingest-status` (and the admin API behind it)
+  shows whether the switch is on, how many batches wait and how many bytes
+  they take, how long the oldest has waited, and the batches that failed,
+  by reason. A waiting time that keeps growing means the background worker is
+  not keeping up or is not running.
+- The inbox holds at most 512 MiB of waiting batches. Above that the server
+  asks the client to retry a second later until the worker catches up.
+- A batch that cannot be read is answered like any other and kept as failed
+  for 7 days, so it shows here instead of in a client's log. A failed batch
+  is tried once more after each update of the server. Failed batches do not
+  count toward the 512 MiB.
+- A session marked private while its batch is still waiting is stored the
+  same way as later telemetry for it: its content is erased and no raw copy
+  is kept. Permanently deleting an account also deletes its waiting batches.
+- Turning the switch off sends requests back to processing while the client
+  waits; batches still in the inbox are processed anyway, so nothing is
+  left behind.
+
 ### People whose telemetry went quiet
 
 A person can run `agnes telemetry enable`, see it succeed, and still send
@@ -1086,7 +1117,9 @@ days. It says what it cannot see and never claims that nothing was lost. See
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,
-  session counts, and how many sessions are unassigned or claimed.
+  session counts, how many sessions are unassigned or claimed, and the
+  telemetry inbox (see below): batches waiting, how long the oldest has
+  waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
   identities seen through shared tokens.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and

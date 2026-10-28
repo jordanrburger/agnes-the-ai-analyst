@@ -6715,6 +6715,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "openai. Turn on only once every API process and worker runs a release that carries it."
             ),
         },
+        "otlp_store_first": {
+            "kind": "bool",
+            "default": _flag_default("features", "otlp_store_first", False),
+            "hint": (
+                "Store-first session telemetry ingest: the OTLP receiver stores each batch in the database inbox "
+                "with a synchronous commit and answers 200; the worker's ingest lane does the session work. OFF "
+                "does the session work in the request, as before. Needs the ingest worker lane and Postgres."
+            ),
+        },
         "quiet_telemetry": {
             "kind": "bool",
             "default": _flag_default("features", "quiet_telemetry", False),
@@ -7136,6 +7145,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stdio server only. Codex is unaffected by this switch. The CLI "
                 "learns the value from the X-Agnes-Accepts header on its next "
                 "agnes update."
+            ),
+        },
+        "facts_exclude_paths": {
+            "kind": "bool",
+            "default": _flag_default("features", "facts_exclude_paths", False),
+            "hint": (
+                "Let admins keep SharePoint paths (globs per connection) out of fact extraction and prune "
+                "the claims those paths already contributed. OFF by default."
             ),
         },
         "memory_curator_tools": {
@@ -20165,7 +20182,8 @@ async def run_retention_prune(
     ``web_journeys``, ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-    events), ``telemetry_batches`` (raw OTLP request bodies) and
+    events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
+    (OTLP request bodies the worker failed to process, fixed at 7 days) and
     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
@@ -20173,10 +20191,10 @@ async def run_retention_prune(
     ``run-audit-prune``); admins can also run it on demand.
 
     Every trail's window comes from ``retention.<trail>_days`` in
-    ``instance.yaml``, except two: ``client_sessions`` follows
-    ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
-    at 7 days and always runs. A configured window defaults to 0 (keep
-    forever) — nothing is pruned until an admin explicitly sets one — except
+    ``instance.yaml``, except ``client_sessions``, which follows
+    ``retention.session_transcripts_days``, and ``telemetry_batches`` and
+    ``otlp_inbox``, which are fixed at 7 days and always run. A configured
+    window defaults to 0 (keep forever) — nothing is pruned until an admin explicitly sets one — except
     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
     never content or a user id, so a bounded default is the safer one.
     ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
@@ -20211,6 +20229,7 @@ async def run_retention_prune(
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
+        "otlp_inbox": TELEMETRY_BATCH_RETENTION_DAYS,
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)

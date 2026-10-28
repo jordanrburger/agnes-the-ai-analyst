@@ -72,6 +72,8 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "workflow_event_webhooks": ["workflow_artifact_id"],
+    "workflow_run_event_sequences": ["root_run_id"],
     "product_events": ["event_id"],
     "mcp_client_names": ["credential_key"],
     "admin_queue_notification_state": ["queue_key"],

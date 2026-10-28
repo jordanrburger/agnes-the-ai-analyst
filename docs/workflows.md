@@ -202,7 +202,7 @@ The answer holds `results` (`text`, `filename`, `score`, `source_url`) and `sour
 **Disclosure.** Each table is a source `agnes_table:<id>` and each collection a source `collection:<id>`. Like any
 read source, each pair of source and destination the workflow can reach (a Slack channel, a Linear issue, an
 artifact) needs the owner's acknowledgement at activation. A query whose tables cannot be identified at that moment
-is an unknown source and blocks the destination.
+is an unknown source and blocks the destination. With `workflow_email_send` on, data read from tables or a collection may also reach an email recipient, and with `workflow_jira_actions` on a Jira project; a reply read with `email.find_replies` may reach a Slack channel, a Jira project or an artifact. These pairs need the owner's acknowledgement like the others, and the sender's consent digest covers every source that can reach an email.
 
 ## Contracts of the data model
 

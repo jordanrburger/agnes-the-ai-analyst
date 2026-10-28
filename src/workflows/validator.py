@@ -79,6 +79,16 @@ MAX_CC = 5
 JIRA_DISCLOSURE_PAIRS = frozenset({("linear_project", "jira_project")})
 
 
+REPLY_DISCLOSURE_PAIRS = frozenset({("email_reply", "slack_channel"), ("email_reply", "artifact")})
+
+
+def reply_disclosure_enabled() -> bool:
+    from app.switches import switch_value
+    from src.workflows import contracts as contract_registry
+
+    return bool(switch_value(contract_registry.EMAIL_SWITCH))
+
+
 def jira_actions_enabled() -> bool:
     from app.instance_config import get_workflow_jira_actions_enabled
 
@@ -89,6 +99,10 @@ def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
     pairs = SUPPORTED_DISCLOSURE_PAIRS
     if jira_actions_enabled():
         pairs = pairs | JIRA_DISCLOSURE_PAIRS
+    if reply_disclosure_enabled():
+        pairs = pairs | REPLY_DISCLOSURE_PAIRS
+        if jira_actions_enabled():
+            pairs = pairs | {("email_reply", "jira_project")}
     return pairs | data_sources.data_disclosure_pairs()
 
 

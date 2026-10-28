@@ -1522,12 +1522,12 @@ def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkey
         "connections_mode": "all",
         "memory_mode": "all",
     }
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: passthrough))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: passthrough))
     assert kai_mod._marketplace_identity(SimpleNamespace(id="s2", agent_id="ag_p"), owner) is owner
 
     # Scoped agent → an AgentPrincipal carrying the live intersection.
     scoped = dict(passthrough, id="ag_s", plugins_mode="selected")
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: scoped))
     monkeypatch.setattr(repos, "users_repo", lambda: SimpleNamespace(get_by_id=lambda _i: owner))
     monkeypatch.setattr(
         "src.agent_scope_intersection.resolve_agent_authority", lambda _a, *_args, **_kw: {"table": frozenset()}
@@ -1538,7 +1538,7 @@ def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkey
     assert principal.caller_user_id == "analyst1"
 
     # Deleted agent → nothing, never the un-narrowed caller.
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: None))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: None))
     assert kai_mod._marketplace_identity(SimpleNamespace(id="s4", agent_id="ag_gone"), owner) is None
 
 
@@ -1760,14 +1760,14 @@ def test_the_rendered_prompt_follows_native_parity_for_restricted_sessions(monke
     scoped = SimpleNamespace(user_email="owner@example.com", is_co_session=False, agent_id="a1")
     monkeypatch.setattr(
         "src.repositories.agents_repo",
-        lambda: SimpleNamespace(get_by_id=lambda _id: {"id": "a1", "deleted_at": None, "tables_mode": "selected"}),
+        lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: {"id": "a1", "deleted_at": None, "tables_mode": "selected"}),
     )
     assert kai_mod._workspace_prompt_for(scoped) == "# owner-only\n"
 
     # Deleted agent falls BACK, never up to the owner's view.
     monkeypatch.setattr(
         "src.repositories.agents_repo",
-        lambda: SimpleNamespace(get_by_id=lambda _id: None),
+        lambda: SimpleNamespace(get_by_id=lambda _id, include_managed=False: None),
     )
     assert kai_mod._workspace_prompt_for(scoped) is None
 

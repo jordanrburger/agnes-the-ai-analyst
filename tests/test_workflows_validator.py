@@ -335,7 +335,21 @@ def test_a_loop_variable_is_lexical_so_a_later_step_may_reuse_its_name():
     assert validate_definition(raw).valid
 
 
-def test_every_shipped_example_validates_without_warnings():
+def test_every_shipped_example_validates_without_warnings(monkeypatch):
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: (
+            name
+            in {
+                "agent_workflows",
+                "workflow_data_reads",
+                "workflow_jira_actions",
+                "workflow_email_send",
+                "workflow_rework_loops",
+                "workflow_shared_agents",
+            }
+        ),
+    )
     from src.marketplace import _BUILTIN_CONTENT_DIR
 
     examples = sorted(
@@ -345,6 +359,7 @@ def test_every_shipped_example_validates_without_warnings():
     )
     assert examples
     for path in examples:
+        assert "$run.input" not in path.read_text(encoding="utf-8"), path.name
         result = validate_definition(parse_definition_text(path.read_text(encoding="utf-8")))
         assert result.valid, (path.name, [i.public() for i in result.errors])
         assert result.warnings == [], (path.name, [i.public() for i in result.warnings])

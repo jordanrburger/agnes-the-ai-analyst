@@ -256,7 +256,7 @@ edges: api -> jobs table: enqueue + NOTIFY; gateway -> jobs table: agent jobs; s
 caption: One table, several lanes with fixed concurrency, so a long extraction never starves a webhook delivery.
 ```
 
-Lanes (`app/worker/runtime.py`, chosen with `AGNES_WORKER_LANES`): `heavy` (concurrency 1), `light` (2), `agent` (4), `extraction` (default 1, clamp 1–24). Default lanes are heavy, light and agent. Starting the extraction lane also adds an `interactive` lane (2). Agent kinds register only in a process that also runs a `ChatManager`.
+Lanes (`app/worker/runtime.py`, chosen with `AGNES_WORKER_LANES`): `heavy` (concurrency 1), `light` (2), `agent` (4), `ingest` (4), `extraction` (default 1, clamp 1–24). Default lanes are heavy, light, agent and ingest. The `ingest` lane claims no jobs: its slots drain the telemetry inbox (`otlp_inbox`) that the OTLP receiver fills when `otlp_store_first` is on. Starting the extraction lane also adds an `interactive` lane (2). Agent kinds register only in a process that also runs a `ChatManager`.
 
 Enqueue by hand (admin): `POST /api/jobs` with `{"kind": "...", "payload": {...}, "idempotency_key": "..."}` → 202; `GET /api/jobs/{id}`; CLI `agnes admin jobs enqueue|list|show`; MCP `admin_job_enqueue`, `admin_jobs_list`, `admin_job_get`. An unknown kind answers 400 listing the registered kinds. `agent_run` cannot be enqueued this way — start it through the agent API.
 

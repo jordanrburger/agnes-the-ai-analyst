@@ -2977,6 +2977,12 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin reset a SharePoint connection's facts ledger entries that carry no claims, "
         "so the next pass re-extracts them.",
     ),
+    "sharepoint_connection.facts_prune_excluded": AuditEvent(
+        "sharepoint_connection.facts_prune_excluded",
+        "mutation",
+        "An admin removed fact-graph evidence from documents a SharePoint connection's exclude_paths "
+        "keep out of fact extraction, or counted it with a dry run.",
+    ),
     # -- Cooperative stop (owner-frustration fix, 2026-09-01) -----------------
     "extraction.stop_requested": AuditEvent(
         "extraction.stop_requested",
@@ -3715,6 +3721,32 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A consent was withdrawn by the person who gave it or by the workflow's owner; the authority epoch "
         "moved and an active workflow was paused.",
+    ),
+    "workflow.event_webhook.set": AuditEvent(
+        "workflow.event_webhook.set",
+        "mutation",
+        "A workflow's owner set the HTTPS address that receives its run events and got a new signing secret; "
+        "events still queued for the old address were dropped. Only the host is recorded, never the full address or the secret.",
+    ),
+    "workflow.event_webhook.remove": AuditEvent(
+        "workflow.event_webhook.remove",
+        "mutation",
+        "A workflow's owner removed the address that receives its run events; events still queued were dropped.",
+    ),
+    "workflow.event_webhook.rotate": AuditEvent(
+        "workflow.event_webhook.rotate",
+        "mutation",
+        "A workflow's owner replaced the signing secret of its run-event address; the secret is never recorded.",
+    ),
+    "workflow.event_webhook.reenable": AuditEvent(
+        "workflow.event_webhook.reenable",
+        "mutation",
+        "A workflow's owner turned run-event deliveries back on after repeated failures had stopped them.",
+    ),
+    "workflow.event_webhook.read": AuditEvent(
+        "workflow.event_webhook.read",
+        "read",
+        "A workflow's owner read the address that receives its run events and its delivery health; the secret is never shown.",
     ),
     "workflow.deputy.set": AuditEvent(
         "workflow.deputy.set", "mutation", "A workflow's owner named a deputy until an end date."
