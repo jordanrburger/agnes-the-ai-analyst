@@ -812,7 +812,7 @@ def list_pending(user_id: str, limit: int = 100, artifact_id: str | None = None)
 
 
 def effective_state(row: Mapping[str, Any], now: datetime) -> str:
-    if row["state"] == "pending" and row["expires_at"] <= now:
+    if row["state"] in ("pending", "approved") and row["expires_at"] <= now:
         return "expired"
     return str(row["state"])
 

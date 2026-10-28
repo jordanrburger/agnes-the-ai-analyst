@@ -400,7 +400,7 @@ owner or an active deputy of the workflow the invocation belongs to. That is the
 the child's deputies, not the root's, are asked. Anyone else, and a missing id, get the same `404`. The state is
 effective: a pending row past `expires_at` reads `expired` before the sweep runs, and `content` is returned only
 while the state is `pending`. `workflow_url` is the workflow tab only when the reader may open the workflow
-(read level or an active deputy, never a trashed artifact), else null. `content` is checked against
+(read level, or an active deputy of an artifact that is not in the trash), else null. `content` is checked against
 `payload_hash` for the payload only; the destination and evidence digests in it are shown as stored, so do not
 describe the whole object as verified. Deciding compares `expires_at` with the database clock after the locks are
 taken, so a request that waited on a lock across the deadline is refused.

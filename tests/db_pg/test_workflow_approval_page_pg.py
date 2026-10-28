@@ -145,6 +145,12 @@ def test_a_pending_approval_past_its_deadline_reads_expired_without_content_and_
     workflow_approvals_repo().decide(row["id"], approve=True, decided_by_user_id=THIRD, via="person", now=A._now())
     decided = _get(monkeypatch, THIRD, row["id"]).json()
     assert decided["state"] == "approved" and decided["content"] is None
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_approvals SET expires_at = :past WHERE id = :id"),
+            {"past": datetime.now(UTC) - timedelta(seconds=5), "id": row["id"]},
+        )
+    assert _get(monkeypatch, THIRD, row["id"]).json()["state"] == "expired"
 
 
 def test_a_decision_after_the_deadline_is_refused_even_when_the_caller_clock_is_early(running, switch_on, pg_engine):
