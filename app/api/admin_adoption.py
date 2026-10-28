@@ -3,9 +3,8 @@
 A business-facing view of how the system is actually used (active users,
 time spent, skills, sessions), distinct from the technical telemetry /
 sessions / activity pages. All data is aggregated on the fly from
-``usage_session_summary`` (time / sessions), the turn-day read of
-``app.services.usage_stats`` (tokens, cost, prompts) and ``usage_events``
-(distinct-users-per-day, skill events); no new tables.
+``usage_session_summary`` (time / sessions / tokens / prompts) and
+``usage_events`` (distinct-users-per-day, skill events); no new tables.
 
 KPI cards reflect a selectable window (24h / 7d / 30d); the trend series
 always covers the last 30 days at daily granularity. A per-user

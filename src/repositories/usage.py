@@ -356,7 +356,7 @@ class UsageRepository:
         ``distinct_tools`` over those same sessions. ``prompts``,
         ``prompted_sessions`` and ``tokens`` stay keyed on session start,
         because a summary cannot say when inside the session they happened.
-        The Postgres sibling places days, tokens and prompts by turn time instead.
+        The Postgres sibling places days and tokens by turn time instead.
 
         Powers two surfaces on ``/me/activity``: the caller's own "Your
         activity" strip (``user_id`` narrows to a single row) and, behind the
@@ -372,8 +372,7 @@ class UsageRepository:
 
     def summary_activity_by_day(self, user_id: str | None, since: datetime) -> list[dict]:
         """Sessions active and prompts on each day of ``[since, now)`` for one
-        user, or for every user when ``user_id`` is None: sessions by the rule
-        of :meth:`summary_active_days_by_user`,
+        user: sessions by the rule of :meth:`summary_active_days_by_user`,
         prompts on the day their session started. Days with neither are
         absent."""
         ctes, params = self._active_session_days(since, user_id)

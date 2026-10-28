@@ -571,10 +571,7 @@ class UsagePgRepository:
         (the rule ``_priced_contributions_sql`` prices by); a summary whose
         turns do not (not yet backfilled, partly recorded, a shared key) falls
         back to the DuckDB rule, and turns of a session with no summary do
-        not count. ``prompts`` follow the same turns: each prompt counts on
-        the day of the turn that answers it, when every turn of the session
-        carries its prompt count; otherwise the session's prompts count on the
-        day it started, if that is in the window."""
+        not count."""
         ctes, params = self._active_session_days(since, user_id)
         return _activity_rows(self._activity_read(f"WITH {ctes}, {_ACTIVITY_ROLLUP}", params))
 
