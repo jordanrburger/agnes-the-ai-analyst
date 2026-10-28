@@ -61,6 +61,7 @@ class UpdatePreview:
 
 
 def _visible(text: str) -> str:
+    text = text.replace("\\", "\\\\").replace("·", "\\u00b7")
     text = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
     return re.sub(r"^ +| +$| {2,}", lambda match: "·" * len(match.group()), text)
 
@@ -360,8 +361,9 @@ def _control_flow_lines(name: str, body: dict[str, Any]) -> list[str]:
         if "default" in case:
             default = case["default"]
             lines.append(f"{name} default: {'ends the run' if default == 'end' else _names(default)}")
-    if isinstance(body.get("fork"), dict):
-        lines.append(f"{name} branches: {_names(list(body['fork']))}")
+    fork = body.get("fork")
+    if isinstance(fork, (dict, list)):
+        lines.append(f"{name} branches: {_names(list(fork))}")
     for key in ("for", "rework"):
         block = body.get(key)
         if isinstance(block, dict):

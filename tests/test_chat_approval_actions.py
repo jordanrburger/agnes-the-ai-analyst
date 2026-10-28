@@ -901,3 +901,23 @@ def test_whitespace_in_executable_text_is_shown_not_collapsed(workflow_world):
     new["do"][0]["count"]["input"]["sql"] = "select  1\n"
     rows = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step changed"]
     assert rows == ["count: input sql: select 1 -> select··1\\n"]
+
+
+def test_literal_markers_and_backslashes_never_look_like_encoded_whitespace(workflow_world):
+    old = _wf_definition()
+    old["do"][0]["count"]["input"]["sql"] = "SELECT 'a  b' -- x\n"
+    workflow_world({1: old})
+    new = _wf_definition()
+    new["do"][0]["count"]["input"]["sql"] = "SELECT 'a\u00b7\u00b7b' -- x\\n"
+    rows = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step changed"]
+    before, after = rows[0].split(": input sql: ", 1)[1].split(" -> ")
+    assert before != after
+
+
+def test_an_added_fork_names_the_steps_that_run_in_parallel(workflow_world):
+    old = _wf_definition()
+    workflow_world({1: old})
+    first, *rest = old["do"]
+    new = _wf_definition(do=[{"parallel": {"fork": {"one": [first]}}}, *rest])
+    lines = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step added setting"]
+    assert any(line.startswith("parallel branches: one") for line in lines)
