@@ -185,30 +185,33 @@ export function reviewRejection(run: DryRun): string | null {
   if (run.llm_safe !== false || run.llm_error) return null
   const verdict = bag(run.llm_findings)
   const gates = list(verdict.blocked_by).map(text)
-  if (gates.length > 0 && gates.every((gate) => gate === 'size')) return null
-  const blocks = (gate: string) => gates.length === 0 || gates.includes(gate)
+  if (gates.length > 0) return gateRejection(verdict, gates)
   const findings = list(verdict.findings)
+  if (findings.length > 0)
+    return `AI review failed: ${findings
+      .map((f) => [text(bag(f).explanation), text(bag(f).fix_hint)].filter(Boolean).join(' — '))
+      .join(' ')}`
   const issues = list(bag(verdict.content_quality).issues)
+  if (issues.length > 0) return `AI review failed: ${issues.map(String).join(' ')}`
+  if (verdict.summary) return `AI review failed: ${text(verdict.summary)}`
+  return 'AI review did not pass.'
+}
+
+function gateRejection(verdict: Bag, gates: string[]): string | null {
   const parts: string[] = []
-  if (blocks('security') && findings.length > 0)
+  if (gates.includes('security'))
     parts.push(
-      `Security check failed: ${findings
+      `Security check failed: ${list(verdict.findings)
         .map((f) => [text(bag(f).explanation), text(bag(f).fix_hint)].filter(Boolean).join(' — '))
         .join(' ')}`,
     )
-  if (blocks('content_quality') && issues.length > 0)
+  if (gates.includes('content_quality'))
     parts.push(
-      `Content-quality check failed: ${issues
-        .map((i) =>
-          typeof i === 'string'
-            ? i
-            : [text(bag(i).issue), text(bag(i).hint)].filter(Boolean).join(' — '),
-        )
+      `Content-quality check failed: ${list(bag(verdict.content_quality).issues)
+        .map((i) => [text(bag(i).issue), text(bag(i).hint)].filter(Boolean).join(' — '))
         .join(' ')}`,
     )
-  if (parts.length > 0) return parts.join(' ')
-  if (verdict.summary) return `AI review failed: ${text(verdict.summary)}`
-  return 'AI review did not pass.'
+  return parts.length > 0 ? parts.join(' ') : null
 }
 
 const PREVIEW_FIELD: Record<string, string> = {

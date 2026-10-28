@@ -2202,13 +2202,13 @@ _GATE_HINTS: dict[str, str] = {
         "update, or ask an admin to override."
     ),
     "size": (
-        "Held for an admin: the bundle is too large for the automated review to read in full ({reviewed} "
-        "of {total}), so an admin reviews it from the admin queue. The size itself needs no fix; smaller "
-        "bundles avoid the wait."
+        "Too large to review in full: the automated review could not read the whole submission ({reviewed} "
+        "of {total}), so an admin reviews it. The size itself needs no fix; you get a notification when the "
+        "admin decides, and smaller submissions avoid the wait."
     ),
     "content_quality": (
         "Blocked by the content-quality check: some descriptions are too vague. Rewrite each one (the "
-        "suggested rewrite works) and submit an update."
+        "suggested rewrite is accepted next time) and submit an update."
     ),
 }
 

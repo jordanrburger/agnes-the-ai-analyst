@@ -65,29 +65,33 @@ describe('reviewRejection', () => {
           llm_findings: { findings: [{ explanation: 'Leaks a key', fix_hint: 'Remove it' }] },
         }),
       ),
-    ).toBe('Security check failed: Leaks a key — Remove it')
+    ).toBe('AI review failed: Leaks a key — Remove it')
     expect(
       reviewRejection(
         run({ llm_safe: false, llm_findings: { content_quality: { issues: ['Vague'] } } }),
       ),
-    ).toBe('Content-quality check failed: Vague')
+    ).toBe('AI review failed: Vague')
     expect(reviewRejection(run({ llm_safe: false, llm_findings: { summary: 'Unsafe' } }))).toBe(
       'AI review failed: Unsafe',
     )
     expect(reviewRejection(run({ llm_safe: false }))).toBe('AI review did not pass.')
   })
 
-  it('lets a bundle held only for its size go to the admin queue', () => {
-    expect(
+  it('names the blocking gate and lets a bundle blocked only on size go to the admin queue', () => {
+    const gated = (blocked_by: string[]) =>
       reviewRejection(
         run({
           llm_safe: false,
           llm_findings: {
-            blocked_by: ['size'],
-            findings: [{ explanation: 'Could not see the tail' }],
+            blocked_by,
+            findings: [{ explanation: 'Could not see the tail', unseen_content: true }],
+            content_quality: { issues: [{ issue: 'Vague', hint: 'Use when X' }] },
           },
         }),
-      ),
-    ).toBeNull()
+      )
+    expect(gated(['size'])).toBeNull()
+    expect(gated(['size', 'content_quality'])).toBe(
+      'Content-quality check failed: Vague — Use when X',
+    )
   })
 })

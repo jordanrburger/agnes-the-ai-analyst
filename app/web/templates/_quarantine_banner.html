@@ -140,23 +140,25 @@
     {% set _gates = (sub.llm_findings.blocked_by if sub and sub.llm_findings and sub.llm_findings.blocked_by else []) %}
     {% set _sec = 'security' in _gates %}
     {% set _cq = 'content_quality' in _gates %}
-    {% set _flagged = 'security risk and weak component descriptions' if _sec and _cq
-                      else 'security risk' if _sec
-                      else 'weak component descriptions' if _cq
-                      else 'security risk and/or weak component descriptions' %}
+    {% set _failed = 'the security check and the content-quality check' if _sec and _cq
+                     else 'the security check' if _sec
+                     else 'the content-quality check' if _cq
+                     else '' %}
     {% if 'size' in _gates %}
     <h3>{{ ico.icon('warning', 18) }} Too large to review in full</h3>
     <div>
-      The automated review could not read the whole bundle, so an admin
-      reviews it from the admin queue. The size itself needs no fix.
+      The automated review could not read the whole submission, so an admin
+      reviews it. The size itself needs no fix; you get a notification when
+      the admin decides.
       {% if _is_edit_review %}The previously approved version
       (v{{ entity.version_no }}) keeps serving to existing installers.{% endif %}
-      {% if _gates | length > 1 %}The reviewer also flagged {{ _flagged }}: fix that below and re-upload.{% endif %}
+      {% if _failed %}It also failed {{ _failed }}: fix that below and re-upload.{% endif %}
     </div>
     {% elif _is_edit_review %}
     <h3>{{ ico.icon('warning', 18) }} Latest edit failed review</h3>
     <div>
-      The reviewer flagged your latest edit for {{ _flagged }}. The previously approved version
+      {% if _failed %}Your latest edit failed {{ _failed }}.{% else %}The reviewer flagged your latest edit for security risk and/or
+      weak component descriptions.{% endif %} The previously approved version
       (v{{ entity.version_no }}) keeps serving to existing installers.
       Address the findings below and re-upload, or wait for an admin
       to resolve the quarantine.
@@ -164,7 +166,8 @@
     {% else %}
     <h3>{{ ico.icon('warning', 18) }} Quarantined — review flagged issues</h3>
     <div>
-      The reviewer flagged this submission for {{ _flagged }}. It is hidden from the public Store
+      {% if _failed %}This submission failed {{ _failed }}.{% else %}The reviewer flagged this submission for security risk and/or
+      weak component descriptions.{% endif %} It is hidden from the public Store
       and from every other user; nobody can install it. Address the
       findings below and re-upload, or wait for an admin to resolve
       the quarantine.

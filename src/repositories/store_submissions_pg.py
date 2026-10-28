@@ -3,7 +3,6 @@
 Mirrors ``src/repositories/store_submissions.py``. JSON columns are
 JSONB in PG; the casting bridge happens in the INSERT/UPDATE strings.
 """
-
 from __future__ import annotations
 
 import json
@@ -23,9 +22,9 @@ class StoreSubmissionsPgRepository:
     _SORT_COLUMNS: Dict[str, str] = {
         # PG: EXTRACT(EPOCH FROM ts) replaces DuckDB's epoch(ts).
         "created_at": "EXTRACT(EPOCH FROM s.created_at)",
-        "file_size": "COALESCE(s.file_size, 0)",
-        "status": "s.status",
-        "name": "LOWER(s.name)",
+        "file_size":  "COALESCE(s.file_size, 0)",
+        "status":     "s.status",
+        "name":       "LOWER(s.name)",
     }
 
     def __init__(self, engine: Engine):
@@ -74,14 +73,9 @@ class StoreSubmissionsPgRepository:
                             :fs, :bs, :now, :now)"""
                 ),
                 {
-                    "id": sub_id,
-                    "eid": entity_id,
-                    "sid": submitter_id,
-                    "se": submitter_email,
-                    "t": type,
-                    "n": name,
-                    "v": version,
-                    "s": status,
+                    "id": sub_id, "eid": entity_id, "sid": submitter_id,
+                    "se": submitter_email, "t": type, "n": name,
+                    "v": version, "s": status,
                     "ic": json.dumps(inline_checks) if inline_checks is not None else None,
                     "lf": json.dumps(llm_findings) if llm_findings is not None else None,
                     "fs": int(file_size) if file_size is not None else None,
@@ -122,9 +116,7 @@ class StoreSubmissionsPgRepository:
             conn.execute(sa.text(sql), {"now": now, "id": id})
 
     def count_blocked_for_submitter_since(
-        self,
-        submitter_id: str,
-        since,
+        self, submitter_id: str, since,
     ) -> int:
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -183,7 +175,10 @@ class StoreSubmissionsPgRepository:
                 params[k] = st
             where_clauses.append(f"status NOT IN ({','.join(terminal_keys)})")
 
-        sql = f"UPDATE store_submissions SET {', '.join(sets)} WHERE {' AND '.join(where_clauses)} RETURNING 1"
+        sql = (
+            f"UPDATE store_submissions SET {', '.join(sets)} "
+            f"WHERE {' AND '.join(where_clauses)} RETURNING 1"
+        )
         with self._engine.begin() as conn:
             row = conn.execute(sa.text(sql), params).first()
         return row is not None
@@ -306,43 +301,40 @@ class StoreSubmissionsPgRepository:
         with self._engine.connect() as conn:
             if exclude_id:
                 row = conn.execute(
-                    sa.text("SELECT COUNT(*) FROM store_submissions WHERE submitter_id = :sid AND id != :eid"),
+                    sa.text(
+                        "SELECT COUNT(*) FROM store_submissions "
+                        "WHERE submitter_id = :sid AND id != :eid"
+                    ),
                     {"sid": submitter_id, "eid": exclude_id},
                 ).first()
             else:
                 row = conn.execute(
-                    sa.text("SELECT COUNT(*) FROM store_submissions WHERE submitter_id = :sid"),
+                    sa.text(
+                        "SELECT COUNT(*) FROM store_submissions WHERE submitter_id = :sid"
+                    ),
                     {"sid": submitter_id},
                 ).first()
         return int(row[0]) if row else 0
 
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text("SELECT * FROM store_submissions WHERE id = :id"),
-                    {"id": id},
-                )
-                .mappings()
-                .first()
-            )
+            row = conn.execute(
+                sa.text("SELECT * FROM store_submissions WHERE id = :id"),
+                {"id": id},
+            ).mappings().first()
         return self._normalize_row(dict(row)) if row else None
 
     def latest_for_entity(self, entity_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        """SELECT * FROM store_submissions
+            row = conn.execute(
+                sa.text(
+                    """SELECT * FROM store_submissions
                         WHERE entity_id = :eid
                         ORDER BY created_at DESC
                         LIMIT 1"""
-                    ),
-                    {"eid": entity_id},
-                )
-                .mappings()
-                .first()
-            )
+                ),
+                {"eid": entity_id},
+            ).mappings().first()
         return self._normalize_row(dict(row)) if row else None
 
     def delete(self, id: str) -> bool:
@@ -357,52 +349,40 @@ class StoreSubmissionsPgRepository:
 
     def recent_reviews(self, entity_id: str, *, exclude_id: str, limit: int) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT id, bundle_sha256, llm_findings FROM store_submissions "
-                        "WHERE entity_id = :eid AND id <> :exclude AND llm_findings IS NOT NULL "
-                        "ORDER BY created_at DESC LIMIT :limit"
-                    ),
-                    {"eid": entity_id, "exclude": exclude_id, "limit": limit},
-                )
-                .mappings()
-                .all()
-            )
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, bundle_sha256, llm_findings FROM store_submissions "
+                    "WHERE entity_id = :eid AND id <> :exclude AND llm_findings IS NOT NULL "
+                    "ORDER BY created_at DESC LIMIT :limit"
+                ),
+                {"eid": entity_id, "exclude": exclude_id, "limit": limit},
+            ).mappings().all()
         return [self._normalize_row(dict(r)) for r in rows]
 
     def list_for_entity(self, entity_id: str) -> List[Dict[str, Any]]:
         """Parity with the DuckDB repo — every submission linked to
         ``entity_id``, newest first, fixed projection (no JSON columns)."""
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT id, status, version, created_at, reviewed_by_model "
-                        "FROM store_submissions "
-                        "WHERE entity_id = :eid "
-                        "ORDER BY created_at DESC"
-                    ),
-                    {"eid": entity_id},
-                )
-                .mappings()
-                .all()
-            )
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, status, version, created_at, reviewed_by_model "
+                    "FROM store_submissions "
+                    "WHERE entity_id = :eid "
+                    "ORDER BY created_at DESC"
+                ),
+                {"eid": entity_id},
+            ).mappings().all()
         return [dict(r) for r in rows]
 
     def list_submitters(self) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT submitter_id, MAX(submitter_email) AS submitter_email "
-                        "FROM store_submissions GROUP BY submitter_id "
-                        "ORDER BY LOWER(COALESCE(MAX(submitter_email), submitter_id))"
-                    )
+            rows = conn.execute(
+                sa.text(
+                    "SELECT submitter_id, MAX(submitter_email) AS submitter_email "
+                    "FROM store_submissions GROUP BY submitter_id "
+                    "ORDER BY LOWER(COALESCE(MAX(submitter_email), submitter_id))"
                 )
-                .mappings()
-                .all()
-            )
+            ).mappings().all()
         return [dict(r) for r in rows]
 
     def list_for_admin(
@@ -440,7 +420,9 @@ class StoreSubmissionsPgRepository:
         if state_parts:
             clauses.append("(" + " OR ".join(state_parts) + ")")
         else:
-            clauses.append("(e.visibility_status IS NULL OR e.visibility_status != 'archived')")
+            clauses.append(
+                "(e.visibility_status IS NULL OR e.visibility_status != 'archived')"
+            )
             clauses.append("s.status != 'deleted'")
 
         if submitter_id:
@@ -479,37 +461,30 @@ class StoreSubmissionsPgRepository:
         order = "ASC" if (sort_order or "desc").lower() == "asc" else "DESC"
 
         with self._engine.connect() as conn:
-            total = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT COUNT(*) FROM store_submissions s "
-                        f"LEFT JOIN store_entities e ON e.id = s.entity_id "
-                        f"{where}"
-                    ),
-                    params,
-                ).scalar()
-                or 0
-            )
+            total = conn.execute(
+                sa.text(
+                    f"SELECT COUNT(*) FROM store_submissions s "
+                    f"LEFT JOIN store_entities e ON e.id = s.entity_id "
+                    f"{where}"
+                ),
+                params,
+            ).scalar() or 0
 
             list_params = {**params, "limit": int(limit), "offset": int(skip)}
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT s.*, "
-                        f"  e.visibility_status AS entity_visibility_status, "
-                        f"  e.version_history   AS entity_version_history, "
-                        f"  e.version_no        AS entity_version_no "
-                        f"FROM store_submissions s "
-                        f"LEFT JOIN store_entities e ON e.id = s.entity_id "
-                        f"{where} "
-                        f"ORDER BY {col_expr} {order}, s.id "
-                        f"LIMIT :limit OFFSET :offset"
-                    ),
-                    list_params,
-                )
-                .mappings()
-                .all()
-            )
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT s.*, "
+                    f"  e.visibility_status AS entity_visibility_status, "
+                    f"  e.version_history   AS entity_version_history, "
+                    f"  e.version_no        AS entity_version_no "
+                    f"FROM store_submissions s "
+                    f"LEFT JOIN store_entities e ON e.id = s.entity_id "
+                    f"{where} "
+                    f"ORDER BY {col_expr} {order}, s.id "
+                    f"LIMIT :limit OFFSET :offset"
+                ),
+                list_params,
+            ).mappings().all()
         if not rows:
             return [], int(total)
         items = [self._normalize_row(dict(r)) for r in rows]

@@ -144,8 +144,8 @@ admin has turned on the newer review, you are told which check stopped it:
 - **Content-quality check**: a description is too vague. Rewrite it (the
   suggested rewrite is accepted next time) and save again.
 - **Too large to review in full**: the review could not read the whole
-  bundle, so an admin reviews it. The size itself needs no fix; smaller
-  bundles avoid the wait.
+  submission, so an admin reviews it. The size itself needs no fix; you get a
+  notification when the admin decides, and smaller submissions avoid the wait.
 
 Worked examples of good submissions are at
 [Submission examples](/store/examples).

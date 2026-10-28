@@ -58,8 +58,9 @@ _BLOCKING_SEVERITIES = {"high", "critical"}
 
 _HINT_MATCH_RATIO = 0.9
 _QUOTED = re.compile(
-    r"\"([^\"]{20,})\"|\u201c([^\u201d]{20,})\u201d|`([^`]{20,})`|(?<!\w)['\u2018](.{20,}?)['\u2019](?!\w)"
+    r"\"([^\"]{20,300})\"|\u201c([^\u201d]{20,300})\u201d|`([^`]{20,300})`|(?<!\w)['\u2018]([^\n]{20,300}?)['\u2019](?!\w)"
 )
+_MAX_HINT_CHARS = 1000
 
 
 def review_gates_enabled() -> bool:
@@ -125,6 +126,7 @@ def reused_verdict(bundle_sha256: str | None, earlier_reviews: Iterable[dict[str
             and isinstance(findings, dict)
             and uses_gate_rules(findings)
             and not findings.get("error")
+            and not (findings.get("second_opinion") or {}).get("error")
         ):
             return {**findings, "reused_earlier_review": True}
     return None
@@ -235,11 +237,11 @@ def _review_once(
         "findings": result.get("findings") or [],
         "template_placeholders_found": int(result.get("template_placeholders_found") or 0),
         "content_quality": content_quality,
-        "coverage": coverage,
         "reviewed_by_model": model,
         "error": None,
     }
     if large:
+        verdict["coverage"] = coverage
         verdict["review_rules"] = REVIEW_RULES_GATES
         verdict["blocked_by"] = blocking_gates(verdict)
     return verdict
@@ -391,6 +393,7 @@ def _normalized(text: str) -> str:
 
 def _follows_hint(description: str, hint: str) -> bool:
     current = _normalized(description)
+    hint = hint[:_MAX_HINT_CHARS]
     quoted = [part for groups in _QUOTED.findall(hint) for part in groups if part]
     candidates = [hint, hint.split(":", 1)[-1], *quoted]
     return any(SequenceMatcher(None, current, _normalized(c)).ratio() >= _HINT_MATCH_RATIO for c in candidates)

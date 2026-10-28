@@ -243,11 +243,12 @@ above. On:
   each; the upload wizard and the skill builder let a bundle blocked only
   on `size` through to the admin queue.
 - **Second opinion.** When the first review would block on `security`, the
-  same prompt goes to the next model tier (Haiku → Sonnet → Opus; Opus
-  reviews again itself), and the bundle blocks on `security` only if that
+  same prompt goes to the next model tier (Haiku → Sonnet → Opus; Opus,
+  or a model pinned by its `claude-*` ID, reviews again itself), and the bundle blocks on `security` only if that
   review does too. The final verdict is the second review's, with the first
   kept under `first_opinion` (or the second review's error under
-  `second_opinion`, in which case the first verdict stands). One run's false
+  `second_opinion`, in which case the first verdict stands and is never
+  reused for an unchanged resubmission). One run's false
   positive no longer blocks an item; a finding both reviews raise does.
 - **Unchanged resubmission.** A resubmission whose baked bundle is
   byte-identical to an earlier review of the same item (same
