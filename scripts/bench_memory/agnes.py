@@ -421,11 +421,12 @@ def capture_in_process(user: BenchUser, thread_ids: list[str]) -> dict[str, Any]
     from app.instance_config import get_session_analysis_config
     from app.worker.kinds_session_facets import _chat_records, record_from_conversation, resolve_ai_config
     from connectors.llm import create_extractor_from_env_or_config
+    from scripts.bench_memory.refusal import raise_if_refused
     from src.corporate_memory.capture import CaptureStatus, capture_memory_signals
     from src.corporate_memory.llm_client import build_memory_extractor
     from src.observability.llm_context import llm_context
     from src.repositories import session_facets_repo
-    from src.session_analysis.extract import extract_facets
+    from src.session_analysis.extract import FacetExtractionError, extract_facets
     from src.session_analysis.llm_model import extractor_model
 
     cfg = get_session_analysis_config()
@@ -441,7 +442,13 @@ def capture_in_process(user: BenchUser, thread_ids: list[str]) -> dict[str, Any]
             if not rows:
                 raise CaptureFailed(f"conversation {thread_id} cannot be read back for capture")
             record = record_from_conversation(rows[0])
-            facets = extract_facets(record, extractor, model=model, knowledge_signals=True, personal_signals=True)
+            try:
+                facets = extract_facets(record, extractor, model=model, knowledge_signals=True, personal_signals=True)
+            except FacetExtractionError as exc:
+                for cause in (exc, exc.__cause__):
+                    if cause is not None:
+                        raise_if_refused(cause)
+                raise CaptureFailed(f"facet extraction failed for {thread_id}: {exc}") from exc
             session_facets_repo().upsert(facets.to_row())
             status = capture_memory_signals(
                 facets,

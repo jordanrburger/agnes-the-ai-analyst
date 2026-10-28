@@ -121,12 +121,14 @@ For each conversation (one LoCoMo item):
      `extract_facets`, the facet row's upsert, and `capture_memory_signals`. It passes "arrived at" as now, the moment
      the harness hands the conversation over. Capture still reads only conversations that arrived in the last 14 days,
      so a 2023 conversation is read only this way; the personal pass resolves "ten years ago" or "last Friday" against
-     the session's 2023 date, as it would for a conversation held then. The capture cost comes from the LLM ledger, by a
-     per-item label.
-   - **`jobs`.** Conversations keep today's date. After the last one has been quiet for the export's settle window
-     (5 minutes), the harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its
-     facets and a complete capture row. This keeps the job runner in a measured path; relative dates then resolve
-     against the day of the run, so temporal questions about LoCoMo's 2023 events stay near 0 in this mode.
+     the session's 2023 date, as it would for a conversation held then. The capture's calls run in this process, so they
+     count as harness cost, not instance cost; `capture.json` keeps the ledger's figure for the item as
+     `harness_cost_usd`, for reference only.
+   - **`jobs`.** Conversations keep today's date. After the last one has been quiet for the export's settle window (5
+     minutes), the harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its facets
+     and a complete capture row. This keeps the job runner in a measured path; relative dates then resolve against the
+     day of the run, so temporal questions about LoCoMo's 2023 events stay near 0 in this mode. A resumed run whose mode
+     differs from the one an item was captured with re-ingests that item.
 4. **Backdate and read.**
    - Each new note is backdated to the date of the conversation that wrote it, found through its source session. In
      `inprocess` mode the conversation already carries that date; the note's own saved date still needs this step.
