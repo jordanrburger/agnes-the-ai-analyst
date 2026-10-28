@@ -731,3 +731,48 @@ def test_a_result_model_attempt_still_running_keeps_the_cost_open_until_it_has_f
             {"id": env["budget"].opened[0]},
         ).scalar()
     assert Decimal(str(actual)) == Decimal("0.0200")
+
+
+def test_a_retry_that_races_the_publisher_either_counts_in_its_costs_or_never_calls_the_model(env, monkeypatch):
+    import threading
+    import time
+
+    from src.repositories import voice_outbound_calls_repo
+    from src.voice import outbound_result
+    from src.voice.outbound import place
+    from src.voice.outbound_result import classify, publish_degraded
+
+    row = place(request(env), env["budget"])
+    repo = voice_outbound_calls_repo()
+    repo.begin_model_attempt(row["id"], datetime.now(UTC))
+    repo.end_model_attempt(row["id"])
+    stale = repo.get(row["id"])
+    inside = threading.Event()
+    outcome: dict = {}
+    calls: list[str] = []
+
+    class Extractor:
+        def extract_json(self, **kwargs):
+            calls.append("model")
+            return {}
+
+    def ledger(r):
+        inside.set()
+        time.sleep(0.6)
+        return Decimal("0.003")
+
+    def retry():
+        inside.wait(5)
+        outcome["started"] = repo.begin_model_attempt(row["id"], datetime.now(UTC))
+        outcome["verdict"] = classify(stale, [{"seq": 0, "speaker": "caller", "text": "hi"}])
+
+    monkeypatch.setattr(outbound_result, "summary_cost", ledger)
+    monkeypatch.setattr(outbound_result, "_extractor", lambda: Extractor())
+    worker = threading.Thread(target=retry)
+    worker.start()
+    publish_degraded(stale, "post_processing_timeout")
+    worker.join(10)
+    assert outcome["started"] is False and outcome["verdict"] is None and calls == []
+    final = repo.get(row["id"])
+    assert final["state"] == "done" and final["model_attempts_started"] == 1
+    assert Decimal(str(final["summary_cost_usd"])) == Decimal("0.003")

@@ -16,6 +16,10 @@ from tests.db_pg.test_workflows_pg import (  # noqa: F401
 pytestmark = pytest.mark.pg_only
 
 
+def NO_COSTS(row):
+    return None, None, None, None, False
+
+
 def _reserve(repo, run, n, *, to="+420111222333", max_per_day=20, now=None):
     return repo.reserve(
         call_id=f"call{n}",
@@ -85,11 +89,7 @@ def test_submit_is_claimed_once_and_states_never_regress(run):
         {"outcome": "answered"},
         state="done",
         now=now,
-        gemini_cost_usd=None,
-        twilio_cost=None,
-        twilio_currency=None,
-        summary_cost_usd=None,
-        cost_final=False,
+        resolve=NO_COSTS,
     )
     assert published["state"] == "done"
     assert (
@@ -98,11 +98,20 @@ def test_submit_is_claimed_once_and_states_never_regress(run):
             {"outcome": "failed"},
             state="done",
             now=now,
-            gemini_cost_usd=None,
-            twilio_cost=None,
-            twilio_currency=None,
-            summary_cost_usd=None,
-            cost_final=False,
+            resolve=NO_COSTS,
         )
         is None
     )
+
+
+def test_a_model_attempt_cannot_begin_once_the_result_is_published(run):
+    from src.repositories import voice_outbound_calls_repo
+
+    repo = voice_outbound_calls_repo()
+    row = _reserve(repo, run, 1).row
+    now = datetime.now(UTC)
+    assert repo.begin_model_attempt(row["id"], now) is True
+    repo.end_model_attempt(row["id"])
+    assert repo.publish_result(row["id"], {"outcome": "unknown"}, state="done", now=now, resolve=NO_COSTS)
+    assert repo.begin_model_attempt(row["id"], now) is False
+    assert repo.get(row["id"])["model_attempts_started"] == 1

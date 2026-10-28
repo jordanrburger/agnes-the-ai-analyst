@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -233,11 +234,15 @@ class VoiceOutboundCallsPgRepository:
             "AND state = 'intent' AND submitted_at IS NULL",
         )
 
-    def begin_model_attempt(self, call_id: str, now: datetime) -> None:
-        self._update(
-            call_id,
-            "model_attempts_started = model_attempts_started + 1, model_last_started_at = :now",
-            {"now": now},
+    def begin_model_attempt(self, call_id: str, now: datetime) -> bool:
+        return (
+            self._update(
+                call_id,
+                "model_attempts_started = model_attempts_started + 1, model_last_started_at = :now",
+                {"now": now},
+                "AND result IS NULL AND cost_settled_at IS NULL AND state NOT IN ('done', 'failed', 'cancelled')",
+            )
+            is not None
         )
 
     def end_model_attempt(self, call_id: str) -> None:
@@ -331,31 +336,40 @@ class VoiceOutboundCallsPgRepository:
         *,
         state: str,
         now: datetime,
-        gemini_cost_usd: Decimal | None,
-        twilio_cost: Decimal | None,
-        twilio_currency: str | None,
-        summary_cost_usd: Decimal | None,
-        cost_final: bool,
+        resolve: Callable[[dict[str, Any]], tuple[Decimal | None, Decimal | None, str | None, Decimal | None, bool]],
     ) -> dict[str, Any] | None:
-        return self._update(
-            call_id,
-            "result = CAST(:result AS JSONB) || jsonb_build_object("
-            "'provider_status', COALESCE(provider_status, CAST(:result AS JSONB) ->> 'provider_status'), "
-            "'duration_s', COALESCE(call_seconds, CAST(CAST(:result AS JSONB) ->> 'duration_s' AS INTEGER))), "
-            "result_at = :now, state = :state, gemini_cost_usd = :g, "
-            "twilio_cost = :t, twilio_currency = :cur, summary_cost_usd = :s, cost_final = :final",
-            {
-                "result": json.dumps(result),
-                "now": now,
-                "state": state,
-                "g": gemini_cost_usd,
-                "t": twilio_cost,
-                "cur": twilio_currency,
-                "s": summary_cost_usd,
-                "final": cost_final,
-            },
-            "AND result IS NULL AND state NOT IN ('done', 'failed', 'cancelled')",
-        )
+        with self._engine.begin() as conn:
+            locked = conn.execute(
+                sa.text("SELECT * FROM voice_outbound_calls WHERE id = :id FOR UPDATE"), {"id": call_id}
+            ).first()
+            if locked is None:
+                return None
+            current = dict(locked._mapping)
+            if current["result"] is not None or current["state"] in TERMINAL_STATES:
+                return None
+            gemini, twilio, currency, summary, final = resolve(current)
+            row = conn.execute(
+                sa.text(
+                    "UPDATE voice_outbound_calls SET result = CAST(:result AS JSONB) || jsonb_build_object("
+                    "'provider_status', COALESCE(provider_status, CAST(:result AS JSONB) ->> 'provider_status'), "
+                    "'duration_s', COALESCE(call_seconds, CAST(CAST(:result AS JSONB) ->> 'duration_s' AS INTEGER))), "
+                    "result_at = :now, state = :state, gemini_cost_usd = :g, twilio_cost = :t, "
+                    "twilio_currency = :cur, summary_cost_usd = :s, cost_final = :final, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
+                ),
+                {
+                    "id": call_id,
+                    "result": json.dumps(result),
+                    "now": now,
+                    "state": state,
+                    "g": gemini,
+                    "t": twilio,
+                    "cur": currency,
+                    "s": summary,
+                    "final": final,
+                },
+            ).first()
+        return _row(row)
 
     def update_costs(
         self,

@@ -101,3 +101,12 @@ def test_a_result_model_attempt_in_flight_makes_the_summary_cost_unknown_until_i
     assert compute_costs(aged, None).summary == Decimal("0.003")
     done = {**running, "model_attempts_finished": 2}
     assert compute_costs(done, None).summary == Decimal("0.003")
+
+
+def test_a_stored_summary_cost_never_hides_a_newer_ledger_charge_or_a_running_attempt(monkeypatch):
+    now = datetime.now(UTC)
+    stored = row(result=None, summary_cost_usd=Decimal("0.003"), model_attempts_started=1, model_attempts_finished=1)
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.007"))
+    assert compute_costs(stored, None).summary == Decimal("0.007")
+    running = {**stored, "model_attempts_started": 2, "model_last_started_at": now}
+    assert compute_costs(running, None).summary is None

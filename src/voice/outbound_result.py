@@ -173,7 +173,8 @@ def classify(row: dict[str, Any], chunks: list[dict[str, Any]]) -> dict[str, Any
         return None
     questions = "\n".join(f"- {q}" for q in row["questions"])
     prompt = f"Questions asked:\n{questions}\n\nTranscript:\n{transcript_for_prompt(chunks)}"
-    _repo().begin_model_attempt(str(row["id"]), _now())
+    if not _repo().begin_model_attempt(str(row["id"]), _now()):
+        return None
     try:
         with llm_context(
             workload="voice_summary",
@@ -268,14 +269,12 @@ def summary_cost(row: dict[str, Any]) -> Decimal | None:
 
 
 def summary_component(row: dict[str, Any], llm_called: bool | None) -> Decimal | None:
-    stored = row.get("summary_cost_usd")
-    if stored is not None:
-        return Decimal(str(stored))
     if model_attempt_in_flight(row):
         return None
-    value = summary_cost(row)
-    if value is not None and value > 0:
-        return value
+    stored = row.get("summary_cost_usd")
+    known = [v for v in (summary_cost(row), Decimal(str(stored)) if stored is not None else None) if v and v > 0]
+    if known:
+        return max(known)
     if llm_called or int(row.get("model_attempts_started") or 0) > 0:
         return None
     return Decimal(0)
@@ -288,7 +287,9 @@ def model_attempt_in_flight(row: dict[str, Any]) -> bool:
     return started > finished and last is not None and _now() - last < MODEL_ATTEMPT_WINDOW
 
 
-def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None, llm_called: bool | None = None) -> Costs:
+def external_costs(
+    row: dict[str, Any], voice: dict[str, Any] | None
+) -> tuple[Decimal | None, bool, Decimal | None, str | None, bool]:
     from src.voice.outbound import _client
 
     never_connected = voice is None or voice.get("connected_at") is None
@@ -319,6 +320,11 @@ def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None, llm_called:
                 twilio, currency, twilio_final = price, str(info.get("PriceUnit") or "USD").upper(), True
     elif row["state"] in ("failed", "cancelled") and not row.get("submitted_at"):
         twilio, currency, twilio_final = Decimal(0), "USD", True
+    return gemini, gemini_final, twilio, currency, twilio_final
+
+
+def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None, llm_called: bool | None = None) -> Costs:
+    gemini, gemini_final, twilio, currency, twilio_final = external_costs(row, voice)
     summary = summary_component(row, llm_called)
     return Costs(gemini, twilio, currency, summary, gemini_final and twilio_final and summary is not None)
 
@@ -374,22 +380,24 @@ def publish(row: dict[str, Any], result: dict[str, Any], llm_called: bool = Fals
     now = _now()
     voice = voice_calls_repo().get(str(row["voice_call_id"])) if row.get("voice_call_id") else None
     row = _repo().get(str(row["id"])) or row
-    costs = compute_costs(row, voice, llm_called)
-    published = _repo().publish_result(
-        str(row["id"]),
-        result,
-        state="done",
-        now=now,
-        gemini_cost_usd=costs.gemini,
-        twilio_cost=costs.twilio,
-        twilio_currency=costs.currency,
-        summary_cost_usd=costs.summary,
-        cost_final=costs.final,
-    )
+    gemini, gemini_final, twilio, currency, twilio_final = external_costs(row, voice)
+
+    def resolve(locked: dict[str, Any]) -> tuple[Decimal | None, Decimal | None, str | None, Decimal | None, bool]:
+        summary = summary_component(locked, llm_called)
+        return gemini, twilio, currency, summary, gemini_final and twilio_final and summary is not None
+
+    published = _repo().publish_result(str(row["id"]), result, state="done", now=now, resolve=resolve)
     if published is None:
         return None
     if voice is not None and voice.get("chat_session_id") and result.get("transcript_url"):
         _repo().set_transcript_session(str(row["id"]), str(voice["chat_session_id"]))
+    costs = Costs(
+        published["gemini_cost_usd"],
+        published["twilio_cost"],
+        published["twilio_currency"],
+        published["summary_cost_usd"],
+        bool(published["cost_final"]),
+    )
     settle(published, voice, now=now, costs=costs)
     log_safe(
         user_id=str(row["owner_user_id"]),
