@@ -27,7 +27,6 @@ export const OUTCOME_WORDS: Record<string, string> = {
   unauthorized: 'Turned away, token refused',
   unknown_signal: 'Unknown signal',
   unsupported_media_type: 'Not an OTLP protobuf request',
-  processed: 'Processed',
   failed: 'Failed',
 }
 

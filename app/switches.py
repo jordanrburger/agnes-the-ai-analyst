@@ -3057,6 +3057,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="otlp_store_first",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-10-27",
+        config_keys=("features", "otlp_store_first"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Store-first session telemetry ingest: `POST /api/otlp/v1/logs` and `/traces` authenticate, bound the "
+            "size, store the batch in the database inbox with a synchronous commit and answer `200`; the "
+            "worker's own `ingest` lane then decodes it and does the session, event and owner work within "
+            "seconds. A batch is no longer refused or timed out because that work is slow, and one that "
+            "cannot be decoded is answered `200` too and kept as failed for seven days. The receiver answers "
+            "`503` with `Retry-After: 1` only while the inbox holds more than 512 MiB of unprocessed batches. "
+            "`GET /api/admin/telemetry/ingest` (`agnes admin telemetry ingest-status`, MCP "
+            "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
+            "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
+            "emptying whatever is still in the inbox, so turning it off strands nothing. Needs the `ingest` "
+            "worker lane, which is on by default. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="cant_answer_reports",
         purpose="rollout",
         issue=5589,

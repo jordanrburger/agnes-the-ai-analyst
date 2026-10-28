@@ -6666,7 +6666,8 @@ export interface paths {
          *     ``web_journeys``, ``session_transcripts`` (the transcript files of
          *     the session store, each removed together with the rows derived from it),
          *     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-         *     events), ``telemetry_batches`` (raw OTLP request bodies) and
+         *     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
+         *     (OTLP request bodies the worker failed to process, fixed at 7 days) and
          *     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
@@ -6674,10 +6675,10 @@ export interface paths {
          *     ``run-audit-prune``); admins can also run it on demand.
          *
          *     Every trail's window comes from ``retention.<trail>_days`` in
-         *     ``instance.yaml``, except two: ``client_sessions`` follows
-         *     ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
-         *     at 7 days and always runs. A configured window defaults to 0 (keep
-         *     forever) — nothing is pruned until an admin explicitly sets one — except
+         *     ``instance.yaml``, except ``client_sessions``, which follows
+         *     ``retention.session_transcripts_days``, and ``telemetry_batches`` and
+         *     ``otlp_inbox``, which are fixed at 7 days and always run. A configured
+         *     window defaults to 0 (keep forever) — nothing is pruned until an admin explicitly sets one — except
          *     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
          *     never content or a user id, so a bounded default is the safer one.
          *     ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
@@ -12375,7 +12376,7 @@ export interface paths {
         };
         /**
          * Ingest Status
-         * @description Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities.
+         * @description Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities, and the inbox of batches stored but not yet processed.
          */
         get: operations["ingest_status_api_admin_telemetry_ingest_get"];
         put?: never;
@@ -32346,6 +32347,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/event-webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Event Webhook
+         * @description The address that receives this workflow's run events and how its deliveries are going. The owner only; the signing secret is never shown again.
+         */
+        get: operations["show_event_webhook_api_workflows__artifact_id__event_webhook_get"];
+        /**
+         * Set Event Webhook
+         * @description Set the HTTPS address that receives run events (started, waiting, finished) and get a new signing secret, shown once. Events still queued for the old address are dropped. The owner only.
+         */
+        put: operations["set_event_webhook_api_workflows__artifact_id__event_webhook_put"];
+        post?: never;
+        /**
+         * Remove Event Webhook
+         * @description Stop sending run events. Events still queued are dropped. The owner only.
+         */
+        delete: operations["remove_event_webhook_api_workflows__artifact_id__event_webhook_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/event-webhook/reenable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reenable Event Webhook
+         * @description Turn deliveries back on after they were stopped by repeated failures. The owner only.
+         */
+        post: operations["reenable_event_webhook_api_workflows__artifact_id__event_webhook_reenable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/event-webhook/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Event Webhook Secret
+         * @description Replace the signing secret and show the new one once. The owner only.
+         */
+        post: operations["rotate_event_webhook_secret_api_workflows__artifact_id__event_webhook_rotate_secret_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/handover": {
         parameters: {
             query?: never;
@@ -35632,6 +35701,24 @@ export interface components {
             since_ts: string;
             /** Ts */
             ts: string;
+        };
+        /** ActivityOut */
+        ActivityOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Attempts */
+            attempts?: number | null;
+            /** Kind */
+            kind: string;
+            /** Run Id */
+            run_id: string;
+            /** State */
+            state?: string | null;
+            /** Step Path */
+            step_path?: string | null;
         };
         /** ActivityPrompts */
         ActivityPrompts: {
@@ -48049,6 +48136,133 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** EventWebhookOut */
+        EventWebhookOut: {
+            /**
+             * Configured
+             * @description False when this workflow has no event address; the other fields are empty.
+             */
+            configured: boolean;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /**
+             * Dead
+             * @description Events given up on after eight failed attempts.
+             * @default 0
+             */
+            dead: number;
+            /**
+             * Delivered
+             * @default 0
+             */
+            delivered: number;
+            /** Disabled At */
+            disabled_at?: string | null;
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /**
+             * Enabled
+             * @description False after repeated failed deliveries until the owner re-enables it.
+             */
+            enabled?: boolean | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /**
+             * Last Error
+             * @description url_refused, request_failed or http_<status>.
+             */
+            last_error?: string | null;
+            /**
+             * Last Status
+             * @description The HTTP status of the last attempt, when it got one.
+             */
+            last_status?: number | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /** Url */
+            url?: string | null;
+        };
+        /** EventWebhookPut */
+        EventWebhookPut: {
+            /**
+             * Url
+             * @description The HTTPS address that receives the events. It must resolve to a public address.
+             */
+            url: string;
+        };
+        /** EventWebhookSecretOut */
+        EventWebhookSecretOut: {
+            /**
+             * Configured
+             * @description False when this workflow has no event address; the other fields are empty.
+             */
+            configured: boolean;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /**
+             * Dead
+             * @description Events given up on after eight failed attempts.
+             * @default 0
+             */
+            dead: number;
+            /**
+             * Delivered
+             * @default 0
+             */
+            delivered: number;
+            /** Disabled At */
+            disabled_at?: string | null;
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /**
+             * Enabled
+             * @description False after repeated failed deliveries until the owner re-enables it.
+             */
+            enabled?: boolean | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /**
+             * Last Error
+             * @description url_refused, request_failed or http_<status>.
+             */
+            last_error?: string | null;
+            /**
+             * Last Status
+             * @description The HTTP status of the last attempt, when it got one.
+             */
+            last_status?: number | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /**
+             * Secret
+             * @description The signing secret. Shown this once; save it now.
+             */
+            secret: string;
+            /** Url */
+            url?: string | null;
+        };
         /** ExecutionPolicyOut */
         ExecutionPolicyOut: {
             /** Allowed Egress Hosts */
@@ -50878,6 +51092,23 @@ export interface components {
              */
             upgraded?: string[];
         };
+        /** InboxStatus */
+        InboxStatus: {
+            /** Failed */
+            failed: {
+                [key: string]: number;
+            };
+            /** Newest Pending At */
+            newest_pending_at: string | null;
+            /** Oldest Pending Age Seconds */
+            oldest_pending_age_seconds: number | null;
+            /** Oldest Pending At */
+            oldest_pending_at: string | null;
+            /** Pending Bytes */
+            pending_bytes: number;
+            /** Pending Rows */
+            pending_rows: number;
+        };
         /** IngestStatusResponse */
         IngestStatusResponse: {
             /** Batches Last 24H */
@@ -50887,9 +51118,12 @@ export interface components {
             /** Duplicate Summaries */
             duplicate_summaries: number;
             identities: components["schemas"]["IdentityCounts"];
+            inbox: components["schemas"]["InboxStatus"];
             /** Last Received At */
             last_received_at: string | null;
             sessions: components["schemas"]["SessionCounts"];
+            /** Store First */
+            store_first: boolean;
             /** Unassigned Sessions */
             unassigned_sessions: number;
         };
@@ -59408,6 +59642,17 @@ export interface components {
             /** Linked */
             linked: boolean;
         };
+        /** ProgressOut */
+        ProgressOut: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Current */
+            current: string[];
+            /** Finished */
+            finished: number;
+        };
         /**
          * ProjectionMapRequest
          * @description Which materialized columns carry a linked app's id / url / name.
@@ -61345,6 +61590,17 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** RunBudgetOut */
+        RunBudgetOut: {
+            /** Accounted Usd */
+            accounted_usd: string;
+            /** Includes Reserved */
+            includes_reserved: boolean;
+            /** Reserved Usd */
+            reserved_usd: string;
+            /** Settled Usd */
+            settled_usd: string;
+        };
         /** RunCard */
         RunCard: {
             /** Body */
@@ -61442,6 +61698,65 @@ export interface components {
             /** Topic Title */
             topic_title?: string | null;
         };
+        /** RunConsoleDetailOut */
+        RunConsoleDetailOut: {
+            /** Activity */
+            activity: components["schemas"]["ActivityOut"][];
+            /**
+             * Activity Truncated
+             * @default false
+             */
+            activity_truncated: boolean;
+            budget: components["schemas"]["RunBudgetOut"];
+            /** Definition */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Definition Version */
+            definition_version?: number | null;
+            /** Initiator Name */
+            initiator_name?: string | null;
+            progress: components["schemas"]["ProgressOut"];
+        };
+        /** RunConsoleOut */
+        RunConsoleOut: {
+            /** Activation Id */
+            activation_id: string;
+            /** Artifact Id */
+            artifact_id: string;
+            budget?: components["schemas"]["RunBudgetOut"] | null;
+            /** Cancel Requested At */
+            cancel_requested_at?: string | null;
+            /** Created */
+            created?: boolean | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Initiator Name */
+            initiator_name?: string | null;
+            /** Initiator User Id */
+            initiator_user_id?: string | null;
+            /** Mode */
+            mode: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Seeded From Run Id */
+            seeded_from_run_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state: string;
+            /** Trigger Kind */
+            trigger_kind: string;
+        };
         /** RunConversationResponse */
         RunConversationResponse: {
             /** Live */
@@ -61460,8 +61775,9 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
-        /** RunDetailOut */
-        RunDetailOut: {
+        /** RunDetailConsoleOut */
+        RunDetailConsoleOut: {
+            console?: components["schemas"]["RunConsoleDetailOut"] | null;
             /** Invocations */
             invocations: {
                 [key: string]: unknown;
@@ -61501,10 +61817,21 @@ export interface components {
             /** Label */
             label: string;
         };
-        /** RunListOut */
-        RunListOut: {
+        /** RunListConsoleOut */
+        RunListConsoleOut: {
             /** Data */
-            data: components["schemas"]["RunOut"][];
+            data: components["schemas"]["RunConsoleOut"][];
+            next_schedule?: components["schemas"]["RunNextScheduleOut"] | null;
+        };
+        /** RunNextScheduleOut */
+        RunNextScheduleOut: {
+            /** Next At */
+            next_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "due" | "paused" | "inactive" | "previous_open";
         };
         /**
          * RunNowOut
@@ -70795,6 +71122,11 @@ export interface components {
             artifact_status?: string | null;
             /** Authority Epoch */
             authority_epoch: number;
+            /**
+             * Can Manage
+             * @default false
+             */
+            can_manage: boolean;
             /**
              * Deputy View
              * @default false
@@ -139267,7 +139599,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunDetailOut"];
+                    "application/json": components["schemas"]["RunDetailConsoleOut"];
                 };
             };
             /** @description Not authenticated */
@@ -140217,6 +140549,243 @@ export interface operations {
             };
         };
     };
+    show_event_webhook_api_workflows__artifact_id__event_webhook_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_event_webhook_api_workflows__artifact_id__event_webhook_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventWebhookPut"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_event_webhook_api_workflows__artifact_id__event_webhook_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reenable_event_webhook_api_workflows__artifact_id__event_webhook_reenable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_event_webhook_secret_api_workflows__artifact_id__event_webhook_rotate_secret_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     handover_api_workflows__artifact_id__handover_post: {
         parameters: {
             query?: never;
@@ -140436,7 +141005,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunListOut"];
+                    "application/json": components["schemas"]["RunListConsoleOut"];
                 };
             };
             /** @description Not authenticated */

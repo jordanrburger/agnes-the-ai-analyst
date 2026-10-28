@@ -867,6 +867,10 @@ _Avoid_: platform, device
 A hash of the path of the folder a coding-agent session runs in, sent with its telemetry or computed from an uploaded transcript's working directory, so Projects can count folders without storing the path. Pseudonymous: a guessable path can be hashed and matched.
 _Avoid_: folder hash, project id, anonymous folder
 
+**Telemetry Inbox**:
+Where Agnes keeps a batch of session telemetry between receiving it and processing it, when store-first ingest is on. The sender gets its answer once the batch is stored there; the worker then turns it into sessions and events and removes it. A batch that cannot be processed stays in it as failed for seven days and an admin sees it in the ingest status.
+_Avoid_: Inbox (that is a person's list of Notifications), queue, backlog, buffer
+
 ## Session Analysis
 
 Agnes reading its own conversations, chat and analyst sessions alike, to describe what each was about and how it went. The results stay on the instance.
@@ -1338,6 +1342,14 @@ _Avoid_: Job, execution, instance
 **Workflow Step**:
 One unit of a Workflow: an agent step, a call, a human step, a nested workflow or a dedupe, arranged by do, switch, fork and for. Distinct from a Report action.
 _Avoid_: Task, node, stage
+
+**Workflow Lane**:
+One of the horizontal bands a Workflow's diagram is drawn in, grouping its steps by who or what kind of work does them: People (a manual start, person steps, person-only approvals), Agents (agent steps), Checks (switches, dedupe steps and agent or mixed approvals) and Actions (calls and nested workflows). A scheduled start and End sit between the lanes. It describes the drawing only; it never changes how a Workflow runs.
+_Avoid_: Swimlane (in user-facing text), column, track
+
+**Run Event**:
+A signed message Agnes sends to the one HTTPS address a Workflow's owner has set, when a root run starts, opens a new wait for a person or finishes. It carries ids, states, times and counts, never workflow text, and may arrive more than once or late, so a receiver dedupes on its event id and orders by its sequence.
+_Avoid_: Callback, notification, hook
 
 **Rework Block**:
 A part of a Workflow that starts again from its first step when an approval inside it is rejected, with the rejection reason handed to its steps, up to a declared number of repeats. Writes it already sent are not sent again. Distinct from a loop, which repeats by its own rule rather than by a rejection.

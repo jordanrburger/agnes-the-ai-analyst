@@ -712,6 +712,7 @@ from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.workflow_approvals import router as workflow_approvals_router
 from app.api.workflow_tasks import router as workflow_tasks_router
+from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
@@ -4043,6 +4044,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_approvals_router)
     app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
+    app.include_router(workflow_event_webhooks_router)
     app.include_router(workflows_authority_router)
     app.include_router(workflows_safety_router)
     app.include_router(workflows_bpmn_router)

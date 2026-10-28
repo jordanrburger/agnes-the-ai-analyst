@@ -1,5 +1,5 @@
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
-import type { FlowEdgeSpec, FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
+import type { FlowEdgeSpec, FlowLane, FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import {
   clip,
   humanize,
@@ -34,6 +34,22 @@ interface Link {
   id: string
   label?: string
   title?: string
+}
+
+export const WORKFLOW_LANES: readonly FlowLane[] = [
+  { id: 'people', label: 'People' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'checks', label: 'Checks' },
+  { id: 'actions', label: 'Actions' },
+]
+
+export function approvalLane(value: unknown): 'people' | 'checks' {
+  const parts = (Array.isArray(value) ? value : value === undefined ? [] : [value])
+    .filter((part): part is string => typeof part === 'string')
+    .flatMap((part) => part.split(/\s+or\s+/i))
+    .map((part) => part.trim())
+    .filter((part) => part && part !== 'none')
+  return parts.length > 0 && parts.every((part) => !/^agent\b/i.test(part)) ? 'people' : 'checks'
 }
 
 const TITLE_MAX = 56
@@ -99,6 +115,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'flow',
             glyph: 'decision',
             title: `${title}?`,
+            lane: 'checks',
             parent,
             openable: true,
           },
@@ -220,6 +237,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'agent',
             glyph: 'agent',
             kindLabel: 'Agent',
+            lane: 'agents',
             title,
             detail:
               clip(describeReferences(str(body.task), loops), DETAIL_MAX) ||
@@ -244,6 +262,7 @@ export function diagramModel(definition: Definition): DiagramModel {
               tone: 'person',
               glyph: 'approval',
               kindLabel: 'Approval',
+              lane: approvalLane(body.approval),
               title: approval.title,
               detail: `before ${clip(title, 32)}`,
               parent,
@@ -261,6 +280,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'action',
             glyph: 'action',
             kindLabel: service || 'Action',
+            lane: 'actions',
             logo: service || undefined,
             title,
             detail: clip(callName, DETAIL_MAX),
@@ -278,6 +298,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'person',
             glyph: 'person',
             kindLabel: 'Person step',
+            lane: 'people',
             title,
             detail: `Waits for ${clip(resolve(definition, body.human), 48)}`,
             parent,
@@ -294,6 +315,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'action',
             glyph: 'workflow',
             kindLabel: 'Nested workflow',
+            lane: 'actions',
             title,
             detail: clip(str(body.workflow), DETAIL_MAX),
             parent,
@@ -310,6 +332,7 @@ export function diagramModel(definition: Definition): DiagramModel {
             tone: 'flow',
             glyph: 'check',
             kindLabel: 'Check',
+            lane: 'checks',
             title,
             detail: `Skips repeats of the same ${clip(str(body.by).replace(/^\$/, ''), 40)}`,
             parent,
@@ -332,6 +355,7 @@ export function diagramModel(definition: Definition): DiagramModel {
       tone: 'trigger',
       glyph: typeof trigger.schedule === 'string' ? 'schedule' : 'start',
       kindLabel: 'Starts',
+      lane: typeof trigger.schedule === 'string' ? undefined : 'people',
       title: triggerText(definition),
     },
     '~trigger',

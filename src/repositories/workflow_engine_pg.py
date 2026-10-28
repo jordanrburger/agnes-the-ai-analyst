@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
 from src.workflows.engine import telemetry
 from src.workflows.errors import SWITCH_OFF_ERROR, WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
@@ -288,17 +289,46 @@ class WorkflowEnginePgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def snapshot(self, root_run_id: str) -> dict[str, Any]:
+    def snapshot(self, root_run_id: str, *, console: bool = False) -> dict[str, Any]:
         with self._engine.connect() as raw:
             conn = raw.execution_options(isolation_level="REPEATABLE READ")
             pinned = WorkflowEnginePgRepository(_Pinned(conn))  # type: ignore[arg-type]
             tree = pinned.tree(root_run_id)
-            return {
+            out: dict[str, Any] = {
                 "tree": tree,
                 "steps": pinned.steps_for_root(root_run_id),
                 "invocations": pinned.invocations_for_root(root_run_id),
                 "definition": pinned.definition_for(tree[0]["activation_id"]) if tree else None,
             }
+            if console:
+                out.update(pinned.console_rows(root_run_id))
+            return out
+
+    def console_rows(self, root_run_id: str) -> dict[str, Any]:
+        from src.repositories.workflow_budget_pg import budget_totals_in
+
+        with self._engine.connect() as conn:
+            approvals = _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT a.id, a.state, a.stage, a.created_at, a.decided_at, i.run_id, i.step_run_id "
+                        "FROM workflow_approvals a JOIN workflow_invocations i ON i.id = a.invocation_id "
+                        "WHERE a.root_run_id = :root ORDER BY a.created_at, a.id"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+            tasks = _rows(
+                conn.execute(
+                    sa.text(
+                        "SELECT id, state, run_id, step_run_id, created_at, answered_at "
+                        "FROM workflow_human_tasks WHERE root_run_id = :root ORDER BY created_at, id"
+                    ),
+                    {"root": root_run_id},
+                )
+            )
+            budget = budget_totals_in(conn, [root_run_id]).get(root_run_id)
+        return {"approvals": approvals, "tasks": tasks, "budget": budget}
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -777,6 +807,14 @@ class WorkflowEnginePgRepository:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             assert_fence(conn, fence)
+            first_start = (
+                to_state == "running"
+                and run_id == root_run_id
+                and conn.execute(
+                    sa.text("SELECT started_at IS NULL FROM workflow_runs WHERE id = :id"), {"id": run_id}
+                ).scalar()
+                is True
+            )
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), "
@@ -824,6 +862,11 @@ class WorkflowEnginePgRepository:
                     ),
                     {"id": run_id, "outcome": to_state},
                 )
+            if result.rowcount and run_id == root_run_id:
+                if first_start:
+                    enqueue_run_event_in(conn, root_run_id, EVENT_STARTED)
+                elif to_state in TERMINAL:
+                    enqueue_run_event_in(conn, root_run_id, EVENT_FINISHED)
         if result.rowcount and to_state in TERMINAL:
             telemetry.runs_finished(self, [run_id])
         return bool(result.rowcount)
@@ -1114,6 +1157,8 @@ class WorkflowEnginePgRepository:
                 ),
                 {"root": root_run_id},
             )
+            if root_run_id in ids:
+                enqueue_run_event_in(conn, root_run_id, EVENT_FINISHED)
         telemetry.steps_finished(self, step_ids)
         telemetry.runs_finished(self, ids)
         return ids
