@@ -3055,7 +3055,7 @@ class TestLibraryConnectionsSmoke:
         shown = client.get("/api/library/mcp_source/src_smoke_tracker", headers=headers)
         assert shown.status_code == 200, shown.text
         assert shown.json()["detail"]["tools"] == [
-            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True, "allowed": True}
+            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True, "allowed": True, "agents_allowed": True, "agents_refusal": None}
         ]
 
         page = client.get("/connections/src_smoke_tracker", headers=headers)

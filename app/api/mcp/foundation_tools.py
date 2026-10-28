@@ -5126,23 +5126,27 @@ def register_foundation_tools(
         """
         from app.auth.access import require_graph_enabled
         from src.repositories import graph_repo
+        from src.repositories.graph_pg import GraphQueryTimeout
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
-        result = await _graph_marked(
-            headers_fn,
-            scope,
-            graph_repo().edges,
-            edge_type=edge_type,
-            src_type=src_type,
-            dst_type=dst_type,
-            src_id=src_id,
-            dst_id=dst_id,
-            limit=limit,
-            extend_edge_type=extend_edge_type,
-            extend_from=extend_from,
-            include_claims=include_claims,
-        )
+        try:
+            result = await _graph_marked(
+                headers_fn,
+                scope,
+                graph_repo().edges,
+                edge_type=edge_type,
+                src_type=src_type,
+                dst_type=dst_type,
+                src_id=src_id,
+                dst_id=dst_id,
+                limit=limit,
+                extend_edge_type=extend_edge_type,
+                extend_from=extend_from,
+                include_claims=include_claims,
+            )
+        except GraphQueryTimeout as exc:
+            raise ValueError(str(exc)) from None
         return compact_graph_result(
             result,
             "graph_edges",
@@ -5186,7 +5190,7 @@ def register_foundation_tools(
         """
         from app.auth.access import require_graph_enabled
         from src.repositories import graph_repo
-        from src.repositories.graph_pg import SubjectNotFound
+        from src.repositories.graph_pg import GraphQueryTimeout, SubjectNotFound
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
@@ -5194,6 +5198,8 @@ def register_foundation_tools(
             result = await _graph_marked(headers_fn, scope, graph_repo().claims, subject_id, limit=limit)
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
+        except GraphQueryTimeout as exc:
+            raise ValueError(str(exc)) from None
         return compact_listing(
             result,
             "graph_claims",

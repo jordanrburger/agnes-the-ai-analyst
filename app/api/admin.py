@@ -7183,6 +7183,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default: both are refused at upload."
             ),
         },
+        "connection_agent_tool_grants": {
+            "kind": "bool",
+            "default": _flag_default("features", "connection_agent_tool_grants", False),
+            "hint": (
+                "Tell an admin, in the Library and on a connection's page, which tools their agents can use: "
+                "agents run under their owner's group grants, so a tool granted to none of the admin's groups "
+                "never reaches their chats. OFF by default: an admin sees every tool as usable by their agents."
+            ),
+        },
         "improvement_five_tabs": {
             "kind": "bool",
             "default": _flag_default("features", "improvement_five_tabs", False),

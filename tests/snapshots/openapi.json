@@ -91120,6 +91120,25 @@
       },
       "SourceToolDTO": {
         "properties": {
+          "agents_allowed": {
+            "title": "Agents Allowed",
+            "type": "boolean"
+          },
+          "agents_refusal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_grant",
+                  "mutating_not_allowed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agents Refusal"
+          },
           "allowed": {
             "title": "Allowed",
             "type": "boolean"
@@ -91141,7 +91160,8 @@
           "name",
           "description",
           "mutating",
-          "allowed"
+          "allowed",
+          "agents_allowed"
         ],
         "title": "SourceToolDTO",
         "type": "object"

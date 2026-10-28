@@ -358,6 +358,8 @@ def facts_edges(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except GraphQueryTimeout as exc:
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
@@ -406,6 +408,8 @@ def facts_claims(
         result = graph_repo().claims(scope, subject_id, limit=limit)
     except SubjectNotFound:
         raise HTTPException(status_code=404, detail="fact_not_found")
+    except GraphQueryTimeout as exc:
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
