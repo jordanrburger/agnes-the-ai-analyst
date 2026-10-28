@@ -56,9 +56,7 @@ describe('Designer entry', () => {
 
   it('is offered to an editor of a live workflow', async () => {
     renderAt(`/workflows/${WF_ID}`)
-    expect(
-      await screen.findByRole('button', { name: 'Edit with designer' }),
-    ).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Edit with designer' })).toBeTruthy()
   })
 
   it.each([
