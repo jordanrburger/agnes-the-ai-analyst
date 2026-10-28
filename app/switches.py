@@ -3264,7 +3264,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="table_retirement",
         purpose="rollout",
-        issue=5868,
+        issue=5869,
         introduced="2026-10-28",
         config_keys=("features", "table_retirement"),
         env_var="",
