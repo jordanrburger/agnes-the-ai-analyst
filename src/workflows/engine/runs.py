@@ -134,7 +134,9 @@ def start_test_run(
         raise RunRefused("invalid_request", "expected_activation_id goes with replay_run_id", 422)
     if replay_run_id is not None and expected_activation_id is not None and expected_activation_id != activation["id"]:
         raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
-    test_input = _test_input(_active_definition(activation), input_value, seed_run_id is not None or replay_run_id is not None)
+    test_input = _test_input(
+        _active_definition(activation), input_value, seed_run_id is not None or replay_run_id is not None
+    )
     try:
         if replay_run_id is not None:
             run, created = workflow_service.start_replay_test_run(
