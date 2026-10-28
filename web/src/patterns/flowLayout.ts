@@ -726,6 +726,15 @@ export function placeLanes(
   const rank = (x: number) => distinct.filter((v) => v < x).length
   for (const card of cards) card.value = rank(scaled.get(card.id) as number)
   for (const entry of entries) if (entry.kind !== 'card') entry.value = rank(entry.value)
+  for (const id of topo) {
+    const entry = byId.get(id) as Entry
+    if (entry.kind !== 'J') continue
+    let value = 0
+    for (const link of ins.get(id) ?? []) {
+      if (!link.back) value = Math.max(value, after(byId.get(link.from) as Entry))
+    }
+    entry.value = value
+  }
   const columns = Math.max(1, distinct.length)
   const centralRow = cards.some((c) => c.lane < 0)
     ? laneCount >= 2

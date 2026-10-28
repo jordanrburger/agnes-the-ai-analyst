@@ -265,3 +265,20 @@ export const FANOUT_EDGES: FlowEdgeSpec[] = [
   { from: 'g', to: 'b', label: 'yes' },
   { from: 'g', to: 'c', label: 'no' },
 ]
+
+export const TERMINAL_FORK_NODES: FlowNodeSpec[] = [
+  step('start', 'people', { shape: 'pill', tone: 'flow', glyph: 'decision' }),
+  step('ask', 'people', { tone: 'person', glyph: 'person' }),
+  step('route', 'checks', { shape: 'pill', tone: 'flow', glyph: 'decision' }),
+  step('both', undefined, { shape: 'group', tone: 'flow', glyph: 'fork' }),
+  step('invoices', 'actions', { parent: 'both', tone: 'action', glyph: 'action' }),
+  step('customers', 'actions', { parent: 'both', tone: 'action', glyph: 'action' }),
+  step('end', undefined, { shape: 'end', tone: 'flow', glyph: 'end' }),
+]
+
+export const TERMINAL_FORK_EDGES: FlowEdgeSpec[] = [
+  { from: 'start', to: 'ask' },
+  { from: 'ask', to: 'route' },
+  { from: 'route', to: 'end', label: 'otherwise' },
+  { from: 'route', to: 'both', label: 'Ask: verdict is yes' },
+]

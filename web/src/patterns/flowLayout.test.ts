@@ -18,6 +18,8 @@ import {
   SPLIT_NODES,
   SWITCH_EDGES,
   SWITCH_NODES,
+  TERMINAL_FORK_EDGES,
+  TERMINAL_FORK_NODES,
 } from './fixtures/flow'
 import {
   absolutize,
@@ -612,6 +614,27 @@ describe('placeLanes', () => {
     expect(split.filter((b) => b.head)).toHaveLength(1)
     expect((layout.rails ?? []).filter((r) => r.group === 'split')).toHaveLength(2)
     for (const bracket of split) expect(bracket.width).toBeGreaterThan(8)
+  })
+
+  it('runs a terminal fork forward to its join dot and never through the return gutter', () => {
+    const layout = placeLanes(
+      elkLike(TERMINAL_FORK_NODES),
+      TERMINAL_FORK_NODES,
+      TERMINAL_FORK_EDGES,
+      LANES,
+    )
+    const bands = layout.lanes ?? []
+    const last = bands[bands.length - 1]!
+    const floor = last.y + last.height
+    for (const edge of layout.edges)
+      for (const point of edge.points)
+        expect(point.y, `${edge.from} > ${edge.to}`).toBeLessThanOrEqual(floor)
+    const joins = layout.edges.filter((e) => e.to === 'J:both')
+    expect(joins.map((e) => e.from).sort()).toEqual(['customers', 'invoices'])
+    for (const edge of joins)
+      edge.points.forEach((point, i) => {
+        if (i > 0) expect(point.x).toBeGreaterThanOrEqual(edge.points[i - 1]!.x)
+      })
   })
 
   it('keeps every card in a column to the right of the column of what feeds it', () => {
