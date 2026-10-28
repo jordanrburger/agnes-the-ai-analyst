@@ -9,11 +9,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+from src.content_systems.render import MAX_SKILL_MD_BYTES
+from src.store_guardrails.content_system_check import carries_payload
+
 
 # 50 KB total payload cap. Larger bundles are truncated with a marker so
 # the model knows it didn't see everything.
 MAX_REVIEW_BYTES = 50 * 1024
 PER_FILE_HEAD_BYTES = 8 * 1024
+CONTENT_SYSTEM_FILE_HEAD_BYTES = MAX_SKILL_MD_BYTES
 
 # Marker the pipeline inserts wherever it clipped oversized content.
 # The system prompt declares this exact prefix as pipeline-authored and
@@ -249,6 +253,7 @@ def build_review_prompt(
 
     parts: List[str] = list(header)
     used = sum(len(p) for p in parts)
+    head_bytes = CONTENT_SYSTEM_FILE_HEAD_BYTES if carries_payload(plugin_dir) else PER_FILE_HEAD_BYTES
     truncated = False
 
     for rel, body in _ranked_text_files(plugin_dir):
@@ -265,9 +270,9 @@ def build_review_prompt(
         # Per-file head clip. Escape BEFORE appending the genuine
         # truncation marker — escaping defuses submitter forgeries of
         # the marker, so the pipeline's own marker must be added after.
-        chunk_body = _escape_sentinels(body[:PER_FILE_HEAD_BYTES])
-        if len(body) > PER_FILE_HEAD_BYTES:
-            chunk_body += _pipeline_truncation_marker(len(body) - PER_FILE_HEAD_BYTES)
+        chunk_body = _escape_sentinels(body[:head_bytes])
+        if len(body) > head_bytes:
+            chunk_body += _pipeline_truncation_marker(len(body) - head_bytes)
         chunk = chunk_header + chunk_body
         if used + len(chunk) > MAX_REVIEW_BYTES:
             truncated = True
