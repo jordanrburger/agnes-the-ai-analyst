@@ -99,7 +99,12 @@ def test_a_standing_instruction_tool_call_writes_no_named_tool_row(seeded_app_bo
         pytest.skip("agnes_audit row scoping is exercised on Postgres")
     from app.chat.audit import write_audit
 
-    for tool in ("mcp__host__remember_standing_instruction", "mcp__host__list_tables"):
+    for tool in (
+        "mcp__host__remember_standing_instruction",
+        "mcp__agnes__remember_standing_instruction",
+        "mcp__other__remember_standing_instruction",
+        "mcp__host__list_tables",
+    ):
         write_audit(
             user_email="analyst@test.com",
             user_id=ANALYST_ID,
@@ -108,4 +113,7 @@ def test_a_standing_instruction_tool_call_writes_no_named_tool_row(seeded_app_bo
             duration_ms=5,
         )
     rows, _ = audit_repo().query(user_id=ANALYST_ID, action="chat.tool_call")
-    assert ["list_tables" in str(r["params"]) for r in rows] == [True]
+    assert sorted(r["params"]["tool"] for r in rows) == [
+        "mcp__host__list_tables",
+        "mcp__other__remember_standing_instruction",
+    ]
