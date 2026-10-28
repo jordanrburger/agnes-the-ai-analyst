@@ -31,10 +31,11 @@ from src.observability import llm_context
 
 from .content_check import component_descriptions
 from .prompts import (
+    GATES_JSON_SCHEMA,
+    GATES_SYSTEM_PROMPT,
+    REVIEW_JSON_SCHEMA,
+    SYSTEM_PROMPT,
     build_review_payload,
-    bundle_fingerprint,
-    review_json_schema,
-    review_system_prompt,
 )
 
 logger = logging.getLogger(__name__)
@@ -116,17 +117,21 @@ def review_bundle(
     return {**second, "first_opinion": first_opinion}
 
 
-def reused_verdict(plugin_dir: Path, earlier_verdicts: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
-    fingerprint = bundle_fingerprint(plugin_dir)
-    for earlier in earlier_verdicts:
-        coverage = earlier.get("coverage") or {}
+def reused_verdict(bundle_sha256: str | None, earlier_reviews: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+    for earlier in earlier_reviews if bundle_sha256 else ():
+        findings = earlier.get("llm_findings")
         if (
-            earlier.get("review_rules") == REVIEW_RULES_GATES
-            and not earlier.get("error")
-            and coverage.get("fingerprint") == fingerprint
+            earlier.get("bundle_sha256") == bundle_sha256
+            and isinstance(findings, dict)
+            and uses_gate_rules(findings)
+            and not findings.get("error")
         ):
-            return {**earlier, "reused_earlier_review": True}
+            return {**findings, "reused_earlier_review": True}
     return None
+
+
+def uses_gate_rules(verdict: dict[str, Any]) -> bool:
+    return verdict.get("review_rules") == REVIEW_RULES_GATES
 
 
 def second_opinion_model(model: str) -> str:
@@ -163,9 +168,9 @@ def _review_once(
         with llm_context(workload="store_guardrails", purpose=purpose):
             result = extractor.extract_json(
                 prompt=user_payload,
-                system=review_system_prompt(large),
+                system=GATES_SYSTEM_PROMPT if large else SYSTEM_PROMPT,
                 max_tokens=MAX_RESPONSE_TOKENS,
-                json_schema=review_json_schema(large),
+                json_schema=GATES_JSON_SCHEMA if large else REVIEW_JSON_SCHEMA,
                 schema_name="store_guardrails_review",
             )
     except LLMError as e:
@@ -310,7 +315,7 @@ def blocking_gates(verdict: dict[str, Any]) -> list[str]:
     gates: list[str] = []
     findings = [f for f in verdict.get("findings") or [] if isinstance(f, dict)]
     risk = (verdict.get("risk_level") or "").lower()
-    if verdict.get("review_rules") == REVIEW_RULES_GATES:
+    if uses_gate_rules(verdict):
         seen = {_severity(f) for f in findings if not f.get("unseen_content")}
         clipped = _clipped(verdict)
         if seen & _BLOCKING_SEVERITIES or (risk not in _PASSING_RISKS and (not clipped or "medium" in seen)):
@@ -347,7 +352,7 @@ def accept_followed_hints(
         return verdict
     earlier_hints: dict[str, list[str]] = {}
     for earlier in earlier_verdicts:
-        for issue in ((earlier or {}).get("content_quality") or {}).get("issues") or []:
+        for issue in (earlier.get("content_quality") or {}).get("issues") or []:
             if isinstance(issue, dict) and issue.get("hint"):
                 earlier_hints.setdefault(_bundle_path(issue.get("file")), []).append(str(issue["hint"]))
     if not earlier_hints:

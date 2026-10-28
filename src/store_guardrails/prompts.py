@@ -6,7 +6,6 @@ spelunking through code paths.
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -226,23 +225,27 @@ REVIEW_JSON_SCHEMA: Dict[str, Any] = {
 }
 
 
-def review_json_schema(large: bool) -> dict[str, Any]:
-    if not large:
-        return REVIEW_JSON_SCHEMA
-    finding = REVIEW_JSON_SCHEMA["properties"]["findings"]["items"]
-    unseen = {
-        "type": "boolean",
-        "description": "True only when the finding is that content was not shown to the reviewer.",
-    }
-    findings = {
-        **REVIEW_JSON_SCHEMA["properties"]["findings"],
-        "items": {**finding, "properties": {**finding["properties"], "unseen_content": unseen}},
-    }
-    return {**REVIEW_JSON_SCHEMA, "properties": {**REVIEW_JSON_SCHEMA["properties"], "findings": findings}}
-
-
-def review_system_prompt(large: bool) -> str:
-    return SYSTEM_PROMPT + UNSEEN_CONTENT_RULE if large else SYSTEM_PROMPT
+_FINDING = REVIEW_JSON_SCHEMA["properties"]["findings"]["items"]
+GATES_JSON_SCHEMA: dict[str, Any] = {
+    **REVIEW_JSON_SCHEMA,
+    "properties": {
+        **REVIEW_JSON_SCHEMA["properties"],
+        "findings": {
+            **REVIEW_JSON_SCHEMA["properties"]["findings"],
+            "items": {
+                **_FINDING,
+                "properties": {
+                    **_FINDING["properties"],
+                    "unseen_content": {
+                        "type": "boolean",
+                        "description": "True only when the finding is that content was not shown to the reviewer.",
+                    },
+                },
+            },
+        },
+    },
+}
+GATES_SYSTEM_PROMPT = SYSTEM_PROMPT + UNSEEN_CONTENT_RULE
 
 
 def build_review_prompt(
@@ -304,7 +307,6 @@ def build_review_payload(
     truncated = False
     files, oversized = _ranked_text_files(plugin_dir)
     coverage: dict[str, Any] = {
-        "fingerprint": _fingerprint(files, oversized),
         "total_bytes": sum(_utf8_size(body) for _, body in files) + sum(size for _, size in oversized),
         "reviewed_bytes": 0,
         "clipped_files": [],
@@ -355,19 +357,6 @@ def build_review_payload(
 
     parts.append("\n</bundle>\n")
     return "".join(parts), coverage
-
-
-def bundle_fingerprint(plugin_dir: Path) -> str:
-    return _fingerprint(*_ranked_text_files(plugin_dir))
-
-
-def _fingerprint(files: list[tuple[str, str]], oversized: list[tuple[str, int]]) -> str:
-    digest = hashlib.sha256()
-    for rel, body in files:
-        digest.update(f"{rel}\0{hashlib.sha256(body.encode('utf-8', errors='replace')).hexdigest()}\n".encode())
-    for rel, size in oversized:
-        digest.update(f"{rel}\0{size}\n".encode())
-    return digest.hexdigest()
 
 
 def _utf8_size(text: str) -> int:

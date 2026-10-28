@@ -220,9 +220,8 @@ above. On:
 
 - **Budget.** The review reads up to 256 KB of a bundle (64 KB per file).
   The verdict records what it read in `llm_findings.coverage`
-  (`total_bytes`, `reviewed_bytes`, `clipped_files`, `omitted_files`, and a
-  `fingerprint` of the files; a file over 256 KB is never read and counts as
-  omitted).
+  (`total_bytes`, `reviewed_bytes`, `clipped_files`, `omitted_files`; a file
+  over 256 KB is never read and counts as omitted).
 - **Unseen content.** The prompt no longer tells the model to answer
   `medium` when files were omitted; it says content it was not shown never
   raises the risk, and each finding carries `unseen_content`.
@@ -250,8 +249,9 @@ above. On:
   kept under `first_opinion` (or the second review's error under
   `second_opinion`, in which case the first verdict stands). One run's false
   positive no longer blocks an item; a finding both reviews raise does.
-- **Unchanged resubmission.** A resubmission whose files are byte-identical
-  to the last review of the same item (same `coverage.fingerprint`) reuses
+- **Unchanged resubmission.** A resubmission whose baked bundle is
+  byte-identical to an earlier review of the same item (same
+  `bundle_sha256`, among its last 20 reviews) reuses
   that verdict (`reused_earlier_review`) instead of asking the model again,
   so the same files get the same answer.
 - **Hints converge.** A content-quality issue whose description already

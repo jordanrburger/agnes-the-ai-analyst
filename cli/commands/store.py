@@ -372,13 +372,6 @@ _TERMINAL_SUBMISSION_STATUSES = {
 }
 
 
-_GATE_WORDS = {
-    "security": "security check",
-    "size": "size (held for an admin)",
-    "content_quality": "content-quality check",
-}
-
-
 def _print_review_findings(sub: dict) -> None:
     findings = sub.get("findings") or []
     if findings:
@@ -404,8 +397,6 @@ def _print_status(body: dict) -> str:
     typer.echo(f"{body.get('name')} ({body.get('type')}, id={body.get('entity_id')})")
     typer.echo(f"  visibility: {body.get('visibility_status')}  version_no: {body.get('version_no')}")
     typer.echo(f"  submission: {status}" + (f"  error: {sub['error']}" if sub.get("error") else ""))
-    if sub.get("blocked_by"):
-        typer.echo(f"  blocked by: {', '.join(_GATE_WORDS.get(g, g) for g in sub['blocked_by'])}")
     if sub.get("summary"):
         typer.echo(f"  summary: {sub['summary']}")
     _print_review_findings(sub)

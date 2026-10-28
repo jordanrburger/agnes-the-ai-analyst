@@ -2202,8 +2202,8 @@ _GATE_HINTS: dict[str, str] = {
         "update, or ask an admin to override."
     ),
     "size": (
-        "Held for an admin: the bundle is too large for the automated review to read in full ({reviewed} KB "
-        "of {total} KB), so an admin reviews it from the admin queue. The size itself needs no fix; smaller "
+        "Held for an admin: the bundle is too large for the automated review to read in full ({reviewed} "
+        "of {total}), so an admin reviews it from the admin queue. The size itself needs no fix; smaller "
         "bundles avoid the wait."
     ),
     "content_quality": (
@@ -2249,13 +2249,15 @@ def _status_blocked_by(status: str, findings: Any) -> list[str]:
 
 
 def _blocked_hint(gates: list[str], findings: dict) -> str:
+    from app.library_model import _human_size
+
     raw = findings.get("coverage")
     coverage = raw if isinstance(raw, dict) else {}
-    kilobytes = {
-        "reviewed": round(int(coverage.get("reviewed_bytes") or 0) / 1024),
-        "total": round(int(coverage.get("total_bytes") or 0) / 1024),
+    sizes = {
+        "reviewed": _human_size(int(coverage.get("reviewed_bytes") or 0)),
+        "total": _human_size(int(coverage.get("total_bytes") or 0)),
     }
-    return " ".join(_GATE_HINTS[gate].format(**kilobytes) for gate in gates) or _STATUS_HINTS["blocked_llm"]
+    return " ".join(_GATE_HINTS[gate].format(**sizes) for gate in gates)
 
 
 def _status_content_quality(raw: Any) -> dict[str, Any] | None:

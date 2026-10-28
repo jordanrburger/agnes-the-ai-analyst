@@ -68,17 +68,6 @@ def _verdict_allowed(submission_id: str, review_token: str | None) -> bool:
         return True
 
 
-def _earlier_verdicts(subs_repo: Any, entity_id: str, submission_id: str) -> list[dict[str, Any]]:
-    verdicts: list[dict[str, Any]] = []
-    for row in subs_repo.list_for_entity(entity_id)[:_HINT_HISTORY]:
-        if row.get("id") == submission_id:
-            continue
-        findings = (subs_repo.get(row["id"]) or {}).get("llm_findings")
-        if isinstance(findings, dict):
-            verdicts.append(findings)
-    return verdicts
-
-
 @dataclass
 class InlineResult:
     """Aggregate verdict from the inline (no-LLM) checks."""
@@ -307,7 +296,7 @@ def run_llm_review(
         submitter_id = sub.get("submitter_id")
         claimed_at = sub.get("updated_at")
         earlier = (
-            _earlier_verdicts(subs_repo, entity_id, submission_id)
+            subs_repo.recent_reviews(entity_id, exclude_id=submission_id, limit=_HINT_HISTORY)
             if entity_id and llm_review.review_gates_enabled()
             else []
         )
@@ -345,7 +334,7 @@ def run_llm_review(
                 )
                 return LlmResult(error=f"config:{e}")
 
-            verdict = llm_review.reused_verdict(plugin_dir, earlier) or llm_review.review_bundle(
+            verdict = llm_review.reused_verdict(sub.get("bundle_sha256"), earlier) or llm_review.review_bundle(
                 plugin_dir,
                 type_=type_,
                 name=name,
@@ -366,9 +355,10 @@ def run_llm_review(
             )
             return LlmResult(verdict=verdict, reviewed_by_model=model, error=verdict["error"])
 
-        if verdict.get("review_rules") == llm_review.REVIEW_RULES_GATES:
-            verdict = llm_review.accept_followed_hints(verdict, plugin_dir, earlier)
-            verdict = {**verdict, "blocked_by": llm_review.blocking_gates(verdict)}
+        if llm_review.uses_gate_rules(verdict):
+            verdict = llm_review.accept_followed_hints(
+                verdict, plugin_dir, [r["llm_findings"] for r in earlier if isinstance(r.get("llm_findings"), dict)]
+            )
         passed = llm_review.is_safe(verdict)
         if passed:
             written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(
