@@ -3,7 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
@@ -154,6 +154,8 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     delete = env.storage.of("delete", "actions_daily")[0]
     assert delete["whereFilters[0][column]"] == "instance" and delete["whereFilters[0][values][]"] == "test-instance"
     assert delete["whereFilters[1][column]"] == "day" and delete["whereFilters[1][operator]"] == "ge"
+    first_day = (datetime.now(UTC).date() - timedelta(days=6)).isoformat()
+    assert delete["whereFilters[1][values][]"] == first_day
     header, *data = env.storage.of("import", "actions_daily")[0]["csv"]
     assert header == TABLES["actions_daily"]["columns"]
     row = dict(zip(header, data[0], strict=True))
