@@ -51,7 +51,10 @@ describe('Workflow approval page', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    await router.navigate({ to: '/workflow-approvals/$approval_id', params: { approval_id: 'ap-2' } })
+    await router.navigate({
+      to: '/workflow-approvals/$approval_id',
+      params: { approval_id: 'ap-2' },
+    })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(await screen.findByRole('button', { name: 'Approve' })).toBeInTheDocument()
   })
