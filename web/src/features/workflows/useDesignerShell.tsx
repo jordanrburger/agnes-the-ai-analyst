@@ -9,6 +9,7 @@ import { DiagramTab } from './DiagramTab'
 import { UndoControl } from './UndoControl'
 import { headVersion, savedBarFor, versionLine } from './designer'
 import { ALL_OF, SHOW_KEY } from './keys'
+import type { Role } from './useControls'
 import type { WorkflowShow } from './types'
 
 export function useDesignerShell({
@@ -16,14 +17,14 @@ export function useDesignerShell({
   api,
   enabled,
   status,
-  isOwner,
+  role,
   onDone,
 }: {
   show: WorkflowShow | undefined
   api: ApiClient
   enabled: boolean
   status: { label: string; tone: StatusTone }
-  isOwner: boolean
+  role: Role
   onDone: () => void
 }): BuilderShellProps | null {
   const queryClient = useQueryClient()
@@ -76,16 +77,22 @@ export function useDesignerShell({
             role="status"
             id="designer-saved"
             onDismiss={() => setSaved(null)}
-            actions={[
-              ...(isOwner
-                ? [{ label: 'Review and activate', href: `${base}?activate=${barVersion}` }]
-                : []),
-              { label: 'Check readiness', href: `${base}?tab=readiness&version=${barVersion}` },
-            ]}
+            actions={
+              role === 'owner' || role === 'deputy'
+                ? [
+                    ...(role === 'owner'
+                      ? [{ label: 'Review and activate', href: `${base}?activate=${barVersion}` }]
+                      : []),
+                    { label: 'Check readiness', href: `${base}?tab=readiness&version=${barVersion}` },
+                  ]
+                : undefined
+            }
           >
             {bar.newer
               ? `Version ${saved?.version} was saved (not active). Version ${barVersion} is newer.`
               : `Version ${barVersion} saved (not active).`}
+            {role !== 'owner' && role !== 'deputy' &&
+              ` Ask the owner${show.owner_name ? ` ${show.owner_name}` : ''} to review and activate it.`}
           </Note>
         )}
         <UndoControl api={api} show={show} />

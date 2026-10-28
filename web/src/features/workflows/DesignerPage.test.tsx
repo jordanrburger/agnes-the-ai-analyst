@@ -119,11 +119,13 @@ describe('Saved version bar', () => {
     )
   })
 
-  it('does not offer activation to someone who is not the owner', async () => {
+  it('sends a plain editor to the owner instead of offering links', async () => {
     await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER)
-    expect(await screen.findByText('Version 2 saved (not active).')).toBeTruthy()
+    expect(
+      await screen.findByText(/Version 2 saved \(not active\)\. Ask the owner Olga Owner/),
+    ).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Review and activate' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Check readiness' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Check readiness' })).toBeNull()
   })
 })
 
