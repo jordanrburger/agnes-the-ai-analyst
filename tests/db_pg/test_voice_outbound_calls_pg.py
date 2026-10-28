@@ -20,7 +20,7 @@ def NO_COSTS(row):
     return None, None, None, None, False
 
 
-def _reserve(repo, run, n, *, to="+420111222333", max_per_day=20, now=None):
+def _reserve(repo, run, n, *, to="+420000000006", max_per_day=20, now=None):
     return repo.reserve(
         call_id=f"call{n}",
         correlation_id=f"corr{n}",
@@ -32,7 +32,7 @@ def _reserve(repo, run, n, *, to="+420111222333", max_per_day=20, now=None):
         owner_user_id="owner",
         agent_id="agent",
         to_e164=to,
-        caller_id="+420999000111",
+        caller_id="+420000000005",
         brief="Ask",
         questions=["q"],
         language="en",
@@ -54,7 +54,7 @@ def test_parallel_reservations_never_exceed_the_daily_cap(run):
 
     repo = voice_outbound_calls_repo()
     with ThreadPoolExecutor(8) as pool:
-        results = list(pool.map(lambda n: _reserve(repo, run, n, to=f"+42011100{n:04d}", max_per_day=3), range(8)))
+        results = list(pool.map(lambda n: _reserve(repo, run, n, to=f"+42000000{n:04d}", max_per_day=3), range(8)))
     assert sum(1 for r in results if r.created) == 3
     assert {r.reason for r in results if not r.created} == {"daily_cap"}
 

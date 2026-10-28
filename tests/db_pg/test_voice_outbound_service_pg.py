@@ -19,8 +19,8 @@ from tests.db_pg.test_workflows_pg import (  # noqa: F401
 pytestmark = pytest.mark.pg_only
 
 SID = "CA" + "a" * 32
-NUMBER = "+420600111222"
-CALLER_ID = "+420228811810"
+NUMBER = "+420000000002"
+CALLER_ID = "+420000000001"
 DISCLOSURE = "Hello, this is Scout, an AI assistant calling on behalf of Jana. A written transcript is kept."
 
 
@@ -168,7 +168,7 @@ def test_uncorrelated_wrong_destination_and_foreign_sid_callbacks_are_quarantine
 
     row = place(request(env), env["budget"])
     assert on_status(*status("nope")) == "quarantined"
-    assert on_status(*status(row["correlation_id"], To="+420999999999")) == "quarantined"
+    assert on_status(*status(row["correlation_id"], To="+420000000003")) == "quarantined"
     assert on_status(*status(row["correlation_id"], CallSid="CA" + "b" * 32)) == "quarantined"
     assert voice_outbound_calls_repo().get(row["id"])["twilio_call_sid"] == SID
 
@@ -266,7 +266,7 @@ def test_the_daily_cap_refuses_before_any_dial(env, monkeypatch):
     monkeypatch.setattr(outbound, "outbound_config", lambda: OutboundConfig(1, Decimal("0.15")))
     place(request(env, "k1"), env["budget"])
     with pytest.raises(OutboundRefusal) as capped:
-        place(request(env, "k2", to_e164="+420600999888"), env["budget"])
+        place(request(env, "k2", to_e164="+420000000004"), env["budget"])
     assert capped.value.code == "daily_cap" and capped.value.transient
     assert len(env["twilio"].created) == 1
     assert reservation_states(env) == ["reserved"]
@@ -382,7 +382,7 @@ def test_status_callbacks_of_an_outbound_call_count_only_through_a_valid_correla
     params = {"CallSid": SID, "To": NUMBER, "CallStatus": "completed", "AccountSid": "AC" + "1" * 32}
     assert voice_twilio._handle_status("wrong", params) is None and applied == []
     assert voice_twilio._handle_status(None, params) is None and applied == []
-    assert voice_twilio._handle_status(row["correlation_id"], {**params, "To": "+420999999999"}) is None
+    assert voice_twilio._handle_status(row["correlation_id"], {**params, "To": "+420000000003"}) is None
     assert applied == []
     voice_twilio._handle_status(row["correlation_id"], params)
     assert len(applied) == 1
@@ -735,7 +735,8 @@ def test_a_result_model_attempt_still_running_keeps_the_cost_open_until_it_has_f
 
 def test_a_retry_that_races_the_publisher_either_counts_in_its_costs_or_never_calls_the_model(env, monkeypatch):
     import threading
-    import time
+
+    import sqlalchemy as sa
 
     from src.repositories import voice_outbound_calls_repo
     from src.voice import outbound_result
@@ -756,9 +757,18 @@ def test_a_retry_that_races_the_publisher_either_counts_in_its_costs_or_never_ca
             calls.append("model")
             return {}
 
+    def retry_is_blocked() -> bool:
+        with repo.engine.connect() as conn:
+            return bool(
+                conn.execute(sa.text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")).scalar()
+            )
+
     def ledger(r):
         inside.set()
-        time.sleep(0.6)
+        for _ in range(500):
+            if retry_is_blocked():
+                break
+            threading.Event().wait(0.01)
         return Decimal("0.003")
 
     def retry():

@@ -378,7 +378,7 @@ class _Walk:
             if kind == "email" and not _EMAIL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an email address")
             if kind == "phone" and not (isinstance(value, str) and _PHONE.match(value)):
-                self.error("invalid_binding", path, f"{value!r} is not an E.164 phone number such as +420123456789")
+                self.error("invalid_binding", path, f"{value!r} is not an E.164 phone number such as +420000000000")
             if kind == "agent" and not _AGENT_SLUG.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not an agent slug")
             if kind == "agent" and value.startswith(MANAGED_SLUG_PREFIX):

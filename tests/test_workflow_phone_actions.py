@@ -11,7 +11,7 @@ from src.workflows.actions.errors import ActionBlocked
 from src.workflows.engine.executors import AttemptRef, EffectPlan
 
 INPUT = {
-    "to": "+420600111222",
+    "to": "+420000000002",
     "agent": "scout",
     "agent_id": "agent-1",
     "agent_name": "Scout",
@@ -113,7 +113,7 @@ def test_an_approval_for_another_payload_attempt_or_approver_does_not_count(read
 
 
 def test_a_number_changed_after_approval_blocks_the_dial(ready, monkeypatch):
-    monkeypatch.setattr(phone, "fresh_plan", lambda ctx: make_plan(to="+420999888777"))
+    monkeypatch.setattr(phone, "fresh_plan", lambda ctx: make_plan(to="+420000000007"))
     with pytest.raises(ActionBlocked) as raised:
         ready.send(make_ctx(), ready.plan_under_test, ATTEMPT)
     assert raised.value.code == "plan_changed" and ready.placed == []
@@ -212,7 +212,7 @@ def _definition_with_a_read() -> dict:
         "trigger": {"schedule": "every 3h"},
         "bindings": {
             "approver": {"person": "ann@example.com"},
-            "branch_head": {"phone": "+420600111222"},
+            "branch_head": {"phone": "+420000000002"},
             "caller": {"agent": "scout"},
             "project": {"linear_project": "Desk"},
         },
@@ -256,7 +256,7 @@ def test_a_phone_is_a_disclosure_destination_that_needs_an_acknowledgement(phone
 
     contract = contracts.REGISTRY["phone.call"]
     ctx = SimpleNamespace(owner_user_id="owner", artifact_id="art")
-    destinations = [Destination("to", "+420600111222", "branch_head", "phone")]
+    destinations = [Destination("to", "+420000000002", "branch_head", "phone")]
     monkeypatch.setattr(disclosure, "validate_definition", lambda definition, ctx: result)
     monkeypatch.setattr(disclosure, "pinned_definition", lambda c: (result.normalized, []))
     with pytest.raises(ActionBlocked) as raised:
@@ -265,7 +265,7 @@ def test_a_phone_is_a_disclosure_destination_that_needs_an_acknowledgement(phone
     acknowledged = [
         {
             "source": {"kind": "linear_project", "value": "Desk"},
-            "destination": {"kind": "phone", "value": "+420600111222"},
+            "destination": {"kind": "phone", "value": "+420000000002"},
         }
     ]
     monkeypatch.setattr(disclosure, "pinned_definition", lambda c: (result.normalized, acknowledged))

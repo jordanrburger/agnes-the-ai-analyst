@@ -598,7 +598,7 @@ def _phone_definition(*, approval="person($bindings.approver)", to="$bindings.br
         "trigger": {"schedule": "every 3h"},
         "bindings": {
             "approver": {"person": "ann@example.com"},
-            "branch_head": {"phone": "+420600111222"},
+            "branch_head": {"phone": "+420000000002"},
             "caller": {"agent": "scout"},
         },
         "do": [{"call": {"action": "phone.call", "input": step_input, "approval": approval}}],
@@ -637,7 +637,7 @@ def test_phone_call_refuses_an_unconditional_escape_to_an_agent(phone_on, monkey
 @pytest.mark.parametrize(
     ("over", "code"),
     [
-        ({"to": "+420600111222"}, "destination_not_bound"),
+        ({"to": "+420000000002"}, "destination_not_bound"),
         ({"to": "$bindings.approver"}, "destination_not_bound"),
         ({"to": "$step.output.number"}, "destination_from_data"),
         ({"questions": []}, "phone_questions"),
