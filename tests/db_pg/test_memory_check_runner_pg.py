@@ -1072,10 +1072,10 @@ def _correction_of_a_checked_item(world, unrelated=None):
     return proposal, item_id, own
 
 
-def test_a_correction_re_expects_its_targets_check_and_applies(world):
+def test_a_correction_re_expects_its_targets_check_and_applies(world, monkeypatch):
     from src.repositories import memory_checks_repo
 
-    world.config["approval_policy"] = "auto"
+    use_check_config(world, monkeypatch, approval_policy="auto", check_daily_budget_usd=50.0)
     proposal, item_id, own = _correction_of_a_checked_item(world, unrelated="bench")
     _run(_executor(), extractor=DraftingExtractor(revised=[REVISED]))
     latest = _latest(proposal["id"])
@@ -1092,10 +1092,10 @@ def test_a_correction_re_expects_its_targets_check_and_applies(world):
     assert checks.get_check(own["id"], reader=MemoryReader.organisation())["status"] == "superseded"
 
 
-def test_a_correction_that_breaks_another_items_check_is_still_refused(world):
+def test_a_correction_that_breaks_another_items_check_is_still_refused(world, monkeypatch):
     from src.repositories import memory_checks_repo
 
-    world.config["approval_policy"] = "auto"
+    use_check_config(world, monkeypatch, approval_policy="auto", check_daily_budget_usd=50.0)
     neighbour = world.approve("NEIGHBOUR Bench hours are reported weekly.", domains=["md_company"])
     other = _item_check(neighbour, "weekly")
     proposal, item_id, own = _correction_of_a_checked_item(world)

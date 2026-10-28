@@ -572,7 +572,8 @@ def _close(
             cost_usd=cost,
         )
         results.append(ArmResult(check_id, roles[(check_id, arm)], arm, passes, len(counted), 0, expected))
-    verdict = score_evaluation(results, margin=float(evaluation["margin"]))
+    revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
+    verdict = score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
     if positions_failed and verdict.reason == "incomplete":
         verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)

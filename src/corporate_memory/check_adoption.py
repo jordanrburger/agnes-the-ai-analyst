@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy.engine import Connection
 
-from src.corporate_memory.check_scoring import STATUS_VERIFIED
+from src.corporate_memory.check_scoring import ARM_CANDIDATE, STATUS_VERIFIED
 from src.repositories import memory_checks_repo
 
 
@@ -24,8 +24,13 @@ def _still_guarding(proposal: Mapping[str, Any], target: str | None) -> list[str
     if evaluation is None or evaluation.get("status") != STATUS_VERIFIED:
         return []
     ran = set(evaluation.get("regression_check_ids") or [])
+    held = {
+        run["check_id"]
+        for run in memory_checks_repo().runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
+        if run["check_id"] in ran and run["arm"] == ARM_CANDIDATE and run.get("verdict") == "pass"
+    }
     targets = memory_checks_repo().list_checks(item_id=target, reader=MemoryReader.organisation())
-    return [check["id"] for check in targets if check["id"] in ran]
+    return [check["id"] for check in targets if check["id"] in held]
 
 
 def adopt_checks(

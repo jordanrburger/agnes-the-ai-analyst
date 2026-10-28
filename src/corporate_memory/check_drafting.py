@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -98,9 +99,14 @@ def _expected(check: Mapping) -> str:
     expect = check.get("expectations") or {}
     parts = [collapse(expect.get("must_state"))]
     if expect.get("must_contain"):
-        parts.append("contains " + ", ".join(f'"{collapse(v)}"' for v in expect["must_contain"]))
+        parts.append(
+            "contains " + ", ".join(json.dumps(collapse(v), ensure_ascii=False) for v in expect["must_contain"])
+        )
     if expect.get("must_not_contain"):
-        parts.append("never contains " + ", ".join(f'"{collapse(v)}"' for v in expect["must_not_contain"]))
+        parts.append(
+            "never contains "
+            + ", ".join(json.dumps(collapse(v), ensure_ascii=False) for v in expect["must_not_contain"])
+        )
     return "; ".join(part for part in parts if part)
 
 
@@ -207,8 +213,8 @@ def parse_revisions(payload: Any, revisable: Sequence[Mapping]) -> list[DraftedC
                 {
                     "must_state": state,
                     "must_not_contain": _forbidden(entry.get("must_not_contain"), state),
-                    "tables": list(old.get("tables") or []),
-                    "metrics": list(old.get("metrics") or []),
+                    "tables": [],
+                    "metrics": [],
                     "expected_source": old.get("expected_source"),
                 }
             )
