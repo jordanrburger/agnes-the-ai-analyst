@@ -664,7 +664,7 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
     assert c.post(f"{path}/resume", headers=owner).json()["changed"] is True
 
 
-def test_activation_note_baseline_precondition_and_return_to_an_earlier_version(api, monkeypatch):
+def test_activation_note_baseline_precondition_and_return_to_an_earlier_version(api, switch, monkeypatch):
     monkeypatch.setattr(readiness_mod, "default_prober", Prober())
     c, owner = api.client, api.tokens[OWNER]
     aid = c.post("/api/workflows", json={"definition": _definition()}, headers=owner).json()["artifact_id"]
