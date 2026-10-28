@@ -1,0 +1,83 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DesignerChat } from './DesignerChat'
+import { versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
+import { SHOW, WF_ID } from './testing/fixtures'
+import { json, renderAt, stubFetch } from './testing/harness'
+
+vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
+
+stubFetch()
+
+afterEach(() => vi.restoreAllMocks())
+
+function post(frame: HTMLIFrameElement, data: unknown, init: { origin?: string; source?: Window | null } = {}) {
+  window.dispatchEvent(
+    new MessageEvent('message', {
+      data,
+      origin: init.origin ?? window.location.origin,
+      source: init.source === undefined ? frame.contentWindow : init.source,
+    }),
+  )
+}
+
+describe('Designer chat bridge', () => {
+  it('only refetches, and only for its own frame, origin, shape and workflow', () => {
+    const onChange = vi.fn()
+    const view = render(<DesignerChat artifactId={WF_ID} onChange={onChange} />)
+    const frame = view.container.querySelector('iframe')!
+    expect(frame.getAttribute('src')).toBe(`/chat?embedded=1&workflow=${WF_ID}`)
+
+    post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID }, { origin: 'https://evil.example' })
+    post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID }, { source: window })
+    post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: 'other-workflow' })
+    post(frame, { type: 'agnes:something-else', artifactId: WF_ID })
+    post(frame, 'workflow-saved')
+    post(frame, null)
+    expect(onChange).not.toHaveBeenCalled()
+
+    post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 99 })
+    post(frame, { type: WORKFLOW_TURN_END_MESSAGE, artifactId: WF_ID })
+    expect(onChange).toHaveBeenCalledTimes(2)
+    expect(onChange).toHaveBeenNthCalledWith(1)
+  })
+})
+
+describe('Designer entry', () => {
+  const entry = () => screen.queryAllByRole('button', { name: /designer/i })
+
+  it('is offered to an editor of a live workflow', async () => {
+    renderAt(`/workflows/${WF_ID}`)
+    expect(await screen.findByRole('button', { name: /Edit this workflow with the designer/ })).toBeTruthy()
+  })
+
+  it.each([
+    ['a reader', { can_manage: false }],
+    ['a deputy', { deputy_view: true, can_manage: false, version: null, versions: [] }],
+    ['a trashed workflow', { artifact_status: 'trashed' }],
+  ])('is hidden for %s, even through a forged address', async (_name, patch) => {
+    renderAt(`/workflows/${WF_ID}?designer=1`, {
+      [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, ...patch }),
+    })
+    await screen.findByText(/Support watch|Readiness/)
+    expect(entry()).toHaveLength(0)
+    expect(screen.queryByRole('region', { name: 'Designer chat' })).toBeNull()
+  })
+
+  it('opens the designer beside the diagram and says which version is drawn', async () => {
+    renderAt(`/workflows/${WF_ID}?designer=1`)
+    const chat = await screen.findByRole('region', { name: 'Designer chat' })
+    expect(chat.querySelector('iframe')?.getAttribute('src')).toContain(`workflow=${WF_ID}`)
+    expect(screen.getByText('Version 2 (draft) · version 1 is active')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Close the designer/ }))
+  })
+})
+
+describe('versionLine', () => {
+  it('separates the drawn version from the active one', () => {
+    expect(versionLine({ ...SHOW, active_version: 2 })).toBe('Version 2 · active')
+    expect(versionLine({ ...SHOW, active_version: null })).toBe(
+      'Version 2 (draft) · no version is active',
+    )
+  })
+})

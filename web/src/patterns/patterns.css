@@ -5686,6 +5686,12 @@ button.resource-chip:active {
   padding: 16px;
 }
 
+.builder-shell__chat--framed {
+  gap: 0;
+  min-height: 480px;
+  padding: 0;
+}
+
 .builder-shell__config {
   display: flex;
   flex-direction: column;

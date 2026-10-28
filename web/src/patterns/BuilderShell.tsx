@@ -51,6 +51,8 @@ export interface BuilderConversationLead {
   notes?: ReactNode
   approvals?: ReactNode
   preview?: never
+  chat?: never
+  chatLabel?: never
 }
 
 export interface BuilderPreview {
@@ -66,12 +68,26 @@ export interface BuilderPreviewLead {
   placeholder?: never
   notes?: never
   approvals?: never
+  chat?: never
+  chatLabel?: never
 }
 
-export type BuilderShellProps = BuilderShellBase & (BuilderConversationLead | BuilderPreviewLead)
+export interface BuilderChatLead {
+  chat: ReactNode
+  chatLabel: string
+  conversation?: never
+  preview?: never
+  intro?: never
+  placeholder?: never
+  notes?: never
+  approvals?: never
+}
 
-export type BuilderShellContent = Omit<BuilderShellBase, 'header'> &
-  (BuilderConversationLead | BuilderPreviewLead)
+type BuilderLead = BuilderConversationLead | BuilderPreviewLead | BuilderChatLead
+
+export type BuilderShellProps = BuilderShellBase & BuilderLead
+
+export type BuilderShellContent = Omit<BuilderShellBase, 'header'> & BuilderLead
 
 export interface BuilderBlocked {
   message: ReactNode
@@ -366,7 +382,14 @@ export function BuilderShell(props: BuilderShellProps) {
         <LeaveGuard dirty={dirty} tabParam={tabParam} />
       </div>
     )
-  const lead = props.preview ? (
+  const lead = props.chatLabel !== undefined ? (
+    <section
+      className="builder-shell__chat builder-shell__chat--framed"
+      aria-label={props.chatLabel}
+    >
+      {props.chat}
+    </section>
+  ) : props.preview ? (
     <Pane label={props.preview.label} hint={props.preview.hint}>
       {props.preview.children}
     </Pane>

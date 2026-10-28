@@ -1,6 +1,6 @@
 import { useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
-import { FactList, StateView, type Fact } from '../../patterns'
+import { FactList, IconButton, StateView, type Fact } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
 import { diagramModel, stepAnchor, WORKFLOW_LANES } from './diagram'
@@ -29,7 +29,17 @@ function collectionOf(step: StepSummary): string | undefined {
   return step.details.find((detail) => detail.collection)?.collection
 }
 
-export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }) {
+export function DiagramTab({
+  show,
+  api,
+  panel = false,
+  onDesign,
+}: {
+  show: WorkflowShow
+  api: ApiClient
+  panel?: boolean
+  onDesign?: () => void
+}) {
   const definition = show.version?.definition as Definition | null | undefined
   const model = useMemo(() => (definition ? diagramModel(definition) : null), [definition])
   const steps = useMemo(() => (definition ? summarizeSteps(definition) : []), [definition])
@@ -73,14 +83,21 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
   const description = text(definition.description)
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
-      <FactList facts={about} layout="properties" label="About this workflow" />
-      {description && <p className="tw:m-0 tw:max-w-prose">{description}</p>}
+      {!panel && <FactList facts={about} layout="properties" label="About this workflow" />}
+      {!panel && description && <p className="tw:m-0 tw:max-w-prose">{description}</p>}
       <SectionCard
         id="workflow-diagram"
         title="Workflow diagram"
+        actions={
+          onDesign && (
+            <IconButton variant="secondary" label="Edit this workflow with the designer chat" onClick={onDesign}>
+              Edit with designer
+            </IconButton>
+          )
+        }
         description={`Version ${show.version.version_number}, drawn from its definition. Select a step to jump to its description below.`}
       >
-        {show.can_manage === true || fromUrl ? (
+        {!panel && (show.can_manage === true || fromUrl) ? (
           <RunOverlayDiagram
             api={api}
             show={show}

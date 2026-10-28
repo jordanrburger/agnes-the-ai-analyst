@@ -188,6 +188,25 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createWorkflowDesigner: (artifact: string): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'workflow-designer',
+            profile_context: { artifact_id: artifact },
+          },
+        }),
+      ),
+    workflowSessions: async (artifact: string): Promise<SessionRow[]> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'workflow-designer', subject: artifact } },
+        }),
+      )
+      return Array.isArray(body) ? body : body.sessions
+    },
     createForAction: (
       action_preview: components['schemas']['ActionPreviewRef'],
     ): Promise<CreatedSession> =>

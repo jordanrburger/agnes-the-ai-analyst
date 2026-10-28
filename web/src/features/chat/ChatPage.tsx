@@ -32,6 +32,7 @@ import {
 import { replyHeadline } from './runCards'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
+import { useWorkflowBridge } from './useWorkflowBridge'
 import { CallButton } from './CallButton'
 import { CoPresence } from './CoPresence'
 import { useParticipants } from './useParticipants'
@@ -132,6 +133,7 @@ export interface ChatPageProps {
   embeddedAgent: string | null
   agentConversations: boolean
   link: DiscussSearch
+  workflow?: string
   readerOrigin: string
   publicLinks: boolean
   journeyMetrics: boolean
@@ -163,6 +165,7 @@ export const ChatPage = ({
   embeddedAgent,
   agentConversations,
   link,
+  workflow,
   readerOrigin,
   publicLinks,
   journeyMetrics,
@@ -200,6 +203,7 @@ export const ChatPage = ({
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
   const appPreview = useAppPreview(client, chatId, sidePane)
+  const workflowBridge = useWorkflowBridge(workflow)
   const saves = useLibrarySaves(client, chatId)
   const touched = useRef(0)
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
@@ -315,6 +319,7 @@ export const ChatPage = ({
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
       appPreview.onFrame(frame)
+      workflowBridge(frame)
       participants.onFrame(frame)
     },
   })

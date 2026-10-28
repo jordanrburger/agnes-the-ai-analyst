@@ -1,10 +1,18 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
+import { StateView } from '../patterns'
+import { chatApi } from '../features/chat/api'
+import { useWorkflowSession } from '../features/chat/useWorkflowSession'
 import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
 
-type ChatSearch = DiscussSearch & { preview?: string; channel?: string; channel_thread?: string }
+type ChatSearch = DiscussSearch & {
+  preview?: string
+  channel?: string
+  channel_thread?: string
+  workflow?: string
+}
 
 const KEYS: readonly (keyof ChatSearch)[] = [
   'session',
@@ -20,6 +28,7 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'preview',
   'channel',
   'channel_thread',
+  'workflow',
 ]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
@@ -44,8 +53,13 @@ function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const framed = embedded === true || bootstrap.framed === true
   const search = Route.useSearch()
-  const { session, agent, preview, channel, channel_thread: thread } = search
-  const paneAgent = framed && agent ? { agent } : {}
+  const { session, agent, preview, channel, channel_thread: thread, workflow } = search
+  const paneAgent = {
+    ...(framed && agent ? { agent } : {}),
+    ...(workflow ? { workflow } : {}),
+  }
+  const client = useMemo(() => chatApi(api), [api])
+  const designer = useWorkflowSession(client, workflow)
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
   const onThreadChange = useCallback(
@@ -71,10 +85,18 @@ function ChatRoute() {
       />
     )
   }
+  if (workflow && designer.status !== 'ready') {
+    return designer.status === 'refused' ? (
+      <StateView state="blocked" message={designer.message} />
+    ) : (
+      <StateView state="loading" message="Opening the designer chat…" />
+    )
+  }
   return (
     <ChatPage
       api={api}
-      chatId={session ?? null}
+      workflow={workflow}
+      chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
       brand={instance.brand_short ?? instance.brand}
       branded={instance.has_logo ?? false}
       landingPreview={preview ?? null}
@@ -92,7 +114,9 @@ function ChatRoute() {
       voice={bootstrap.voice}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
-      onClearLink={() => void navigate({ search: {}, replace: true })}
+      onClearLink={() =>
+        void navigate({ search: workflow ? { workflow } : {}, replace: true })
+      }
       onClearQuestion={() =>
         void navigate({ search: (prev) => withoutKeys(prev, ['q']), replace: true })
       }

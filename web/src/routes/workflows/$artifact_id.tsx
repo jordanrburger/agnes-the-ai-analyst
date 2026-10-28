@@ -1,6 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo } from 'react'
+import { createFileRoute, useRouter, useRouterState } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo } from 'react'
+import { ApiError } from '../../api/errors'
+import {
+  canDesign,
+  DESIGNER_POLL_MS,
+  designerRequested,
+  withDesigner,
+} from '../../features/workflows/designer'
+import { DesignerPage } from '../../features/workflows/DesignerPage'
 import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
 import { useRuns } from '../../features/workflows/useRuns'
@@ -47,6 +55,10 @@ function scheduleFactOf(schedule: NextSchedule) {
   }
 }
 
+function isGone(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 403)
+}
+
 export const Route = createFileRoute('/workflows/$artifact_id')({
   component: WorkflowRoute,
 })
@@ -63,8 +75,24 @@ function WorkflowRoute() {
     }),
     [bootstrap.user],
   )
-  const query = useQuery({ queryKey: SHOW_KEY(id), queryFn: () => client.show(id) })
+  const router = useRouter()
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr })
+  const wantsDesigner = designerRequested(searchStr)
+  const query = useQuery({
+    queryKey: SHOW_KEY(id),
+    queryFn: () => client.show(id),
+    refetchInterval: (current) =>
+      wantsDesigner && !isGone(current.state.error) ? DESIGNER_POLL_MS : false,
+  })
   const show = query.data
+  const openDesigner = useCallback(() => {
+    const { pathname, searchStr: current } = router.state.location
+    void router.navigate({ href: withDesigner(pathname, current, true) })
+  }, [router])
+  const closeDesigner = useCallback(() => {
+    const { pathname, searchStr: current } = router.state.location
+    void router.navigate({ href: withDesigner(pathname, current, false) })
+  }, [router])
   const deputies = useQuery({
     queryKey: DEPUTIES_KEY(id),
     queryFn: () => client.deputies(id),
@@ -105,6 +133,20 @@ function WorkflowRoute() {
   }, [show, bootstrap.instance.name])
 
   const latest = show?.versions[0]?.version_number ?? null
+  const designerOpen = wantsDesigner && show !== undefined && canDesign(show) && !isGone(query.error)
+
+  if (designerOpen) {
+    return (
+      <DesignerPage
+        show={show}
+        api={api}
+        status={{ label: state.label, tone: state.tone }}
+        onDone={closeDesigner}
+      />
+    )
+  }
+
+  const canOpenDesigner = canDesign(show)
 
   return (
     <DetailPage<WorkflowShow>
@@ -150,6 +192,7 @@ function WorkflowRoute() {
           runNowButton
         ) : undefined,
         menu: [
+          ...(canOpenDesigner ? [{ label: 'Edit with designer', onSelect: openDesigner }] : []),
           ...(controls.canPause
             ? [{ label: 'Pause', disabled: controls.busy, onSelect: controls.pause }]
             : []),
@@ -216,7 +259,13 @@ function WorkflowRoute() {
                   {
                     id: 'diagram',
                     title: 'Diagram',
-                    content: <DiagramTab show={show} api={api} />,
+                    content: (
+                      <DiagramTab
+                        show={show}
+                        api={api}
+                        onDesign={canOpenDesigner ? openDesigner : undefined}
+                      />
+                    ),
                   },
                   {
                     id: 'readiness',
