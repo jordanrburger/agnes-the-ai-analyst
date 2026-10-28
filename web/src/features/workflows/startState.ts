@@ -23,7 +23,11 @@ export function startState(data: StartFields | undefined): StartState {
   const kindChanges = active !== null && (data?.latest_start ?? null) !== active
   const where = pending ? `starts on ${pending.project} on ${pending.site}` : 'starts differently'
   let pendingNote: string | null = null
-  if (kindChanges) {
+  if (kindChanges && (data?.latest_start ?? null) === null) {
+    pendingNote = armed
+      ? 'The saved version no longer has this start. Activate it, then turn the start off.'
+      : 'The saved version no longer has this start. Activate it to switch.'
+  } else if (kindChanges) {
     pendingNote = armed
       ? `The saved version ${where}. Activate it, then turn the start off and on again.`
       : `The saved version ${where}. Activate it to switch.`

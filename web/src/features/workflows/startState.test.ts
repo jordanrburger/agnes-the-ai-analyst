@@ -50,4 +50,19 @@ describe('startState', () => {
     })
     expect(state.jira).toBe(true)
   })
+
+  it('only asks to turn the start off when the saved version drops it', () => {
+    const state = startState({
+      armed: true,
+      provider: 'jira',
+      declared_event: { site: 'acme.atlassian.net', project: 'SUP' },
+      pending_event: null,
+      latest_start: null,
+      active_start: 'jira',
+    })
+    expect(state.pendingNote).toBe(
+      'The saved version no longer has this start. Activate it, then turn the start off.',
+    )
+    expect(state.rearmNote).toBe(false)
+  })
 })
