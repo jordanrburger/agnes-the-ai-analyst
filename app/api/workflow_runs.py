@@ -278,6 +278,19 @@ class RunsSummaryTimeoutOut(BaseModel):
     detail: RunsSummaryTimeoutDetail
 
 
+_INVALID_FILTER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "title": "InvalidFilterOut",
+    "required": ["detail"],
+    "properties": {
+        "detail": {
+            "type": "object",
+            "required": ["error", "message"],
+            "properties": {"error": {"type": "string", "const": "invalid_filter"}, "message": {"type": "string"}},
+        }
+    },
+}
+
 _FILTER_ERRORS: dict[int | str, dict[str, Any]] = {
     422: {
         "description": (
@@ -285,7 +298,14 @@ _FILTER_ERRORS: dict[int | str, dict[str, Any]] = {
             "too long date range answers `{detail: {error: invalid_filter, message}}`."
         ),
         "content": {
-            "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}},
+            "application/json": {
+                "schema": {
+                    "anyOf": [
+                        {"$ref": "#/components/schemas/HTTPValidationError"},
+                        _INVALID_FILTER_SCHEMA,
+                    ]
+                }
+            },
         },
     },
 }

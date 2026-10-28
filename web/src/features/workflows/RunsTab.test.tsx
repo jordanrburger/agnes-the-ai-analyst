@@ -234,7 +234,9 @@ describe('Workflow runs', () => {
       },
       EDITOR,
     )
-    await waitFor(() => expect(requestsTo('GET', RUNS_PATH).length).toBeGreaterThan(0))
+    expect(
+      await screen.findByText('Only an Editor of this workflow can see its runs.'),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Runs' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Start test run' })).toBeNull()
   })
@@ -299,7 +301,11 @@ describe('Workflow runs', () => {
     })
     await runList()
     fireEvent.click(await screen.findByRole('button', { name: 'Load older runs' }))
-    await waitFor(() => expect(requestsTo('GET', RUNS_PATH).length).toBeGreaterThan(1))
+    await waitFor(() =>
+      expect(
+        requestsTo('GET', RUNS_PATH).some((r) => new URL(r.url).searchParams.has('before')),
+      ).toBe(true),
+    )
     await act(() => router.navigate({ href: `${RUNS}&mode=test` }))
     await waitFor(() => expect(requestsTo('GET', RUNS_PATH).length).toBeGreaterThan(2))
     await act(() => router.navigate({ href: RUNS }))
