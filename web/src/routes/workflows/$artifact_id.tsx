@@ -8,7 +8,7 @@ import {
   designerRequested,
   withDesigner,
 } from '../../features/workflows/designer'
-import { DesignerPage } from '../../features/workflows/DesignerPage'
+import { useDesignerShell } from '../../features/workflows/useDesignerShell'
 import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
 import { useRuns } from '../../features/workflows/useRuns'
@@ -30,6 +30,7 @@ import type {
   WorkflowShow,
 } from '../../features/workflows/types'
 import { pausedNote, useWorkflowControls, type Role } from '../../features/workflows/useControls'
+import { BuilderShell } from '../../patterns/BuilderShell'
 import {
   DetailPage,
   IconButton,
@@ -133,19 +134,16 @@ function WorkflowRoute() {
   }, [show, bootstrap.instance.name])
 
   const latest = show?.versions[0]?.version_number ?? null
-  const designerOpen =
-    wantsDesigner && show !== undefined && canDesign(show) && !isGone(query.error)
+  const designerOpen = wantsDesigner && show !== undefined && canDesign(show) && !isGone(query.error)
+  const designer = useDesignerShell({
+    show,
+    api,
+    enabled: designerOpen,
+    status: { label: state.label, tone: state.tone },
+    onDone: closeDesigner,
+  })
 
-  if (designerOpen) {
-    return (
-      <DesignerPage
-        show={show}
-        api={api}
-        status={{ label: state.label, tone: state.tone }}
-        onDone={closeDesigner}
-      />
-    )
-  }
+  if (designer) return <BuilderShell {...designer} />
 
   const canOpenDesigner = canDesign(show)
 

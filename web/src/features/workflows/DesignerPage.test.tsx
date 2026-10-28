@@ -79,7 +79,7 @@ describe('Designer entry', () => {
     const chat = await screen.findByRole('region', { name: 'Designer chat' })
     expect(chat.querySelector('iframe')?.getAttribute('src')).toContain(`workflow=${WF_ID}`)
     expect(screen.getByText('Version 2 (draft) · version 1 is active')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Close the designer/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
   })
 })
 
