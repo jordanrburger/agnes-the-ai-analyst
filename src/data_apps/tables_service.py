@@ -25,7 +25,6 @@ guarantee this module makes.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import logging
@@ -215,7 +214,6 @@ def _source_dir(source_name: str) -> Path:
 
 
 _PENDING_DIR_NAME = ".data_app_rebuild_pending"
-_MARKER_LOCKS_DIR = ".locks"
 _FULL_PREFIX = "full:"
 REBUILD_JOB_KIND = "data-app-tables-rebuild"
 
@@ -227,18 +225,6 @@ def _pending_dir() -> Path:
 _APPEND_MARKER = "append"
 
 
-@contextmanager
-def _marker_lock(source_name: str) -> Iterator[Path]:
-    d = _pending_dir()
-    (d / _MARKER_LOCKS_DIR).mkdir(parents=True, exist_ok=True)
-    with open(d / _MARKER_LOCKS_DIR / f"{source_name}.lock", "w") as fd:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        try:
-            yield d
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-
-
 def _read_marker(source_name: str) -> str | None:
     try:
         return (_pending_dir() / source_name).read_text()
@@ -246,44 +232,51 @@ def _read_marker(source_name: str) -> str | None:
         return None
 
 
-def _mark_rebuild_pending(source_name: str, origin: str = "") -> None:
+def _is_full(marker: str | None) -> bool:
+    return marker is not None and marker.startswith(_FULL_PREFIX)
+
+
+def _mark_append_pending(source_name: str) -> None:
+    if rebuild_pending(source_name):
+        return
     try:
-        with _marker_lock(source_name) as d:
-            current = _read_marker(source_name)
-            if current is not None and (origin or current.startswith(_FULL_PREFIX)):
-                return
-            (d / source_name).write_text(origin)
+        with tables_store.table_lock(_pending_dir(), source_name):
+            if _read_marker(source_name) is None:
+                (_pending_dir() / source_name).write_text(_APPEND_MARKER)
     except OSError as exc:  # pragma: no cover - a marker is best-effort bookkeeping
         logger.warning("could not record pending rebuild for %s: %s", source_name, exc)
 
 
 def _stamp_rebuild_owed(source_name: str, *, full: bool = False) -> None:
-    with _marker_lock(source_name) as d:
-        current = _read_marker(source_name)
-        keep_full = full or (current is not None and current.startswith(_FULL_PREFIX))
-        (d / source_name).write_text((_FULL_PREFIX if keep_full else "") + uuid.uuid4().hex)
+    with tables_store.table_lock(_pending_dir(), source_name):
+        keep_full = full or _is_full(_read_marker(source_name))
+        (_pending_dir() / source_name).write_text((_FULL_PREFIX if keep_full else "") + uuid.uuid4().hex)
 
 
-def _owe_rebuild(source_name: str, *, full: bool = False) -> None:
+def _try_stamp_rebuild_owed(source_name: str, *, full: bool = False) -> None:
     try:
         _stamp_rebuild_owed(source_name, full=full)
     except OSError as exc:
         logger.warning("could not record the owed rebuild for %s: %s", source_name, exc)
+
+
+def _owe_rebuild(source_name: str, *, full: bool = False, stamp: bool = True) -> None:
+    if stamp:
+        _try_stamp_rebuild_owed(source_name, full=full)
     try:
         from src.repositories import jobs_repo
 
         jobs_repo().enqueue(REBUILD_JOB_KIND, payload={"source": source_name})
     except Exception as exc:  # noqa: BLE001
-        logger.warning("could not queue the owed rebuild for %s, running it in-process: %s", source_name, exc)
-        threading.Thread(target=_rebuild_and_track, args=(source_name,), daemon=True).start()
+        logger.warning("could not queue the owed rebuild for %s (the marker keeps it owed): %s", source_name, exc)
 
 
 def _clear_if_unchanged(source_name: str, seen: str | None) -> None:
     if seen is None:
         return
-    with _marker_lock(source_name) as d:
+    with tables_store.table_lock(_pending_dir(), source_name):
         if _read_marker(source_name) == seen:
-            (d / source_name).unlink(missing_ok=True)
+            (_pending_dir() / source_name).unlink(missing_ok=True)
 
 
 def _clear_append_pending(source_name: str) -> None:
@@ -308,14 +301,14 @@ def _view_rebuild_owed(source_name: str) -> bool:
 
 def _rebuild_and_track(source_name: str) -> bool:
     seen = _read_marker(source_name)
-    full = seen is not None and seen.startswith(_FULL_PREFIX)
+    full = _is_full(seen)
     covered = {s: _read_marker(s) for s in pending_rebuild_sources()} if full else {source_name: seen}
     ok = _best_effort_rebuild(source_name, full=full)
     if ok:
         for covered_source, token in covered.items():
             _clear_if_unchanged(covered_source, token)
     elif seen is None:
-        _mark_rebuild_pending(source_name)
+        _try_stamp_rebuild_owed(source_name)
     return ok
 
 
@@ -336,7 +329,7 @@ def rebuild_if_owed(touched_sources: Iterable[str] = ()) -> bool:
     failed (markers kept).
     """
     for source_name in touched_sources:
-        _mark_rebuild_pending(source_name)
+        _try_stamp_rebuild_owed(source_name)
     pending = pending_rebuild_sources()
     if not pending:
         return False
@@ -434,7 +427,7 @@ def _invalidate_schema_caches(view: str) -> None:
 
 
 def _maybe_schedule_rebuild_for_append(source_name: str, table_name: str | None = None) -> None:
-    _mark_rebuild_pending(source_name, _APPEND_MARKER)
+    _mark_append_pending(source_name)
     if table_name is not None:
         with _debounce_lock:
             _appended_tables.setdefault(source_name, set()).add(table_name)
@@ -476,7 +469,7 @@ def _refresh_after_append(source_name: str) -> bool:
         with _debounce_lock:
             if appended is not None:
                 _appended_tables.setdefault(source_name, set()).update(appended)
-        _mark_rebuild_pending(source_name, _APPEND_MARKER)
+        _mark_append_pending(source_name)
         return False
     _clear_append_pending(source_name)
     return True
@@ -620,7 +613,7 @@ def declare_table(
                 if existing is None:
                     raise
             else:
-                rebuild_owed = True
+                rebuild_owed = restamp = True
                 added_names = [c["name"] for c in canonical]
                 created = True
                 metadata_changed = False
@@ -633,8 +626,9 @@ def declare_table(
             )
             metadata_changed = bool(meta_changed)
             registry_missing = table_registry_repo().get(view) is None
-            rebuild_owed = bool(added) or registry_missing or _view_rebuild_owed(source)
-            if rebuild_owed:
+            restamp = bool(added) or registry_missing
+            rebuild_owed = restamp or _view_rebuild_owed(source)
+            if restamp:
                 _stamp_rebuild_owed(source)
             if added:
                 with tables_store.table_lock(source_dir, view):
@@ -661,7 +655,7 @@ def declare_table(
             created = False
 
     if rebuild_owed:
-        _owe_rebuild(source)
+        _owe_rebuild(source, stamp=restamp)
     _invalidate_schema_caches(view)
     log_safe(
         user_id=actor_id,
@@ -687,7 +681,8 @@ def declare_table(
 
 def list_tables(app_id: str) -> list[dict]:
     """Every declared table for `app_id`, stats included (row_count/size_bytes/part_count)."""
-    return [_with_rebuild_state(row) for row in data_app_tables_repo().list_for_app(app_id)]
+    rebuild = "pending" if _view_rebuild_owed(tables.source_name_for(app_id)) else "ok"
+    return [{**row, "rebuild": rebuild} for row in data_app_tables_repo().list_for_app(app_id)]
 
 
 def get_table(app_id: str, table: str) -> dict | None:
@@ -953,15 +948,14 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
             (source_dir / "extract.duckdb.wal").unlink(missing_ok=True)
 
     _owe_rebuild(source, full=True)
-    rebuild = "pending"
 
     log_safe(
         user_id=actor_id,
         action="data_app.table_delete",
         resource=f"data_app:{decl['app_slug']}",
-        params={"table": table, "view": view, "rebuild": rebuild, **counts},
+        params={"table": table, "view": view, "rebuild": "pending", **counts},
     )
-    return {**counts, "rebuild": rebuild}
+    return {**counts, "rebuild": "pending"}
 
 
 def apply_tables_file(

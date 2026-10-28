@@ -1374,13 +1374,9 @@ def _declare_read_timeout():
 
     from cli.client import AgnesTransportError
 
-    try:
-        raise httpx.ReadTimeout("timed out")
-    except httpx.ReadTimeout as cause:
-        try:
-            raise AgnesTransportError("Server didn't respond within the read timeout (30s).") from cause
-        except AgnesTransportError as exc:
-            return exc
+    exc = AgnesTransportError("Server didn't respond within the read timeout (30s).")
+    exc.__cause__ = httpx.ReadTimeout("timed out")
+    return exc
 
 
 def test_tables_declare_the_server_accepted_is_not_reported_as_failed_after_a_read_timeout(monkeypatch):

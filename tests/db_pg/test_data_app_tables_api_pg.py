@@ -1584,7 +1584,7 @@ class TestRebuildDurability:
 
         app_row = self._app_row(env)
         source = tables.source_name_for(app_row["id"])
-        tables_service._mark_rebuild_pending(source)
+        tables_service._stamp_rebuild_owed(source)
 
         class _Boom:
             def rebuild(self):

@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import fcntl
 import re
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
+
+from tests._wait import wait_until
 
 pytestmark = pytest.mark.pg_only
 
@@ -101,10 +102,7 @@ def _settle_owed_rebuilds(env) -> None:
     from src.data_apps import tables_service
 
     env["run_owed_rebuilds"]()
-    deadline = time.monotonic() + 10
-    while tables_service.pending_rebuild_sources() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert tables_service.pending_rebuild_sources() == []
+    wait_until(lambda: not tables_service.pending_rebuild_sources(), timeout=10)
 
 
 def _source_dir_and_view(env, table: str) -> tuple[Path, str]:

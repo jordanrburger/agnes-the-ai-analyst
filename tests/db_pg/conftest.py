@@ -24,7 +24,6 @@ import importlib
 import os
 import re
 import shutil
-import threading
 from pathlib import Path
 from typing import Iterator
 
@@ -830,32 +829,24 @@ def registered_table_both(seeded_app_both):
 
 
 @pytest.fixture
-def data_app_table_rebuilds(monkeypatch):
-    from app.worker.kinds import dispatch_job, register_all_kinds
+def data_app_table_rebuilds(monkeypatch, isolated_data_app_debounce):
+    import asyncio
+
+    from app.worker import runtime
+    from app.worker.kinds import register_all_kinds
+    from app.worker.registry import JOB_KINDS
     from src.data_apps import tables_service
     from src.repositories import jobs_repo
 
-    monkeypatch.setattr(tables_service, "_pending_rebuild", {})
-    monkeypatch.setattr(tables_service, "_last_rebuild_at", {})
-    monkeypatch.setattr(tables_service, "_rebuild_failures", {})
-    monkeypatch.setattr(tables_service, "_appended_tables", {})
     monkeypatch.setattr(tables_service, "_DEBOUNCE_INTERVAL_S", 0.0)
     register_all_kinds()
+    kind = JOB_KINDS[tables_service.REBUILD_JOB_KIND]
 
     def run_queued() -> int:
         ran = 0
-        while (job := jobs_repo().claim_next(kinds=[tables_service.REBUILD_JOB_KIND], worker_id="test")) is not None:
-            try:
-                dispatch_job(job)
-            except RuntimeError as exc:
-                jobs_repo().fail(job["id"], "test", job["lease_token"], str(exc))
-            else:
-                jobs_repo().complete(job["id"], "test", job["lease_token"])
+        while (job := jobs_repo().claim_next(kinds=[kind.name], worker_id="test")) is not None:
+            asyncio.run(runtime._run_one(job, kind, "test", {}))
             ran += 1
         return ran
 
-    yield run_queued
-    for thread in threading.enumerate():
-        if isinstance(thread, threading.Timer) and thread.function is tables_service._run_deferred_rebuild:
-            thread.cancel()
-            thread.join(timeout=5)
+    return run_queued

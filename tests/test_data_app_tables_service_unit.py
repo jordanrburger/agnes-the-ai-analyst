@@ -40,23 +40,11 @@ def _settled(predicate, timeout: float = 3.0) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_debounce_state(monkeypatch, tmp_path):
+def _isolated_debounce_state(monkeypatch, tmp_path, isolated_data_app_debounce):
     """Fresh module state per test, and every timer a test armed is cancelled
     on teardown — a stray `threading.Timer` from one test must never fire into
     the next test's spies."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(tables_service, "_last_rebuild_at", {})
-    monkeypatch.setattr(tables_service, "_pending_rebuild", {})
-    monkeypatch.setattr(tables_service, "_rebuild_failures", {})
-    monkeypatch.setattr(tables_service, "_appended_tables", {})
-    yield
-    for timer in list(tables_service._pending_rebuild.values()):
-        timer.cancel()
-    tables_service._pending_rebuild.clear()
-    for thread in threading.enumerate():
-        if isinstance(thread, threading.Timer) and thread.function is tables_service._run_deferred_rebuild:
-            thread.cancel()
-            thread.join(timeout=5)
 
 
 @pytest.fixture
@@ -114,8 +102,8 @@ def test_sources_are_debounced_independently(ducklake, monkeypatch):
     assert sorted(c[0] for c in spy.calls) == ["data_app_a", "data_app_b"]
 
 
-def test_a_failed_leading_rebuild_is_retried_after_the_window(ducklake, monkeypatch):
-    spy = _Spy(outcomes=[False, True])  # the leading attempt fails, the retry succeeds
+def test_a_failed_first_rebuild_is_retried_after_the_window(ducklake, monkeypatch):
+    spy = _Spy(outcomes=[False, True])
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
     assert spy.event.wait(timeout=5.0), "no automatic retry after the failed rebuild"
@@ -268,8 +256,8 @@ def test_a_delete_marker_stays_full_until_a_rebuild_clears_it(data_dir, monkeypa
 
 def test_a_per_source_rebuild_clears_only_its_own_marker(data_dir, monkeypatch):
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", _Spy(target=99))
-    tables_service._mark_rebuild_pending("data_app_a")
-    tables_service._mark_rebuild_pending("data_app_b")
+    tables_service._stamp_rebuild_owed("data_app_a")
+    tables_service._stamp_rebuild_owed("data_app_b")
 
     assert tables_service._rebuild_and_track("data_app_a") is True
     assert tables_service.pending_rebuild_sources() == ["data_app_b"]
@@ -280,7 +268,7 @@ def test_the_append_scheduler_picks_up_a_marker_left_by_a_previous_process(data_
     on disk is what lets the NEXT append (on any app) re-arm the rebuild."""
     spy = _Spy(target=2)
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
-    tables_service._mark_rebuild_pending("data_app_restarted")  # "left behind" by the dead process
+    tables_service._stamp_rebuild_owed("data_app_restarted")
 
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
     assert "data_app_restarted" in tables_service._pending_rebuild, "the orphaned marker got a timer"
@@ -317,7 +305,7 @@ def test_rebuild_if_owed_runs_one_full_rebuild_and_clears_the_markers(data_dir, 
     assert tables_service.rebuild_if_owed() is False, "nothing owed → no rebuild"
     assert calls == []
 
-    tables_service._mark_rebuild_pending("data_app_old")
+    tables_service._stamp_rebuild_owed("data_app_old")
     assert tables_service.rebuild_if_owed(["data_app_compacted"]) is True
     assert calls == ["rebuild"], "one full rebuild covers every owed source"
     assert tables_service.pending_rebuild_sources() == []
@@ -402,7 +390,7 @@ def test_an_append_refresh_leaves_sibling_tables_of_the_same_app_unstamped(data_
 
 def test_a_successful_append_refresh_keeps_a_marker_left_by_a_failed_delete_rebuild(data_dir):
     _write_extract(data_dir, "data_app_a", "app_answers")
-    tables_service._mark_rebuild_pending("data_app_a")
+    tables_service._stamp_rebuild_owed("data_app_a")
 
     assert tables_service._refresh_after_append("data_app_a") is True
     assert tables_service.pending_rebuild_sources() == ["data_app_a"]

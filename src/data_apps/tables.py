@@ -44,13 +44,11 @@ __all__ = [
     "SchemaConflict",
     "SchemaError",
     "await_declaration",
-    "declaration_landed",
     "diff_schema",
     "idempotency_part_tag",
     "parse_data_package_ids",
     "parse_tables_file",
     "payload_size_bytes",
-    "read_back_result",
     "source_name_for",
     "validate_idempotency_key",
     "validate_rows",
@@ -419,7 +417,7 @@ DECLARE_READ_BACK_S = 300.0
 DECLARE_READ_BACK_EVERY_S = 5.0
 
 
-def declaration_landed(table_row: dict, declaration: dict) -> bool:
+def _declaration_landed(table_row: dict, declaration: dict) -> bool:
     try:
         requested, primary_key = validate_schema(
             declaration.get("columns") or [], declaration.get("primary_key"), max_columns=10_000
@@ -437,7 +435,9 @@ def declaration_landed(table_row: dict, declaration: dict) -> bool:
     return description is None or description == (table_row.get("description") or "")
 
 
-def read_back_result(table_row: dict) -> dict:
+def _read_back(table_row: dict | None, declaration: dict) -> dict | None:
+    if table_row is None or not _declaration_landed(table_row, declaration):
+        return None
     return {
         "view": table_row.get("view_name"),
         "table_registry_id": table_row.get("view_name"),
@@ -446,23 +446,19 @@ def read_back_result(table_row: dict) -> dict:
     }
 
 
+def _another_poll_fits(deadline: float) -> bool:
+    return time.monotonic() + DECLARE_READ_BACK_EVERY_S <= deadline
+
+
 def wait_for_declaration(fetch: Callable[[], dict | None], declaration: dict) -> dict | None:
     deadline = time.monotonic() + DECLARE_READ_BACK_S
-    while True:
-        row = fetch()
-        if row is not None and declaration_landed(row, declaration):
-            return read_back_result(row)
-        if time.monotonic() + DECLARE_READ_BACK_EVERY_S > deadline:
-            return None
+    while (landed := _read_back(fetch(), declaration)) is None and _another_poll_fits(deadline):
         time.sleep(DECLARE_READ_BACK_EVERY_S)
+    return landed
 
 
 async def await_declaration(fetch: Callable[[], Awaitable[dict | None]], declaration: dict) -> dict | None:
     deadline = time.monotonic() + DECLARE_READ_BACK_S
-    while True:
-        row = await fetch()
-        if row is not None and declaration_landed(row, declaration):
-            return read_back_result(row)
-        if time.monotonic() + DECLARE_READ_BACK_EVERY_S > deadline:
-            return None
+    while (landed := _read_back(await fetch(), declaration)) is None and _another_poll_fits(deadline):
         await asyncio.sleep(DECLARE_READ_BACK_EVERY_S)
+    return landed
