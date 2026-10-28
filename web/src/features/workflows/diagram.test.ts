@@ -271,4 +271,8 @@ describe('workflow lanes', () => {
   it('leaves a scheduled start outside the lanes', () => {
     expect(lanesOf({ trigger: { schedule: 'every 3h' }, do: [] })[0]?.[1]).toBeUndefined()
   })
+
+  it('leaves a webhook start outside the lanes', () => {
+    expect(lanesOf({ trigger: { webhook: true }, do: [] })[0]?.[1]).toBeUndefined()
+  })
 })

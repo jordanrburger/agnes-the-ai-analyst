@@ -355,7 +355,7 @@ export function diagramModel(definition: Definition): DiagramModel {
       tone: 'trigger',
       glyph: typeof trigger.schedule === 'string' ? 'schedule' : 'start',
       kindLabel: 'Starts',
-      lane: typeof trigger.schedule === 'string' ? undefined : 'people',
+      lane: typeof trigger.schedule === 'string' || trigger.webhook === true ? undefined : 'people',
       title: triggerText(definition),
     },
     '~trigger',
