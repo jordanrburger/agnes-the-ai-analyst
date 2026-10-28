@@ -57,7 +57,7 @@ describe('Designer entry', () => {
   it('is offered to an editor of a live workflow', async () => {
     renderAt(`/workflows/${WF_ID}`)
     expect(
-      await screen.findByRole('button', { name: /Edit this workflow with the designer/ }),
+      await screen.findByRole('button', { name: 'Edit with designer' }),
     ).toBeTruthy()
   })
 
@@ -69,7 +69,7 @@ describe('Designer entry', () => {
     renderAt(`/workflows/${WF_ID}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, ...patch }),
     })
-    await screen.findByText(/Support watch|Readiness/)
+    await screen.findAllByText(/Support watch|Readiness/)
     expect(entry()).toHaveLength(0)
     expect(screen.queryByRole('region', { name: 'Designer chat' })).toBeNull()
   })
