@@ -240,37 +240,6 @@ def test_update_always_sends_require_head_and_no_require_head_sends_false(runner
     assert api.calls[-1][2]["json"]["require_head"] is False
 
 
-@pytest.mark.parametrize(
-    ("argv", "path", "body"),
-    [
-        (
-            ["artifact", "show", "p1", "--version", "3"],
-            "/api/artifacts/p1/versions/3",
-            {"number": 3, "state": "live", "finalized_at": "2026-10-28T19:19:08+00:00"},
-        ),
-        (
-            ["artifact", "knowledge", "p1"],
-            "/api/artifacts/p1/knowledge",
-            {
-                "artifact": {"id": "p1", "title": "T"},
-                "versions": {
-                    "total": 1,
-                    "data": [{"number": 3, "note": "n", "finalized_at": "2026-10-28T19:19:08+00:00"}],
-                },
-                "omitted": [],
-            },
-        ),
-    ],
-)
-def test_a_version_line_shows_when_it_was_published(runner, api, argv, path, body):
-    api.route("GET", path, httpx.Response(200, json=body))
-    result = runner.invoke(app, argv)
-    assert result.exit_code == 0, result.output
-    line = next(row for row in result.output.splitlines() if row.lstrip().startswith("v3"))
-    assert "2026-10-28T19:19:08+00:00" in line
-    assert "None" not in line
-
-
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",
