@@ -249,7 +249,9 @@ def _stamp_rebuild_owed(source_name: str, *, full: bool = False, append: bool = 
             prefix = _APPEND_PREFIX
         else:
             prefix = ""
-        (_pending_dir() / source_name).write_text(prefix + uuid.uuid4().hex)
+        staged = _pending_dir() / f".{source_name}.tmp"
+        staged.write_text(prefix + uuid.uuid4().hex)
+        staged.replace(_pending_dir() / source_name)
 
 
 def _try_stamp_rebuild_owed(source_name: str, *, full: bool = False, append: bool = False) -> None:
@@ -292,7 +294,7 @@ def pending_rebuild_sources() -> list[str]:
     d = _pending_dir()
     if not d.is_dir():
         return []
-    return sorted(p.name for p in d.iterdir() if p.is_file())
+    return sorted(p.name for p in d.iterdir() if p.is_file() and not p.name.startswith("."))
 
 
 def rebuild_pending(source_name: str) -> bool:
