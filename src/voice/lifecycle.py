@@ -448,8 +448,23 @@ def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
         complete_post_end(call_id)
     except Exception:
         logger.exception("voice call %s: post-end steps failed; the sweeper retries them", call_id)
+    if is_outbound_call(row):
+        _notify_outbound(call_id)
     _publish_for(_reloaded(call_id, row))
     return True
+
+
+def is_outbound_call(call: dict) -> bool:
+    return bool((call.get("config_snapshot") or {}).get("outbound"))
+
+
+def _notify_outbound(call_id: str) -> None:
+    from src.voice.outbound import on_voice_call_finalized
+
+    try:
+        on_voice_call_finalized(call_id)
+    except Exception:
+        logger.exception("voice call %s: the outbound call was not told the call ended; the sweeper retries", call_id)
 
 
 def _reloaded(call_id: str, row: dict) -> dict:
@@ -483,7 +498,9 @@ def _session_title(call: dict, agent_name: str) -> str:
 
 def _seed(call: dict, chunks: list[dict], agent_name: str) -> str:
     lines: list[str] = []
-    if call.get("channel") == "phone":
+    if is_outbound_call(call):
+        lines.append(f"Outbound phone call placed by {agent_name} to {call.get('caller_number') or 'a number'}")
+    elif call.get("channel") == "phone":
         lines.append(f"Phone call from {call.get('caller_number') or 'an unknown number'} (identified by caller ID)")
     lines.append(f"This conversation is the transcript of a voice call with {agent_name}, held in voice mode.")
     if call.get("artifact_version") is not None:
@@ -643,6 +660,12 @@ def sweep(now: datetime | None = None) -> SweepResult:
             continue
         if call.get("chat_session_id"):
             _publish_for(_reloaded(str(call["id"]), call))
+    try:
+        from src.voice.outbound import sweep as sweep_outbound
+
+        sweep_outbound(now)
+    except Exception:
+        logger.exception("voice sweep: reconciling outbound calls failed")
     return SweepResult(expired=expired, hung_up=hung_up, post_end=post_end)
 
 

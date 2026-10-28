@@ -908,6 +908,26 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A caller answered the phone PIN prompt of a PIN-protected agent; the outcome was recorded, never the PIN.",
     ),
+    "voice.outbound.place": AuditEvent(
+        "voice.outbound.place",
+        "mutation",
+        "A workflow phone call was placed through Twilio, or its placement ended with an unknown outcome.",
+    ),
+    "voice.outbound.outcome": AuditEvent(
+        "voice.outbound.outcome",
+        "mutation",
+        "The result of a workflow phone call was recorded: its outcome and whether processing or placement was uncertain.",
+    ),
+    "voice.outbound.cancel": AuditEvent(
+        "voice.outbound.cancel",
+        "mutation",
+        "A workflow phone call was cancelled with its workflow run and hung up.",
+    ),
+    "voice.outbound.quarantine": AuditEvent(
+        "voice.outbound.quarantine",
+        "system",
+        "A Twilio status callback that matched no workflow phone call was refused; only its call SID and status were kept.",
+    ),
     "phone.pin.set": AuditEvent(
         "phone.pin.set", "mutation", "A user set or changed their personal phone PIN, which also lifts a lock."
     ),

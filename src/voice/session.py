@@ -252,9 +252,10 @@ class VoiceSession:
         self._last_connect_at = call_clock()
         if not await asyncio.to_thread(mark_connected, self.call_id):
             return "failed", "call_not_ringing"
+        await asyncio.to_thread(self._mark_outbound_connected)
         self._connected_at = call_clock()
         await self.transport.send_state("connected")
-        await self._session.send_text_turn(opening_turn(self.language))
+        await self._session.send_text_turn(await asyncio.to_thread(self._opening_turn))
         tasks.extend(
             asyncio.create_task(self._guard(step))
             for step in (self._send_uplink, self._pump_events, self._keep_lease, self._watch_clock)
@@ -302,6 +303,36 @@ class VoiceSession:
             logger.warning("voice call %s: chat context unavailable", self.call_id, exc_info=True)
             return None
 
+    def _outbound_instruction(self, agent_name: str) -> str | None:
+        if not self._snapshot.get("outbound"):
+            return None
+        from src.voice.outbound import outbound_instruction
+
+        instruction = outbound_instruction(self._snapshot, agent_name, self.language)
+        if instruction is None:
+            raise RuntimeError("the outbound call record is missing")
+        return instruction
+
+    def _opening_turn(self) -> str:
+        if self._snapshot.get("outbound"):
+            from src.voice.outbound import outbound_opening_turn
+
+            opening = outbound_opening_turn(self._snapshot, str(self._snapshot.get("agent_name") or ""), self.language)
+            if not opening:
+                raise RuntimeError("the outbound call record is missing")
+            return opening
+        return opening_turn(self.language)
+
+    def _mark_outbound_connected(self) -> None:
+        if not self._snapshot.get("outbound"):
+            return
+        from src.voice.outbound import on_session_connected
+
+        try:
+            on_session_connected(self.call_id)
+        except Exception:
+            logger.warning("voice call %s: the outbound call was not marked in progress", self.call_id, exc_info=True)
+
     def _prepare(self) -> _Prepared | None:
         from src.voice.config import voice_config, voice_credentials
 
@@ -309,7 +340,7 @@ class VoiceSession:
         if credentials is None:
             return None
         agent_name = str(self._snapshot.get("agent_name") or "the agent")
-        instruction = compose_voice_instruction(
+        instruction = self._outbound_instruction(agent_name) or compose_voice_instruction(
             resolved_text=str(self._snapshot.get("instruction_text") or ""),
             agent_name=agent_name,
             language=self.language,

@@ -705,6 +705,15 @@ def _apply_status(params: dict[str, str]) -> tuple[str, str, str] | None:
     return live
 
 
+def _apply_outbound_status(correlation: str, params: dict[str, str]) -> None:
+    from src.voice.outbound import on_status
+
+    try:
+        on_status(correlation, params)
+    except Exception:
+        logger.exception("voice call %s: the outbound call status was not applied", params.get("CallSid"))
+
+
 @router.post(
     "/api/voice/twilio/status",
     status_code=204,
@@ -721,6 +730,9 @@ async def twilio_status(request: Request) -> Response:
     if isinstance(signed, JSONResponse):
         return signed
     params, _ = signed
+    correlation = request.query_params.get("oc")
+    if correlation:
+        await asyncio.to_thread(_apply_outbound_status, correlation, params)
     live = await asyncio.to_thread(_apply_status, params)
     if live is not None:
         call_id, state, reason = live
@@ -770,6 +782,22 @@ def _consume_stream_token(token: str) -> dict[str, str] | None:
     if not isinstance(claims, dict) or not all(isinstance(claims.get(k), str) for k in keys):
         return None
     return claims
+
+
+OUTBOUND_BIND_ATTEMPTS = 20
+OUTBOUND_BIND_POLL_S = 0.25
+
+
+async def _outbound_stream_call(call_id: str, call_sid: str) -> dict | None:
+    from src.voice.outbound import bind_stream
+
+    for attempt in range(OUTBOUND_BIND_ATTEMPTS):
+        call = await asyncio.to_thread(bind_stream, call_id, call_sid)
+        if call is not None:
+            return call
+        if attempt + 1 < OUTBOUND_BIND_ATTEMPTS:
+            await asyncio.sleep(OUTBOUND_BIND_POLL_S)
+    return None
 
 
 def _ringing_phone_call(call_id: str, call_sid: str) -> dict | None:
@@ -824,13 +852,17 @@ async def twilio_media_stream(ws: WebSocket) -> None:
     if (
         claims is None
         or not stream_sid
-        or claims["call_sid"] != call_sid
+        or not call_sid
+        or (claims["call_sid"] and claims["call_sid"] != call_sid)
         or claims["account_sid"] != start_account_sid
         or start_account_sid != account_sid
     ):
         await ws.close(code=4401, reason="invalid_or_expired_token")
         return
-    call = await asyncio.to_thread(_ringing_phone_call, claims["call_id"], call_sid)
+    if claims["call_sid"]:
+        call = await asyncio.to_thread(_ringing_phone_call, claims["call_id"], call_sid)
+    else:
+        call = await _outbound_stream_call(claims["call_id"], call_sid)
     if call is None:
         await ws.close(code=4401, reason="call_not_ringing")
         return

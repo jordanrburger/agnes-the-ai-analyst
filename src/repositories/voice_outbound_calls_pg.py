@@ -214,13 +214,21 @@ class VoiceOutboundCallsPgRepository:
     def submit_unknown(self, call_id: str) -> dict[str, Any] | None:
         return self._update(call_id, "state = 'placement_unknown'", {}, "AND state = 'submitting'")
 
-    def submit_refused(self, call_id: str, reason: str) -> dict[str, Any] | None:
+    def submit_refused(self, call_id: str, reason: str, result: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         return self._update(
             call_id,
-            "state = 'failed', counts_toward_cap = false, provider_status = :reason",
-            {"reason": reason},
+            "state = 'failed', counts_toward_cap = false, provider_status = :reason, "
+            "result = CAST(:result AS JSONB), result_at = :now, ended_at = :now",
+            {"reason": reason, "result": json.dumps(result), "now": now},
             "AND state IN ('intent', 'submitting')",
         )
+
+    def discard_intent(self, call_id: str) -> bool:
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text("DELETE FROM voice_outbound_calls WHERE id = :id AND state = 'intent'"), {"id": call_id}
+            )
+        return res.rowcount == 1
 
     def bind_sid(self, call_id: str, sid: str) -> dict[str, Any] | None:
         return self.submit_accepted(call_id, sid)
@@ -236,14 +244,14 @@ class VoiceOutboundCallsPgRepository:
     ) -> dict[str, Any] | None:
         rank = _RANK_SQL.format(col="state")
         target = rank_of(state)
-        sets = ["state = :state", "provider_status = COALESCE(:ps, provider_status)"]
+        sets = ["state = :state", "provider_status = COALESCE(CAST(:ps AS VARCHAR), provider_status)"]
         params: dict[str, Any] = {"state": state, "ps": provider_status}
         if state == "in_progress":
             sets.append("answered_at = COALESCE(answered_at, :now)")
             params["now"] = now
         if state == "ended":
             sets.append("ended_at = COALESCE(ended_at, :now)")
-            sets.append("call_seconds = COALESCE(:secs, call_seconds)")
+            sets.append("call_seconds = COALESCE(CAST(:secs AS INTEGER), call_seconds)")
             sets.append(
                 "post_processing_deadline_at = COALESCE(post_processing_deadline_at, CAST(:now AS TIMESTAMPTZ) + "
                 "INTERVAL '2 minutes')"
@@ -356,7 +364,7 @@ class VoiceOutboundCallsPgRepository:
     def cancel_pending(self, limit: int) -> list[dict[str, Any]]:
         return self._list(
             "WHERE cancel_requested_at IS NOT NULL AND hangup_confirmed_at IS NULL "
-            "AND state NOT IN ('done', 'failed', 'intent') ORDER BY updated_at LIMIT :limit",
+            "AND twilio_call_sid IS NOT NULL ORDER BY updated_at LIMIT :limit",
             {"limit": limit},
         )
 

@@ -153,6 +153,18 @@ def run_voice_call_post(payload: dict) -> dict:
     return {"call_id": call_id, "reconciled_cost_usd": cost, "summary": summary}
 
 
+def run_phone_call_result(payload: dict) -> dict:
+    from src.voice.outbound_result import run_result_job
+
+    call_id = str((payload or {}).get("call_id") or "")
+    if not call_id:
+        return {"skipped": "no call_id"}
+    try:
+        return run_result_job(call_id)
+    except RequiresPostgresBackend:
+        return {"skipped": "requires the Postgres app-state backend"}
+
+
 def run_voice_call_sweep(payload: dict) -> dict:
     from src.voice.lifecycle import sweep
 

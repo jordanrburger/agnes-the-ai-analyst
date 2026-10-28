@@ -1,0 +1,812 @@
+from __future__ import annotations
+
+import json
+import logging
+import math
+import re
+import secrets
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+from src.audit_helpers import log_safe
+from src.voice.config import VoiceNotConfigured, outbound_config, require_voice_ready
+from src.voice.enrolment import normalize_e164
+from src.voice.outbound_prompt import compose_instruction, language_of, opening_turn
+from src.voice.prompt import apology_text
+from src.voice.twilio import TwilioClient, TwilioRefused, TwilioUncertain, twiml_connect_stream
+
+logger = logging.getLogger(__name__)
+
+STATUS_PATH = "/api/voice/twilio/status"
+STREAM_PATH = "/api/voice/twilio/stream"
+STREAM_KEY_PREFIX = "voice-stream:"
+STREAM_TOKEN_TTL_SECONDS = 180
+RINGING_TIMEOUT_S = 30
+QUEUE_WAIT_S = 60
+HANGUP_GRACE_S = 60
+TIME_LIMIT_SLACK_S = 60
+MIN_CONVERSATION_S = 120
+POLL_AFTER_S = 60
+OBSERVE_POLL_S = 30
+POST_PROCESSING_S = 120
+COST_BOUND_AFTER = timedelta(hours=24)
+GEMINI_TOKENS_PER_MINUTE = 3000
+SUMMARY_ALLOWANCE_USD = Decimal("0.05")
+RESERVATION_KIND = "phone_call"
+RESULT_JOB_KIND = "workflow-phone-call-result"
+RESULT_JOB_MAX_ATTEMPTS = 10
+TWILIO_TERMINAL = ("completed", "busy", "failed", "no-answer", "canceled")
+STATE_FOR_STATUS = {
+    "queued": "queued",
+    "initiated": "queued",
+    "ringing": "ringing",
+    "in-progress": "in_progress",
+    "answered": "in_progress",
+}
+_CALL_SID = re.compile(r"^CA[0-9a-fA-F]{32}$")
+
+
+class OutboundRefusal(Exception):
+    def __init__(self, code: str, message: str, *, transient: bool) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.transient = transient
+
+
+@dataclass(frozen=True)
+class PlacementRequest:
+    root_run_id: str
+    run_id: str
+    step_run_id: str
+    invocation_id: str
+    invocation_key: str
+    owner_user_id: str
+    agent_id: str
+    to_e164: str
+    brief: str
+    questions: list[str]
+    language: str
+    payload_digest: str
+    plan: dict[str, Any]
+    remaining_workflow_s: int | None
+    affordable_s: int | None
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _repo() -> Any:
+    from src.repositories import voice_outbound_calls_repo
+
+    return voice_outbound_calls_repo()
+
+
+def _voice_calls() -> Any:
+    from src.repositories import voice_calls_repo
+
+    return voice_calls_repo()
+
+
+def public_base() -> str:
+    from app.auth.public_url import pinned_public_base_url
+    from app.instance_config import absolute_http_origin, get_public_url
+
+    return pinned_public_base_url() or absolute_http_origin(get_public_url()) or "http://localhost:8000"
+
+
+def _ws_base(base: str) -> str:
+    return re.sub(r"^http", "ws", base, count=1)
+
+
+def _twilio(credentials: Any) -> TwilioClient:
+    return TwilioClient(str(credentials.twilio_account_sid), str(credentials.twilio_auth_token))
+
+
+def _client() -> TwilioClient | None:
+    from src.voice.config import twilio_credentials
+
+    pair = twilio_credentials()
+    return TwilioClient(pair[0], pair[1]) if pair else None
+
+
+def telephony_minutes(conversation_limit_s: int) -> int:
+    return math.ceil((conversation_limit_s + QUEUE_WAIT_S + RINGING_TIMEOUT_S) / 60)
+
+
+def reservation_bound(model: str, conversation_limit_s: int) -> Decimal:
+    from src.voice.pricing import estimate_cost_usd
+
+    minutes = telephony_minutes(conversation_limit_s)
+    tokens = GEMINI_TOKENS_PER_MINUTE * minutes
+    gemini = Decimal(
+        str(
+            estimate_cost_usd(
+                model, {"input_audio": tokens, "output_audio": tokens, "input_text": 2000, "output_text": 2000}
+            )
+        )
+    )
+    telephony = outbound_config().telephony_usd_per_minute * minutes
+    return (gemini + telephony + SUMMARY_ALLOWANCE_USD).quantize(Decimal("0.000001"))
+
+
+def conversation_limit(max_call_minutes: int, remaining_workflow_s: int | None, affordable_s: int | None) -> int:
+    limits = [max_call_minutes * 60]
+    if remaining_workflow_s is not None:
+        limits.append(remaining_workflow_s - QUEUE_WAIT_S - RINGING_TIMEOUT_S - HANGUP_GRACE_S)
+    if affordable_s is not None:
+        limits.append(affordable_s)
+    return min(limits)
+
+
+def affordable_seconds(
+    model: str, cap_usd: Decimal | None, committed_usd: Decimal, max_call_minutes: int
+) -> int | None:
+    if cap_usd is None:
+        return None
+    room = cap_usd - committed_usd
+    if room <= 0:
+        return 0
+    best = 0
+    for seconds in range(MIN_CONVERSATION_S, max_call_minutes * 60 + 1, 60):
+        if reservation_bound(model, seconds) <= room:
+            best = seconds
+    return best
+
+
+def _people(owner_user_id: str, agent_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    from src.repositories import agents_repo, users_repo
+
+    owner = users_repo().get_by_id(owner_user_id)
+    agent = agents_repo().get_by_id(agent_id)
+    if owner is None or owner.get("active") is False:
+        raise OutboundRefusal("owner_inactive", "the workflow owner is not an active account", transient=False)
+    if agent is None or agent.get("deleted_at") is not None:
+        raise OutboundRefusal("agent_missing", "the agent is gone", transient=False)
+    return dict(owner), dict(agent)
+
+
+def caller_id_for(agent_id: str, enrolment_from_number: str) -> str:
+    from src.repositories import agent_voice_settings_repo
+
+    settings = agent_voice_settings_repo().get(agent_id)
+    number = str(settings.get("twilio_number") or "").strip() or enrolment_from_number
+    return number
+
+
+def agent_problem(owner: dict[str, Any], agent: dict[str, Any]) -> tuple[str, str] | None:
+    from app.auth.run_identity import agent_run_block
+    from src.repositories import agent_voice_settings_repo
+    from src.voice.lifecycle import caller_may_run_agent
+
+    if not caller_may_run_agent(owner, agent):
+        return "agent_not_accessible", "the workflow owner may not run this agent"
+    block = agent_run_block(agent, owner.get("id"))
+    if block:
+        return str(block), "the agent cannot run right now"
+    if not agent_voice_settings_repo().get(str(agent["id"])).get("enabled"):
+        return "agent_voice_disabled", "voice calls are not turned on for this agent"
+    return None
+
+
+def place(req: PlacementRequest, budget: Any) -> dict[str, Any]:
+    try:
+        config, credentials = require_voice_ready(phone=True)
+    except VoiceNotConfigured as exc:
+        raise OutboundRefusal("voice_not_configured", str(exc), transient=True) from exc
+    owner, agent = _people(req.owner_user_id, req.agent_id)
+    problem = agent_problem(owner, agent)
+    if problem is not None:
+        raise OutboundRefusal(problem[0], problem[1], transient=True)
+    caller_id = caller_id_for(str(agent["id"]), config.enrolment_from_number)
+    if not caller_id:
+        raise OutboundRefusal("caller_id_missing", "no caller ID number is configured", transient=True)
+    try:
+        to = normalize_e164(req.to_e164)
+    except ValueError as exc:
+        raise OutboundRefusal(
+            "invalid_phone_number", "the destination is not an E.164 number", transient=False
+        ) from exc
+    limit = conversation_limit(config.max_call_minutes, req.remaining_workflow_s, req.affordable_s)
+    if limit < MIN_CONVERSATION_S:
+        raise OutboundRefusal("no_time_or_budget", "too little time or budget is left for a call", transient=False)
+    out = outbound_config()
+    repo = _repo()
+    now = _now()
+    reserved = repo.reserve(
+        call_id=uuid.uuid4().hex,
+        correlation_id=secrets.token_urlsafe(24),
+        root_run_id=req.root_run_id,
+        run_id=req.run_id,
+        step_run_id=req.step_run_id,
+        invocation_id=req.invocation_id,
+        invocation_key=req.invocation_key,
+        owner_user_id=req.owner_user_id,
+        agent_id=req.agent_id,
+        to_e164=to,
+        caller_id=caller_id,
+        brief=req.brief,
+        questions=req.questions,
+        language=language_of(req.language),
+        payload_digest=req.payload_digest,
+        plan=req.plan,
+        conversation_limit_s=limit,
+        max_per_day=out.max_calls_per_day,
+        cooldown_minutes=out.cooldown_minutes,
+        now=now,
+    )
+    if reserved.row is None:
+        raise OutboundRefusal(
+            str(reserved.reason), f"the call is held back by the {reserved.reason} limit", transient=True
+        )
+    row = reserved.row
+    if row["state"] != "intent":
+        return row
+    try:
+        row = _ensure_budget(row, budget, config.model)
+        row = _ensure_voice_call(row, owner, agent, config, now)
+        return _submit(row, config, credentials, owner, agent)
+    except OutboundRefusal as refusal:
+        if refusal.transient:
+            _abandon(row, budget, refusal.code)
+        raise
+
+
+def _abandon(row: dict[str, Any], budget: Any, reason: str) -> None:
+    current = _repo().get(str(row["id"])) or row
+    if current["state"] != "intent":
+        return
+    if current.get("voice_call_id"):
+        try:
+            from src.voice.lifecycle import finalize_call
+
+            finalize_call(str(current["voice_call_id"]), "failed", reason)
+        except Exception:
+            logger.warning("outbound call %s: the voice call row was not closed", row["id"], exc_info=True)
+    if current.get("reservation_id"):
+        try:
+            budget.release(str(current["reservation_id"]))
+        except Exception:
+            logger.warning("outbound call %s: the budget reservation was not released", row["id"], exc_info=True)
+    _repo().discard_intent(str(row["id"]))
+
+
+def _ensure_budget(row: dict[str, Any], budget: Any, model: str) -> dict[str, Any]:
+    if row.get("reservation_id"):
+        return row
+    bound = reservation_bound(model, int(row["conversation_limit_s"]))
+    reservation = budget.reserve(RESERVATION_KIND, bound, str(row["invocation_id"]))
+    if reservation is None:
+        _repo().submit_refused(
+            str(row["id"]),
+            "budget",
+            failure_result(str(row["id"]), "failed", "budget"),
+            _now(),
+        )
+        raise OutboundRefusal("budget", "the workflow budget cannot cover this call", transient=False)
+    updated = _repo().attach_budget(str(row["id"]), str(reservation), bound)
+    return updated or _repo().get(str(row["id"])) or row
+
+
+def _ensure_voice_call(
+    row: dict[str, Any], owner: dict[str, Any], agent: dict[str, Any], config: Any, now: datetime
+) -> dict[str, Any]:
+    if row.get("voice_call_id"):
+        return row
+    from src.repositories import agent_voice_settings_repo
+    from src.repositories.voice_calls_pg import AdmissionLimits
+    from src.voice.lifecycle import new_call_id
+
+    settings = agent_voice_settings_repo().get(str(agent["id"]))
+    snapshot = {
+        "model": config.model,
+        "api_version": config.api_version,
+        "voice_name": settings.get("voice_name") or config.default_voice,
+        "language": language_of(str(row["language"])),
+        "instruction_text": "",
+        "agent_name": agent.get("name") or agent.get("slug") or "",
+        "outbound": {"call_id": row["id"]},
+    }
+    limits = AdmissionLimits(
+        instance_max=config.max_concurrent_calls,
+        agent_max=config.agent_max_concurrent_calls,
+        max_call_seconds=int(row["conversation_limit_s"]),
+        agent_monthly_seconds=config.agent_monthly_minutes * 60,
+        user_daily_seconds=config.user_daily_minutes * 60,
+    )
+    admission = _voice_calls().admit(
+        call_id=new_call_id(),
+        agent_id=str(agent["id"]),
+        caller_user_id=str(owner["id"]),
+        channel="phone",
+        limits=limits,
+        now=now,
+        artifact=None,
+        config_snapshot=snapshot,
+        twilio_call_sid=None,
+        caller_number=str(row["to_e164"]),
+    )
+    if not admission.admitted or admission.row is None:
+        raise OutboundRefusal(
+            "line_busy", f"the voice line cannot take the call ({admission.reason or 'line_busy'})", transient=True
+        )
+    placement_deadline = now + timedelta(seconds=RINGING_TIMEOUT_S + QUEUE_WAIT_S)
+    conversation_deadline = placement_deadline + timedelta(seconds=int(row["conversation_limit_s"]) + HANGUP_GRACE_S)
+    updated = _repo().attach_voice_call(
+        str(row["id"]), str(admission.row["id"]), placement_deadline, conversation_deadline
+    )
+    return updated or _repo().get(str(row["id"])) or row
+
+
+def _submit(
+    row: dict[str, Any], config: Any, credentials: Any, owner: dict[str, Any], agent: dict[str, Any]
+) -> dict[str, Any]:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    repo = _repo()
+    base = public_base()
+    language = language_of(str(row["language"]))
+    token = secrets.token_urlsafe(32)
+    claims = {"call_id": str(row["voice_call_id"]), "call_sid": "", "account_sid": str(credentials.twilio_account_sid)}
+    twiml = twiml_connect_stream(
+        _ws_base(base) + STREAM_PATH,
+        {"token": token},
+        apology_text(language),
+        "cs-CZ" if language == "cs" else "en-US",
+    )
+    try:
+        coordination().kv_set(f"{STREAM_KEY_PREFIX}{token}", json.dumps(claims), ttl_s=STREAM_TOKEN_TTL_SECONDS)
+    except CoordinationUnavailable as exc:
+        raise OutboundRefusal(
+            "coordination_unavailable", "the call stream could not be prepared", transient=True
+        ) from exc
+    claimed = repo.claim_submit(str(row["id"]), _now())
+    if claimed is None:
+        return repo.get(str(row["id"])) or row
+    client = _twilio(credentials)
+    callback = f"{base}{STATUS_PATH}?oc={row['correlation_id']}"
+    try:
+        sid = client.create_call(
+            to=str(row["to_e164"]),
+            from_=str(row["caller_id"]),
+            twiml=twiml,
+            status_callback=callback,
+            timeout_s=RINGING_TIMEOUT_S,
+            time_limit_s=int(row["conversation_limit_s"]) + TIME_LIMIT_SLACK_S,
+        )
+    except TwilioRefused as exc:
+        return _refused(claimed, str(exc))
+    except TwilioUncertain:
+        logger.warning("outbound call %s: Twilio's answer is unknown; the call is not redialled", row["id"])
+        updated = repo.submit_unknown(str(row["id"]))
+        _audit_place(owner, agent, updated or claimed, None)
+        return updated or claimed
+    updated = repo.submit_accepted(str(row["id"]), sid)
+    _voice_calls().set_twilio_call_sid(str(row["voice_call_id"]), sid)
+    _audit_place(owner, agent, updated or claimed, sid)
+    current = repo.get(str(row["id"])) or claimed
+    if current.get("cancel_requested_at"):
+        hangup(current)
+    return repo.get(str(row["id"])) or current
+
+
+def _refused(row: dict[str, Any], reason: str) -> dict[str, Any]:
+    repo = _repo()
+    updated = repo.submit_refused(
+        str(row["id"]), "refused", failure_result(str(row["id"]), "failed", "refused"), _now()
+    )
+    if row.get("voice_call_id"):
+        try:
+            from src.voice.lifecycle import finalize_call
+
+            finalize_call(str(row["voice_call_id"]), "failed", "twilio_create_call_failed")
+        except Exception:
+            logger.warning("outbound call %s: the voice call row was not closed", row["id"], exc_info=True)
+    settle_reservation(updated or row, Decimal(0), final=True)
+    return updated or row
+
+
+def _audit_place(owner: dict[str, Any], agent: dict[str, Any], row: dict[str, Any], sid: str | None) -> None:
+    log_safe(
+        user_id=str(owner["id"]),
+        action="voice.outbound.place",
+        resource=f"voice_outbound_call:{row['id']}",
+        params={
+            "call_id": row["id"],
+            "agent_id": agent["id"],
+            "root_run_id": row["root_run_id"],
+            "step_run_id": row["step_run_id"],
+            "to": row["to_e164"],
+            "call_sid": sid,
+            "state": row["state"],
+        },
+        result="success" if sid else "unknown",
+    )
+
+
+def failure_result(call_id: str, outcome: str, provider_status: str) -> dict[str, Any]:
+    return {
+        "call_id": call_id,
+        "outcome": outcome,
+        "provider_status": provider_status,
+        "summary": None,
+        "quotes": [],
+        "transcript_url": None,
+        "duration_s": None,
+        "processing_failed": False,
+        "placement_uncertain": False,
+    }
+
+
+def _kick(row: dict[str, Any]) -> None:
+    from src.workflows.engine.jobs import kick_run
+
+    try:
+        kick_run(str(row["root_run_id"]))
+    except Exception:
+        logger.warning("outbound call %s: the workflow run was not woken", row["id"], exc_info=True)
+
+
+def quarantine(reason: str, params: dict[str, str]) -> None:
+    log_safe(
+        user_id=None,
+        action="voice.outbound.quarantine",
+        resource=f"twilio_call:{str(params.get('CallSid', ''))[:40]}",
+        params={
+            "reason": reason,
+            "call_sid": str(params.get("CallSid", ""))[:40],
+            "call_status": str(params.get("CallStatus", ""))[:20],
+        },
+        result="denied",
+    )
+
+
+def bind_sid(row: dict[str, Any], sid: str) -> dict[str, Any] | None:
+    updated = _repo().bind_sid(str(row["id"]), sid)
+    if updated is None:
+        return None
+    if row.get("voice_call_id"):
+        _voice_calls().set_twilio_call_sid(str(row["voice_call_id"]), sid)
+    return updated
+
+
+def on_status(correlation: str, params: dict[str, str]) -> str:
+    repo = _repo()
+    sid = str(params.get("CallSid", ""))
+    row = repo.get_by_correlation(correlation) if correlation else None
+    if row is None or not _CALL_SID.fullmatch(sid):
+        quarantine("uncorrelated", params)
+        return "quarantined"
+    try:
+        destination = normalize_e164(str(params.get("To", "")))
+    except ValueError:
+        destination = ""
+    if destination != row["to_e164"]:
+        quarantine("destination_mismatch", params)
+        return "quarantined"
+    if row.get("twilio_call_sid") and row["twilio_call_sid"] != sid:
+        quarantine("sid_mismatch", params)
+        return "quarantined"
+    if row.get("twilio_call_sid") is None and bind_sid(row, sid) is None:
+        quarantine("sid_mismatch", params)
+        return "quarantined"
+    return apply_status(repo.get(str(row["id"])) or row, str(params.get("CallStatus", "")), params)
+
+
+def _hangup_pending(row: dict[str, Any]) -> bool:
+    return bool(row.get("cancel_requested_at") and row.get("twilio_call_sid") and not row.get("hangup_confirmed_at"))
+
+
+def apply_status(row: dict[str, Any], status: str, params: dict[str, str] | None = None) -> str:
+    repo = _repo()
+    now = _now()
+    if _hangup_pending(row):
+        hangup(row)
+    if status in STATE_FOR_STATUS:
+        repo.advance(str(row["id"]), STATE_FOR_STATUS[status], provider_status=status, now=now)
+        return "advanced"
+    if status in TWILIO_TERMINAL:
+        seconds = _seconds((params or {}).get("CallDuration"))
+        repo.advance(str(row["id"]), "ended", provider_status=status, now=now, call_seconds=seconds)
+        current = repo.get(str(row["id"])) or row
+        enqueue_result(current)
+        _kick(current)
+        return "ended"
+    repo.note_status(str(row["id"]), status[:40])
+    return "noted"
+
+
+def _seconds(raw: str | None) -> int | None:
+    try:
+        value = int(raw or "")
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
+def enqueue_result(row: dict[str, Any]) -> None:
+    from src.repositories import jobs_repo
+
+    if row["state"] in ("done", "failed", "cancelled"):
+        return
+    jobs_repo().enqueue(
+        RESULT_JOB_KIND,
+        {"call_id": str(row["id"])},
+        idempotency_key=f"{RESULT_JOB_KIND}:{row['id']}",
+        max_attempts=RESULT_JOB_MAX_ATTEMPTS,
+    )
+    _repo().mark_result_enqueued(str(row["id"]), _now())
+
+
+def bind_stream(voice_call_id: str, call_sid: str) -> dict[str, Any] | None:
+    repo = _repo()
+    row = repo.get_by_voice_call_id(voice_call_id)
+    if row is None or row.get("cancel_requested_at") or row["state"] in ("done", "failed", "cancelled"):
+        return None
+    if row.get("twilio_call_sid") and row["twilio_call_sid"] != call_sid:
+        return None
+    if row.get("twilio_call_sid") is None and bind_sid(row, call_sid) is None:
+        return None
+    voice = _voice_calls().get(voice_call_id)
+    if voice is None or voice.get("state") != "ringing" or voice.get("twilio_call_sid") != call_sid:
+        return None
+    return voice
+
+
+def on_session_connected(voice_call_id: str) -> None:
+    row = _repo().get_by_voice_call_id(voice_call_id)
+    if row is not None:
+        _repo().advance(str(row["id"]), "in_progress", provider_status="in-progress", now=_now())
+
+
+def on_voice_call_finalized(voice_call_id: str) -> None:
+    repo = _repo()
+    row = repo.get_by_voice_call_id(voice_call_id)
+    if row is None or row["state"] in ("intent", "submitting", "done", "failed", "cancelled"):
+        return
+    updated = repo.advance(str(row["id"]), "ended", now=_now()) or row
+    updated = repo.get(str(row["id"])) or updated
+    if updated["state"] in ("ended", "result_pending"):
+        enqueue_result(updated)
+        _kick(updated)
+
+
+def hangup(row: dict[str, Any]) -> bool:
+    sid = row.get("twilio_call_sid")
+    if not sid:
+        return False
+    client = _client()
+    if client is None:
+        return False
+    try:
+        done = bool(client.hangup(str(sid)))
+    except Exception:
+        logger.warning("outbound call %s: hang-up failed; retried by the sweep", row["id"], exc_info=True)
+        return False
+    if done and row.get("cancel_requested_at"):
+        confirmed = _repo().confirm_hangup(str(row["id"]), _now())
+        _close_voice_call(row, "failed", "cancelled")
+        if confirmed is not None:
+            _kick(confirmed)
+    return done
+
+
+def _close_voice_call(row: dict[str, Any], state: str, reason: str) -> None:
+    voice_id = row.get("voice_call_id")
+    if not voice_id:
+        return
+    from src.voice.lifecycle import finalize_call, request_stop
+
+    voice = _voice_calls().get(str(voice_id))
+    if voice is None or voice.get("state") not in ("ringing", "connected"):
+        return
+    expires = voice.get("lease_expires_at")
+    try:
+        if isinstance(expires, datetime) and expires > _now():
+            request_stop(str(voice_id), state, reason)
+        else:
+            finalize_call(str(voice_id), state, reason)
+    except Exception:
+        logger.warning("outbound call %s: the voice call was not closed", row["id"], exc_info=True)
+
+
+def request_cancel(row: dict[str, Any]) -> bool:
+    repo = _repo()
+    now = _now()
+    if row["state"] in ("done", "failed", "cancelled"):
+        return True
+    marked = repo.request_cancel(str(row["id"]), now) or row
+    log_safe(
+        user_id=str(row["owner_user_id"]),
+        action="voice.outbound.cancel",
+        resource=f"voice_outbound_call:{row['id']}",
+        params={"call_id": row["id"], "state": marked["state"], "root_run_id": row["root_run_id"]},
+        result="requested",
+    )
+    if marked["state"] == "intent":
+        cancelled = repo.confirm_cancelled_unplaced(str(row["id"]), now)
+        if cancelled is not None:
+            _close_voice_call(marked, "failed", "cancelled")
+            return True
+        marked = repo.get(str(row["id"])) or marked
+    if marked["state"] in ("ended", "result_pending"):
+        return True
+    if not marked.get("twilio_call_sid"):
+        return False
+    return hangup(marked)
+
+
+def observe(row: dict[str, Any]) -> dict[str, Any]:
+    reconcile(row)
+    current = _repo().get(str(row["id"])) or row
+    return current
+
+
+def reconcile(row: dict[str, Any], now: datetime | None = None) -> None:
+    now = now or _now()
+    state = row["state"]
+    if _hangup_pending(row) and hangup(row):
+        return
+    if state in ("done", "failed", "cancelled", "intent", "submitting"):
+        return
+    if state == "placement_unknown" and _past(row.get("placement_deadline_at"), now):
+        _degrade_unknown(row)
+        return
+    if state in ("queued", "ringing") and _past(row.get("placement_deadline_at"), now):
+        _give_up_placement(row)
+        return
+    if state == "in_progress" and _past(row.get("conversation_deadline_at"), now):
+        _end_conversation(row)
+        return
+    if state in ("queued", "ringing", "in_progress") and row.get("twilio_call_sid"):
+        if now - row["updated_at"] >= timedelta(seconds=POLL_AFTER_S):
+            _poll(row)
+        return
+    if state in ("ended", "result_pending"):
+        if _past(row.get("post_processing_deadline_at"), now):
+            from src.voice.outbound_result import publish_degraded
+
+            publish_degraded(row, "post_processing_timeout")
+            return
+        if row.get("result_job_enqueued_at") is None or now - row["updated_at"] >= timedelta(seconds=POLL_AFTER_S):
+            enqueue_result(row)
+
+
+def _past(moment: datetime | None, now: datetime) -> bool:
+    return moment is not None and now >= moment
+
+
+def _poll(row: dict[str, Any]) -> None:
+    client = _client()
+    if client is None:
+        return
+    try:
+        info = client.get_call(str(row["twilio_call_sid"]))
+    except Exception:
+        logger.warning("outbound call %s: Twilio could not be asked for the call status", row["id"], exc_info=True)
+        return
+    status = str(info.get("CallStatus") or "")
+    fresh = _repo().get(str(row["id"])) or row
+    apply_status(fresh, status, {"CallDuration": info.get("CallDuration") or ""})
+    if status in TWILIO_TERMINAL:
+        _finish_voice_call_from_status(fresh, status)
+
+
+def _finish_voice_call_from_status(row: dict[str, Any], status: str) -> None:
+    _close_voice_call(row, "ended" if status == "completed" else "failed", f"twilio_{status}")
+
+
+def _give_up_placement(row: dict[str, Any]) -> None:
+    if row.get("twilio_call_sid"):
+        client = _client()
+        try:
+            if client is not None:
+                client.hangup(str(row["twilio_call_sid"]))
+        except Exception:
+            logger.warning("outbound call %s: hang-up of an unanswered call failed", row["id"], exc_info=True)
+            return
+    _repo().advance(str(row["id"]), "ended", provider_status="timeout_canceled", now=_now())
+    _close_voice_call(row, "failed", "placement_timeout")
+    current = _repo().get(str(row["id"])) or row
+    enqueue_result(current)
+
+
+def _end_conversation(row: dict[str, Any]) -> None:
+    client = _client()
+    if row.get("twilio_call_sid") and client is not None:
+        try:
+            client.hangup(str(row["twilio_call_sid"]))
+        except Exception:
+            logger.warning("outbound call %s: hang-up at the time limit failed", row["id"], exc_info=True)
+            return
+    _repo().advance(str(row["id"]), "ended", provider_status="time_limit", now=_now())
+    _close_voice_call(row, "ended", "time_limit")
+    current = _repo().get(str(row["id"])) or row
+    enqueue_result(current)
+
+
+def _degrade_unknown(row: dict[str, Any]) -> None:
+    from src.voice.outbound_result import publish_degraded
+
+    _repo().request_cancel(str(row["id"]), _now())
+    publish_degraded(row, "placement_unknown", placement_uncertain=True)
+
+
+def settle_reservation(row: dict[str, Any], actual: Decimal | None, *, final: bool) -> None:
+    reservation = row.get("reservation_id")
+    if not reservation:
+        return
+    from src.repositories import workflow_budget_repo
+
+    budgets = workflow_budget_repo()
+    try:
+        if final and actual is not None:
+            budgets.settle(str(reservation), actual)
+            _repo().mark_cost_settled(str(row["id"]), _now())
+        else:
+            budgets.mark_unknown(str(reservation))
+    except Exception:
+        logger.warning("outbound call %s: the budget reservation was not settled", row["id"], exc_info=True)
+
+
+def outbound_instruction(snapshot: dict[str, Any], agent_name: str, language: str) -> str | None:
+    context = _context(snapshot)
+    if context is None:
+        return None
+    row, owner_name = context
+    return compose_instruction(
+        agent_name=agent_name,
+        owner_name=owner_name,
+        language=language,
+        questions=[str(q) for q in row["questions"]],
+        brief=str(row["brief"]),
+    )
+
+
+def outbound_opening_turn(snapshot: dict[str, Any], agent_name: str, language: str) -> str | None:
+    context = _context(snapshot)
+    if context is None:
+        return None
+    _row, owner_name = context
+    return opening_turn(language, agent_name, owner_name)
+
+
+def _context(snapshot: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
+    from src.repositories import users_repo
+
+    call_id = (snapshot.get("outbound") or {}).get("call_id")
+    if not call_id:
+        return None
+    row = _repo().get(str(call_id))
+    if row is None:
+        return None
+    owner = users_repo().get_by_id(row["owner_user_id"]) or {}
+    return row, str(owner.get("name") or owner.get("email") or "the workflow owner")
+
+
+def sweep(now: datetime | None = None) -> int:
+    from src.voice.outbound_result import reconcile_costs
+
+    now = now or _now()
+    repo = _repo()
+    handled = 0
+    seen: set[str] = set()
+    for row in [*repo.cancel_pending(50), *repo.open_calls(100)]:
+        if row["id"] in seen:
+            continue
+        seen.add(row["id"])
+        try:
+            reconcile(row, now)
+            handled += 1
+        except Exception:
+            logger.exception("voice sweep: reconciling outbound call %s failed", row.get("id"))
+    try:
+        reconcile_costs(now)
+    except Exception:
+        logger.exception("voice sweep: reconciling outbound call costs failed")
+    return handled
