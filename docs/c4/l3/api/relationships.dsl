@@ -475,7 +475,8 @@ apiOpsExport -> wkRuntime "Queues the first run and manual runs as ops-export jo
 apiIssues -> apiNotify "Mirrors reports and comments to the tracker" "in-process"
 apiIssues -> apiConfig "Support intake and push secrets" "in-process"
 apiIssues -> stateDisk "Attachments and screenshots" "File"
-apiIssues -> appState "issue_reports and comments" "SQL"
+apiIssues -> appState "issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric" "SQL"
+apiIssues -> wkProductJobs "Queues an issue-triage job with each new report while a rubric is on" "job queue"
 
 apiPushDevices -> appState "Device bindings, delivery ledger and signing keys in the vault" "SQL"
 apiPushDevices -> apiConfig "push.apns settings and the push_notifications switch" "in-process"

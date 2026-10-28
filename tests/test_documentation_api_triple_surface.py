@@ -2348,9 +2348,9 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/issue-triage/rubric": (
         "the issue triage rubric decides which issue reports leave the instance for the support tracker; "
-        "CLI-reachable via `agnes admin issue rubric show|set`, deliberately never MCP-exposed on the reasoning "
-        "of the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md: a tool that lets a "
-        "prompt-injected session re-point which reports reach an outside service is an exfiltration seam"
+        "CLI-reachable via `agnes admin issue rubric show|set` and deliberately not an MCP tool: a write would let "
+        "a prompt-injected session re-point which reports reach an outside service, and GET and PUT share this one "
+        "path. A read-only tool can join the responder tools of a later wave as its own cohort row"
     ),
     "/api/admin/support-secrets": (
         "support-mirror shared secrets presence/source (never a value) - "

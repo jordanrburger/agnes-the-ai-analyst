@@ -1700,13 +1700,14 @@ The admin routes of the ops export (status, run now, hand setup, the write-only 
 
 *Component · FastAPI*
 
-Report-a-problem REST with attachments, mirrored to an external tracker, the inbound /api/support/changes receiver and the support secret endpoints. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once every change it applies is durable, and with per-change results names each change it refused and each it ignored.
+Report-a-problem REST with attachments, mirrored to an external tracker (while an issue triage rubric is on, only reports assigned to the support tracker, set through the admin rubric endpoint), the inbound /api/support/changes receiver and the support secret endpoints. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once every change it applies is durable, and with per-change results names each change it refused and each it ignored.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Mirrors reports and comments to the tracker [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Support intake and push secrets [in-process]
   - → `stateDisk` Instance data disk — Attachments and screenshots [File]
-  - → `appState` App state — issue_reports and comments [SQL]
+  - → `appState` App state — issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric [SQL]
+  - → `wkProductJobs` Agent, support, voice and wallet jobs — Queues an issue-triage job with each new report while a rubric is on [job queue]
 - Used by:
   - ← `supportTracker` Support tracker — Status changes of mirrored reports [HTTPS + shared secret]
   - ← `cliMcp` Stdio MCP server — Issue tools [HTTPS]
@@ -2310,7 +2311,7 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
   - → `apiNotify` Notifications and operator mirrors — Retries undelivered support reports and comments [in-process]
   - → `wkLlmClient` LLM extraction client — Voice-call summary [in-process]
   - → `apiWalletAccess` Paid access adapters — Reconciles purchased access [in-process]
-  - → `appState` App state — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
+  - → `appState` App state — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, issue_triage and issue_responder_moves, wallet and voice call rows [SQL]
   - → `evmChain` EVM chain (Base) — Reconciles purchases against the chain [JSON-RPC over HTTPS]
   - → `x402Network` x402 merchants and discovery — Refreshes the x402 discovery catalog [HTTPS]
   - → `apiWalletPayments` Agent wallet payments — Wallet reconcile, purchased-access notices and the x402 catalog sync [in-process]
@@ -2318,6 +2319,7 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
   - → `gwAgentRuns` Agent runs — Agent job turns and the agent-job sweep [in-process]
   - → `slack` Slack — Direct message with a conversation title and link for an unattended agent post [HTTPS]
 - Used by:
+  - ← `apiIssues` Issue reports and support mirror — Queues an issue-triage job with each new report while a rubric is on [job queue]
   - ← `apiWalletApi` Agent wallet API — Queues wallet-catalog-sync on demand [job queue]
   - ← `apiVoice` Voice calls — Queues the post-call summary and the sweep [job queue]
   - ← `gwAgentRuns` Agent runs — Queues agent_run jobs [job queue]
@@ -3162,7 +3164,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger [SQL]
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
   - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
-  - ← `apiIssues` Issue reports and support mirror — issue_reports and comments [SQL]
+  - ← `apiIssues` Issue reports and support mirror — issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric [SQL]
   - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger and signing keys in the vault [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
   - ← `apiWalletApi` Agent wallet API — Wallet and finance tables [SQL]
@@ -3187,7 +3189,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
   - ← `wkPush` Push delivery — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
-  - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
+  - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, issue_triage and issue_responder_moves, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkWorkflowWatcher` Workflow watcher — Watch items, the failure streak reset, workflow pause and deputy lookups [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]

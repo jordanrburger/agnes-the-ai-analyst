@@ -189,9 +189,12 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     assert resp.status_code == 200, resp.text
     columns = {str(c).lower() for c in resp.json()["columns"]}
     assert not {c for c in columns if "responder" in c or "triage" in c or c in {"state", "confidence", "set_by"}}
-    for sql in (
-        "SELECT * FROM issue_triage",
-        "SELECT * FROM issue_responder_moves",
-        f"SELECT i.number FROM {ISSUES_ID} i JOIN issue_triage t ON t.issue_id = i.id",
+    for table, key in (
+        ("issue_triage", "issue_id"),
+        ("issue_responder_moves", "issue_id"),
+        ("issue_triage_rubric", "id"),
     ):
-        assert _query(seeded_app_both, token, sql).status_code != 200, sql
+        sql = f"SELECT i.number FROM {ISSUES_ID} i JOIN {table} t ON t.{key} = i.id"
+        refused = _query(seeded_app_both, token, sql)
+        assert refused.status_code != 200, sql
+        assert table in refused.text, refused.text

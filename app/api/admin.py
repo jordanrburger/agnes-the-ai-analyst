@@ -7317,6 +7317,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Admin count. OFF by default. Takes effect on the next queue check."
             ),
         },
+        "issue_triage": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_triage", False),
+            "hint": (
+                "Issue reports wait for triage and only those assigned to the support tracker are sent there, "
+                "once an admin switches a rubric on with `agnes admin issue rubric set`. OFF by default. "
+                "Takes effect on the next report."
+            ),
+        },
         "issue_reply_follow_up": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reply_follow_up", False),
