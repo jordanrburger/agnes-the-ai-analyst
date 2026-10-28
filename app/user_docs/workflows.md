@@ -307,7 +307,7 @@ owner or an active deputy.
 agnes workflow approvals
 ```
 
-lists what is waiting for you, and each approval you can give also appears in your Inbox under "Needs you", linking to the workflow's **Waiting for you** tab (for an approval routed to the owner, the owner and the active deputies get it; the item closes once someone decides, or the approval expires or is cancelled). Approving or rejecting is done in the web app, by you in your own signed-in
+lists what is waiting for you, and each approval you can give also appears in your Inbox under "Needs you", linking to a page for just that approval, which you can open even when you cannot open the workflow itself (for an approval routed to the owner, the owner and the active deputies get it; the item closes once someone decides, or the approval expires or is cancelled). The page shows where it goes and exactly what is sent, with Approve and Reject; once it is decided, expired or cancelled it only says how it ended. Approving does not mean the action was already sent: the workflow sends it when its run continues. Approving or rejecting is done in the web app, by you in your own signed-in
 session; the command line, your agent and tokens can only list. You approve exactly the content you were shown:
 if it changes, the approval no longer matches and you are asked again. An approval that is not answered in
 72 hours expires and never approves.

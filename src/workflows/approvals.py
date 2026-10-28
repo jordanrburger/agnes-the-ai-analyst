@@ -279,6 +279,10 @@ def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, r
         logger.warning("the owner could not be told about a denied approval", exc_info=True)
 
 
+def approval_url(approval_id: str) -> str:
+    return f"/workflow-approvals/{approval_id}"
+
+
 def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
     from app.notifications import coordination, inbox_envelope, notify_channel
     from src.repositories import workflow_approvals_repo, workflow_authority_repo
@@ -298,7 +302,7 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
         "kind": APPROVAL_KIND,
         "title": "A workflow action waits for your approval",
         "body": f"Step {ctx.step_name}",
-        "url": f"/workflows/{ctx.artifact_id}?tab=approvals",
+        "url": approval_url(str(row["id"])),
         "event_key": f"workflow-approval:{row['id']}:open",
         "target_type": APPROVAL_TARGET,
         "target_id": str(row["id"]),
@@ -805,6 +809,49 @@ def list_pending(user_id: str, limit: int = 100, artifact_id: str | None = None)
     rows = repo.pending_for_user(user_id, _now(), limit, artifact_id)
     contexts = repo.context_for([r["id"] for r in rows])
     return [item_view(r, contexts.get(r["id"])) for r in rows]
+
+
+def effective_state(row: Mapping[str, Any], now: datetime) -> str:
+    if row["state"] in ("pending", "approved") and row["expires_at"] <= now:
+        return "expired"
+    return str(row["state"])
+
+
+def visible_to(row: Mapping[str, Any], context: Mapping[str, Any] | None, user_id: str, now: datetime) -> bool:
+    if row["policy"] != "person":
+        return False
+    if row["assignee_user_id"] is not None:
+        return str(row["assignee_user_id"]) == user_id
+    artifact_id = (context or {}).get("artifact_id")
+    if not row["owner_routed"] or artifact_id is None:
+        return False
+    from src.repositories import workflow_authority_repo, workflows_repo
+
+    workflow = workflows_repo().get(str(artifact_id))
+    if workflow is None:
+        return False
+    if workflow.get("owner_user_id") == user_id:
+        return True
+    return workflow_authority_repo().is_active_deputy(str(artifact_id), user_id, now)
+
+
+def view_approval(approval_id: str, user_id: str) -> dict[str, Any]:
+    from src.repositories import artifacts_repo, workflow_approvals_repo
+
+    repo = workflow_approvals_repo()
+    row = repo.get(approval_id)
+    if row is None:
+        raise NotEligible("no such approval")
+    context = repo.context_for([approval_id]).get(approval_id)
+    now = _now()
+    if context is None or not visible_to(row, context, user_id, now):
+        raise NotEligible("no such approval")
+    state = effective_state(row, now)
+    view = item_view(row, context)
+    if state != "pending":
+        view["content"] = None
+    artifact = artifacts_repo().get(str(context["artifact_id"])) if context.get("artifact_id") else None
+    return {**view, "state": state, "workflow_title": (artifact or {}).get("title")}
 
 
 def decide_by_person(

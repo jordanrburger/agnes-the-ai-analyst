@@ -268,9 +268,11 @@ class WorkflowApprovalsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT a.*, w.owner_user_id AS workflow_owner FROM workflow_approvals a "
-                        "JOIN workflow_runs r ON r.id = a.root_run_id "
-                        "JOIN workflows w ON w.artifact_id = r.artifact_id WHERE a.id = :id FOR UPDATE OF a"
+                        "SELECT a.*, w.owner_user_id AS workflow_owner, ir.artifact_id AS invocation_artifact_id "
+                        "FROM workflow_approvals a "
+                        "JOIN workflow_invocations i ON i.id = a.invocation_id "
+                        "JOIN workflow_runs ir ON ir.id = i.run_id "
+                        "JOIN workflows w ON w.artifact_id = ir.artifact_id WHERE a.id = :id FOR UPDATE OF a"
                     ),
                     {"id": approval_id},
                 )
@@ -279,7 +281,11 @@ class WorkflowApprovalsPgRepository:
             )
             if row is None:
                 raise ApprovalClosed("no such approval")
-            if row["state"] != "pending" or row["expires_at"] <= now:
+            expired_now = conn.execute(
+                sa.text("SELECT expires_at <= clock_timestamp() FROM workflow_approvals WHERE id = :id"),
+                {"id": approval_id},
+            ).scalar()
+            if row["state"] != "pending" or row["expires_at"] <= now or expired_now:
                 raise ApprovalClosed("the approval is no longer open")
             if via != row["policy"]:
                 raise NotEligible(f"a {row['policy']} approval is decided by {row['policy']}, not {via}")
@@ -428,10 +434,10 @@ class WorkflowApprovalsPgRepository:
         return bool(
             conn.execute(
                 sa.text(
-                    "SELECT 1 FROM workflow_deputies d JOIN workflow_runs r ON r.artifact_id = d.artifact_id "
-                    "WHERE r.id = :root AND d.deputy_user_id = :user AND d.ends_at > clock_timestamp()"
+                    "SELECT 1 FROM workflow_deputies d WHERE d.artifact_id = :artifact "
+                    "AND d.deputy_user_id = :user AND d.ends_at > clock_timestamp()"
                 ),
-                {"root": approval["root_run_id"], "user": user_id},
+                {"artifact": approval["invocation_artifact_id"], "user": user_id},
             ).first()
         )
 
@@ -488,14 +494,13 @@ class WorkflowApprovalsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT a.* FROM workflow_approvals a JOIN workflow_runs r ON r.id = a.root_run_id "
+                    "SELECT a.* FROM workflow_approvals a JOIN workflow_invocations i ON i.id = a.invocation_id "
+                    "JOIN workflow_runs r ON r.id = i.run_id "
                     "JOIN workflows w ON w.artifact_id = r.artifact_id WHERE a.state = 'pending' "
                     "AND a.policy = 'person' AND a.expires_at > :now AND (a.assignee_user_id = :user OR "
                     "(a.owner_routed AND (w.owner_user_id = :user OR EXISTS (SELECT 1 FROM workflow_deputies d "
                     "WHERE d.artifact_id = w.artifact_id AND d.deputy_user_id = :user "
-                    "AND d.ends_at > :now)))) AND (CAST(:artifact AS VARCHAR) IS NULL OR EXISTS (SELECT 1 FROM "
-                    "workflow_invocations i JOIN workflow_runs ir ON ir.id = i.run_id WHERE i.id = a.invocation_id "
-                    "AND ir.artifact_id = :artifact)) "
+                    "AND d.ends_at > :now)))) AND (CAST(:artifact AS VARCHAR) IS NULL OR r.artifact_id = :artifact) "
                     "ORDER BY a.created_at LIMIT :limit"
                 ),
                 {"user": user_id, "now": now, "limit": limit, "artifact": artifact_id},

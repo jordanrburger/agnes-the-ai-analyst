@@ -386,10 +386,24 @@ or deny with a reason; anything malformed or failed denies. A denial stops the a
 `person` approvals are decided in the web app by the named person, or by the owner or an active deputy when
 the approval is owner-routed; the decision names the `payload_hash` the person reviewed. A stage opens only
 after the previous one approved. When a `person` stage opens, the named person (or, owner-routed, the owner and
-every active deputy) gets a `workflow_approval` notification in "Needs you" linking to the workflow's Waiting for
-you tab; a decision resolves it at once and the sweep resolves the rest once the row is no longer pending or has
+every active deputy) gets a `workflow_approval` notification in "Needs you" linking to the approval's own page,
+`/workflow-approvals/<id>`, which needs no access to the workflow (the notifications API derives that link from the
+notice's `target_id`, so notices stored with the older workflow-tab link open it too); a decision resolves it at once and the sweep resolves the rest once the row is no longer pending or has
 expired. The approval itself shows the exact content taken from the waiting step. Approving and rejecting are
 interactive-session only on purpose.
+
+`GET /api/workflow-approvals/{id}` (`app/api/workflow_approvals.py`, `approvals.view_approval`) returns one
+approval to exactly the people `approvals.visible_to` names, checked before anything is read: the named assignee
+and nobody else when there is one (not the owner, not a deputy), otherwise, for an owner-routed approval, the
+owner or an active deputy of the workflow the invocation belongs to. That is the scope `notify_approvers`,
+`decide_by_person`, the repository's eligibility check and `pending_for_user` all use, so for a nested workflow
+the child's deputies, not the root's, are asked. Anyone else, and a missing id, get the same `404`. The state is
+effective: a pending row past `expires_at` reads `expired` before the sweep runs, and `content` is returned only
+while the state is `pending`. `workflow_url` is the workflow tab only when the reader may open the workflow
+(read level, or an active deputy of an artifact that is not in the trash), else null. `content` is checked against
+`payload_hash` for the payload only; the destination and evidence digests in it are shown as stored, so do not
+describe the whole object as verified. Deciding compares `expires_at` with the database clock after the locks are
+taken, so a request that waited on a lock across the deadline is refused.
 
 Human tasks: a `human` step is run by `HumanStepExecutor` (`src/workflows/human_tasks.py`), installed next to
 the agent executor in the `workflow-run` job. The first pass opens one row in `workflow_human_tasks` for the

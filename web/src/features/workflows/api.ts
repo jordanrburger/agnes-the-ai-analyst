@@ -14,6 +14,7 @@ import type {
   WorkflowHandover,
   WorkflowApproval,
   WorkflowApprovalDecision,
+  WorkflowApprovalDetail,
   WorkflowTask,
   WorkflowTaskAnswered,
   WorkflowListItem,
@@ -281,6 +282,12 @@ export function workflowsApi(api: ApiClient) {
           }),
         )
       ).data,
+    approval: (approvalId: string): Promise<WorkflowApprovalDetail> =>
+      unwrap(
+        api.GET('/api/workflow-approvals/{approval_id}', {
+          params: { path: { approval_id: approvalId } },
+        }),
+      ),
     decideApproval: (
       approvalId: string,
       decision: 'approve' | 'reject',
