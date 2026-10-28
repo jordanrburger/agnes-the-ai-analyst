@@ -960,6 +960,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "workflow_resume": "Resume A Workflow",
     "workflow_consent_grant": "Grant A Workflow Consent",
     "workflow_consent_revoke": "Revoke A Workflow Consent",
+    "workflow_runs_summary": "Summarize Workflow Runs",
     "workflow_deputy_set": "Name A Workflow Deputy",
     "workflow_handover": "Hand Over A Workflow",
     "workflow_reconcile": "Set A Workflow Action Outcome",

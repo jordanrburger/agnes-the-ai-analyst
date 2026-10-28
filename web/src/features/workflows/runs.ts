@@ -232,13 +232,13 @@ export function money(value: string): string {
 export function summaryFacts(summary: RunsSummary): StripFact[] {
   return [
     { label: 'Runs', value: String(summary.runs) },
-    { label: 'Steps executed', value: String(summary.steps_executed) },
+    { label: 'Steps run', value: String(summary.steps_executed) },
     {
       label: 'Total cost',
-      value: summary.includes_reserved
-        ? `${money(summary.total_usd)} incl. reserved`
-        : money(summary.total_usd),
-      hint: 'The cost of the runs created in this period over their whole life, reserved amounts included.',
+      value: money(summary.total_usd),
+      hint: summary.includes_reserved
+        ? 'The cost of the runs started in this period. Includes money set aside for steps still running.'
+        : 'The cost of the runs started in this period.',
     },
     {
       label: 'Average per run',

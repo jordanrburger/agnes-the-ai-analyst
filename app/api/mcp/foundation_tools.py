@@ -14122,7 +14122,9 @@ def register_foundation_tools(
         return await _artifact_call("get", f"/api/workflows?limit={int(limit)}")
 
     @tool(read_only=True, title="Show A Workflow")
-    async def workflow_show(artifact_id: str, version: int | None = None, versions_before: int | None = None) -> dict:
+    async def workflow_show(
+        artifact_id: str, version: int | None = None, versions_before: int | None = None
+    ) -> dict:
         """Read a workflow: its versions, whether it is paused, and one version's definition as YAML.
 
         Args:
@@ -14136,9 +14138,7 @@ def register_foundation_tools(
         ``GET /api/workflows/{id}`` and ``agnes workflow show``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        query = {
-            k: int(v) for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None
-        }
+        query = {k: int(v) for k, v in {"version": version, "versions_before": versions_before}.items() if v is not None}
         suffix = f"?{urlencode(query)}" if query else ""
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}{suffix}")
 
@@ -14287,7 +14287,7 @@ def register_foundation_tools(
             "get", f"/api/workflows/{_path_segment(artifact_id)}/runs?{urlencode(query, doseq=True)}"
         )
 
-    @tool(read_only=True, title="Summarise Workflow Runs")
+    @tool(read_only=True, title="Summarize Workflow Runs")
     async def workflow_runs_summary(
         artifact_id: str,
         since: str | None = None,

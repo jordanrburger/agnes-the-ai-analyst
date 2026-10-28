@@ -27,7 +27,7 @@ export const GROUP_LABEL: Record<RunGroup, string> = {
 }
 
 export const DEFAULT_DAYS = 30
-export const MAX_WINDOW_DAYS = 366
+export const MAX_RANGE_DAYS = 365
 
 export interface RunFilters {
   view: RunView
@@ -49,36 +49,34 @@ export function formatDay(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
-export function defaultRange(today: Date = new Date()): {
-  since: string
-  until: string
-} {
-  return {
-    since: formatDay(
-      new Date(today.getFullYear(), today.getMonth(), today.getDate() - DEFAULT_DAYS),
-    ),
-    until: formatDay(today),
-  }
+export function today(): string {
+  return formatDay(new Date())
+}
+
+export function daysBefore(day: string, days: number): string {
+  const [year, month, date] = day.split('-').map(Number) as [number, number, number]
+  return formatDay(new Date(year, month - 1, date - days))
+}
+
+export function defaultRange(day: string = today()): { since: string; until: string } {
+  return { since: daysBefore(day, DEFAULT_DAYS - 1), until: day }
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
-export function parseFilters(
-  search: Record<string, unknown>,
-  today: Date = new Date(),
-): RunFilters {
+export function parseFilters(search: Record<string, unknown>, day: string = today()): RunFilters {
   const view: RunView = search.mode === 'live' || search.mode === 'test' ? search.mode : 'all'
   const named = typeof search.status === 'string' ? search.status.split(',') : []
   const groups = RUN_GROUPS.filter((group) => named.includes(group))
-  const fallback = defaultRange(today)
+  const fallback = defaultRange(day)
   const since = typeof search.since === 'string' && DAY.test(search.since) ? search.since : ''
   const until = typeof search.until === 'string' && DAY.test(search.until) ? search.until : ''
   const range = since && until && since <= until ? { since, until } : fallback
   return { view, groups, ...range }
 }
 
-export function isDefault(filters: RunFilters, today: Date = new Date()): boolean {
-  const range = defaultRange(today)
+export function isDefault(filters: RunFilters, day: string = today()): boolean {
+  const range = defaultRange(day)
   return (
     filters.view === 'all' &&
     filters.groups.length === 0 &&
@@ -87,11 +85,8 @@ export function isDefault(filters: RunFilters, today: Date = new Date()): boolea
   )
 }
 
-export function searchParams(
-  filters: RunFilters,
-  today: Date = new Date(),
-): Record<string, string> {
-  const range = defaultRange(today)
+export function searchParams(filters: RunFilters, day: string = today()): Record<string, string> {
+  const range = defaultRange(day)
   const params: Record<string, string> = {}
   if (filters.view !== 'all') params.mode = filters.view
   if (filters.groups.length > 0) params.status = filters.groups.join(',')
@@ -108,13 +103,16 @@ function localMidnight(day: string): Date {
 }
 
 export function windowInstants(since: string, until: string): { since: string; until: string } {
-  const start = localMidnight(since)
-  const end = localMidnight(dayAfter(until))
-  const floor = new Date(end.getTime() - MAX_WINDOW_DAYS * 86_400_000)
   return {
-    since: (start < floor ? floor : start).toISOString(),
-    until: end.toISOString(),
+    since: localMidnight(since).toISOString(),
+    until: localMidnight(dayAfter(until)).toISOString(),
   }
+}
+
+export function rangeTooLong(filters: Pick<RunFilters, 'since' | 'until'>): boolean {
+  const start = localMidnight(filters.since)
+  const end = localMidnight(dayAfter(filters.until))
+  return Math.round((end.getTime() - start.getTime()) / 86_400_000) > MAX_RANGE_DAYS
 }
 
 export function runQuery(filters: RunFilters): RunQuery {

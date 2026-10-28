@@ -1,10 +1,11 @@
 import {
   FacetChips,
   FacetFilter,
-  Segmented,
+  ViewTabs,
   useFacetMenu,
   type Facet,
   type FacetSelection,
+  type ViewTab,
 } from '../../patterns'
 import {
   GROUP_LABEL,
@@ -31,9 +32,11 @@ const NO_ROWS: WorkflowRun[] = []
 export function RunsFilterBar({
   filters,
   onChange,
+  hrefFor,
 }: {
   filters: RunFilters
   onChange: (next: RunFilters) => void
+  hrefFor: (next: RunFilters) => string
 }) {
   const menu = useFacetMenu()
   const selection: FacetSelection = { status: filters.groups }
@@ -42,23 +45,18 @@ export function RunsFilterBar({
       ...filters,
       groups: RUN_GROUPS.filter((group) => (next.status ?? []).includes(group)),
     })
+  const views: ViewTab[] = RUN_VIEWS.map((view) => ({
+    id: view.value,
+    label: view.label,
+    href: hrefFor({ ...filters, view: view.value }),
+  }))
   return (
     <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-      <Segmented
-        type="single"
-        size="small"
-        aria-label="Runs to show"
-        value={filters.view}
-        onValueChange={(value) => {
-          if (value) onChange({ ...filters, view: value as RunView })
-        }}
-      >
-        {RUN_VIEWS.map((view) => (
-          <Segmented.Item key={view.value} value={view.value}>
-            {view.label}
-          </Segmented.Item>
-        ))}
-      </Segmented>
+      <ViewTabs
+        views={views}
+        activeId={filters.view}
+        onSelect={(id) => onChange({ ...filters, view: id as RunView })}
+      />
       <FacetFilter
         label="Filter runs"
         facets={FACETS}

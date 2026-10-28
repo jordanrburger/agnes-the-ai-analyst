@@ -225,7 +225,7 @@ export function workflowsApi(api: ApiClient) {
         await unwrap(
           api.GET('/api/workflows/{artifact_id}/runs', {
             params: {
-              path: { artifact_id: id } as never,
+              path: { artifact_id: id },
               query: { limit: RUNS_PAGE, ...(before ? { before } : {}), ...(filter ?? {}) },
             },
           }),
@@ -235,7 +235,7 @@ export function workflowsApi(api: ApiClient) {
       const page = await unwrap(
         api.GET('/api/workflows/{artifact_id}/runs', {
           params: {
-            path: { artifact_id: id } as never,
+            path: { artifact_id: id },
             query: { limit: RUNS_PAGE, ...(filter ?? {}) },
           },
         }),
@@ -245,7 +245,7 @@ export function workflowsApi(api: ApiClient) {
     runsSummary: (id: string, filter: RunQuery): Promise<RunsSummary> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/runs/summary', {
-          params: { path: { artifact_id: id } as never, query: filter },
+          params: { path: { artifact_id: id }, query: filter },
         }),
       ),
     startRun: (id: string, idempotencyKey: string): Promise<WorkflowRun> =>

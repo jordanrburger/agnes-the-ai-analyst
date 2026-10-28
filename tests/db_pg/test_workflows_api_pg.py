@@ -212,3 +212,32 @@ def test_the_runs_summary_is_for_editors_validates_its_window_and_reads_with_the
 
     switch["on"] = False
     assert c.get(path, headers=owner).status_code == 200
+
+
+@pytest.mark.pg_only
+def test_a_summary_that_hits_the_statement_timeout_is_a_503_and_other_errors_are_not(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    from sqlalchemy.exc import OperationalError
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()
+    path = f"/api/workflows/{wf['artifact_id']}/runs/summary"
+
+    class _Orig(Exception):
+        def __init__(self, sqlstate):
+            self.sqlstate = sqlstate
+
+    def fail(sqlstate):
+        def _raise(*args, **kwargs):
+            raise OperationalError("SELECT 1", {}, _Orig(sqlstate))
+
+        return _raise
+
+    monkeypatch.setattr("app.api.workflow_runs.console.runs_summary", fail("57014"))
+    timed_out = c.get(path, headers=owner)
+    assert (timed_out.status_code, timed_out.json()["detail"]["error"]) == (503, "summary_timeout")
+
+    monkeypatch.setattr("app.api.workflow_runs.console.runs_summary", fail("08006"))
+    with pytest.raises(OperationalError):
+        c.get(path, headers=owner)

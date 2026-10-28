@@ -394,7 +394,7 @@ class WorkflowRunsPgRepository:
             "WHERE t.root_run_id IN (SELECT id FROM roots) "
             "AND s.state IN ('running', 'waiting_for_approval', 'blocked', 'failed', 'succeeded') "
             "AND COALESCE(s.decision ->> 'seeded', 'false') <> 'true' "
-            "AND s.step_path <> '__input' AND s.step_path NOT LIKE '%:iter'), "
+            "AND s.step_path <> '__input' AND s.step_path NOT LIKE :iter_suffix), "
             "cost AS (SELECT "
             "COALESCE(SUM(CASE WHEN b.state = 'settled' THEN COALESCE(b.actual_usd, b.reserved_usd) ELSE 0 END), 0) "
             "AS settled, "
@@ -406,7 +406,11 @@ class WorkflowRunsPgRepository:
         )
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(timeout_ms)}"))
-            row = conn.execute(statement, {**params, "artifact_id": artifact_id}).mappings().one()
+            row = (
+                conn.execute(statement, {**params, "artifact_id": artifact_id, "iter_suffix": "%:iter"})
+                .mappings()
+                .one()
+            )
         return {
             "runs": int(row["runs"]),
             "steps_executed": int(row["steps_executed"]),

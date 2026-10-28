@@ -211761,6 +211761,15 @@
         "operationId": "list_runs_api_workflows__artifact_id__runs_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -211914,14 +211923,7 @@
             "description": "Insufficient permissions"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "The filter is not valid: `{error: invalid_filter, message}`."
           }
         },
         "summary": "List Runs",
@@ -212006,6 +212008,15 @@
         "description": "Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included.",
         "operationId": "runs_summary_api_workflows__artifact_id__runs_summary_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "description": "Timezone-aware instant: only runs created at or after it.",
             "in": "query",
@@ -212129,14 +212140,10 @@
             "description": "Insufficient permissions"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "The filter is not valid: `{error: invalid_filter, message}`."
+          },
+          "503": {
+            "description": "The period is too large to add up in time: `{error: summary_timeout, message}`."
           }
         },
         "summary": "Runs Summary",

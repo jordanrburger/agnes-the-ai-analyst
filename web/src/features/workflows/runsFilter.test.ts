@@ -4,7 +4,9 @@ import {
   filterKey,
   GROUP_LABEL,
   groupOf,
+  defaultRange,
   parseFilters,
+  rangeTooLong,
   runQuery,
   searchParams,
   windowInstants,
@@ -20,8 +22,18 @@ describe('run filters', () => {
     expect(crossing.until).toBe(new Date(2026, 9, 26).toISOString())
   })
 
+  it('makes the default window 30 inclusive calendar days ending today', () => {
+    expect(defaultRange('2026-10-28')).toEqual({ since: '2026-09-29', until: '2026-10-28' })
+    expect(defaultRange('2026-03-30').since).toBe('2026-03-01')
+  })
+
+  it('refuses a range longer than a year instead of cutting it', () => {
+    expect(rangeTooLong({ since: '2025-10-29', until: '2026-10-28' })).toBe(false)
+    expect(rangeTooLong({ since: '2025-10-28', until: '2026-10-28' })).toBe(true)
+  })
+
   it('keeps the filters in the address and drops the defaults', () => {
-    const today = new Date(2026, 9, 28)
+    const today = '2026-10-28'
     expect(searchParams(parseFilters({}, today), today)).toEqual({})
     const filters = parseFilters(
       {
@@ -47,7 +59,7 @@ describe('run filters', () => {
   })
 
   it('sends no status when none is picked and puts every filter in the query key', () => {
-    const today = new Date(2026, 9, 28)
+    const today = '2026-10-28'
     const base = runQuery(parseFilters({}, today))
     expect(base.status).toBeUndefined()
     expect(base.mode).toBeUndefined()

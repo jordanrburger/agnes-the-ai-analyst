@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   ActivityList,
@@ -9,6 +9,7 @@ import {
   dateTime,
   FactList,
   FactStrip,
+  NothingFound,
   Note,
   StateView,
   Timestamp,
@@ -26,21 +27,16 @@ import { useRuns, useRunsSummary } from './useRuns'
 import {
   defaultRange,
   filterKey,
+  formatDay,
+  MAX_RANGE_DAYS,
+  rangeTooLong,
   isDefault,
   parseFilters,
   runQuery,
   searchParams,
   type RunFilters,
 } from './runsFilter'
-import {
-  budgetText,
-  modeLabel,
-  runElapsed,
-  scheduleNote,
-  runMark,
-  startedBy,
-  summaryFacts,
-} from './runs'
+import { budgetText, runElapsed, scheduleNote, runMark, startedBy, summaryFacts } from './runs'
 import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
 
 function scheduleValue(schedule: NextSchedule) {
@@ -55,9 +51,9 @@ function scheduleValue(schedule: NextSchedule) {
 }
 const COLUMNS = ['Run', 'Result', 'Started'] as const
 const RANGE_PRESETS = [
-  { label: 'Last 7 days', days: 7 },
-  { label: 'Last 30 days', days: 30 },
-  { label: 'Last 90 days', days: 90 },
+  { label: 'Last 7 days', days: 6 },
+  { label: 'Last 30 days', days: 29 },
+  { label: 'Last 90 days', days: 89 },
 ]
 const FILTER_KEYS = ['mode', 'status', 'since', 'until']
 
@@ -90,32 +86,44 @@ export function RunsTab({
       resetScroll: false,
     })
   }
-  const filters = useMemo(() => parseFilters(raw), [raw])
+  const now = useNow()
+  const day = formatDay(now)
+  const filters = useMemo(() => parseFilters(raw, day), [raw, day])
   const query = useMemo(() => runQuery(filters), [filters])
   const queryId = filterKey(query)
-  const setFilters = (next: RunFilters) => {
+  const tooLong = rangeTooLong(filters)
+  const hrefFor = (next: RunFilters) => {
     const { pathname, searchStr, hash } = router.state.location
     const params = new URLSearchParams(searchStr)
     for (const key of FILTER_KEYS) params.delete(key)
-    for (const [key, value] of Object.entries(searchParams(next))) params.set(key, value)
+    for (const [key, value] of Object.entries(searchParams(next, day))) params.set(key, value)
     const text = params.toString()
-    void router.navigate({
-      href: `${pathname}${text ? `?${text}` : ''}${hash ? `#${hash}` : ''}`,
-      resetScroll: false,
-    })
+    return `${pathname}${text ? `?${text}` : ''}${hash ? `#${hash}` : ''}`
   }
-  const runs = useRuns(client, id, true, query)
-  const summary = useRunsSummary(client, id, true, query)
-  const now = useNow()
+  const setFilters = (next: RunFilters) => {
+    void router.navigate({ href: hrefFor(next), resetScroll: false })
+  }
+  const runs = useRuns(client, id, !tooLong, query)
+  const summary = useRunsSummary(client, id, !tooLong, query)
   const [foreign, setForeign] = useState(false)
   const newestKey = `${queryId}|${(runs.data?.rows ?? []).map((run) => run.id).join(',')}`
   const [loaded, setLoaded] = useState<{ key: string; rows: WorkflowRun[]; more: boolean } | null>(
     null,
   )
+  const [loadedFor, setLoadedFor] = useState(queryId)
+  if (loadedFor !== queryId) {
+    setLoadedFor(queryId)
+    setLoaded(null)
+  }
+  const currentFilter = useRef(queryId)
+  useEffect(() => {
+    currentFilter.current = queryId
+  }, [queryId])
   const older = loaded && loaded.key === newestKey ? loaded : null
   const loadOlder = useMutation({
     mutationFn: ({ before }: { before: string; key: string }) => client.runs(id, before, query),
     onSuccess: (page, { key }) => {
+      if (!key.startsWith(`${currentFilter.current}|`)) return
       setLoaded((current) => ({
         key,
         rows: [...(current && current.key === key ? current.rows : []), ...page],
@@ -160,7 +168,7 @@ export function RunsTab({
   if (runs.isError && isForbidden(runs.error)) {
     return <StateView state="blocked" message="Only an Editor of this workflow can see its runs." />
   }
-  if (runs.isPending) return <StateView state="loading" message="Loading runs…" />
+  if (runs.isPending && !tooLong) return <StateView state="loading" message="Loading runs…" />
   if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
 
   const canStart = isOwner && show.active_version != null
@@ -169,20 +177,23 @@ export function RunsTab({
   const known = new Set(newest.map((run) => run.id))
   const shown = [...newest, ...(older?.rows ?? []).filter((run) => !known.has(run.id))]
   const hasMore = older?.more ?? newest.length >= RUNS_PAGE
-  const atDefault = isDefault(filters)
+  const atDefault = isDefault(filters, day)
   const stale = runs.isPlaceholderData
   const summaryStale = summary.isPlaceholderData
   const neverRan =
+    !tooLong &&
     !stale &&
+    !summaryStale &&
     shown.length === 0 &&
-    (summary.data && !summaryStale ? !summary.data.has_runs : atDefault)
+    summary.isSuccess &&
+    !summary.data.has_runs
   const lastShown = shown[shown.length - 1]
   const items: ActivityItem[] = shown.map((run: WorkflowRun) => {
     const mark = runMark(run)
     return {
       id: run.id,
       tone: mark.tone,
-      title: modeLabel(run),
+      title: 'Run',
       tag: run.mode === 'test' ? 'Test' : undefined,
       context: startedBy(run),
       detail: [runElapsed(run, now), budgetText(run.budget)].filter(Boolean).join(' · '),
@@ -245,51 +256,43 @@ export function RunsTab({
         />
       ) : (
         <>
-          <RunsFilterBar filters={filters} onChange={setFilters} />
-          {summary.data && !summaryStale && (
+          <RunsFilterBar filters={filters} onChange={setFilters} hrefFor={hrefFor} />
+          {tooLong && (
+            <Note tone="warn" heading="That range is too long">
+              Pick a range of at most {MAX_RANGE_DAYS} days.
+            </Note>
+          )}
+          {!tooLong && summary.data && !summaryStale && (
             <FactStrip label="Runs summary" facts={summaryFacts(summary.data)} />
           )}
-          {summary.isError && (
+          {!tooLong && summary.isError && (
             <Note tone="warn" heading="The summary is not available">
               {workflowError(summary.error)}
             </Note>
           )}
-          {stale ? (
+          {tooLong ? null : stale ? (
             <StateView state="loading" message="Loading runs…" />
           ) : items.length === 0 ? (
-            <StateView
-              state="empty"
-              message={
-                atDefault
-                  ? 'No runs in the last 30 days. Pick a longer range to see older runs.'
-                  : 'No runs match these filters.'
-              }
-              action={
-                atDefault ? undefined : (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="small"
-                    onClick={() =>
-                      setFilters({
-                        ...filters,
-                        view: 'all',
-                        groups: [],
-                        ...defaultRange(),
-                      })
-                    }
-                  >
-                    Clear filters
-                  </Button>
-                )
-              }
-            />
+            atDefault ? (
+              <StateView
+                state="nothing_found"
+                message="No runs in the last 30 days. Pick a longer range to see older runs."
+              />
+            ) : (
+              <NothingFound
+                filtered
+                filtersLead="No runs match these filters"
+                onClear={() =>
+                  setFilters({ ...filters, view: 'all', groups: [], ...defaultRange(day) })
+                }
+              />
+            )
           ) : (
             <ActivityList label="Runs" layout="table" columns={COLUMNS} items={items} />
           )}
         </>
       )}
-      {!stale && items.length > 0 && hasMore && lastShown && (
+      {!tooLong && !stale && items.length > 0 && hasMore && lastShown && (
         <div>
           <Button
             type="button"

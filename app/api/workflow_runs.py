@@ -269,8 +269,14 @@ def _bad_filter(message: str) -> HTTPException:
     return HTTPException(status_code=422, detail={"error": "invalid_filter", "message": message})
 
 
-@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListConsoleOut)
+_FILTER_ERRORS: dict[int | str, dict[str, Any]] = {
+    422: {"description": "The filter is not valid: `{error: invalid_filter, message}`."},
+}
+
+
+@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListConsoleOut, responses=_FILTER_ERRORS)
 def list_runs(
+    artifact_id: str,
     limit: int = Query(default=50, ge=1, le=200),
     before: str | None = Query(
         default=None,
@@ -297,8 +303,15 @@ def list_runs(
     }
 
 
-@router.get("/api/workflows/{artifact_id}/runs/summary", response_model=RunsSummaryOut)
-def runs_summary(flt: RunFilter = Depends(), ctx: Any = Depends(_require_manage)) -> dict:
+@router.get(
+    "/api/workflows/{artifact_id}/runs/summary",
+    response_model=RunsSummaryOut,
+    responses={
+        **_FILTER_ERRORS,
+        503: {"description": "The period is too large to add up in time: `{error: summary_timeout, message}`."},
+    },
+)
+def runs_summary(artifact_id: str, flt: RunFilter = Depends(), ctx: Any = Depends(_require_manage)) -> dict:
     """Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included."""
     _user, pub, _level = ctx
     since, until = flt.resolve(default_window=True)
@@ -306,7 +319,7 @@ def runs_summary(flt: RunFilter = Depends(), ctx: Any = Depends(_require_manage)
     try:
         return console.runs_summary(pub["id"], since=since, until=until, status_groups=flt.status_groups, mode=flt.mode)
     except OperationalError as exc:
-        if "statement timeout" not in str(exc.orig):
+        if getattr(exc.orig, "sqlstate", None) != "57014":
             raise
         raise HTTPException(
             status_code=503,
