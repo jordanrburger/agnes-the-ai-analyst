@@ -27,7 +27,7 @@ import { useRuns, useRunsSummary } from './useRuns'
 import {
   defaultRange,
   filterKey,
-  formatDay,
+  dayKey,
   MAX_RANGE_DAYS,
   rangeTooLong,
   isDefault,
@@ -87,7 +87,7 @@ export function RunsTab({
     })
   }
   const now = useNow()
-  const day = formatDay(now)
+  const day = dayKey(now)
   const filters = useMemo(() => parseFilters(raw, day), [raw, day])
   const query = useMemo(() => runQuery(filters), [filters])
   const queryId = filterKey(query)

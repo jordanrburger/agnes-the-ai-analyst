@@ -43,19 +43,19 @@ export interface RunQuery {
   mode?: 'live' | 'test'
 }
 
-export function formatDay(date: Date): string {
+export function dayKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${date.getFullYear()}-${month}-${day}`
 }
 
 export function today(): string {
-  return formatDay(new Date())
+  return dayKey(new Date())
 }
 
 export function daysBefore(day: string, days: number): string {
   const [year, month, date] = day.split('-').map(Number) as [number, number, number]
-  return formatDay(new Date(year, month - 1, date - days))
+  return dayKey(new Date(year, month - 1, date - days))
 }
 
 export function defaultRange(day: string = today()): { since: string; until: string } {
