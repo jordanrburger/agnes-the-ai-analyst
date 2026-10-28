@@ -53,7 +53,11 @@ _PRIVATE_NETWORK_MODES = frozenset({"refuse", "allow", "require"})
 
 
 def resolve_safe(
-    url: str, *, https_only: bool = False, private_networks: PrivateNetworks = "refuse"
+    url: str,
+    *,
+    https_only: bool = False,
+    private_networks: PrivateNetworks = "refuse",
+    require_global: bool = False,
 ) -> Tuple[bool, str, str]:
     """Reject URLs we shouldn't follow and return the IP the caller MUST connect to.
 
@@ -111,6 +115,8 @@ def resolve_safe(
             or addr.is_unspecified
         ):
             return False, f"address_in_blocked_range: {ip_str}", ""
+        if require_global and not addr.is_global:
+            return False, f"address_not_global: {ip_str}", ""
         # AWS / GCP / Azure metadata endpoints fall under is_link_local
         # (169.254.169.254) above — explicit additional check for IPv6
         # ULA + the broad metadata-style catchall would be belt-and-
@@ -168,13 +174,26 @@ class SSRFGuardTransport(httpx.HTTPTransport):
     that preserves its pre-extraction test seams.
     """
 
-    def __init__(self, *args, https_only: bool = False, private_networks: PrivateNetworks = "refuse", **kwargs) -> None:
+    def __init__(
+        self,
+        *args,
+        https_only: bool = False,
+        private_networks: PrivateNetworks = "refuse",
+        require_global: bool = False,
+        **kwargs,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self._https_only = https_only
         self._private_networks = private_networks
+        self._require_global = require_global
 
     def _resolve(self, url: str) -> Tuple[bool, str, str]:
-        return resolve_safe(url, https_only=self._https_only, private_networks=self._private_networks)
+        return resolve_safe(
+            url,
+            https_only=self._https_only,
+            private_networks=self._private_networks,
+            require_global=self._require_global,
+        )
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         ok, reason, ip = self._resolve(str(request.url))
@@ -189,13 +208,26 @@ class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
     callers (e.g. the outbound MCP OAuth client) that run on ``httpx.AsyncClient``.
     """
 
-    def __init__(self, *args, https_only: bool = False, private_networks: PrivateNetworks = "refuse", **kwargs) -> None:
+    def __init__(
+        self,
+        *args,
+        https_only: bool = False,
+        private_networks: PrivateNetworks = "refuse",
+        require_global: bool = False,
+        **kwargs,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self._https_only = https_only
         self._private_networks = private_networks
+        self._require_global = require_global
 
     def _resolve(self, url: str) -> Tuple[bool, str, str]:
-        return resolve_safe(url, https_only=self._https_only, private_networks=self._private_networks)
+        return resolve_safe(
+            url,
+            https_only=self._https_only,
+            private_networks=self._private_networks,
+            require_global=self._require_global,
+        )
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         # resolve_safe() does a BLOCKING socket.getaddrinfo(); off-load it to
@@ -213,13 +245,26 @@ class SSRFGuardAsyncTransport(httpx.AsyncHTTPTransport):
 
 
 class SSRFGuardHttpx2AsyncTransport(httpx2.AsyncHTTPTransport):
-    def __init__(self, *args, https_only: bool = False, private_networks: PrivateNetworks = "refuse", **kwargs) -> None:
+    def __init__(
+        self,
+        *args,
+        https_only: bool = False,
+        private_networks: PrivateNetworks = "refuse",
+        require_global: bool = False,
+        **kwargs,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self._https_only = https_only
         self._private_networks = private_networks
+        self._require_global = require_global
 
     def _resolve(self, url: str) -> tuple[bool, str, str]:
-        return resolve_safe(url, https_only=self._https_only, private_networks=self._private_networks)
+        return resolve_safe(
+            url,
+            https_only=self._https_only,
+            private_networks=self._private_networks,
+            require_global=self._require_global,
+        )
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         ok, reason, ip = await asyncio.to_thread(self._resolve, str(request.url))
