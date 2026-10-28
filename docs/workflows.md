@@ -212,12 +212,12 @@ text to an agent step as input, the same way data reads do. There is no web sear
 Naming `web.fetch` in an agent step's `tools` is refused at save. It uses `credential_source: owner_service` only so
 that the owner's activation and authority are checked like any other read; it sends no credentials of any kind.
 
-**Domains.** A `web_domain` binding is one lowercase ASCII (punycode) host such as `example.com`, or `*.example.com`.
-The wildcard matches dot-delimited subdomains only, never the apex and never `evilexample.com`; a wildcard that could cover a whole registry is refused: a bare top-level domain (`*.com`), a base of two labels whose first label is a common registry label (`co`, `com`, `net`, `org`, `gov`, `edu`, `ac`, `or`, `ne`, `go`, `gob`, `mil`, `nic`, `ltd`, `plc`, `sch`, `gen`, `biz`, `info`; so `*.co.uk`, `*.co.at`, `*.com.pl`) or a base of two labels under a two-letter country code (`*.example.cz`); a wildcard with three or more labels (`*.example.co.uk`) or under a longer top-level domain (`*.example.com`) is allowed; a port, a path, a
+**Domains.** A `web_domain` binding is one exact lowercase ASCII (punycode) host such as `example.com`. There are no
+wildcards: an author lists each host (`example.com` and `www.example.com`), and a value with `*`, a port, a path, a
 trailing dot, an IP address or a non-ASCII name is refused at save. The step's `domains` input lists the bindings it
 may use (`$bindings.x`, never a literal), so one fetch does not inherit every domain of the workflow. Readiness pins each
 step's domain list in `pins["web_domains"]` and the executor compares it again before every send
-(`web_domains_changed`). The policy (host matching, wildcard meaning, limits) carries a revision that is part of the
+(`web_domains_changed`). The policy (exact host matching, limits) carries a revision that is part of the
 contract fingerprint, so a release that changes it shows as contract drift until the workflow is activated again.
 
 **Urls.** `urls` holds one to five entries. Each is either an `https` URL written in the definition (its host must match
@@ -234,7 +234,7 @@ required to be globally reachable, which excludes private, loopback, link-local 
 **Request.** One fresh client per URL, redirects followed by hand (at most five) from the logical URL so the pinned IP never
 appears in the answer, no cookies, no authorization, no referer, fixed `User-Agent: Agnes-Workflow/1 (+web.fetch)`,
 `Accept-Encoding: identity` (a compressed answer is refused), no read waits more than 2 seconds for a chunk, a charset other than UTF-8, ASCII, ISO-8859-1..15 or Windows-1250..1258 is read as UTF-8, only `text/html`, `text/plain` and `application/json`.
-Each URL has 10 seconds in total across the lookup, the response headers, redirects and body (the exchange runs in a worker that is abandoned and whose connection is closed at the deadline), the body is cut at 2 MiB while streaming, and a
+Each URL has 10 seconds in total across the lookup, connecting, the TLS handshake, the response headers (including any `100 Continue`), redirects and body: the exchange runs in a worker, and every socket operation checks the absolute deadline and a cancel flag, so nothing is sent or read after it, the body is cut at 2 MiB while streaming, and a
 call has 60 seconds. A run reads at most 50 pages across loops, retries and nested runs (`fetch_budget_exhausted`).
 
 **Answer.** `results` has one entry per URL, in order: `url`, `final_url` (the logical address after redirects), `status`

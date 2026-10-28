@@ -1364,7 +1364,7 @@ A call step that gives a Workflow Step Agnes's own data: one fixed query over ca
 _Avoid_: Data tool, data access step
 
 **Web Domain**:
-A host a Workflow may read public pages from, fixed as a `web_domain` binding (`example.com`, or `*.example.com` for its subdomains) and pinned when the Workflow is activated. A step names which of them it may use.
+A host a Workflow may read public pages from, fixed as a `web_domain` binding (`example.com`; each host is listed on its own, there are no wildcards) and pinned when the Workflow is activated. A step names which of them it may use.
 _Avoid_: Allowlist, whitelist, site
 
 **Web Page Read**:

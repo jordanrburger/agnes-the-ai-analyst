@@ -6,6 +6,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import httpcore
 import httpx
 import pytest
 from jsonschema import Draft202012Validator
@@ -59,15 +60,12 @@ def _fetch(url: str, scope=SCOPE, seconds: float = 5.0) -> dict:
     "value",
     [
         "kviff.com",
-        "*.kviff.com",
         "www.kviff.com",
         "xn--bcher-kva.example",
         "a-b.example.org",
-        "*.example.co.uk",
-        "*.a.b.de",
     ],
 )
-def test_a_domain_binding_is_one_lowercase_ascii_host_or_a_wildcard(value):
+def test_a_domain_binding_is_one_exact_lowercase_ascii_host(value):
     assert web_sources.binding_problem(value) is None
 
 
@@ -80,6 +78,11 @@ def test_a_domain_binding_is_one_lowercase_ascii_host_or_a_wildcard(value):
         "https://kviff.com",
         "kviff.com/path",
         "*kviff.com",
+        "*.kviff.com",
+        "*.example.co.uk",
+        "*.a.b.de",
+        "kviff.*",
+        "kvi*ff.com",
         "*.com",
         "*.co.uk",
         "*.co.at",
@@ -108,15 +111,16 @@ def test_a_domain_binding_that_is_not_a_plain_host_is_refused(value):
     assert web_sources.binding_problem(value) is not None
 
 
-def test_a_wildcard_covers_subdomains_only_and_never_a_lookalike():
-    wild = ["*.kviff.com"]
-    assert web_sources.host_in_scope("www.kviff.com", wild)
-    assert web_sources.host_in_scope("a.b.kviff.com", wild)
-    assert not web_sources.host_in_scope("kviff.com", wild)
-    assert not web_sources.host_in_scope("evilkviff.com", wild)
-    assert not web_sources.host_in_scope("kviff.com.evil.com", wild)
-    assert web_sources.host_in_scope("kviff.com", ["kviff.com"])
+def test_a_wildcard_binding_is_refused_with_a_clear_message():
+    assert "wildcards are not supported" in web_sources.binding_problem("*.kviff.com")
+
+
+def test_a_host_matches_only_the_exact_bound_hosts():
+    assert web_sources.host_in_scope("kviff.com", ["kviff.com", "www.kviff.com"])
+    assert web_sources.host_in_scope("www.kviff.com", ["kviff.com", "www.kviff.com"])
     assert not web_sources.host_in_scope("www.kviff.com", ["kviff.com"])
+    assert not web_sources.host_in_scope("evilkviff.com", ["kviff.com"])
+    assert not web_sources.host_in_scope("a.www.kviff.com", ["kviff.com", "www.kviff.com"])
 
 
 def test_a_url_is_canonicalized_before_it_is_compared():
@@ -360,7 +364,7 @@ def _base() -> dict:
         "budget": {"usd": 5},
         "bindings": {
             "site": {"web_domain": "kviff.com"},
-            "wild": {"web_domain": "*.kviff.com"},
+            "www": {"web_domain": "www.kviff.com"},
             "analyst": {"agent": "analyst"},
             "doc": {"artifact": "art_1"},
             "alerts": {"slack_channel": "#alerts"},
@@ -929,3 +933,95 @@ def test_immediate_retries_never_take_a_run_past_fifty_pages(executor, monkeypat
     assert len(requests) == 5
     assert outcomes[0].outcome == "rejected" and outcomes[0].permanent is False
     assert all(o.outcome == "rejected" and o.permanent for o in outcomes[1:])
+
+
+class _FakeStream(httpcore.NetworkStream):
+    def __init__(self, reply: bytes | None = None) -> None:
+        self.reply = reply
+        self.writes: list[bytes] = []
+        self.reads = 0
+        self.closed = threading.Event()
+
+    def read(self, max_bytes, timeout=None):
+        self.reads += 1
+        return self.reply or b""
+
+    def write(self, buffer, timeout=None):
+        self.writes.append(bytes(buffer))
+
+    def close(self):
+        self.closed.set()
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        return self
+
+    def get_extra_info(self, info):
+        return None
+
+
+class _FakeBackend(httpcore.NetworkBackend):
+    def __init__(self, stream: _FakeStream, connect_delay: threading.Event | None = None) -> None:
+        self.stream = stream
+        self.connect_delay = connect_delay
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        if self.connect_delay is not None:
+            self.connect_delay.wait(5)
+        return self.stream
+
+
+def _fake_network(monkeypatch, backend: _FakeBackend) -> None:
+    monkeypatch.setattr(guard.socket, "getaddrinfo", lambda *a, **k: [(guard.socket.AF_INET, 1, 0, "", ("8.8.8.8", 0))])
+
+    def make(deadline_at):
+        transport = web_sources._WebTransport(deadline_at)
+        transport._pool._network_backend._inner = backend
+        return transport
+
+    monkeypatch.setattr(web_sources, "make_transport", make)
+
+
+def test_a_connection_that_completes_after_the_deadline_never_sends_the_request(monkeypatch):
+    stream = _FakeStream()
+    gate = threading.Event()
+    _fake_network(monkeypatch, _FakeBackend(stream, gate))
+    started = time.monotonic()
+    result = _fetch("https://kviff.com/slow", seconds=0.3)
+    assert result["error_code"] == "timeout" and time.monotonic() - started < 2
+    gate.set()
+    assert stream.closed.wait(3)
+    assert stream.writes == []
+
+
+def test_endless_100_continue_replies_stop_at_the_deadline(monkeypatch):
+    stream = _FakeStream(b"HTTP/1.1 100 Continue\r\n\r\n")
+    _fake_network(monkeypatch, _FakeBackend(stream))
+    started = time.monotonic()
+    result = _fetch("https://kviff.com/continue", seconds=0.4)
+    assert result["error_code"] == "timeout" and time.monotonic() - started < 2
+    assert stream.closed.wait(3)
+    assert stream.writes and stream.reads > 0
+
+
+def test_every_socket_operation_refuses_once_the_deadline_has_passed():
+    gate = web_sources._Gate(time.monotonic() - 1)
+    stream = _FakeStream(b"x")
+    wrapped = web_sources._DeadlineStream(stream, gate)
+    with pytest.raises(httpcore.ReadTimeout):
+        wrapped.read(10)
+    with pytest.raises(httpcore.WriteTimeout):
+        wrapped.write(b"GET")
+    with pytest.raises(httpcore.ConnectTimeout):
+        wrapped.start_tls(None)
+    with pytest.raises(httpcore.ConnectTimeout):
+        web_sources._DeadlineBackend(_FakeBackend(stream), gate).connect_tcp("8.8.8.8", 443)
+    assert stream.writes == [] and stream.reads == 0
+
+
+def test_a_cancelled_exchange_refuses_before_the_deadline():
+    gate = web_sources._Gate(time.monotonic() + 60)
+    wrapped = web_sources._DeadlineStream(_FakeStream(b"x"), gate)
+    assert wrapped.read(10) == b"x"
+    gate.cancel.set()
+    with pytest.raises(httpcore.ReadTimeout):
+        wrapped.read(10)

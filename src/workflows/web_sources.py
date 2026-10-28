@@ -5,6 +5,7 @@ import http.cookiejar
 import json
 import re
 import socket
+import ssl
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -13,6 +14,7 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import quote, urljoin
 
+import httpcore
 import httpx
 
 from src.net import ssrf_safe_client as guard
@@ -21,7 +23,7 @@ FETCH = "web.fetch"
 SWITCH = "workflow_web_reads"
 SOURCE_KIND = "web"
 BINDING_KIND = "web_domain"
-POLICY_REVISION = 1
+POLICY_REVISION = 2
 
 MAX_URLS = 5
 MAX_DOMAINS = 10
@@ -63,29 +65,6 @@ PERMANENT_CODES = frozenset(
         "too_large",
         "parse_error",
         "call_deadline",
-    }
-)
-REGISTRY_LABELS = frozenset(
-    {
-        "co",
-        "com",
-        "net",
-        "org",
-        "gov",
-        "edu",
-        "ac",
-        "or",
-        "ne",
-        "go",
-        "gob",
-        "mil",
-        "nic",
-        "ltd",
-        "plc",
-        "sch",
-        "gen",
-        "biz",
-        "info",
     }
 )
 TRANSIENT_STATUSES = frozenset({408, 425, 429})
@@ -184,27 +163,15 @@ def canonical_host(raw: Any, *, allow_unicode: bool) -> str | None:
 
 
 def binding_problem(value: Any) -> str | None:
-    message = "a web_domain binding is a lowercase host name such as example.com or *.example.com, without port or path"
-    if not isinstance(value, str) or not value:
-        return message
-    host = value.removeprefix("*.")
-    if canonical_host(host, allow_unicode=False) != host:
-        return message
-    if value.startswith("*."):
-        labels = host.split(".")
-        if len(labels) == 2 and (labels[0] in REGISTRY_LABELS or len(labels[1]) == 2):
-            return f"*.{host} could cover every site under a public suffix; name the site with a third label, such as *.example.{host}"
+    if isinstance(value, str) and "*" in value:
+        return "a web_domain binding names one exact host; wildcards are not supported, list each host (example.com and www.example.com)"
+    if not isinstance(value, str) or canonical_host(value, allow_unicode=False) != value:
+        return "a web_domain binding is a lowercase host name such as example.com, without port or path"
     return None
 
 
 def host_in_scope(host: str, scope: Iterable[str]) -> bool:
-    for entry in scope:
-        if entry.startswith("*."):
-            if host.endswith("." + entry[1:].lstrip(".")) and host != entry[2:]:
-                return True
-        elif host == entry:
-            return True
-    return False
+    return host in set(scope)
 
 
 def check_url(raw: Any) -> tuple[str, str]:
@@ -269,10 +236,91 @@ class _NoCookies(http.cookiejar.CookiePolicy):
         return False
 
 
+class _Gate:
+    def __init__(self, deadline_at: float) -> None:
+        self.deadline_at = deadline_at
+        self.cancel = threading.Event()
+
+    def remaining(self, error: type[Exception]) -> float:
+        left = self.deadline_at - time.monotonic()
+        if self.cancel.is_set() or left <= 0:
+            raise error("the deadline of this page passed")
+        return left
+
+
+def _clamp(left: float, timeout: float | None) -> float:
+    return left if timeout is None else min(left, timeout)
+
+
+class _DeadlineStream(httpcore.NetworkStream):
+    def __init__(self, inner: httpcore.NetworkStream, gate: _Gate) -> None:
+        self._inner = inner
+        self._gate = gate
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        left = self._gate.remaining(httpcore.ReadTimeout)
+        return self._inner.read(max_bytes, timeout=_clamp(left, timeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        left = self._gate.remaining(httpcore.WriteTimeout)
+        self._inner.write(buffer, timeout=_clamp(left, timeout))
+
+    def close(self) -> None:
+        self._inner.close()
+
+    def start_tls(
+        self, ssl_context: ssl.SSLContext, server_hostname: str | None = None, timeout: float | None = None
+    ) -> httpcore.NetworkStream:
+        left = self._gate.remaining(httpcore.ConnectTimeout)
+        secured = self._inner.start_tls(ssl_context, server_hostname=server_hostname, timeout=_clamp(left, timeout))
+        try:
+            self._gate.remaining(httpcore.ConnectTimeout)
+        except httpcore.ConnectTimeout:
+            secured.close()
+            raise
+        return _DeadlineStream(secured, self._gate)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
+
+
+class _DeadlineBackend(httpcore.NetworkBackend):
+    def __init__(self, inner: httpcore.NetworkBackend, gate: _Gate) -> None:
+        self._inner = inner
+        self._gate = gate
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        left = self._gate.remaining(httpcore.ConnectTimeout)
+        stream = self._inner.connect_tcp(
+            host, port, timeout=_clamp(left, timeout), local_address=local_address, socket_options=socket_options
+        )
+        try:
+            self._gate.remaining(httpcore.ConnectTimeout)
+        except httpcore.ConnectTimeout:
+            stream.close()
+            raise
+        return _DeadlineStream(stream, self._gate)
+
+    def connect_unix_socket(self, path: str, timeout: float | None = None, socket_options: Any = None):
+        raise httpcore.ConnectError("unix sockets are not used for web reads")
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
 class _WebTransport(guard.SSRFGuardTransport):
     def __init__(self, deadline_at: float) -> None:
         super().__init__(https_only=True, private_networks="refuse", require_global=True)
         self._deadline_at = deadline_at
+        self.gate = _Gate(deadline_at)
+        self._pool._network_backend = _DeadlineBackend(self._pool._network_backend, self.gate)
 
     def _resolve(self, url: str) -> tuple[bool, str, str]:
         box: dict[str, Any] = {}
@@ -568,7 +616,8 @@ def fetch_one(requested: str, scope: Iterable[str], deadline_at: float) -> dict[
         return failure(requested, requested, exc.code)
     if not host_in_scope(host, scope):
         return failure(requested, logical, "domain_not_allowed")
-    client = _client(make_transport(deadline_at))
+    transport = make_transport(deadline_at)
+    client = _client(transport)
     progress: dict[str, Any] = {"logical": logical}
 
     def work() -> None:
@@ -578,6 +627,9 @@ def fetch_one(requested: str, scope: Iterable[str], deadline_at: float) -> dict[
     worker.start()
     worker.join(max(deadline_at - time.monotonic(), 0))
     if worker.is_alive():
+        gate = getattr(transport, "gate", None)
+        if gate is not None:
+            gate.cancel.set()
         try:
             client.close()
         except (httpx.HTTPError, OSError, RuntimeError):
