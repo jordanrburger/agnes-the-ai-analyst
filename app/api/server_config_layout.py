@@ -2103,6 +2103,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
         "result to an agent step. Needs agentic workflows. Off by default.",
     },
+    "features.workflow_web_reads": {
+        "label": "Web pages for workflow agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows read public web pages from domains they bind, and hand the text to an agent "
+        "step. Needs agentic workflows. Off by default.",
+    },
     "features.workflow_jira_actions": {
         "label": "Workflow Jira action",
         "area": "server",
@@ -2493,6 +2501,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
         "database never makes Agnes refuse or lose a batch. Off by default.",
+        "control": "toggle",
+    },
+    "features.cant_answer_reports": {
+        "label": "Can't-Answer Reports and Data Requests",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Lets agents report a question they could not answer because data or a definition is missing. "
+        "Missing data becomes a Data Request that admins see in their Inbox and on the Data requests tab of "
+        "the Improvement page.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {
@@ -3124,6 +3142,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
     },
+    "features.store_review_gates": {
+        "label": "Fairer AI check of large uploads",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "The AI check reads up to 256 KB of an upload, sends an upload it could not read in full to an "
+        "admin, gets a second opinion before blocking for security, and tells the uploader which check stopped "
+        "it. Off by default.",
+    },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",
         "area": "knowledge",
@@ -3175,6 +3202,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Library takes macro-enabled Excel workbooks (.xlsm), loaded as tables with macros never "
         "run, and Visio diagrams (.vsdx), indexed as their shape text and connections. Off by default.",
+        "control": "toggle",
+    },
+    "features.connection_agent_tool_grants": {
+        "label": "Show which connection tools agents get",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "The Library and a connection's page tell an admin which tools their agents can use: agents run "
+        "under their owner's group grants, so a tool granted to none of the admin's groups is marked as not "
+        "reaching them. Off by default.",
         "control": "toggle",
     },
     "library.rail_bands": {
@@ -4272,6 +4309,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
         "place, a laptop or a run in Agnes, may take it over.",
+    },
+    "features.knowledge_repository_capture": {
+        "label": "Notes from repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Reads each person's changed repository pages into their own personal notes after every push, and "
+        "delivers them only to their own private conversations on their default agent or an agent they own. Needs "
+        "repository hosting and chat user memory. Off by default.",
+        "control": "toggle",
     },
     "knowledge_repository.capture_max_per_run": {
         "label": "Notes per push",

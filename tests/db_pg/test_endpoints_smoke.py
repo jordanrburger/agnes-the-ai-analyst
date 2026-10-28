@@ -3055,7 +3055,7 @@ class TestLibraryConnectionsSmoke:
         shown = client.get("/api/library/mcp_source/src_smoke_tracker", headers=headers)
         assert shown.status_code == 200, shown.text
         assert shown.json()["detail"]["tools"] == [
-            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True, "allowed": True}
+            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True, "allowed": True, "agents_allowed": True, "agents_refusal": None}
         ]
 
         page = client.get("/connections/src_smoke_tracker", headers=headers)
@@ -5259,6 +5259,38 @@ class TestTelemetryIngestAdminSmoke:
         body = admin.json()
         assert admin.status_code == 200 and body["verdict"]["loss_measured"] is False, admin.text
         assert body["requests"]["total"] == 0 and body["period"]["minutes"] == 60
+
+
+class TestCantAnswerReportsSmoke:
+    def test_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        c = s["client"]
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+        filed = c.post(
+            "/api/cant-answer-reports",
+            json={"question": "Refunds per country last week?", "missing": "data", "what": "daily refunds by country"},
+            headers=_analyst_headers(s),
+        )
+        listed = c.get("/api/admin/data-requests", headers=_admin_headers(s))
+        if s["backend"] == "duckdb":
+            for r in (filed, listed):
+                assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        assert filed.status_code == 201 and filed.json()["outcome"] == "recorded", filed.text
+        assert listed.status_code == 200, listed.text
+        [item] = listed.json()["items"]
+        assert item["what"] == "daily refunds by country" and item["people"] == 1
+        shown = c.get(f"/api/admin/data-requests/{item['id']}", headers=_admin_headers(s))
+        assert shown.status_code == 200 and len(shown.json()["request_reports"]) == 1, shown.text
+        resolved = c.post(
+            f"/api/admin/data-requests/{item['id']}/resolve",
+            json={"resolution": "declined", "note": "Not a source we connect."},
+            headers=_admin_headers(s),
+        )
+        assert resolved.status_code == 200 and resolved.json()["state"] == "declined", resolved.text
 
 
 class TestUiPreviewsSmoke:

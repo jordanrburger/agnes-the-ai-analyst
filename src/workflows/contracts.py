@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from src.workflows import web_sources
+
 Effect = Literal["read", "write"]
 Retry = Literal["safe", "keyed", "once"]
 CredentialSource = Literal["owner_connection", "consenter_connection", "owner_service"]
@@ -51,6 +53,7 @@ class ActionContract:
     requires_person_approval: bool = False
     switch: str | None = None
     derived_sources: bool = False
+    policy_revision: int | None = None
 
     def definition(self) -> dict[str, Any]:
         body = self._base_definition()
@@ -60,6 +63,8 @@ class ActionContract:
             body["requires_person_approval"] = True
         if self.derived_sources:
             body["derived_sources"] = True
+        if self.policy_revision is not None:
+            body["policy_revision"] = self.policy_revision
         return body
 
     def _base_definition(self) -> dict[str, Any]:
@@ -160,6 +165,40 @@ _SEARCH_RESULT = {
                     "score": {"type": "number"},
                 },
                 "required": ["text"],
+            },
+        },
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["results", "sources"],
+}
+
+_WEB_PAGES = {
+    "type": "object",
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "final_url": {"type": "string"},
+                    "status": {"enum": ["ok", "error"]},
+                    "error_code": {"type": "string"},
+                    "title": {"type": "string"},
+                    "text": {"type": "string"},
+                    "links": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}, "url": {"type": "string"}},
+                            "required": ["text", "url"],
+                        },
+                    },
+                    "truncated": {"type": "boolean"},
+                    "fetched_at": {"type": "string"},
+                    "content_digest": {"type": "string"},
+                },
+                "required": ["url", "final_url", "status", "title", "text", "links", "truncated", "fetched_at"],
             },
         },
         "sources": {"type": "array", "items": {"type": "string"}},
@@ -306,6 +345,23 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         output_schema=_SEARCH_RESULT,
         source_label="collection",
         switch="workflow_data_reads",
+    ),
+    ActionContract(
+        name="web.fetch",
+        title="Web: read public pages",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(DestinationField("domains[]", ("web_domain",), allow_literal=False),),
+        inputs=(
+            InputField("domains", destination=True, schema="string_list"),
+            InputField("urls", schema="string_list"),
+        ),
+        output_schema=_WEB_PAGES,
+        source_label="web",
+        switch="workflow_web_reads",
+        policy_revision=web_sources.POLICY_REVISION,
     ),
     ActionContract(
         name="agent.start",

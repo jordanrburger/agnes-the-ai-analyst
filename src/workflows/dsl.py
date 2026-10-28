@@ -27,6 +27,8 @@ MIN_SCHEDULE_MINUTES = 15
 NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 WORKFLOW_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 JIRA_PROJECT_PATTERN = r"^[A-Za-z0-9-]{1,64}/[A-Z][A-Z0-9_]{1,19}/[A-Za-z0-9][A-Za-z0-9 _.()-]{0,59}$"
+JIRA_SITE_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$"
+JIRA_PROJECT_KEY_PATTERN = r"^[A-Z][A-Z0-9_]{1,19}$"
 DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 
 BINDING_KINDS = (
@@ -41,6 +43,7 @@ BINDING_KINDS = (
     "artifact",
     "collection",
     "connection",
+    "web_domain",
 )
 
 RUN_VARIABLES = ("previous_success", "id", "trigger_kind", "started_at", "input")
@@ -219,11 +222,21 @@ def workflow_json_schema() -> dict[str, Any]:
                         "type": "object",
                         "minProperties": 1,
                         "maxProperties": 1,
-                        "propertyNames": {"enum": ["manual", "schedule", "webhook"]},
+                        "propertyNames": {"enum": ["manual", "schedule", "webhook", "event"]},
                         "properties": {
                             "manual": {"type": ["boolean", "object"]},
                             "schedule": _string(100),
                             "webhook": {"const": True},
+                            "event": {
+                                "type": "object",
+                                "required": ["jira", "site", "project"],
+                                "additionalProperties": False,
+                                "properties": {
+                                    "jira": {"const": "issue_created"},
+                                    "site": {"type": "string", "pattern": JIRA_SITE_PATTERN},
+                                    "project": {"type": "string", "pattern": JIRA_PROJECT_KEY_PATTERN},
+                                },
+                            },
                         },
                     },
                 ]

@@ -8745,6 +8745,21 @@
             "title": "Id",
             "type": "string"
           },
+          "origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldOriginOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.",
+            "title": "Origins"
+          },
           "owner_routed": {
             "title": "Owner Routed",
             "type": "boolean"
@@ -8915,6 +8930,21 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldOriginOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.",
+            "title": "Origins"
           },
           "owner_routed": {
             "title": "Owner Routed",
@@ -19080,6 +19110,93 @@
           "cancelled"
         ],
         "title": "CancelResponse",
+        "type": "object"
+      },
+      "CantAnswerReportBody": {
+        "properties": {
+          "client": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Client",
+            "type": "string"
+          },
+          "client_session_id": {
+            "default": "",
+            "maxLength": 150,
+            "title": "Client Session Id",
+            "type": "string"
+          },
+          "connector": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Connector",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Detail",
+            "type": "string"
+          },
+          "missing": {
+            "enum": [
+              "data",
+              "definition"
+            ],
+            "title": "Missing",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Table Ids",
+            "type": "array"
+          },
+          "what": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "missing",
+          "what"
+        ],
+        "title": "CantAnswerReportBody",
+        "type": "object"
+      },
+      "CantAnswerReportFiled": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "outcome": {
+            "const": "recorded",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "report_id",
+          "message"
+        ],
+        "title": "CantAnswerReportFiled",
         "type": "object"
       },
       "CaptureBody": {
@@ -34253,6 +34370,364 @@
         "title": "DataPackagesOverview",
         "type": "object"
       },
+      "DataRequest": {
+        "properties": {
+          "added_table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added Table Ids",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Into"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "added",
+              "duplicate",
+              "declined"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "what",
+          "state",
+          "people",
+          "reports",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DataRequest",
+        "type": "object"
+      },
+      "DataRequestDetail": {
+        "properties": {
+          "added_table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added Table Ids",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Into"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "request_reports": {
+            "items": {
+              "$ref": "#/components/schemas/DataRequestReport"
+            },
+            "title": "Request Reports",
+            "type": "array"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "added",
+              "duplicate",
+              "declined"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "what",
+          "state",
+          "people",
+          "reports",
+          "created_at",
+          "updated_at",
+          "request_reports"
+        ],
+        "title": "DataRequestDetail",
+        "type": "object"
+      },
+      "DataRequestList": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DataRequest"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "DataRequestList",
+        "type": "object"
+      },
+      "DataRequestReport": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "connector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Table Ids",
+            "type": "array"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "surface",
+          "question",
+          "what",
+          "detail",
+          "table_ids",
+          "created_at"
+        ],
+        "title": "DataRequestReport",
+        "type": "object"
+      },
+      "DataRequestResolutionBody": {
+        "properties": {
+          "duplicate_of": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Duplicate Of",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          },
+          "resolution": {
+            "enum": [
+              "added",
+              "duplicate",
+              "declined"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Table Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "resolution"
+        ],
+        "title": "DataRequestResolutionBody",
+        "type": "object"
+      },
       "DataSettingsUpdate": {
         "properties": {
           "data_identity_user_id": {
@@ -36335,6 +36810,24 @@
           "image_url"
         ],
         "title": "DeckSlide",
+        "type": "object"
+      },
+      "DeclaredJiraEvent": {
+        "properties": {
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "site": {
+            "title": "Site",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "project"
+        ],
+        "title": "DeclaredJiraEvent",
         "type": "object"
       },
       "DeclinedShareOut": {
@@ -44141,6 +44634,56 @@
           }
         },
         "title": "FeedbackResolve",
+        "type": "object"
+      },
+      "FieldOriginOut": {
+        "properties": {
+          "declared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False for a field the action added itself; absent in the run console.",
+            "title": "Declared"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On an approval, false for a declared field that was left empty and so is not sent.",
+            "title": "Sent"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OriginSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field",
+          "sources"
+        ],
+        "title": "FieldOriginOut",
         "type": "object"
       },
       "FileEntry": {
@@ -67519,6 +68062,125 @@
         "title": "OpsExportTokenPresence",
         "type": "object"
       },
+      "OriginSourceOut": {
+        "properties": {
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding"
+          },
+          "binding_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Kind"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an added source: email_sender_binding, connection_binding or agnes.",
+            "title": "By"
+          },
+          "kind": {
+            "description": "fixed, binding, step, run_input, run, loop, rework, unknown or added (a value Agnes set itself).",
+            "title": "Kind",
+            "type": "string"
+          },
+          "loop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a loop source: item or iteration.",
+            "title": "Loop"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "producer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a step source: agent, action, person, workflow or other.",
+            "title": "Producer"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "OriginSourceOut",
+        "type": "object"
+      },
       "OtlpExportStatus": {
         "properties": {
           "content_export": {
@@ -78179,6 +78841,17 @@
             ],
             "title": "Definition Version"
           },
+          "field_origins": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/FieldOriginOut"
+              },
+              "type": "array"
+            },
+            "description": "Per call step of this run's own pinned definition: where the workflow takes each input from.",
+            "title": "Field Origins",
+            "type": "object"
+          },
           "initiator_name": {
             "anyOf": [
               {
@@ -79408,6 +80081,93 @@
           "action"
         ],
         "title": "RunnerEventPayload",
+        "type": "object"
+      },
+      "RunsSummaryOut": {
+        "properties": {
+          "average_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Usd"
+          },
+          "has_runs": {
+            "title": "Has Runs",
+            "type": "boolean"
+          },
+          "includes_reserved": {
+            "title": "Includes Reserved",
+            "type": "boolean"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "steps_executed": {
+            "title": "Steps Executed",
+            "type": "integer"
+          },
+          "total_usd": {
+            "title": "Total Usd",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runs",
+          "steps_executed",
+          "total_usd",
+          "includes_reserved",
+          "has_runs",
+          "since",
+          "until"
+        ],
+        "title": "RunsSummaryOut",
+        "type": "object"
+      },
+      "RunsSummaryTimeoutDetail": {
+        "properties": {
+          "error": {
+            "const": "summary_timeout",
+            "title": "Error",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "RunsSummaryTimeoutDetail",
+        "type": "object"
+      },
+      "RunsSummaryTimeoutOut": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/RunsSummaryTimeoutDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RunsSummaryTimeoutOut",
         "type": "object"
       },
       "SampleInteraction": {
@@ -90509,6 +91269,25 @@
       },
       "SourceToolDTO": {
         "properties": {
+          "agents_allowed": {
+            "title": "Agents Allowed",
+            "type": "boolean"
+          },
+          "agents_refusal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_grant",
+                  "mutating_not_allowed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agents Refusal"
+          },
           "allowed": {
             "title": "Allowed",
             "type": "boolean"
@@ -90530,7 +91309,8 @@
           "name",
           "description",
           "mutating",
-          "allowed"
+          "allowed",
+          "agents_allowed"
         ],
         "title": "SourceToolDTO",
         "type": "object"
@@ -103564,6 +104344,21 @@
         "title": "VersionCreate",
         "type": "object"
       },
+      "VersionRestore": {
+        "properties": {
+          "base_version": {
+            "description": "The head version you looked at; a newer head refuses the restore.",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_version"
+        ],
+        "title": "VersionRestore",
+        "type": "object"
+      },
       "VersionSubmit": {
         "properties": {
           "actions": {
@@ -103687,8 +104482,8 @@
             "title": "Queries"
           },
           "require_head": {
-            "default": false,
-            "description": "Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version \u2014 for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.",
+            "default": true,
+            "description": "Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest live version, so a publish that landed meanwhile is never overwritten. On by default; send false to publish on purpose from an older base.",
             "title": "Require Head",
             "type": "boolean"
           },
@@ -106230,6 +107025,22 @@
             "title": "Accepted 24H",
             "type": "integer"
           },
+          "active_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the active version declares.",
+            "title": "Active Start"
+          },
           "armed": {
             "description": "False when this workflow has no webhook trigger; the other fields are empty.",
             "title": "Armed",
@@ -106249,9 +107060,20 @@
           },
           "declared": {
             "default": false,
-            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "description": "True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
             "title": "Declared",
             "type": "boolean"
+          },
+          "declared_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the active version starts on; the latest version's when nothing is active."
           },
           "fire_url": {
             "anyOf": [
@@ -106281,6 +107103,22 @@
             ],
             "title": "Last Delivery At"
           },
+          "latest_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the latest saved version declares.",
+            "title": "Latest Start"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {
@@ -106291,6 +107129,17 @@
               }
             ],
             "title": "Max Concurrent Runs"
+          },
+          "pending_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest saved version starts on, when that differs from the active version's."
           },
           "provider": {
             "anyOf": [
@@ -106342,11 +107191,12 @@
           },
           "provider": {
             "default": "agnes",
-            "description": "How deliveries are signed: agnes, github or linear.",
+            "description": "How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.",
             "enum": [
               "agnes",
               "github",
-              "linear"
+              "linear",
+              "jira"
             ],
             "title": "Provider",
             "type": "string"
@@ -106368,7 +107218,7 @@
                 "type": "null"
               }
             ],
-            "description": "The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.",
+            "description": "The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.",
             "title": "Secret"
           }
         },
@@ -106400,6 +107250,22 @@
             "title": "Accepted 24H",
             "type": "integer"
           },
+          "active_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the active version declares.",
+            "title": "Active Start"
+          },
           "armed": {
             "description": "False when this workflow has no webhook trigger; the other fields are empty.",
             "title": "Armed",
@@ -106419,9 +107285,20 @@
           },
           "declared": {
             "default": false,
-            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "description": "True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
             "title": "Declared",
             "type": "boolean"
+          },
+          "declared_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the active version starts on; the latest version's when nothing is active."
           },
           "fire_url": {
             "anyOf": [
@@ -106451,6 +107328,22 @@
             ],
             "title": "Last Delivery At"
           },
+          "latest_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the latest saved version declares.",
+            "title": "Latest Start"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {
@@ -106461,6 +107354,17 @@
               }
             ],
             "title": "Max Concurrent Runs"
+          },
+          "pending_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest saved version starts on, when that differs from the active version's."
           },
           "provider": {
             "anyOf": [
@@ -107560,6 +108464,42 @@
         "title": "WorkflowReadinessOut",
         "type": "object"
       },
+      "WorkflowRestored": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "restored_from": {
+            "title": "Restored From",
+            "type": "integer"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version_number",
+          "digest",
+          "warnings",
+          "restored_from"
+        ],
+        "title": "WorkflowRestored",
+        "type": "object"
+      },
       "WorkflowSaved": {
         "properties": {
           "artifact_id": {
@@ -107713,6 +108653,18 @@
               }
             ],
             "title": "Title"
+          },
+          "undo_target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the head's \"Back to version\" goes to; null when there is none.",
+            "title": "Undo Target"
           },
           "version": {
             "anyOf": [
@@ -107932,6 +108884,17 @@
           "digest": {
             "title": "Digest",
             "type": "string"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From"
           },
           "version_number": {
             "title": "Version Number",
@@ -117021,6 +117984,252 @@
         "summary": "Remove Tool From Package",
         "tags": [
           "data-packages"
+        ]
+      }
+    },
+    "/api/admin/data-requests": {
+      "get": {
+        "description": "Data Requests: missing data agents reported, one per missing thing, most-asked first (admin only).",
+        "operationId": "list_data_requests_api_admin_data_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "closed",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRequestList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data Requests",
+        "tags": [
+          "cant-answer-reports"
+        ]
+      }
+    },
+    "/api/admin/data-requests/{request_id}": {
+      "get": {
+        "description": "One Data Request with every report in it: who asked, the question and where they looked (admin only).",
+        "operationId": "get_data_request_api_admin_data_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRequestDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Request",
+        "tags": [
+          "cant-answer-reports"
+        ]
+      }
+    },
+    "/api/admin/data-requests/{request_id}/resolve": {
+      "post": {
+        "description": "Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only).",
+        "operationId": "resolve_data_request_api_admin_data_requests__request_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataRequestResolutionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRequestDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Data Request",
+        "tags": [
+          "cant-answer-reports"
         ]
       }
     },
@@ -156504,6 +157713,72 @@
         "summary": "Otlp Proxy",
         "tags": [
           "broker"
+        ]
+      }
+    },
+    "/api/cant-answer-reports": {
+      "post": {
+        "description": "File a Can't-Answer Report: what is missing, never an answer.\n\nMissing data joins the open Data Request for the same missing thing, or opens one; a missing\ndefinition becomes a semantic-layer report with no metric. The answer is the same either way.",
+        "operationId": "file_cant_answer_report_api_cant_answer_reports_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CantAnswerReportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CantAnswerReportFiled"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Cant Answer Report",
+        "tags": [
+          "cant-answer-reports"
         ]
       }
     },
@@ -211857,9 +213132,18 @@
     },
     "/api/workflows/{artifact_id}/runs": {
       "get": {
-        "description": "The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off.",
+        "description": "The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off.",
         "operationId": "list_runs_api_workflows__artifact_id__runs_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "limit",
@@ -211873,7 +213157,7 @@
             }
           },
           {
-            "description": "A run id: only runs older than it.",
+            "description": "A run id: only runs older than it. An id that is not this workflow's returns no runs.",
             "in": "query",
             "name": "before",
             "required": false,
@@ -211887,8 +213171,96 @@
                   "type": "null"
                 }
               ],
-              "description": "A run id: only runs older than it.",
+              "description": "A run id: only runs older than it. An id that is not this workflow's returns no runs.",
               "title": "Before"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created at or after it.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created at or after it.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created before it. Default: now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created before it. Default: now.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "running",
+                      "needs_you",
+                      "failed",
+                      "stopped",
+                      "finished"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "live or test; omitted: both.",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "live",
+                    "test"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "live or test; omitted: both.",
+              "title": "Mode"
             }
           },
           {
@@ -211929,11 +213301,40 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "properties": {
+                            "error": {
+                              "const": "invalid_filter",
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "title": "InvalidFilterOut",
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`."
           }
         },
         "summary": "List Runs",
@@ -212008,6 +213409,198 @@
           }
         },
         "summary": "Start Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/runs/summary": {
+      "get": {
+        "description": "Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included.",
+        "operationId": "runs_summary_api_workflows__artifact_id__runs_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created at or after it.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created at or after it.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created before it. Default: now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created before it. Default: now.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "running",
+                      "needs_you",
+                      "failed",
+                      "stopped",
+                      "finished"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "live or test; omitted: both.",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "live",
+                    "test"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "live or test; omitted: both.",
+              "title": "Mode"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "properties": {
+                            "error": {
+                              "const": "invalid_filter",
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "title": "InvalidFilterOut",
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsSummaryTimeoutOut"
+                }
+              }
+            },
+            "description": "The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`."
+          }
+        },
+        "summary": "Runs Summary",
         "tags": [
           "workflows"
         ]
@@ -212147,6 +213740,90 @@
           }
         },
         "summary": "Add Version",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/versions/{version}/restore": {
+      "post": {
+        "description": "Save an older version's definition as a new version. An Editor does it; the active version does not change.",
+        "operationId": "restore_version_api_workflows__artifact_id__versions__version__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRestored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Version",
         "tags": [
           "workflows"
         ]

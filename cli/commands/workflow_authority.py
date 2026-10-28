@@ -450,9 +450,14 @@ def _echo_webhook_trigger(body: dict[str, Any]) -> None:
     if not body["armed"]:
         typer.echo("The webhook trigger is off.")
         if not body.get("declared"):
-            typer.echo("The latest version does not declare `trigger: {webhook: true}`.")
+            typer.echo(
+                "The latest version declares neither `trigger: {webhook: true}` nor `trigger: {event: {jira: ...}}`."
+            )
         return
     typer.echo(f"URL: {body['fire_url']}")
+    event = body.get("declared_event")
+    if event:
+        typer.echo(f"Jira: issues created in {event['project']} on {event['site']}")
     typer.echo(f"Signed as: {body['provider']}")
     typer.echo(f"Limits: {body['rate_limit_per_hour']} an hour, {body['max_concurrent_runs']} open at once")
     typer.echo(
@@ -493,19 +498,22 @@ def webhook_trigger_show(artifact_id: str = _WORKFLOW, as_json: bool = typer.Opt
 @webhook_trigger_app.command("arm")
 def webhook_trigger_arm(
     artifact_id: str = _WORKFLOW,
-    provider: str = typer.Option("agnes", "--provider", help="How deliveries are signed: agnes, github or linear."),
+    provider: str = typer.Option(
+        "agnes", "--provider", help="How deliveries are signed: agnes, github or linear; jira for an event trigger."
+    ),
     rate_limit: int = typer.Option(60, "--rate-limit", help="Most accepted deliveries an hour."),
     max_open: int = typer.Option(3, "--max-open", help="Most runs from this webhook open at once."),
     secret_stdin: bool = typer.Option(
-        False, "--secret-stdin", help="Read the sender's own secret from stdin (github or linear)."
+        False, "--secret-stdin", help="Read the sender's own secret from stdin (github, linear or jira)."
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Turn the webhook trigger on and get its signing secret.
 
     Only the workflow owner can arm it, from a signed-in session. The latest version
-    must declare `trigger: {webhook: true}`. The secret is shown once; arming again
-    replaces it.
+    must declare `trigger: {webhook: true}`, or for `--provider jira` a Jira event
+    trigger (`trigger: {event: {jira: issue_created, site: ..., project: ...}}`).
+    The secret is shown once; arming again replaces it.
     """
     payload: dict[str, Any] = {"provider": provider, "rate_limit_per_hour": rate_limit, "max_concurrent_runs": max_open}
     if secret_stdin:
@@ -523,7 +531,7 @@ def webhook_trigger_arm(
 def webhook_trigger_rotate(
     artifact_id: str = _WORKFLOW,
     secret_stdin: bool = typer.Option(
-        False, "--secret-stdin", help="Read the sender's own secret from stdin (github or linear)."
+        False, "--secret-stdin", help="Read the sender's own secret from stdin (github, linear or jira)."
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

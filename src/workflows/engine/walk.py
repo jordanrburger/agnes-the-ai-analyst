@@ -713,7 +713,7 @@ class Walk:
                 self.repo.settle_pending(invocation["id"], False, fence=self.co.fence)
                 if self.marked_not_sent(invocation):
                     return self.fail_step(sr, "a person marked it as not sent")
-                if int(current["attempts"]) >= int(current["max_attempts"]):
+                if int(current["attempts"]) >= int(current["max_attempts"]) or decision.get("permanent"):
                     return self.fail_step(sr, decision.get("last_error") or "the action was refused")
                 retry_after = parse_time(decision.get("retry_after"))
                 if retry_after is not None and self.now() < retry_after:
@@ -824,9 +824,18 @@ class Walk:
         last_receipt = receipt["receipts"][-1]["id"] if receipt and receipt["receipts"] else None
         bound = decision.get("receipt_id") is not None and decision.get("receipt_id") == last_receipt
         output = dict(decision.get("unknown_output") or {}) if bound else {}
-        if provider_ref and "ref" not in output:
+        if plan.effect == "write" and provider_ref and "ref" not in output:
             output["ref"] = provider_ref
         output = plan.recovered(output)
+        if plan.effect == "read":
+            contract = contract_registry.get_contract(plan.contract_name)
+            problems = self.read_problems({}, contract, output) if contract else ["the contract is gone"]
+            if problems:
+                return self.fail_step(
+                    sr,
+                    "the answer of this read was lost before it was saved; run the step again",
+                    {"lost_output": True},
+                )
         self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
         self.finish(sr, "succeeded", {"recovered": True, "invocation_id": invocation["id"]}, output)
         self.record_step(scope, name, "succeeded", output)
@@ -938,7 +947,7 @@ class Walk:
                     outcome, error = "rejected", "invalid output: " + "; ".join(problems[:3])
             elif reject_unstorable(output):
                 output = {}
-            if outcome == "accepted" and result.provider_ref and "ref" not in output:
+            if outcome == "accepted" and result.provider_ref and contract.effect == "write" and "ref" not in output:
                 output = {**output, "ref": result.provider_ref}
         elif outcome not in ("rejected", "unknown"):
             outcome, error = "unknown", f"the executor returned an unknown outcome {result.outcome!r}"
@@ -989,7 +998,12 @@ class Walk:
             self.root_id,
             sr["id"],
             fence=self.co.fence,
-            decision={**(current["decision"] or {}), "last_error": error, "retry_after": retry_at.isoformat()},
+            decision={
+                **(current["decision"] or {}),
+                "last_error": error,
+                "retry_after": retry_at.isoformat(),
+                "permanent": bool(result.permanent),
+            },
         )
         return None
 

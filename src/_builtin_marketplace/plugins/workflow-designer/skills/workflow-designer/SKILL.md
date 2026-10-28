@@ -33,8 +33,9 @@ Ask one or two questions at a time, plainly, skipping what the user already
 said. You need:
 
 1. **Goal.** One sentence the process always heads for.
-2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), or a
-   cron schedule.
+2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), a
+   cron schedule, a signed call from another system, or a new Jira issue in one
+   project (an event start).
 3. **Steps.** What happens in order. Which steps need judgement (an agent) and
    which are one fixed action.
 4. **Who and what.** Which agent does the judging; which Linear project, Slack
@@ -54,7 +55,10 @@ destinations). Use only actions listed there. Today they are
 `slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
 and `agnes.search_collection` when the contracts list them (the instance turned
 on data reads): an agent step has no data tool, so read the data in a `call`
-step and pass the result to the agent as `input`. If the user needs
+step and pass the result to the agent as `input`. `web.fetch` (when listed) reads
+up to five public https pages from domains bound with `web_domain` bindings; the
+urls are written in the workflow or taken from a link an earlier fetch returned,
+and every outside write in such a workflow needs `approval: person`. If the user needs
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 
@@ -73,8 +77,8 @@ validate it and continue as below.
 
 YAML or JSON. Keep it small.
 
-- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}` or a
-  cron), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
+- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
+  cron, `{webhook: true}` or `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with

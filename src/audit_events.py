@@ -2078,6 +2078,18 @@ CATALOG: dict[str, AuditEvent] = {
     "decision_request.browse": AuditEvent(
         "decision_request.browse", "read", "Someone listed or read decision requests they may see."
     ),
+    "cant_answer_report.file": AuditEvent(
+        "cant_answer_report.file",
+        "mutation",
+        "Someone (person or agent) filed a Can't-Answer Report saying what data or definition was missing.",
+    ),
+    "data_request.list": AuditEvent("data_request.list", "read", "An admin listed the Data Requests."),
+    "data_request.read": AuditEvent(
+        "data_request.read", "read", "An admin read one Data Request with the reports people filed into it."
+    ),
+    "data_request.resolve": AuditEvent(
+        "data_request.resolve", "mutation", "An admin resolved a Data Request as added, a duplicate or declined."
+    ),
     "certification_request.file": AuditEvent(
         "certification_request.file",
         "mutation",
@@ -3699,6 +3711,11 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.version.create",
         "mutation",
         "An Editor saved a new version of a workflow: its definition passed validation; nothing was activated.",
+    ),
+    "workflow.version.restore": AuditEvent(
+        "workflow.version.restore",
+        "mutation",
+        "An Editor saved an older version's definition of a workflow as a new version; nothing was activated.",
     ),
     "workflow.approval.decide": AuditEvent(
         "workflow.approval.decide",

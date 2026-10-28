@@ -185,7 +185,8 @@ def _repository_session(session: Any) -> str | None:
     session_id = getattr(session, "id", None)
     if not session_id or not use_pg() or not repository_capture_on():
         return None
-    return str(session_id) if effective_origin(session) in REPOSITORY_FULL_ORIGINS else None
+    origin = effective_origin(session)
+    return str(session_id) if origin in REPOSITORY_FULL_ORIGINS and origin in PRIVATE_ORIGINS else None
 
 
 def claim_for_repository_notes(session: Any, person_id: str) -> bool:

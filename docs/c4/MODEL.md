@@ -48,6 +48,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `apns` Apple Push Notification service — Push notifications to the iPhone app
   - → `smtpRelay` SMTP relay — Sends email
   - → `replyMailbox` Reply mailbox — Reads replies to workflow emails, read-only
+  - → `publicWeb` Public web sites — Reads public pages named by a workflow, only from its bound domains
   - → `webhookReceivers` Webhook receivers — Signed webhook deliveries and conversation export
   - → `supportTracker` Support tracker — Mirrors problem reports
   - → `otlpCollector` OTLP collector — Exports LLM traces and artifact usage
@@ -1188,7 +1189,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, human tasks, receipts, budget reservations and cross-run event keys. An armed workflow also takes signed webhook deliveries from an outside system and starts a live run per accepted delivery, with its own rate limit, open-run cap and 30-day dedupe. With the workflow_data_reads switch it also holds the agnes.query and agnes.search_collection read actions, whose results reach an agent step as input. Behind the agent_workflows switch; Postgres-only.
+/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, human tasks, receipts, budget reservations and cross-run event keys. An armed workflow also takes signed webhook deliveries from an outside system and starts a live run per accepted delivery, with its own rate limit, open-run cap and 30-day dedupe. With the workflow_data_reads switch it also holds the agnes.query and agnes.search_collection read actions, whose results reach an agent step as input. With the workflow_web_reads switch it also holds the web.fetch read action, which reads public https pages from the domains a workflow binds and hands their text to an agent step as input. Behind the agent_workflows switch; Postgres-only.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
@@ -1200,10 +1201,13 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `replyMailbox` Reply mailbox — Reads the direct replies to a sent workflow email, read-only (EXAMINE, BODY.PEEK) [IMAP]
   - → `apiMcpConnector` Universal MCP connector — Sends workflow call actions (Linear, Slack) through the connected MCP source with the credential subject the authority check names [in-process]
   - → `apiQuery` Query API — Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation [in-process]
+  - → `publicWeb` Public web sites — Reads the pages of a workflow's web.fetch step from its bound domains, over https port 443 only, through the SSRF-guarded client without credentials or cookies [HTTPS]
   - → `apiKnowledgeSearch` Knowledge search — Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope [in-process]
 - Used by:
   - ← `clientApp` Client application — Signed webhook deliveries that start a live workflow run [HTTPS + HMAC]
+  - ← `jira` Atlassian Jira — Signed issue-created webhooks that start a live workflow run [HTTPS + HMAC]
   - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
+  - ← `gwChatApi` Chat API — Checks the workflow designer chat's workflow and the person's Editor level when a session is created, resumed or continued [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — Validates and saves an inert draft version through the normal update path [in-process]
   - ← `spaWorkflows` Workflow pages — Workflows, their versions, readiness, activation, consents, deputies and handover [HTTPS]
 
@@ -1918,6 +1922,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
   - → `gwProvider` Sandbox providers — Lists, previews and downloads session files from the engine sandbox [in-process]
   - → `apiCollectionsIngest` Collections ingestion — Saves a session file or chat upload to the Library [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiWorkflows` Workflows API — Checks the workflow designer chat's workflow and the person's Editor level when a session is created, resumed or continued [in-process]
 - Used by:
   - ← `apiIdentityApi` Users, groups and tokens API — Stops a deleted user's live chat sessions before the purge [in-process]
   - ← `apiChatClient` Chat browser client — Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket, HTTPS]
@@ -3659,7 +3664,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Google BigQuery** — `bigquery`: Remote views through the DuckDB BigQuery extension, materialized SQL and per-user passthrough reads, under a dry-run scan cap. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiRemoteEngines`, `apiSourceAccess`, `wkBigQuery`, `wkOrchestrator`.
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
-- **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`.
+- **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`, `apiWorkflows`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
 - **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
@@ -3686,6 +3691,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
 - **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `apiWorkflows`, `wkDeliveries`.
+- **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies. Linked to: `agnes`, `apiWorkflows`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`.

@@ -247,6 +247,17 @@ The model then picks one of six actions:
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
 
+A `resolve_conflict` whose target and normalised statement match an open
+conflict proposal joins it as evidence instead of opening a second proposal
+and a second decision request, when both name the same domains and scope and
+the new one names no contradicted item the open one lacks
+(`_Run._joined_conflict`). A decision owner's own words never join a conflict
+proposal whose statement someone else wrote when that proposal could take the
+owner path with them as its author, here or through the same-statement shortcut
+(`_Run._withholds_owner_path`, `conflict_owner.could_settle`): they open a
+proposal of their own, so the owner path stays open to them. Where the owner
+path is closed anyway, such as a proposal naming two domains, they join.
+
 Every decision also says whether its statement is a `rule` (what a later
 assistant must know or do) or a `finding` (a defect, a bug or a missing record
 that gives no rule to follow). A statement is one sentence, two at most, under
@@ -802,15 +813,22 @@ true, so it never reaches the improvement agent.
 **Problem reports.** A person can report a problem with an item they receive.
 The note is masked for contact details and recorded as one direct memory
 signal: origin `item_report`, kind `user_corrected`, source `memory_item`,
-thread id the item id, subject the item's title, statement `<note> (a
-reported problem with the item "<the item's statement>")`. The note comes
-first, so a fallback proposal cut to the statement limit keeps it. Two people
+thread id the item id, subject the item's title, statement the note alone, so
+an owner who writes the corrected statement can settle a contradiction on the
+owner path. The item stays referenced through the thread id: the decision
+prompt names it as the item the signal reports, and the run adds it to the
+candidates the model sees when retrieval did not find it. Because the note
+alone can match a note filed against another item, the same-statement
+shortcut looks for a report's match only among open proposals that target the
+reported item, and a
+fallback proposal written from a report carries the item's statement after the
+note. Two people
 filing the same note are two pieces of evidence: an item report's evidence key
 includes the reporter. The daily cap is counted and enforced in the insert's
 transaction, under a per-person advisory lock. A direct improvement run is
-queued at once. The agent's retrieval finds the reported item as the nearest
-candidate, so its decision is an `update`, `retire` or `resolve_conflict`
-against it, or `no_change`; the report itself never changes the item. A person
+queued at once. The model sees the reported item while it is active, so its
+decision is an `update`, `retire` or `resolve_conflict` against it, or
+`no_change`; the report itself never changes the item. A person
 can file at most five reports a day (`429 report_limit`). The audit record
 names the item, never the note.
 
@@ -896,6 +914,17 @@ proposal carries directive findings, so its text is not run as an agent turn;
 it ends before anything is drafted or spent). An evaluation whose proposal was
 decided while it ran is `abandoned` with reason `decided`, and the proposal
 keeps the decision a person made.
+
+A correction (`update` or `resolve_conflict`) also runs up to two of its
+target item's own checks, and those checks assert the fact the correction
+replaces. So the drafting model sees them too, and for each one whose correct
+answer the correction changes, it writes a revised check: the same question,
+with the claim a correct answer states after the correction. The revised check
+runs as one of the proposal's own checks, and the original is left out of the
+regression set. A target check the model leaves unrevised still runs as a
+regression check, so a correction that drops or breaks a different claim on
+the same item is still caught. Checks of other items always run as regression
+checks.
 
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
@@ -1046,8 +1075,11 @@ with `POST /api/memory/proposals/{id}/evaluations` or
 
 Under `auto`, a `verified` `create` or `update` proposal that meets the policy
 is applied without a person. Applying a proposal, by anyone, makes its checks
-the item's checks; an `update` supersedes the item's old checks only when it
-brings checks of its own. Re-running an item's checks against later revisions
+the item's checks; an `update` or `resolve_conflict` supersedes the item's
+old checks only when it brings checks of its own, which it always does when it
+revised one of them. When its latest evaluation is `verified` and the statement
+was not edited at approval, the target's checks that evaluation ran as
+regression checks stay active: they held with the correction applied. Re-running an item's checks against later revisions
 is M6's scheduled re-check.
 
 ### REST and CLI

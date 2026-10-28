@@ -47,12 +47,14 @@ class WorkflowsPgRepository:
         schema_version: int,
         contract_fingerprints: dict[str, str],
         created_by: str | None,
+        restored_from: int | None = None,
     ) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO workflow_versions (artifact_id, version_number, definition, digest, schema_version, "
-                "contract_fingerprints, created_by) VALUES (:artifact_id, :number, CAST(:definition AS jsonb), "
-                ":digest, :schema_version, CAST(:fingerprints AS jsonb), :created_by)"
+                "contract_fingerprints, created_by, restored_from) VALUES (:artifact_id, :number, "
+                "CAST(:definition AS jsonb), :digest, :schema_version, CAST(:fingerprints AS jsonb), :created_by, "
+                ":restored_from)"
             ),
             {
                 "artifact_id": artifact_id,
@@ -62,6 +64,7 @@ class WorkflowsPgRepository:
                 "schema_version": schema_version,
                 "fingerprints": json.dumps(contract_fingerprints),
                 "created_by": created_by,
+                "restored_from": restored_from,
             },
         )
         conn.execute(
@@ -110,13 +113,21 @@ class WorkflowsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT artifact_id, version_number, digest, schema_version, contract_fingerprints, created_by, "
-                    "created_at FROM workflow_versions WHERE artifact_id = :id "
+                    "restored_from, created_at FROM workflow_versions WHERE artifact_id = :id "
                     "AND (CAST(:before AS INTEGER) IS NULL OR version_number < :before) "
                     "ORDER BY version_number DESC LIMIT :limit"
                 ),
                 {"id": artifact_id, "before": before, "limit": limit},
             ).mappings()
             return [dict(r) for r in rows]
+
+    def restored_from_map(self, artifact_id: str) -> dict[int, int | None]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT version_number, restored_from FROM workflow_versions WHERE artifact_id = :id"),
+                {"id": artifact_id},
+            ).all()
+            return {int(n): (int(r) if r is not None else None) for n, r in rows}
 
     def latest_version(self, artifact_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
