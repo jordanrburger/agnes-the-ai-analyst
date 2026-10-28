@@ -16,6 +16,7 @@ from src.service_accounts import is_person
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
 from src.workflows import form as form_rules
+from src.workflows import readiness_fix as fixes
 from src.workflows import rights, shared_agents, web_sources
 from src.workflows.rework import rework_enabled
 
@@ -40,8 +41,9 @@ class Check:
     message: str
     path: str = ""
     subject: str | None = None
+    fix: fixes.Fix | None = None
 
-    def public(self) -> dict[str, Any]:
+    def public(self, *, admin: bool = False) -> dict[str, Any]:
         return {
             "code": self.code,
             "status": self.status,
@@ -49,6 +51,7 @@ class Check:
             "message": self.message,
             "path": self.path,
             "subject": self.subject,
+            **(self.fix.project(admin=admin) if self.fix else fixes.EMPTY_PROJECTION),
         }
 
 
@@ -67,8 +70,12 @@ class ReadinessReport:
     execution_snapshot: dict[str, Any] = field(default_factory=dict)
     duration_ms: int = 0
     probed_connections: int = 0
+    blocking_count: int = 0
+    to_confirm_count: int = 0
+    probe_scope: Literal["local", "live"] = "local"
+    active_snapshot: dict[str, Any] | None = field(default=None, repr=False)
 
-    def public(self) -> dict[str, Any]:
+    def public(self, *, admin: bool = False) -> dict[str, Any]:
         return {
             "artifact_id": self.artifact_id,
             "version_number": self.version_number,
@@ -77,10 +84,13 @@ class ReadinessReport:
             "authority_epoch": self.authority_epoch,
             "current_activation_id": self.current_activation_id,
             "changes": self.changes,
-            "checks": [c.public() for c in self.checks],
+            "checks": [c.public(admin=admin) for c in self.checks],
             "disclosure": self.disclosure,
             "duration_ms": self.duration_ms,
             "probed_connections": self.probed_connections,
+            "blocking_count": self.blocking_count,
+            "to_confirm_count": self.to_confirm_count,
+            "probe_scope": self.probe_scope,
         }
 
 
@@ -164,11 +174,22 @@ class _Run:
     def ok(self, code: str, message: str, *, path: str = "", subject: str | None = None, kind: CheckKind = "local"):
         self.checks.append(Check(code, "ok", kind, message, path, subject))
 
-    def red(self, code: str, message: str, *, path: str = "", subject: str | None = None, kind: CheckKind = "local"):
-        self.checks.append(Check(code, "red", kind, message, path, subject))
+    def red(
+        self,
+        code: str,
+        message: str,
+        *,
+        path: str = "",
+        subject: str | None = None,
+        kind: CheckKind = "local",
+        fix: fixes.Fix | None = None,
+    ):
+        self.checks.append(Check(code, "red", kind, message, path, subject, fix))
 
-    def unknown(self, code: str, message: str, *, path: str = "", subject: str | None = None):
-        self.checks.append(Check(code, "unknown", "probe", message, path, subject))
+    def unknown(
+        self, code: str, message: str, *, path: str = "", subject: str | None = None, fix: fixes.Fix | None = None
+    ):
+        self.checks.append(Check(code, "unknown", "probe", message, path, subject, fix))
 
 
 def readiness(
@@ -193,6 +214,9 @@ def readiness(
         run.red("readiness_failed", f"the readiness check could not finish ({type(exc).__name__})")
     report.checks = run.checks
     report.ready = bool(run.checks) and all(c.status == "ok" for c in run.checks) and report.digest is not None
+    report.probe_scope = "live" if probe else "local"
+    report.to_confirm_count = sum(1 for c in run.checks if c.code == "disclosure_unacknowledged")
+    report.blocking_count = sum(1 for c in run.checks if c.status != "ok" and c.code != "disclosure_unacknowledged")
     report.duration_ms = int((time.perf_counter() - started) * 1000)
     if _depth == 0:
         logger.info(
@@ -229,6 +253,7 @@ def _evaluate(
     owner = workflow["owner_user_id"]
     active = workflow_activations_repo().get_active(run.artifact_id)
     report.current_activation_id = active["id"] if active else None
+    report.active_snapshot = active
     if version_number is None:
         version_number = active["version_number"] if active else None
     version = (
@@ -786,6 +811,39 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
         run.ok("step_profiles_enforceable", "every step profile can be enforced")
 
 
+def _connection_red(
+    run: _Run,
+    result: rights.RightsResult,
+    ref: str,
+    steps: tuple[tuple[str, str], ...],
+    *,
+    message: str | None = None,
+    path: str = "",
+    subject: str | None = None,
+    person_label: str | None = None,
+) -> None:
+    code = result.code
+    fix: fixes.Fix | None = None
+    if result.code == "connection_unknown":
+        code = "connection_not_configured"
+        fix = fixes.admin_fix(f"set up a connection named {ref}", "/admin/mcp-sources/new", steps)
+    elif result.code == "connection_not_connected":
+        if person_label is None:
+            fix = fixes.Fix(
+                text=f"Connect your own account to {ref}",
+                actor="owner",
+                link=fixes.own_connection_link(result.source_id) if result.source_id else None,
+                steps=steps,
+            )
+        else:
+            fix = fixes.Fix(
+                text=f"{person_label} needs to connect their own account to {ref}",
+                actor=f"person:{person_label}",
+                steps=steps,
+            )
+    run.red(code, message or result.message, path=path, subject=subject, fix=fix)
+
+
 def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dict[tuple[str, str], dict[str, Any]]:
     borrowed = _borrowed_connections(definition)
     sources: dict[tuple[str, str], dict[str, Any]] = {}
@@ -800,7 +858,7 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
             if source is not None:
                 sources[(owner, key)] = source
         else:
-            run.red(result.code, result.message, subject=key)
+            _connection_red(run, result, ref, fixes.steps_for_provider(definition, key), subject=key)
     return sources
 
 
@@ -885,7 +943,16 @@ def _consent_checks(
                 continue
         access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
         if not access.ok:
-            run.red(access.code, f"{req.person_label}: {access.message}", path=path, subject=req.person_label)
+            _connection_red(
+                run,
+                access,
+                req.connection_ref or req.connection,
+                fixes.steps_for_provider(definition, req.connection),
+                message=f"{req.person_label}: {access.message}",
+                path=path,
+                subject=req.person_label,
+                person_label=req.person_label,
+            )
             continue
         run.ok("consent_given", f"{req.person_label} agreed to lend {req.connection}", path=path)
         source = rights.find_connection(req.connection_ref or req.connection)
@@ -1089,18 +1156,35 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
             contract = contract_registry.get_contract(operation)
             if contract is None or contract.effect != "write":
                 continue
-            lender = next(
+            lender_req = next(
                 (
-                    r.person_user_id
+                    r
                     for r in requirements
                     if r.connection == provider and r.person_user_id and operation_matches(r.operations, operation)
                 ),
                 None,
             )
+            lender = lender_req.person_user_id if lender_req else None
             with workflows_repo().engine.connect() as conn:
-                gap = rights.mutating_tool_gap(conn, source["id"], lender or owner, contract)
+                gap = rights.mutating_tool_gap_detail(conn, source["id"], lender or owner, contract)
             if gap:
-                run.red("mutating_tool_not_granted", gap, subject=operation)
+                steps = fixes.steps_calling(definition, operation)
+                whose = f"the lender {lender_req.person_label}" if lender_req else f"the owner {person_name(owner)}"
+                names = ", ".join(f"'{label}'" for _id, label in steps) or "A step"
+                run.red(
+                    "mutating_tool_not_granted",
+                    f"Step {names} uses {contract.title} ({operation}), which changes things outside: "
+                    f"{gap.message} (missing for {whose})",
+                    subject=operation,
+                    fix=fixes.mutating_fix(gap, source, whose, steps),
+                )
+
+
+def person_name(user_id: str) -> str:
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(user_id) or {}
+    return str(row.get("name") or row.get("email") or user_id)
 
 
 def _jira_projects(definition: dict[str, Any]) -> dict[str, tuple[str, bool]]:
@@ -1264,6 +1348,7 @@ def _disclosure_checks(
                 "disclosure_unacknowledged",
                 f"the owner has to acknowledge that {pair['text']}",
                 subject=pair["pair_id"],
+                fix=fixes.Fix(text="Confirm this in the activation dialog", actor="owner"),
             )
     if not required and not blocked:
         run.ok("disclosure_clear", "no source reaches a wider audience")
@@ -1309,7 +1394,12 @@ def _probe_checks(
         if result.status == "ok":
             run.ok("connection_reachable", f"{connection} answered", kind="probe", subject=connection)
         elif result.status == "unknown":
-            run.unknown("connection_unknown", f"{connection} {result.message}", subject=connection)
+            run.unknown(
+                "connection_unknown",
+                f"{connection} {result.message}",
+                subject=connection,
+                fix=fixes.Fix(text="The live check was inconclusive; use Check connections to retry", actor="owner"),
+            )
         else:
             run.red("connection_unreachable", f"{connection} {result.message}", kind="probe", subject=connection)
 

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.api.workflows import people_info, require_workflows_enabled
 from app.artifacts.access import effective_level, human_id
+from app.auth.access import is_admin_session
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import activation as activation_rules
@@ -21,6 +22,11 @@ router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[De
 safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
 
+class WorkflowStepRefOut(BaseModel):
+    id: str
+    label: str
+
+
 class WorkflowCheckOut(BaseModel):
     code: str
     status: str
@@ -28,6 +34,13 @@ class WorkflowCheckOut(BaseModel):
     message: str
     path: str = ""
     subject: str | None = None
+    fix_text: str | None = Field(default=None, description="Plain text saying what to do about this check.")
+    fix_link: str | None = Field(
+        default=None,
+        description="An internal Agnes path where it can be done; only given to someone who may open that page.",
+    )
+    fix_actor: str | None = Field(default=None, description="Who has to act: owner, admin, person:<name> or none.")
+    steps: list[WorkflowStepRefOut] = Field(default_factory=list, description="The workflow steps this check affects.")
 
 
 class WorkflowStepChangeOut(BaseModel):
@@ -54,6 +67,11 @@ class WorkflowReadinessOut(BaseModel):
     disclosure: dict[str, Any]
     duration_ms: int
     probed_connections: int
+    blocking_count: int = Field(description="Checks that block activation, not counting disclosures to confirm.")
+    to_confirm_count: int = Field(description="Disclosures the owner confirms in the activation dialog.")
+    probe_scope: Literal["local", "live"] = Field(
+        description="local: connections were not checked live; live: they were asked."
+    )
 
 
 class WorkflowActivateBody(BaseModel):
@@ -219,11 +237,11 @@ _STATUS: dict[type[Exception], int] = {
 }
 
 
-def _http(exc: E.WorkflowError) -> HTTPException:
+def _http(exc: E.WorkflowError, *, admin: bool = False) -> HTTPException:
     if isinstance(exc, activation_rules.NotReady):
         return HTTPException(
             status_code=422,
-            detail={"error": "not_ready", "message": exc.message, "readiness": exc.report.public()},
+            detail={"error": "not_ready", "message": exc.message, "readiness": exc.report.public(admin=admin)},
         )
     status = next((code for kind, code in _STATUS.items() if isinstance(exc, kind)), None)
     if status is None:
@@ -273,12 +291,26 @@ def _reduced_readiness(report: dict) -> dict:
         "current_activation_id": None,
         "changes": None,
         "checks": [
-            {"code": c["code"], "status": c["status"], "kind": c["kind"], "message": "", "path": "", "subject": None}
+            {
+                "code": c["code"],
+                "status": c["status"],
+                "kind": c["kind"],
+                "message": "",
+                "path": "",
+                "subject": None,
+                "fix_text": None,
+                "fix_link": None,
+                "fix_actor": None,
+                "steps": [],
+            }
             for c in report["checks"]
         ],
         "disclosure": {"acknowledgements_required": [], "blocked": []},
         "duration_ms": report["duration_ms"],
         "probed_connections": report["probed_connections"],
+        "blocking_count": report["blocking_count"],
+        "to_confirm_count": report["to_confirm_count"],
+        "probe_scope": report["probe_scope"],
     }
 
 
@@ -303,7 +335,7 @@ def get_readiness(
         version_number=version,
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
-    ).public()
+    ).public(admin=is_admin_session(user))
     return _reduced_readiness(report) if reduced else report
 
 
@@ -384,7 +416,7 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
         artifact = artifacts_repo().get(artifact_id)
         if artifact is None or effective_level(user, artifact) is None:
             return HTTPException(status_code=404, detail={"error": "not_found"})
-    return _http(exc)
+    return _http(exc, admin=is_admin_session(user))
 
 
 @router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)

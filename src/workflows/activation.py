@@ -72,7 +72,56 @@ def check_readiness(
     probe: bool = True,
     prober: Prober | None = None,
 ) -> ReadinessReport:
-    return readiness(artifact_id, version_number, acknowledged=acknowledged, probe=probe, prober=prober)
+    report = readiness(artifact_id, version_number, acknowledged=acknowledged, probe=probe, prober=prober)
+    _show_recorded_acknowledgements(report)
+    return report
+
+
+def _show_recorded_acknowledgements(report: ReadinessReport) -> None:
+    active = report.active_snapshot
+    if (
+        active is None
+        or report.digest is None
+        or report.current_activation_id != active["id"]
+        or report.version_number != int(active["version_number"])
+        or report.digest != active["definition_digest"]
+    ):
+        return
+    recorded = {
+        item["pair_id"]: item
+        for item in active.get("acknowledgements") or []
+        if isinstance(item, dict) and item.get("pair_id")
+    }
+    if not recorded:
+        return
+    from src.workflows.readiness import Check
+
+    checks: list[Check] = []
+    for check in report.checks:
+        entry = recorded.get(check.subject or "") if check.code == "disclosure_unacknowledged" else None
+        if entry is None:
+            checks.append(check)
+            continue
+        checks.append(
+            Check(
+                "disclosure_acknowledged",
+                "ok",
+                check.kind,
+                _acknowledged_message(entry, int(active["version_number"])),
+                check.path,
+                check.subject,
+            )
+        )
+    report.checks = checks
+
+
+def _acknowledged_message(entry: dict[str, Any], version_number: int) -> str:
+    from src.workflows.readiness import person_name
+
+    who = person_name(str(entry.get("acknowledged_by") or "")) if entry.get("acknowledged_by") else "the owner"
+    stamp = str(entry.get("at") or "")[:10]
+    when = f" on {stamp}" if stamp else ""
+    return f"acknowledged by {who} when version {version_number} was activated{when}"
 
 
 def activate(

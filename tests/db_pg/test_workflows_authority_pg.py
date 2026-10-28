@@ -1390,6 +1390,10 @@ def test_a_deputy_who_cannot_open_the_workflow_sees_only_the_verdict(api, switch
     body = seen.json()
     assert body["digest"] is None and body["disclosure"] == {"acknowledgements_required": [], "blocked": []}
     assert all(check["message"] == "" and check["path"] == "" for check in body["checks"])
+    assert all(
+        check["fix_text"] is None and check["fix_link"] is None and check["fix_actor"] is None and check["steps"] == []
+        for check in body["checks"]
+    )
     assert c.get(f"/api/workflows/{aid}/consents", headers=deputy).status_code == 404
     assert c.get(f"/api/workflows/{aid}/readiness", headers=owner).json()["digest"]
 
@@ -1495,3 +1499,154 @@ def test_a_changed_authority_epoch_asks_for_a_new_activation(api, switch, monkey
             sa.text("UPDATE workflows SET authority_epoch = authority_epoch + 1 WHERE artifact_id = :a"), {"a": aid}
         )
     assert c.get(path, headers=owner).json()["needs_reactivation"] is True
+
+
+def _check(report, code: str):
+    return next(c for c in report.checks if c.code == code)
+
+
+def _two_notify_steps(world) -> str:
+    raw = _definition()
+    notify = raw["do"][3]["route"]["switch"][0]["do"][0]["notify"]
+    raw["do"][3]["route"]["switch"][0]["do"].append({"notify_again": dict(notify)})
+    saved = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)
+    return saved["artifact_id"]
+
+
+def test_a_recorded_acknowledgement_is_shown_only_for_the_same_version_and_digest(world):
+    aid = _save(world)
+    prober = Prober()
+    _activate(aid, prober)
+
+    again = act.check_readiness(artifact_id=aid, version_number=1, probe=False)
+    shown = _check(again, "disclosure_acknowledged")
+    assert shown.status == "ok" and "acknowledged by wfa-owner when version 1 was activated" in shown.message
+    assert again.disclosure["acknowledgements_required"] and not again.ready
+    assert (again.blocking_count, again.to_confirm_count) == (0, 1)
+    with pytest.raises(act.NotReady):
+        act.activate(user_id=OWNER, artifact_id=aid, version_number=1, acknowledged=[], prober=prober)
+
+    changed = _definition(usd=6)
+    workflows.add_version(
+        actor={"id": OWNER}, artifact_id=aid, raw=changed, base_version=1, note=None, artifacts_service=world.svc
+    )
+    second = act.check_readiness(artifact_id=aid, version_number=2, probe=False)
+    assert (
+        second.disclosure["acknowledgements_required"][0]["pair_id"]
+        == again.disclosure["acknowledgements_required"][0]["pair_id"]
+    )
+    assert "disclosure_unacknowledged" in {c.code for c in second.checks}
+    assert "disclosure_acknowledged" not in {c.code for c in second.checks}
+
+
+def test_the_recorded_acknowledgements_come_from_the_activation_the_report_names(world, monkeypatch):
+    from src.repositories import workflow_activations_repo
+
+    aid = _save(world)
+    _activate(aid)
+    repo_type = type(workflow_activations_repo())
+    real = repo_type.get_active
+    calls: list[int] = []
+
+    def flipping(self, artifact_id):
+        row = real(self, artifact_id)
+        calls.append(1)
+        if len(calls) == 1:
+            return {**row, "acknowledgements": []}
+        return row
+
+    monkeypatch.setattr(repo_type, "get_active", flipping)
+    report = act.check_readiness(artifact_id=aid, version_number=1, probe=False)
+    assert report.current_activation_id and "disclosure_unacknowledged" in {c.code for c in report.checks}
+    assert "disclosure_acknowledged" not in {c.code for c in report.checks}
+
+
+def test_links_come_from_fixed_templates_with_encoded_ids():
+    from src.workflows import readiness_fix as fixes
+
+    assert fixes.source_link("a/b?c#d") == "/admin/mcp-sources/a%2Fb%3Fc%23d"
+    assert fixes.tool_grants_link("t/../x") == "/admin/mcp-tools/t%2F..%2Fx/grants"
+    assert fixes.own_connection_link("s 1") == "/connections/s%201"
+
+
+def test_each_mutating_gap_names_its_remedy_and_only_an_admin_gets_the_link(world):
+    aid = _save(world)
+    prober = Prober()
+
+    def mutating():
+        report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+        return _check(report, "mutating_tool_not_granted")
+
+    _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
+    check = mutating()
+    assert check.public(admin=True)["fix_link"] == "/admin/mcp-tools/t-slack/grants"
+    assert "mutating grant" in check.public(admin=True)["fix_text"]
+    assert "notify" in check.message and "slack.post_message" in check.message and "wfa-owner" in check.message
+    plain = check.public(admin=False)
+    assert plain["fix_link"] is None and plain["fix_text"].startswith("Ask an admin to ")
+    _sql(world, "UPDATE tool_grants SET allow_mutating = TRUE WHERE tool_id = 't-slack'")
+
+    _sql(world, "UPDATE tool_registry SET enabled = FALSE WHERE tool_id = 't-slack'")
+    shown = mutating().public(admin=True)
+    assert shown["fix_link"] == "/admin/mcp-sources/src-slack" and shown["fix_text"].startswith("Enable ")
+    _sql(world, "UPDATE tool_registry SET enabled = TRUE, mode = 'materialize' WHERE tool_id = 't-slack'")
+    assert "passthrough mode" in mutating().public(admin=True)["fix_text"]
+    _sql(world, "UPDATE tool_registry SET mode = 'passthrough' WHERE tool_id = 't-slack'")
+    _sql(
+        world,
+        "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating) "
+        "VALUES ('t-twin', 'src-slack', 'slack_send_message', 'twin', 'passthrough', TRUE)",
+    )
+    assert "duplicate" in mutating().public(admin=True)["fix_text"]
+    _sql(world, "DELETE FROM tool_registry WHERE tool_id = 't-twin'")
+    _sql(world, "DELETE FROM tool_grants WHERE tool_id = 't-slack'")
+    _sql(world, "DELETE FROM tool_registry WHERE tool_id = 't-slack'")
+    shown = mutating().public(admin=True)
+    assert shown["fix_text"].startswith("Register ") and shown["fix_link"] == "/admin/mcp-sources/src-slack"
+
+
+def test_two_steps_that_share_one_failure_are_both_named(world):
+    aid = _two_notify_steps(world)
+    _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
+    report = readiness(aid, 1, prober=Prober())
+    steps = _check(report, "mutating_tool_not_granted").public(admin=True)["steps"]
+    assert sorted(step["id"] for step in steps) == ["notify", "notify_again"]
+
+
+def test_a_missing_account_connection_names_who_must_connect(world):
+    aid = _save(world, consent=True)
+    _grant(aid)
+    _sql(world, "UPDATE mcp_sources SET scope = 'per_user' WHERE id = 'src-slack'")
+    lender = _check(readiness(aid, 1, prober=Prober()), "connection_not_connected").public(admin=False)
+    assert lender["fix_actor"].startswith("person:") and lender["fix_link"] is None
+
+    own = _save(world)
+    owner = _check(readiness(own, 1, prober=Prober()), "connection_not_connected").public(admin=False)
+    assert owner["fix_actor"] == "owner" and owner["fix_link"] == "/connections/src-slack"
+
+
+def test_an_unconfigured_connection_is_not_the_same_as_an_inconclusive_check(world, monkeypatch):
+    aid = _save(world)
+    _sql(world, "UPDATE mcp_sources SET name = 'Renamed' WHERE id = 'src-linear'")
+    missing = _check(readiness(aid, 1, prober=Prober()), "connection_not_configured").public(admin=False)
+    assert missing["fix_actor"] == "admin" and missing["fix_link"] is None
+    assert missing["fix_text"].startswith("Ask an admin to ")
+    _sql(world, "UPDATE mcp_sources SET name = 'Linear' WHERE id = 'src-linear'")
+
+    async def hangs(source, user_id):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(readiness_mod, "PROBE_TIMEOUT_S", 0.1)
+    report = readiness(aid, 1, prober=hangs)
+    inconclusive = _check(report, "connection_unknown").public(admin=False)
+    assert inconclusive["fix_actor"] == "owner" and "Check connections" in inconclusive["fix_text"]
+    assert report.probe_scope == "live"
+    assert readiness(aid, 1, probe=False, prober=Prober()).probe_scope == "local"
+
+
+def test_an_unacknowledged_disclosure_is_counted_apart_from_blocking_checks(world):
+    aid = _save(world, usd=None)
+    report = readiness(aid, 1, prober=Prober())
+    assert (report.blocking_count, report.to_confirm_count) == (1, 1)
+    pending = _check(report, "disclosure_unacknowledged").public(admin=False)
+    assert pending["fix_actor"] == "owner" and pending["fix_text"] == "Confirm this in the activation dialog"
