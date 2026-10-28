@@ -138,3 +138,76 @@ def test_an_email_approval_separates_the_sender_person_from_the_smtp_from_addres
     assert entries["cc"]["declared"] is False
     assert entries["subject"]["declared"] is True
     assert approval_origins(definition, "mail", "slack.post_message", content) is None
+
+
+def test_a_loop_alias_wins_over_the_rework_root_and_rework_outside_a_block_is_unknown():
+    definition = {
+        "do": [
+            {
+                "each": {
+                    "for": {
+                        "in": "$run.input.rows",
+                        "as": "rework",
+                        "max_iterations": 2,
+                        "do": [
+                            {
+                                "post": {
+                                    "call": "slack.post_message",
+                                    "input": {"channel": "#c", "text": "$rework.feedback.reason"},
+                                }
+                            }
+                        ],
+                    }
+                }
+            },
+            {"plain": {"call": "slack.post_message", "input": {"channel": "#c", "text": "$rework.iteration"}}},
+        ]
+    }
+    assert _by_field(declared_origins(definition, "post"))["text"] == [
+        {"kind": "loop", "alias": "rework", "loop": "item", "path": ["feedback", "reason"]}
+    ]
+    assert _by_field(declared_origins(definition, "plain"))["text"] == [{"kind": "unknown", "root": "rework"}]
+
+
+def test_a_destination_connection_is_the_connection_binding_only_for_a_connected_action_with_that_binding():
+    content = {
+        "destination": {"to": ["x@example.com"], "connection": "c1"},
+        "payload": {"contract": "email.send", "input": {"to": ["x@example.com"], "subject": "s", "body": "b"}},
+    }
+    mail = {"do": [{"mail": {"call": "email.send", "input": {"to": ["x@example.com"], "subject": "s", "body": "b"}}}]}
+    entries = {e["field"]: e for e in approval_origins(mail, "mail", "email.send", content) or []}
+    assert entries["connection"]["sources"] == [{"kind": "added", "by": "agnes"}]
+
+    slack = {
+        "bindings": {"slack": {"connection": "main"}, "channel": {"slack_channel": "#c"}},
+        "do": [{"post": {"call": "slack.post_message", "input": {"channel": "$bindings.channel", "text": "t"}}}],
+    }
+    posted = {
+        "destination": {"channel": "#c", "connection": "c1", "tool": "t"},
+        "payload": {"contract": "slack.post_message", "input": {"channel": "#c", "text": "t"}},
+    }
+    got = {e["field"]: e for e in approval_origins(slack, "post", "slack.post_message", posted) or []}
+    assert got["connection"]["sources"] == [{"kind": "added", "by": "connection_binding"}]
+    assert got["tool"]["sources"] == [{"kind": "added", "by": "agnes"}]
+    unbound = {**slack, "bindings": {"channel": {"slack_channel": "#c"}}}
+    again = {e["field"]: e for e in approval_origins(unbound, "post", "slack.post_message", posted) or []}
+    assert again["connection"]["sources"] == [{"kind": "added", "by": "agnes"}]
+
+
+def test_cutting_the_field_list_is_signalled_with_a_marker():
+    inputs = {f"f{i:02d}": "x" for i in range(51)}
+    definition = {"do": [{"many": {"call": "slack.post_message", "input": inputs}}]}
+    entries = declared_origins(definition, "many") or []
+    assert len(entries) == 51
+    assert entries[-1] == {"field": "", "declared": False, "sources": [{"kind": "more_fields"}]}
+    assert entries[-2]["field"] == "f49"
+
+
+def test_the_run_console_lists_origins_only_while_workflows_are_on(monkeypatch):
+    from src.workflows.engine import console
+
+    definition = {"do": [{"post": {"call": "slack.post_message", "input": {"channel": "#c", "text": "t"}}}]}
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
+    assert console._field_origins(definition) == {}
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    assert list(console._field_origins(definition)) == ["post"]

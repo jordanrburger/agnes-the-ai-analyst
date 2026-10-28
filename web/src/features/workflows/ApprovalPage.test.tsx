@@ -21,13 +21,15 @@ describe('Workflow approval page', () => {
 
   it('says where each field of the action comes from, or that it could not be determined', async () => {
     renderAt(PAGE, { [DETAIL]: () => json(APPROVAL_DETAIL) })
-    expect(await screen.findByText(/Channel: from the binding Channel/)).toBeInTheDocument()
-    expect(screen.getByText(/Text: written by the agent in step Assess/)).toBeInTheDocument()
+    expect(await screen.findByText("from the workflow's channel setting")).toBeInTheDocument()
+    expect(screen.getByText('written by the agent in step Assess')).toBeInTheDocument()
   })
 
   it('says the origins could not be determined when the server sent none for shown content', async () => {
     renderAt(PAGE, { [DETAIL]: () => json({ ...APPROVAL_DETAIL, origins: null }) })
-    expect(await screen.findByText('could not be determined')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Not available. Check what is sent above before approving.'),
+    ).toBeInTheDocument()
   })
 
   it('offers no link to a workflow the reader cannot open', async () => {

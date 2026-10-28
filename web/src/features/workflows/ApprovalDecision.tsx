@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { CodeBlock, ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
-import { OriginLines, ORIGINS_LABEL } from './OriginLines'
+import { fieldOriginFacts, ORIGINS_LABEL, ORIGINS_UNAVAILABLE } from './present'
 import type { Choice, useApprovalDecision } from './useApprovalDecision'
 import type { WorkflowApproval } from './types'
 
@@ -33,24 +33,23 @@ export function ApprovalDetail({
             label: 'Exactly what is sent',
             value: <CodeBlock code={asText(content.payload)} label="Exactly what is sent" />,
           },
-          ...(approval.origins?.length === 0
-            ? []
-            : [
-                {
-                  label: ORIGINS_LABEL,
-                  value: approval.origins ? (
-                    <OriginLines origins={approval.origins} />
-                  ) : (
-                    'could not be determined'
-                  ),
-                },
-              ]),
         ]
       : []),
   ]
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <FactList facts={facts} layout="properties" label="About this approval" />
+      {content && approval.origins?.length !== 0 && (
+        <FactList
+          facts={
+            approval.origins
+              ? fieldOriginFacts(approval.origins)
+              : [{ label: 'All fields', value: ORIGINS_UNAVAILABLE }]
+          }
+          layout="properties"
+          label={ORIGINS_LABEL}
+        />
+      )}
       {!content && (
         <Note tone="warn" heading="The content cannot be shown">
           What would be sent could not be checked against this approval, so it cannot be approved

@@ -1,5 +1,6 @@
 import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
+import type { Fact } from '../../patterns'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type {
   Definition,
@@ -525,18 +526,32 @@ function inStep(prefix: string, step: string, path: readonly string[] | null | u
   return `${prefix} ${humanize(step)}${words ? ` (${words})` : ''}`
 }
 
-const REWORK_WORDS: Record<string, string> = {
-  'feedback.reason': "from the reviewer's reason",
-  'feedback.payload': 'from the rejected draft',
-  'feedback.step': 'the rejected step',
-  iteration: 'the rework round',
-  max_repeats: 'the most rework rounds allowed',
-}
+export const ORIGINS_LABEL = 'Where the values come from'
+export const ORIGINS_UNAVAILABLE = 'Not available. Check what is sent above before approving.'
 
-const ADDED_WORDS: Record<string, string> = {
-  email_sender_binding: 'set by Agnes from the email sender binding',
-  connection_binding: 'set by Agnes from the connection binding',
-  agnes: 'added by Agnes when it prepared the action',
+const ADDED_WORDS = new Map([
+  ['email_sender_binding', "set by Agnes from the workflow's email sender"],
+  ['connection_binding', "set by Agnes from the workflow's connection"],
+  ['agnes', 'added by Agnes when it prepared the action'],
+])
+
+function reworkText(path: readonly string[]): string {
+  const [head, ...rest] = path
+  const more = pathWords(rest)
+  if (head === 'feedback') {
+    const [kind, ...tail] = rest
+    if (kind === 'payload') {
+      const words = pathWords(tail)
+      return words ? `from the rejected draft (${words})` : 'from the rejected draft'
+    }
+    if (kind === 'reason') return "from the reviewer's reason"
+    if (kind === 'step') return 'the rejected step'
+    return 'from the rework feedback'
+  }
+  if (head === 'iteration' || head === 'round')
+    return more ? 'from the rework feedback' : 'the rework round'
+  if (head === 'max_repeats') return more ? 'from the rework feedback' : 'the rework repeat limit'
+  return 'from the rework feedback'
 }
 
 export function originText(source: OriginSource): string {
@@ -545,7 +560,7 @@ export function originText(source: OriginSource): string {
     case 'fixed':
       return 'fixed in the workflow'
     case 'binding':
-      return `from the binding ${humanize(source.binding ?? '')}`
+      return `from the workflow's ${humanize(source.binding ?? '').toLowerCase()} setting`
     case 'step': {
       const step = source.step ?? ''
       if (path[0] !== 'output') return `from the state of step ${humanize(step)}`
@@ -563,17 +578,19 @@ export function originText(source: OriginSource): string {
         ? `from the current item of the loop (${pathWords(path)})`
         : 'from the current item of the loop'
     case 'rework':
-      return REWORK_WORDS[path.join('.')] ?? 'from the rework feedback'
+      return reworkText(path)
     case 'added':
-      return ADDED_WORDS[source.by ?? 'agnes'] ?? ADDED_WORDS.agnes!
+      return ADDED_WORDS.get(source.by ?? 'agnes') ?? ADDED_WORDS.get('agnes')!
+    case 'more_fields':
+      return 'More fields are not listed'
     default:
-      return 'origin not known'
+      return 'where this comes from is not known'
   }
 }
 
-export function fieldOriginLines(entries: readonly FieldOrigin[]): string[] {
-  return entries.map(
-    (entry) =>
-      `${humanize(entry.field)}: ${entry.sources.map(originText).join('; ')}${entry.truncated ? '; and more' : ''}`,
-  )
+export function fieldOriginFacts(entries: readonly FieldOrigin[]): Fact[] {
+  return entries.map((entry) => ({
+    label: entry.field ? humanize(entry.field) : 'More',
+    value: `${entry.sources.map(originText).join('; ')}${entry.truncated ? '; and more' : ''}`,
+  }))
 }

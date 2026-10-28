@@ -67,7 +67,7 @@ def _children(body: Mapping[str, Any], scopes: Scopes) -> Iterator[tuple[str, Ma
         yield from _steps(loop.get("do"), (*scopes, (alias, kind)))
     block = body.get("rework")
     if isinstance(block, Mapping):
-        yield from _steps(block.get("do"), scopes)
+        yield from _steps(block.get("do"), (*scopes, ("", "rework")))
 
 
 class _Index:
@@ -88,17 +88,17 @@ class _Index:
 
     def source_for(self, ref: Reference, scopes: Scopes) -> dict[str, Any]:
         path = list(ref.path)
+        for alias, loop_kind in reversed(scopes):
+            if alias and alias == ref.root:
+                return {"kind": "loop", "alias": alias, "loop": loop_kind, "path": path}
         if ref.root == "bindings" and path:
             return {"kind": "binding", "binding": path[0], "binding_kind": self.binding_kind(path[0])}
         if ref.root == "run":
             if path and path[0] == "input":
                 return {"kind": "run_input", "path": path[1:]}
             return {"kind": "run", "path": path}
-        if ref.root == "rework":
+        if ref.root == "rework" and any(kind == "rework" for _alias, kind in scopes):
             return {"kind": "rework", "path": path}
-        for alias, loop_kind in reversed(scopes):
-            if alias == ref.root:
-                return {"kind": "loop", "alias": alias, "loop": loop_kind, "path": path}
         if ref.root in self.bodies:
             return {"kind": "step", "step": ref.root, "path": path, "producer": _step_kind(self.bodies[ref.root])}
         return {"kind": "unknown", "root": ref.root}
@@ -143,7 +143,7 @@ def _entries(index: _Index, body: Mapping[str, Any], scopes: Scopes) -> list[dic
     ordered = [i.name for i in contract.inputs if i.name in given] if contract else []
     ordered += sorted(k for k in given if k not in ordered)
     entries: list[dict[str, Any]] = []
-    for field in ordered[:MAX_FIELDS]:
+    for field in ordered:
         found: list[dict[str, Any]] = []
         _collect(given[field], index, scopes, found, set())
         entry: dict[str, Any] = {"field": field, "sources": found[:MAX_SOURCES]}
@@ -153,13 +153,19 @@ def _entries(index: _Index, body: Mapping[str, Any], scopes: Scopes) -> list[dic
     return entries
 
 
+def _cap(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if len(entries) <= MAX_FIELDS:
+        return entries
+    return [*entries[:MAX_FIELDS], {"field": "", "declared": False, "sources": [{"kind": "more_fields"}]}]
+
+
 def declared_origins(definition: Mapping[str, Any], step_name: str) -> list[dict[str, Any]] | None:
     if not isinstance(definition, Mapping):
         return None
     index = _Index(definition)
     for name, body, scopes in index.steps:
         if name == step_name:
-            return _entries(index, body, scopes) if _is_call(body) else None
+            return _cap(_entries(index, body, scopes)) if _is_call(body) else None
     return None
 
 
@@ -170,16 +176,23 @@ def console_origins(definition: Mapping[str, Any]) -> dict[str, list[dict[str, A
     found: dict[str, list[dict[str, Any]]] = {}
     for name, body, scopes in index.steps:
         if _is_call(body) and name not in found:
-            found[name] = _entries(index, body, scopes)
+            found[name] = _cap(_entries(index, body, scopes))
     return found
 
 
-def _added_by(key: str, in_destination: bool, sender_binding: str | None) -> str:
+def _added_by(key: str, in_destination: bool, sender_binding: str | None, connected: bool) -> str:
     if key == "sender" and sender_binding is not None and not in_destination:
         return "email_sender_binding"
-    if key == "connection" and in_destination:
+    if key == "connection" and in_destination and connected:
         return "connection_binding"
     return "agnes"
+
+
+def _connected(index: _Index, contract_name: str) -> bool:
+    from src.workflows.actions.connected import PROVIDERS
+
+    provider = PROVIDERS.get(contract_name)
+    return provider is not None and index.binding_kind(provider) == "connection"
 
 
 def approval_origins(
@@ -200,17 +213,18 @@ def approval_origins(
     known = {e["field"] for e in declared}
     contract = REGISTRY.get(contract_name)
     sender_binding = contract.sender_binding if contract else None
+    connected = _connected(index, contract_name)
     given = payload.get("input")
     destination = content.get("destination")
     extra: list[dict[str, Any]] = []
     for key in sorted(given) if isinstance(given, Mapping) else []:
         if key not in known:
             known.add(key)
-            by = _added_by(key, False, sender_binding)
+            by = _added_by(key, False, sender_binding, connected)
             extra.append({"field": key, "declared": False, "sources": [{"kind": "added", "by": by}]})
     for key in sorted(destination) if isinstance(destination, Mapping) else []:
         if key not in known:
             known.add(key)
-            by = _added_by(key, True, sender_binding)
+            by = _added_by(key, True, sender_binding, connected)
             extra.append({"field": key, "declared": False, "sources": [{"kind": "added", "by": by}]})
-    return declared + extra[: max(0, MAX_FIELDS - len(declared))]
+    return _cap(declared + extra)
