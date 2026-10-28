@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0425_cant_answer_reports"
+    "0425_cant_answer_reports",
+    "0426_voice_outbound_calls"
   ],
-  "stamp": "0426_usage_turn_prompts"
+  "stamp": "0427_usage_turn_prompts"
 }
