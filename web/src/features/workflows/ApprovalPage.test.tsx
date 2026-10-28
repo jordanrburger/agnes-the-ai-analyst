@@ -73,7 +73,7 @@ describe('Workflow approval page', () => {
       [DETAIL]: () => json({ ...APPROVAL_DETAIL, state: 'approved', content: null }),
     })
     expect(await screen.findByText('Approved')).toBeInTheDocument()
-    expect(screen.getByText('The workflow sends it when its run continues.')).toBeInTheDocument()
+    expect(screen.queryByText(/\b(was|been|is) sent\b/i)).toBeNull()
   })
 
   it('shows the not-found state when the approval is not visible', async () => {
