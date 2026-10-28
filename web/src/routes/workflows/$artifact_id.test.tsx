@@ -452,9 +452,7 @@ describe('Workflow detail', () => {
           : json(SHOW),
     })
     expect(await screen.findByText('Old goal')).toBeInTheDocument()
-    expect(
-      screen.getByText('Version 2 is newer than the active version.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Version 2 is newer than the active version.')).toBeInTheDocument()
     expect(screen.queryByText(/Every real problem raised/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show version 2' }))
     expect(await screen.findByText(/Every real problem raised/)).toBeInTheDocument()

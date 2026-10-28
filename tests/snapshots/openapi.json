@@ -80065,6 +80065,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved version of the workflow this run's activation ran.",
+            "title": "Definition Version"
+          },
           "error": {
             "anyOf": [
               {

@@ -62542,6 +62542,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Definition Version
+             * @description The saved version of the workflow this run's activation ran.
+             */
+            definition_version?: number | null;
             /** Error */
             error?: string | null;
             /** Finished At */

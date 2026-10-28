@@ -98,8 +98,7 @@ export function DiagramTab({
     return <StateView state="empty" message="This version has no definition to draw." />
   }
   const choice = choices.find((entry) => entry.value === wanted)
-  const newer =
-    !panel && active !== null && head !== null && head > active && wanted === active
+  const newer = !panel && active !== null && head !== null && head > active && wanted === active
   const counts = countSteps(steps)
   const about: Fact[] = [
     { label: 'Goal', value: text(definition.goal) || '—' },
