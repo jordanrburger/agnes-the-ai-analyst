@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -474,7 +475,8 @@ describe('Workflow detail', () => {
     fireEvent.click(within(dialog).getByRole('checkbox'))
     expect(within(dialog).queryByText('The active version changed; review again')).toBeNull()
     baseline = 'a-9'
-    document.dispatchEvent(new Event('visibilitychange'))
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
     expect(
       await within(dialog).findByText('The active version changed; review again'),
     ).toBeInTheDocument()
