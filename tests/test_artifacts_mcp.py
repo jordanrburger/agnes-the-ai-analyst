@@ -259,6 +259,17 @@ class TestArtifactQueriesBundle:
         posted = mock_post.call_args[1]["json"]
         assert "design_system" in posted and posted["design_system"] is None
 
+    def test_update_always_sends_require_head_and_an_explicit_false_reaches_the_server(self):
+        mod = _import_mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp({"number": 2}, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2"))
+            assert mock_post.call_args[1]["json"]["require_head"] is True
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", require_head=False))
+            assert mock_post.call_args[1]["json"]["require_head"] is False
+
 
 # ── artifact_data / artifact_refresh ─────────────────────────────────────────
 

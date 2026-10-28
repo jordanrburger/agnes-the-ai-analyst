@@ -86,6 +86,9 @@ reader link, so pass whatever the user gave you.
   `artifact_comments` before commenting or publishing.
 - Every new version sends `base_version`, `markdown_source` alongside any
   HTML, a `summary` and a few `keywords` — a version inherits none of these.
+  A base that is no longer the latest version is refused (`409
+  base_not_head`): re-read the latest, re-apply the change, publish against
+  it; never re-send the same call.
   It does inherit the base version's `design_system` and live-data
   `queries`: omit them unless the user asks to change or remove them.
 - On a `final` artifact, do not publish; reading, exporting, commenting,

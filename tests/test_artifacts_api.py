@@ -355,6 +355,9 @@ class FakeArtifactsRepo:
     def list_versions(self, artifact_id: str, *, states=("live",)) -> list[dict]:
         return [dict(v) for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] in states]
 
+    def count_versions(self, artifact_id: str, *, states=("live",)) -> int:
+        return len(self.list_versions(artifact_id, states=states))
+
     def delete_version(self, conn, artifact_id: str, number: int) -> dict:
         row = self._versions.pop((artifact_id, number), None)
         if row is None:
@@ -931,7 +934,9 @@ def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_
 
     edit = client.patch(f"{base}/versions/2/summary", json={"keywords": ["gamma"]}, headers=auth_headers)
     assert edit.status_code == 200, edit.text
-    v3 = client.post(f"{base}/versions", json={"markdown": "# v3", "base_version": 1}, headers=auth_headers)
+    v3 = client.post(
+        f"{base}/versions", json={"markdown": "# v3", "base_version": 1, "require_head": False}, headers=auth_headers
+    )
     assert v3.status_code == 201, v3.text
     assert tags_of(3) == ["gamma"]
 
@@ -942,25 +947,27 @@ def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_
     assert tags_of(4) == []
 
 
-def test_require_head_answers_409_base_not_head_with_the_current_head(client: TestClient, auth_headers, created_pub):
+def test_a_stale_base_answers_409_base_not_head_unless_require_head_is_false(
+    client: TestClient, auth_headers, created_pub
+):
     first = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# v2", "base_version": 1, "require_head": True},
+        json={"markdown": "# v2", "base_version": 1},
         headers=auth_headers,
     )
     assert first.status_code == 201, first.text
-    stale = client.post(
-        f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# from v1 again", "base_version": 1, "require_head": True},
-        headers=auth_headers,
-    )
-    assert stale.status_code == 409, stale.text
-    body = stale.json()["detail"]
-    assert body["error"] == "base_not_head" and body["head_version"] == 2
-    # Without the opt-in a non-head base is still accepted (unchanged semantics).
+    for explicit in ({}, {"require_head": True}):
+        stale = client.post(
+            f"/api/artifacts/{created_pub['id']}/versions",
+            json={"markdown": "# from v1 again", "base_version": 1, **explicit},
+            headers=auth_headers,
+        )
+        assert stale.status_code == 409, stale.text
+        body = stale.json()["detail"]
+        assert body["error"] == "base_not_head" and body["head_version"] == 2
     ok = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
-        json={"markdown": "# from v1", "base_version": 1},
+        json={"markdown": "# from v1", "base_version": 1, "require_head": False},
         headers=auth_headers,
     )
     assert ok.status_code == 201, ok.text

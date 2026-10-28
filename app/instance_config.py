@@ -3456,7 +3456,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_versions_per_day": 200,
     "max_comments_per_hour": 100,
     "form_response_max_bytes": 32768,
-    "max_live_versions": 50,
+    "max_live_versions": 9999,
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
     "diff_max_bytes": 2097152,

@@ -346,6 +346,7 @@ def _submit(svc, pub, actor=U1, **over):
         "base_version": 1,
         "title": None,
         "design_system_ref": None,
+        "require_head": False,
     }
     kwargs.update(over)
     return svc.submit_version(**kwargs)
@@ -1837,6 +1838,7 @@ def _submit(svc, pub, **over):
         "base_version": 1,
         "title": None,
         "design_system_ref": None,
+        "require_head": False,
     }
     kwargs.update(over)
     return svc.submit_version(**kwargs)
@@ -2018,10 +2020,21 @@ def test_require_head_means_the_latest_version_not_the_pinned_one(svc, store, ca
     assert exc.value.code == "base_not_head" and exc.value.as_dict()["head_version"] == 3
 
 
-def test_without_require_head_a_non_head_base_still_publishes(svc, store, catalog):
+def test_a_stale_base_is_refused_by_default_and_publishes_only_on_an_explicit_override(svc, store, catalog):
     pub = _create(svc)
     _submit(svc, pub)
-    assert _submit(svc, pub, base_version=1)["number"] == 3
+    with pytest.raises(ArtifactError) as exc:
+        svc.submit_version(
+            actor=U1,
+            artifact_id=pub["id"],
+            content={"html": "<p>c</p>"},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=None,
+        )
+    assert exc.value.code == "base_not_head" and exc.value.as_dict()["head_version"] == 2
+    assert _submit(svc, pub, base_version=1, require_head=False)["number"] == 3
 
 
 def test_the_carry_forward_follows_the_base_version_not_the_latest(svc, store, catalog):
