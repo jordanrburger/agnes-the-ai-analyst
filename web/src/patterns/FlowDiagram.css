@@ -310,7 +310,7 @@ button.flow-diagram__node:focus-visible {
   right: 0;
   left: 0;
   box-sizing: border-box;
-  border-top: 1px dashed var(--ds-border-strong);
+  border-top: 1px solid var(--ds-border-light);
 }
 
 .flow-diagram__lane[data-first] {

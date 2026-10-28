@@ -479,6 +479,7 @@ const ROW_TRACK = 10
 const LABEL_MAX = 34
 const SPREAD_STEP = 24
 const STUB = 6
+const EXIT_RISE = 10
 
 interface Entry {
   id: string
@@ -518,6 +519,7 @@ interface Plan {
   ty: number
   ry: number
   stubX: number
+  exit?: 'top' | 'bottom'
   segE?: Seg
   segB?: Seg
 }
@@ -573,7 +575,7 @@ export function placeLanes(
     if (i !== undefined && spec.shape !== 'group') used.add(i)
   }
   const occ = [...used].sort((a, b) => a - b)
-  if (occ.length === 0) return base
+  if (occ.length < 2) return base
   const occIndex = new Map(occ.map((laneDef, i) => [laneDef, i]))
   const laneCount = occ.length
   const mid = Math.floor((laneCount - 1) / 2)
@@ -1021,10 +1023,25 @@ export function placeLanes(
   for (const [id, list] of leaving) {
     if (list.length < 2) continue
     const source = byId.get(id) as Entry
-    const step = Math.min(SPREAD_STEP, (source.h - 8) / (list.length - 1))
     const ordered = [...list].sort((p, q) => p.ty - q.ty)
-    ordered.forEach((plan, i) => {
-      plan.sy = source.y + source.h / 2 + (i - (list.length - 1) / 2) * step
+    const side = [...ordered]
+    if (specs.get(id)?.glyph === 'decision') {
+      const first = ordered[0] as Plan
+      const last = ordered[ordered.length - 1] as Plan
+      if (!first.straight) {
+        first.exit = 'top'
+        first.sy = source.y - EXIT_RISE
+        side.splice(side.indexOf(first), 1)
+      }
+      if (!last.straight) {
+        last.exit = 'bottom'
+        last.sy = source.y + source.h + EXIT_RISE
+        side.splice(side.indexOf(last), 1)
+      }
+    }
+    const sideStep = Math.min(SPREAD_STEP, (source.h - 8) / Math.max(1, side.length - 1))
+    side.forEach((plan, i) => {
+      plan.sy = source.y + source.h / 2 + (i - (side.length - 1) / 2) * sideStep
     })
   }
   for (const plan of plans) {
@@ -1108,7 +1125,13 @@ export function placeLanes(
           ? [s, { x: s.x, y: plan.sy }, e]
           : [{ x: s.x, y: plan.sy }, { x: e.x, y: plan.sy }, e]
     } else {
-      const lead: Point[] = [{ x: s.x, y: plan.sy }]
+      const lead: Point[] = plan.exit
+        ? [
+            { x: from.x + from.w / 2, y: plan.exit === 'top' ? from.y : from.y + from.h },
+            { x: from.x + from.w / 2, y: plan.sy },
+            { x: s.x, y: plan.sy },
+          ]
+        : [{ x: s.x, y: plan.sy }]
       if (plan.ry !== plan.sy)
         lead.push({ x: plan.stubX, y: plan.sy }, { x: plan.stubX, y: plan.ry })
       if (plan.mode === 'same') {

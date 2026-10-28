@@ -400,6 +400,29 @@ describe('placeLanes', () => {
     expect(out.lanes?.map((l) => l.id)).toEqual(['people', 'agents', 'actions'])
   })
 
+  it('draws no bands when only one lane is occupied', () => {
+    const single = [card('a', { lane: 'people' }), card('b', { lane: 'people' })]
+    const base = elkLike(single)
+    expect(placeLanes(base, single, [{ from: 'a', to: 'b' }], LANES)).toBe(base)
+  })
+
+  it('leaves a decision with two branches from its top and bottom edges', () => {
+    const nodes: FlowNodeSpec[] = [
+      card('d', { lane: 'checks', shape: 'pill', glyph: 'decision' }),
+      card('up', { lane: 'agents' }),
+      card('down', { lane: 'actions' }),
+    ]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'd', to: 'up', label: 'yes' },
+      { from: 'd', to: 'down', label: 'otherwise' },
+    ]
+    const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+    const d = layout.nodes.find((n) => n.id === 'd') as PlacedNode
+    const start = (to: string) => layout.edges.find((e) => e.to === to)!.points[0] as Point
+    expect(start('up').y).toBeCloseTo(d.y)
+    expect(start('down').y).toBeCloseTo(d.y + d.height)
+  })
+
   it('keeps neutral nodes off every lane id, between the bands and clear of other cards', () => {
     const cards = placed.nodes.filter((n) => !n.anchor)
     for (const id of ['start', 'end']) {
