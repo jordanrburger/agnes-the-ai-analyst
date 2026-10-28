@@ -126,3 +126,166 @@ def mutating_fix(
             f"give a group that {whose} belongs to a mutating grant on {tool}", tool_grants_link(gap.tool_id), steps
         )
     return Fix(text="Change the workflow so the step names a passthrough tool", actor="none", steps=steps)
+
+
+DESIGNER = "/workflows/{wf}?designer=1"
+WORKFLOW_PAGE = "/workflows/{wf}"
+WORKFLOW_SETTINGS = "/workflows/{wf}?tab=settings"
+SERVER_CONFIG = "/admin/server-config"
+CONNECTIONS_ADMIN = "/admin/mcp-sources"
+RETRY = "Use Check connections to retry; if it repeats, look at the connection"
+REPORT = "Try again; if it repeats, report it"
+
+
+@dataclass(frozen=True)
+class Rule:
+    text: str
+    actor: str
+    link: str | None = None
+    person_text: str | None = None
+    person_link: str | None = None
+
+
+def _designer(what: str, person_text: str | None = None, person_link: str | None = None) -> Rule:
+    return Rule(f"Change it in the workflow designer: {what}", "owner", DESIGNER, person_text, person_link)
+
+
+def _admin(action: str, link: str | None = SERVER_CONFIG) -> Rule:
+    return Rule(action, "admin", link)
+
+
+_LENDER_CONSENT = "{who} has to agree to lend it on the workflow page"
+_LENDER_AGENT = "{who} has to lend the agent on the workflow page"
+
+DEFAULT_REMEDIES: dict[str, Rule] = {
+    "not_a_workflow": Rule(REPORT, "none"),
+    "version_missing": Rule(REPORT, "none"),
+    "readiness_failed": Rule(REPORT, "none"),
+    "workflow_paused": Rule("Resume it from the workflow page", "owner", WORKFLOW_PAGE),
+    "owner_inactive": _admin("reactivate the owner's account or hand the workflow to someone else", "/admin/users"),
+    "budget_cap_missing": _designer("set the workflow's dollar budget"),
+    "form_schema": _designer("correct the form definition"),
+    "form_submitter": _designer("name a submitter who is an active person"),
+    "form_submitter_approves": _designer("separate the form's submitter from its approval"),
+    "definition_changed": _designer("save the definition again as a new version"),
+    "definition_invalid": _designer("fix the problem named above"),
+    "contract_drift": _designer("review the step against the action's current contract and save a new version"),
+    "step_budget_exceeds_run": _designer("lower the step budgets or raise the workflow budget"),
+    "data_sql_invalid": _designer("correct the SQL"),
+    "data_table_access": _designer("query only tables the owner may read"),
+    "data_tables_unresolved": _designer("name tables that exist"),
+    "binding_collection": _designer("point the binding at a collection the owner may read"),
+    "binding_person": _designer("point the binding at an active person"),
+    "binding_artifact": _designer("point the binding at an artifact the owner can change"),
+    "binding_connection": _designer("point the binding at a connection the owner may use"),
+    "binding_web_domain": _designer("use a public web domain"),
+    "web_domains_missing": _designer("name the domains the workflow may read"),
+    "template_unmapped": _designer("map every input the template needs"),
+    "approver_unusable": _designer("choose an approver agent that is ready"),
+    "disclosure_blocked": _designer("remove the pairing that is not supported"),
+    "agent_owner": _designer("use an agent the owner owns or one lent to the workflow"),
+    "agent_other_owner": _designer("use an agent that belongs to the lender", _LENDER_AGENT, WORKFLOW_SETTINGS),
+    "agent_not_lendable": _designer("choose an agent that can be lent", _LENDER_AGENT, WORKFLOW_SETTINGS),
+    "agent_missing": _designer("use an agent that exists", "{who} has to create or restore the agent"),
+    "agent_not_ready": _designer("use an agent that is ready", "{who} has to finish the agent"),
+    "agent_paused": _designer("use an agent that is not paused", "{who} has to unpause the agent"),
+    "artifact_missing": _designer("use an artifact that exists"),
+    "artifact_not_allowed": _designer("use an artifact the owner can change"),
+    "agent_lender_unknown": _designer("name an active person as the lender", _LENDER_AGENT, WORKFLOW_SETTINGS),
+    "agent_loan_missing": Rule(
+        "Ask the lender to lend the agent on the workflow page",
+        "owner",
+        WORKFLOW_SETTINGS,
+        _LENDER_AGENT,
+        WORKFLOW_SETTINGS,
+    ),
+    "consent_person_unknown": _designer("name a person who has an account"),
+    "consent_person_inactive": _designer("name an active person"),
+    "consent_missing": Rule(
+        "Ask the person to agree to lend the connection on the workflow page",
+        "owner",
+        WORKFLOW_SETTINGS,
+        _LENDER_CONSENT,
+        WORKFLOW_SETTINGS,
+    ),
+    "consent_resources": Rule(
+        "Ask the person to widen their consent on the workflow page",
+        "owner",
+        WORKFLOW_SETTINGS,
+        "{who} has to widen their consent on the workflow page",
+        WORKFLOW_SETTINGS,
+    ),
+    "consent_outputs": Rule(
+        "Ask the person to allow these values in their consent on the workflow page",
+        "owner",
+        WORKFLOW_SETTINGS,
+        "{who} has to allow these values in their consent on the workflow page",
+        WORKFLOW_SETTINGS,
+    ),
+    "consent_operation_uncovered": Rule(
+        "Ask a lender to cover this operation in their consent, or change the step", "owner", WORKFLOW_SETTINGS
+    ),
+    "sender_unknown": _designer("name a sender who has an account"),
+    "sender_inactive": _designer("name an active sender"),
+    "sender_consent_missing": Rule(
+        "Ask the sender to agree to send on the workflow page",
+        "owner",
+        WORKFLOW_SETTINGS,
+        "{who} has to agree to send on the workflow page",
+        WORKFLOW_SETTINGS,
+    ),
+    "phone_agent_unknown": _designer("choose an agent that exists"),
+    "phone_agent_unavailable": _designer("choose an agent that is ready"),
+    "phone_agent_not_allowed": _designer("choose an agent that may place calls"),
+    "jira_project_invalid": _designer("write the project as <site id>/<KEY>/<issue type>"),
+    "jira_required_fields": _designer("pick an issue type that needs only a summary and a description"),
+    "jira_description_required": _designer("give the step a non-blank description"),
+    "jira_issue_type_unchecked": Rule(RETRY, "owner"),
+    "nested_missing": _designer("name a workflow that exists"),
+    "nested_other_owner": _designer("nest only your own workflows"),
+    "nested_cycle": _designer("remove the cycle or flatten the nesting"),
+    "nested_not_active": Rule("Activate the nested workflow at the pinned version first", "owner"),
+    "nested_not_ready": Rule("Fix the nested workflow named above first", "owner"),
+    "probe_limit": _designer("split the workflow so it uses fewer connections"),
+    "connection_unreachable": Rule(RETRY, "owner"),
+    "connection_unknown": Rule(RETRY, "owner"),
+    "connection_not_configured": _admin("set up the connection", "/admin/mcp-sources/new"),
+    "connection_disabled": _admin("turn the connection on", CONNECTIONS_ADMIN),
+    "connection_not_granted": _admin("give this person's group access to the connection", CONNECTIONS_ADMIN),
+    "connection_not_connected": Rule("Connect your own account to the connection", "owner"),
+    "email_switched_off": _admin("turn on sending email from workflows"),
+    "web_reads_off": _admin("turn on web reads in workflows"),
+    "phone_switched_off": _admin("turn on phone calls from workflows"),
+    "voice_switched_off": _admin("turn on voice"),
+    "shared_agents_off": _admin("turn on lending agents to workflows"),
+    "mail_not_configured": _admin("set up outgoing mail"),
+    "mail_insecure": _admin("make outgoing mail use a secure connection"),
+    "voice_twilio_missing": _admin("set the Twilio credentials"),
+    "voice_gemini_missing": _admin("set the Gemini credentials for voice"),
+    "phone_extraction_llm_missing": _admin("configure an extraction model"),
+    "phone_public_url_missing": _admin("set the public URL of this instance"),
+    "phone_public_url_not_https": _admin("make the public URL of this instance https"),
+    "phone_caller_id_missing": _admin("set a number to ring from for this agent"),
+    "phone_daily_cap_zero": _admin("raise the daily call cap above zero"),
+    "egress_not_enforced": _admin("enforce egress limits for the sandbox"),
+    "network_not_enforced": _admin("enforce network limits for the sandbox"),
+    "sandbox_config_unreadable": _admin("repair the sandbox configuration"),
+    "replies_template_invalid": _admin("correct the reply address template"),
+    "replies_authserv_missing": _admin("set the trusted authentication server id for replies"),
+    "replies_mailbox_missing": _admin("set the reply mailbox credentials"),
+    "replies_mailbox_unreachable": _admin("check the reply mailbox credentials and server"),
+}
+
+
+def default_fix(code: str, workflow_id: str, person: str | None = None) -> Fix | None:
+    rule = DEFAULT_REMEDIES.get(code)
+    if rule is None:
+        return None
+    encoded = quote(workflow_id, safe="")
+    if person and rule.person_text:
+        link = rule.person_link.format(wf=encoded) if rule.person_link else None
+        return Fix(text=rule.person_text.format(who=person), actor=f"person:{person}", link=link)
+    link = rule.link.format(wf=encoded) if rule.link else None
+    if rule.actor == "admin":
+        return admin_fix(rule.text, link)
+    return Fix(text=rule.text, actor=rule.actor, link=link)

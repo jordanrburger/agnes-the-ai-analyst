@@ -186,12 +186,15 @@ class _Run:
         subject: str | None = None,
         kind: CheckKind = "local",
         fix: fixes.Fix | None = None,
+        person: str | None = None,
     ):
+        fix = fix or fixes.default_fix(code, self.artifact_id, person)
         self.checks.append(Check(code, "red", kind, message, path, subject, fix))
 
     def unknown(
         self, code: str, message: str, *, path: str = "", subject: str | None = None, fix: fixes.Fix | None = None
     ):
+        fix = fix or fixes.default_fix(code, self.artifact_id)
         self.checks.append(Check(code, "unknown", "probe", message, path, subject, fix))
 
 
@@ -655,11 +658,23 @@ def _borrowed_checks(
             )
             continue
         if req.person_user_id is None or not rights.user_is_active(req.person_user_id):
-            run.red("agent_lender_unknown", f"{req.person_label} is not an active person", path=path, subject=req.slug)
+            run.red(
+                "agent_lender_unknown",
+                f"{req.person_label} is not an active person",
+                path=path,
+                subject=req.slug,
+                person=req.person_label,
+            )
             continue
         result, agent = rights.agent_rights(req.person_user_id, req.slug)
         if not result.ok or agent is None:
-            run.red(result.code, f"{req.person_label}: {result.message}", path=path, subject=req.slug)
+            run.red(
+                result.code,
+                f"{req.person_label}: {result.message}",
+                path=path,
+                subject=req.slug,
+                person=req.person_label,
+            )
             continue
         row = next(
             (
@@ -679,6 +694,7 @@ def _borrowed_checks(
                 f"{req.person_label} has not agreed to lend agent {req.slug} for {', '.join(req.operations)}",
                 path=path,
                 subject=req.slug,
+                person=req.person_label,
             )
             continue
         try:
@@ -933,6 +949,7 @@ def _consent_checks(
                 f"{req.person_label} has not agreed to lend {req.connection} for {', '.join(req.operations)}",
                 path=path,
                 subject=req.person_label,
+                person=req.person_label,
             )
             continue
         wanted = view.destinations_for_connection(definition, req.connection, req.operations)
@@ -945,6 +962,7 @@ def _consent_checks(
                     f"{req.person_label}'s consent does not cover {', '.join(uncovered)}",
                     path=path,
                     subject=req.person_label,
+                    person=req.person_label,
                 )
                 continue
         held_outputs = match["scope"].get("outputs")
@@ -962,6 +980,7 @@ def _consent_checks(
                     f"{req.person_label}'s consent does not allow sending {', '.join(clash)}",
                     path=path,
                     subject=req.person_label,
+                    person=req.person_label,
                 )
                 continue
         access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
@@ -1069,6 +1088,7 @@ def _email_checks(
                 f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
                 f"{req.disclosure_digest} of the data that can reach the email",
                 subject=email,
+                person=email,
             )
         else:
             run.ok("sender_consent_given", f"{email} agreed to send to {recipients}", subject=email)
