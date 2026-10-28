@@ -411,7 +411,7 @@ async def fire_workflow_trigger(artifact_id: str, request: Request):
                 generation=trigger["generation"],
             )
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         logger.error("workflow_trigger: admission failed for workflow %s (%s)", artifact_id, type(exc).__name__)
         raise _refuse(500, "admission_failed", "the delivery could not be recorded; retry it") from None
     outcome = result["outcome"]
