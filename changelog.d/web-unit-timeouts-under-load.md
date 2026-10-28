@@ -7,5 +7,3 @@
   test asks for reduced motion instead of waiting out the count-up, and tests
   that chained several flows run one flow each. `vi.waitFor`, which gave up
   after 1 s, is replaced by Testing Library's `waitFor` and refused by lint.
-  The Review test harness waits for its router to settle before a test ends,
-  so a route still loading cannot fail the run after teardown.
