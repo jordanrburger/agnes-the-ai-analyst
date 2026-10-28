@@ -366,6 +366,68 @@ class CantAnswerReportsPgRepository:
         assert resolved is not None
         return resolved
 
+    def reports_of_user(self, user_id: str, *, limit: int, offset: int) -> tuple[builtins.list[dict[str, Any]], bool]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id, r.missing, r.question, r.what, r.detail, r.table_ids, r.connector, "
+                        "r.created_at, r.destination_kind, p.status AS request_status, p.decided_at, "
+                        "p.decision_note, f.status AS feedback_status, f.resolved_at AS feedback_resolved_at "
+                        "FROM cant_answer_reports r "
+                        "LEFT JOIN improvement_proposals p "
+                        f"ON r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND p.id = r.destination_id "
+                        "LEFT JOIN semantic_feedback f "
+                        f"ON r.destination_kind = '{DESTINATION_SEMANTIC_FEEDBACK}' AND f.id = r.destination_id "
+                        "WHERE r.user_id = :u ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset"
+                    ),
+                    {"u": user_id, "limit": limit + 1, "offset": offset},
+                )
+                .mappings()
+                .all()
+            )
+        items = []
+        for row in rows[:limit]:
+            data = row["destination_kind"] == DESTINATION_DATA_REQUEST
+            if data:
+                state = _state(row["request_status"] or "")
+                resolved_at = row["decided_at"] if state != "open" else None
+            else:
+                state = "resolved" if row["feedback_status"] == "resolved" else "open"
+                resolved_at = row["feedback_resolved_at"] if state == "resolved" else None
+            items.append(
+                {
+                    "id": row["id"],
+                    "missing": row["missing"],
+                    "question": row["question"],
+                    "what": row["what"],
+                    "detail": row["detail"],
+                    "table_ids": list(row["table_ids"] or []),
+                    "connector": row["connector"],
+                    "created_at": row["created_at"],
+                    "state": state,
+                    "resolved_at": resolved_at,
+                    "closing_note": row["decision_note"] if data and state != "open" else None,
+                }
+            )
+        return items, len(rows) > limit
+
+    def reporters_of(self, request_id: str) -> builtins.list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT ON (r.user_id) r.user_id, r.what FROM cant_answer_reports r "
+                        f"WHERE r.destination_kind = '{DESTINATION_DATA_REQUEST}' AND r.destination_id = :id "
+                        "ORDER BY r.user_id, r.created_at, r.id"
+                    ),
+                    {"id": request_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
 
 __all__ = [
     "DESTINATION_DATA_REQUEST",

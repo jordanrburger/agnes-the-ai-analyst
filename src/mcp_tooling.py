@@ -1045,6 +1045,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "certification_request_suggest": "Search Certified Answer Suggestions",
     "certification_request_file": "Open Certification Request",
     "report_cant_answer": "Open Can't-Answer Report",
+    "cant_answer_reports_list": "List My Can't-Answer Reports",
     "data_request_list": "List Data Requests",
     "data_request_get": "Get Data Request",
     "data_request_resolve": "Close Data Request",

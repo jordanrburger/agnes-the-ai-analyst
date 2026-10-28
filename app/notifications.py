@@ -64,6 +64,7 @@ _REASONS: dict[str, str] = {
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
     "certification_request_resolved": "You asked for or voted on this certification request",
+    "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
     "sharepoint_crawl_overdue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",

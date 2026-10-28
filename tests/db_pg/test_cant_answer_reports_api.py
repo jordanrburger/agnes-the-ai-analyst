@@ -162,3 +162,63 @@ def test_search_ignores_case_and_accents(env):
     found = client.get(QUEUE, params={"q": "CAFE day"}, headers=_h(admin_token)).json()["items"]
     assert [r["what"] for r in found] == ["Café sales by day"]
     assert client.get(QUEUE, params={"q": "tea"}, headers=_h(admin_token)).json()["items"] == []
+
+
+def test_a_reporter_lists_only_their_own_reports(env):
+    client, _admin_token, analyst, analyst2 = env
+    _report(client, analyst)
+    _report(client, analyst2, question="Refunds by market?")
+    mine = client.get(FILE, headers=_h(analyst)).json()["items"]
+    assert [r["question"] for r in mine] == ["How many refunds per country last week?"]
+    assert set(mine[0]) >= {"state", "closing_note"} and "people" not in mine[0]
+
+
+def test_a_merged_report_shows_the_surviving_request_without_its_words(env):
+    client, admin_token, analyst, analyst2 = env
+    _report(client, analyst, what="refunds per day by country")
+    _report(client, analyst2, what="daily refund counts per market")
+    items = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    keep, merge = items[0]["id"], items[1]["id"]
+    client.post(
+        f"{QUEUE}/{merge}/resolve", json={"resolution": "duplicate", "duplicate_of": keep}, headers=_h(admin_token)
+    )
+    client.post(f"{QUEUE}/{keep}/resolve", json={"resolution": "declined", "note": "Not ours"}, headers=_h(admin_token))
+    for token in (analyst, analyst2):
+        [row] = client.get(FILE, headers=_h(token)).json()["items"]
+        assert row["state"] == "declined" and row["closing_note"] == "Not ours"
+    assert client.get(FILE, headers=_h(analyst2)).json()["items"][0]["what"] == "daily refund counts per market"
+
+
+def test_reporters_are_told_once_each_and_in_their_own_words(env, monkeypatch):
+    sent = []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda uid, p: sent.append((uid, p)))
+    client, admin_token, analyst, analyst2 = env
+    _report(client, analyst)
+    _report(client, analyst, question="And per region?")
+    _report(client, analyst2, what="Daily refunds, by country!")
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    client.post(
+        f"{QUEUE}/{request['id']}/resolve", json={"resolution": "declined", "note": "Not ours"}, headers=_h(admin_token)
+    )
+    assert sorted(uid for uid, _ in sent) == ["analyst1", "analyst2"]
+    assert {p["body"] for _, p in sent} == {"daily refunds by country · Not ours", "Daily refunds, by country! · Not ours"}
+
+
+def test_a_duplicate_tells_nobody_and_a_notice_failure_does_not_fail_the_resolution(env, monkeypatch):
+    sent = []
+
+    def boom(uid, p):
+        sent.append(uid)
+        raise RuntimeError("down")
+
+    monkeypatch.setattr("app.notifications.publish_notification", boom)
+    client, admin_token, analyst, analyst2 = env
+    _report(client, analyst, what="a")
+    _report(client, analyst2, what="b")
+    keep, merge = [i["id"] for i in client.get(QUEUE, headers=_h(admin_token)).json()["items"]]
+    merged = client.post(
+        f"{QUEUE}/{merge}/resolve", json={"resolution": "duplicate", "duplicate_of": keep}, headers=_h(admin_token)
+    )
+    assert merged.status_code == 200 and sent == []
+    added = client.post(f"{QUEUE}/{keep}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
+    assert added.status_code == 200 and sent

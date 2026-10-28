@@ -881,6 +881,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "certification_request_file",
     "certification_request_list",
     "report_cant_answer",
+    "cant_answer_reports_list",
     "data_request_list",
     "data_request_get",
     "data_request_resolve",
@@ -1674,7 +1675,7 @@ _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRE
 
 
 CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
-    {"report_cant_answer", "data_request_list", "data_request_get", "data_request_resolve"}
+    {"report_cant_answer", "cant_answer_reports_list", "data_request_list", "data_request_get", "data_request_resolve"}
 )
 
 
@@ -3248,6 +3249,30 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def cant_answer_reports_list(limit: int = 50, offset: int = 0) -> dict:
+        """List the Can't-Answer Reports filed for you, newest first, with what became of each.
+
+        Each item carries the ``question``, what was ``missing`` and ``what``, and ``state``: ``open``,
+        ``added`` or ``declined`` for missing data, ``open`` or ``resolved`` for a missing definition.
+        ``closing_note`` is the admin's note on a closed data request. Only your own reports are listed.
+
+        Args:
+            limit: Page size, 1-200 (default 50).
+            offset: Rows to skip.
+
+        Mirrors ``GET /api/cant-answer-reports`` and ``agnes report cant-answer-list``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/cant-answer-reports",
+                params={"limit": limit, "offset": offset},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "cant_answer_reports_list", hint="narrow with a smaller `limit`")
 
     @tool(read_only=True)
     async def data_request_list(state: str = "open", limit: int = 50, offset: int = 0, q: str = "") -> dict:

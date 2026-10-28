@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -19,6 +20,10 @@ REPORTS_PER_HOUR = 20
 REPORTS_PER_SESSION = 3
 MAX_TABLE_IDS = 10
 RECORDED_MESSAGE = "Recorded. Tell the person you have logged what is missing for the admins."
+RESOLVED_TITLES = {"added": "Your data request was added", "declined": "Your data request was declined"}
+RESOLVED_URL = "/documentation/finding-data#when-a-table-is-missing"
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["cant-answer-reports"])
 
@@ -59,6 +64,25 @@ class CantAnswerReportFiled(BaseModel):
     outcome: Literal["recorded"]
     report_id: str
     message: str
+
+
+class CantAnswerReportView(BaseModel):
+    id: str
+    missing: Literal["data", "definition"]
+    question: str
+    what: str
+    detail: str
+    table_ids: list[str]
+    connector: str | None = None
+    created_at: datetime
+    state: Literal["open", "added", "duplicate", "declined", "resolved"]
+    resolved_at: datetime | None = None
+    closing_note: str | None = None
+
+
+class CantAnswerReportList(BaseModel):
+    items: list[CantAnswerReportView]
+    has_more: bool
 
 
 class DataRequestResolutionBody(BaseModel):
@@ -255,6 +279,47 @@ def file_cant_answer_report(
 
 
 @router.get(
+    "/api/cant-answer-reports",
+    response_model=CantAnswerReportList,
+    dependencies=[Depends(require_cant_answer_reports)],
+)
+def list_my_cant_answer_reports(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    user: Any = Depends(get_current_user),
+    repo: Any = Depends(_reports_repo),
+) -> dict[str, Any]:
+    """Your own Can't-Answer Reports, newest first, with the state of what each one became."""
+    user_id, _email = _reporter(user)
+    items, has_more = repo.reports_of_user(user_id, limit=limit, offset=offset)
+    return {"items": items, "has_more": has_more}
+
+
+def _notify_reporters(repo: Any, row: dict[str, Any], resolution: str) -> None:
+    if resolution not in RESOLVED_TITLES:
+        return
+    try:
+        from app.notifications import publish_notification
+
+        note = row.get("resolution_note")
+        for reporter in repo.reporters_of(row["id"]):
+            publish_notification(
+                reporter["user_id"],
+                {
+                    "kind": "data_request_resolved",
+                    "title": RESOLVED_TITLES[resolution],
+                    "body": reporter["what"] + (f" · {note}" if note else ""),
+                    "event_key": f"data_request:{row['id']}:resolved:{reporter['user_id']}",
+                    "url": RESOLVED_URL,
+                    "target_type": "data_request",
+                    "target_id": row["id"],
+                },
+            )
+    except Exception:
+        logger.warning("data request notification dropped for %s", row.get("id"), exc_info=True)
+
+
+@router.get(
     "/api/admin/data-requests",
     response_model=DataRequestList,
     dependencies=[Depends(require_cant_answer_reports)],
@@ -333,4 +398,5 @@ def resolve_data_request(
         resource=f"data_request:{request_id}",
         params={"resolution": body.resolution, "duplicate_of": row.get("merged_into"), "tables": len(added)},
     )
+    _notify_reporters(repo, row, body.resolution)
     return row
