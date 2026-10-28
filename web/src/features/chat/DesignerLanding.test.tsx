@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { DesignerLanding } from './DesignerLanding'
 import { designerStarters } from './designerStarters'
-import { bypassesOnboarding, landingMode } from './landingMode'
+import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { StarterList } from './StarterList'
 import { starterAction } from './starters'
 
@@ -53,6 +53,13 @@ describe('the workflow designer landing', () => {
     expect(landingMode({ ...idle, embeddedAgent: 'sales' })).toBe('none')
     expect(landingMode({ workflow: 'wf-1', embeddedAgent: null, started: false })).toBe('designer')
     expect(landingMode({ workflow: 'wf-1', embeddedAgent: null, started: true })).toBe('none')
+  })
+
+  it('does not repeat the designer label in the chat header', () => {
+    const base = { chatId: 'c1', embeddedAgent: null, title: 'Untitled chat', agentLabel: 'Agnes' }
+    expect(threadHeaderTitle({ ...base, workflow: 'wf-1' })).toBe('Untitled chat')
+    expect(threadHeaderTitle({ ...base, workflow: undefined })).toBe('Untitled chat')
+    expect(threadHeaderTitle({ ...base, workflow: undefined, chatId: null })).toBe('Agnes')
   })
 
   it('sends every designer message to the designer, never to Stack onboarding or the add command', () => {

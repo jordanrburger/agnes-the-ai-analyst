@@ -82,9 +82,9 @@ import { RenameTopicDialog } from './RenameTopicDialog'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { starterAction, type Starter } from './starters'
-import { DESIGNER_LABEL, designerStarters } from './designerStarters'
+import { designerStarters } from './designerStarters'
 import { DesignerLanding } from './DesignerLanding'
-import { bypassesOnboarding, landingMode } from './landingMode'
+import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { topicErrorMessage } from './topicError'
@@ -987,13 +987,13 @@ export const ChatPage = ({
           {(chatId || embeddedProfile) && (
             <div className="tw:px-4 tw:pt-4">
               <ThreadHeader
-                title={
-                  workflow !== undefined
-                    ? DESIGNER_LABEL
-                    : chatId && !embeddedAgent
-                      ? title
-                      : agent.label
-                }
+                title={threadHeaderTitle({
+                  workflow,
+                  chatId,
+                  embeddedAgent,
+                  title,
+                  agentLabel: agent.label,
+                })}
                 showChip={chatId !== null && !embeddedAgent && workflow === undefined}
                 agent={agent}
                 artifactBound={isArtifactBound(row)}

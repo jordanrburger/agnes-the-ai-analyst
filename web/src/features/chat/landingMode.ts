@@ -14,4 +14,18 @@ export const landingMode = ({
   return embeddedAgent === null ? 'generic' : 'none'
 }
 
+export const threadHeaderTitle = ({
+  workflow,
+  chatId,
+  embeddedAgent,
+  title,
+  agentLabel,
+}: {
+  workflow: string | undefined
+  chatId: string | null
+  embeddedAgent: string | null
+  title: string
+  agentLabel: string
+}): string => (workflow === undefined && !(chatId && !embeddedAgent) ? agentLabel : title)
+
 export const bypassesOnboarding = (workflow: string | undefined): boolean => workflow !== undefined

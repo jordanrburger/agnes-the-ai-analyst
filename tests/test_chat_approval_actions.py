@@ -875,3 +875,29 @@ def test_form_fields_and_submitters_are_compared_separately(workflow_world):
     facts = _facts(_update(_wf_definition(trigger=form("number", ["$bindings.bob"]))))
     assert facts["Form field changed"] == "title: string -> number"
     assert facts["Form submitters changed"] == "$bindings.alice -> $bindings.bob"
+
+
+def test_an_added_branch_shows_its_condition_so_true_and_false_differ(workflow_world):
+    old = _wf_definition(do=_wf_definition()["do"][:1])
+    workflow_world({1: old})
+
+    def gate(condition):
+        step = {"gate": {"switch": [{"when": condition, "do": [{"inner": {"call": "agnes.query", "input": {}}}]}]}}
+        return _wf_definition(do=[*old["do"], step])
+
+    lines = {
+        condition: [f["value"] for f in _update(gate(condition))["facts"] if f["label"] == "Step added setting"]
+        for condition in (True, False)
+    }
+    assert lines[True] == ["gate case 1: when true runs inner"]
+    assert lines[False] == ["gate case 1: when false runs inner"]
+
+
+def test_whitespace_in_executable_text_is_shown_not_collapsed(workflow_world):
+    old = _wf_definition()
+    old["do"][0]["count"]["input"]["sql"] = "select 1"
+    workflow_world({1: old})
+    new = _wf_definition()
+    new["do"][0]["count"]["input"]["sql"] = "select  1\n"
+    rows = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step changed"]
+    assert rows == ["count: input sql: select 1 -> select··1\\n"]

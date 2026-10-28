@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -59,15 +60,18 @@ class UpdatePreview:
         return [(label, value) for _rank, label, value in self.entries]
 
 
+def _visible(text: str) -> str:
+    text = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    return re.sub(r"^ +| +$| {2,}", lambda match: "·" * len(match.group()), text)
+
+
 def _text(value: Any) -> str:
     if isinstance(value, str):
-        text = value
-    else:
-        try:
-            text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-        except (TypeError, ValueError):
-            text = str(value)
-    return " ".join(text.split())
+        return _visible(value)
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def _snip(value: Any, limit: int = SNIPPET_CHARS) -> str:
@@ -346,6 +350,26 @@ def _positions(definition: dict[str, Any]) -> dict[str, str]:
     return out
 
 
+def _control_flow_lines(name: str, body: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    for index, case in enumerate(body.get("switch") or [], start=1):
+        if not isinstance(case, dict):
+            continue
+        if "when" in case:
+            lines.append(f"{name} case {index}: when {_snip(case['when'])} runs {_names(case.get('do') or [])}")
+        if "default" in case:
+            default = case["default"]
+            lines.append(f"{name} default: {'ends the run' if default == 'end' else _names(default)}")
+    if isinstance(body.get("fork"), dict):
+        lines.append(f"{name} branches: {_names(list(body['fork']))}")
+    for key in ("for", "rework"):
+        block = body.get(key)
+        if isinstance(block, dict):
+            limits = {k: v for k, v in block.items() if k != "do"}
+            lines.append(f"{name} {key}: {_snip(limits)} runs {_names(block.get('do') or [])}")
+    return lines
+
+
 def _describe_added(
     preview: UpdatePreview, definition: dict[str, Any], name: str, body: Any, positions: dict[str, str], label: str
 ) -> None:
@@ -363,6 +387,8 @@ def _describe_added(
             )
         if len(keys) > MAX_INPUTS_LISTED:
             preview.add(f"{label} input", f"{name}: and {len(keys) - MAX_INPUTS_LISTED} more inputs", RANK_ADDED)
+    for line in _control_flow_lines(name, body):
+        preview.add(f"{label} setting", line, RANK_APPROVAL)
     keys = list(_ADDED_SETTING_KEYS)
     if not (body.get("call") or body.get("action")) and "approval" in body:
         keys.append("approval")
