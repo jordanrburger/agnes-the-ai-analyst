@@ -149,7 +149,12 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       ? [
           { label: 'Address', value: data.fire_url ?? '' },
           ...(jira && data.declared_event
-            ? [{ label: 'Jira', value: `${data.declared_event.project} on ${data.declared_event.site}` }]
+            ? [
+                {
+                  label: 'Jira',
+                  value: `${data.declared_event.project} on ${data.declared_event.site}`,
+                },
+              ]
             : []),
           { label: 'Signed by', value: PROVIDER_WORDS[data.provider ?? ''] ?? data.provider ?? '' },
           {
