@@ -858,6 +858,7 @@ def decide_by_person(
         reason=cleaned or None,
     )
     resolve_approval_notices([approval_id], "Approved" if approve else "Rejected")
+    _wake(str(decided["root_run_id"]))
     if deputy and events:
         from src.workflows.operators import Operator, notify_deputy_action
 
@@ -875,6 +876,15 @@ def decide_by_person(
             (reason or "")[:MAX_REASON_CHARS],
         )
     return decided
+
+
+def _wake(root_run_id: str) -> None:
+    try:
+        from src.workflows.engine.jobs import kick_run
+
+        kick_run(root_run_id)
+    except Exception:
+        logger.warning("the run %s could not be woken after an approval was decided", root_run_id, exc_info=True)
 
 
 def _workflow_owner(artifact_id: str) -> str:

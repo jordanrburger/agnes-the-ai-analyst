@@ -258,8 +258,12 @@ def test_an_expired_approval_never_approves_and_the_switch_off_blocks_the_gate(r
     assert gate.evaluate(ctx, invocation, _plan(payload, specs)).status == "pending"
 
 
-def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(running, switch_on):
+def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(running, switch_on, monkeypatch):
     from src.repositories import workflow_approvals_repo
+    from src.workflows.engine import jobs
+
+    woken: list[str] = []
+    monkeypatch.setattr(jobs, "kick_run", lambda root: woken.append(root))
     from src.workflows.errors import NotEligible
 
     payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
@@ -300,6 +304,7 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
         A.decide_by_person(approval_id=row["id"], user_id=OTHER, approve=True, payload_hash=row["payload_hash"])
     decided = A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"])
     assert decided["state"] == "approved" and decided["decided_via"] == "person"
+    assert woken == [decided["root_run_id"]]
     assert open_notices() == []
     assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") is None
     assert open_notices() == []
