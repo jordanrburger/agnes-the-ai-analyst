@@ -21,6 +21,7 @@ class Harness:
             self.now += seconds
             await real_sleep(0)
 
+        self._real_sleep = real_sleep
         monkeypatch.setattr(session_module, "call_clock", lambda: self.now)
         monkeypatch.setattr(session_module.asyncio, "sleep", fake_sleep)
         s = VoiceSession.__new__(VoiceSession)
@@ -35,6 +36,10 @@ class Harness:
         s.transport = SimpleNamespace(played_marks=lambda: set())
         s._session = SimpleNamespace(send_text_turn=self.send)
         self.session = s
+
+    async def tick(self, seconds=0.5):
+        self.now += seconds
+        await self._real_sleep(0)
 
     async def send(self, text):
         self.sent.append(text)
@@ -55,12 +60,12 @@ def test_the_goodbye_window_opens_when_the_repeat_has_finished_playing_and_a_lat
     async def scenario():
         task = asyncio.create_task(h.session._watch_silence())
         while not h.sent:
-            await asyncio.sleep(0.5)
+            await h.tick()
         while h.now < 13.8:
-            await asyncio.sleep(0.5)
+            await h.tick()
         h.session._turn_completed.set()
         while h.now < 14.1:
-            await asyncio.sleep(0.5)
+            await h.tick()
         await h.session._on_event(InputTranscript("Ano"))
         await task
 
@@ -94,7 +99,7 @@ def test_nobody_answering_the_check_question_gets_one_repeat_then_a_goodbye_and_
 def test_a_callee_who_answers_in_time_is_never_prompted_or_hung_up_on(harness):
     async def scenario():
         task = asyncio.create_task(harness.session._watch_silence())
-        await asyncio.sleep(2.0)
+        await harness.tick(2.0)
         await harness.session._on_event(InputTranscript("Ano, hodí"))
         await task
 
@@ -108,7 +113,7 @@ def test_a_callee_who_answers_after_the_repeat_is_not_hung_up_on(harness):
     async def scenario():
         task = asyncio.create_task(harness.session._watch_silence())
         while not harness.sent:
-            await asyncio.sleep(0.5)
+            await harness.tick()
         await harness.session._on_event(InputTranscript("Haló?"))
         await task
 
@@ -142,7 +147,7 @@ def test_a_refusal_heard_before_the_stream_is_not_followed_by_a_repeat_while_the
         assert await s._announce_opening_facts()
         task = asyncio.create_task(s._watch_silence())
         while h.now < 8.0:
-            await asyncio.sleep(0.5)
+            await h.tick()
         assert len(h.sent) == 1
         s.stop("ended", "agent_hangup")
         await task
