@@ -7051,6 +7051,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "workflows cannot use them. Read on every call."
             ),
         },
+        "workflow_web_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_web_reads", False),
+            "hint": (
+                "Web pages for workflow agents: the web.fetch action reads public https pages from domains a "
+                "workflow binds with web_domain bindings, and hands their text to an agent step as input. "
+                "Needs agentic workflows. OFF by default. Off: workflows cannot use it. Read on every call."
+            ),
+        },
         "workflow_jira_actions": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_jira_actions", False),

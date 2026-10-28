@@ -94,7 +94,10 @@ What an agent step may and may not do:
   data than the listed tools. Where your administrator has turned it on, a step
   before it can read {{ brand }} tables or a collection and pass the result in as
   input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
-  tables there need full dataset paths, and CTEs are not supported.
+  tables there need full dataset paths, and CTEs are not supported. It has no
+  web tools either, but where your administrator has allowed it a step before
+  it can read public pages from domains you name; see
+  [Web pages for workflow agents](/documentation/workflow-web).
 - It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
   cancelled while the agent works, the settling follows once the agent has

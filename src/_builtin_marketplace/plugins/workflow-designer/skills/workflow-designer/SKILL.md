@@ -55,7 +55,10 @@ destinations). Use only actions listed there. Today they are
 `slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
 and `agnes.search_collection` when the contracts list them (the instance turned
 on data reads): an agent step has no data tool, so read the data in a `call`
-step and pass the result to the agent as `input`. If the user needs
+step and pass the result to the agent as `input`. `web.fetch` (when listed) reads
+up to five public https pages from domains bound with `web_domain` bindings; the
+urls are written in the workflow or taken from a link an earlier fetch returned,
+and every outside write in such a workflow needs `approval: person`. If the user needs
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 

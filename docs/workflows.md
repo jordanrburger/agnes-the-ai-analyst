@@ -68,7 +68,7 @@ Serverless Workflow 1.0 so import and export can follow.
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
 | `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>`, or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `form: {fields, by?}` (a person submits a form, see [Start from a form](#start-from-a-form)), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
-| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`) or `connection` |
+| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`), `web_domain` (only with `workflow_web_reads`) or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
@@ -177,6 +177,7 @@ releases refuse to activate or dispatch it.
 | `agent.start` | write | once | `agent`; written as an `agent` step |
 | `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
 | `agnes.search_collection` | read | safe | `collection`, a `collection` binding; needs `workflow_data_reads` |
+| `web.fetch` | read | safe | `domains[]`, `web_domain` bindings; needs `workflow_web_reads` |
 
 Retry classes: `safe` reads may be retried; `keyed` writes carry a key the
 service honours; `once` writes get at most one attempt, and a lost reply is an
@@ -218,6 +219,58 @@ The answer holds `results` (`text`, `filename`, `score`, `source_url`) and `sour
 read source, each pair of source and destination the workflow can reach (a Slack channel, a Linear issue, an
 artifact) needs the owner's acknowledgement at activation. A query whose tables cannot be identified at that moment
 is an unknown source and blocks the destination. With `workflow_email_send` on, data read from tables or a collection may also reach an email recipient, and with `workflow_jira_actions` on a Jira project; a reply read with `email.find_replies` may reach a Slack channel, a Jira project or an artifact. These pairs need the owner's acknowledgement like the others, and the sender's consent digest covers every source that can reach an email.
+
+### Web pages for agents
+
+With the `workflow_web_reads` switch on, the `web.fetch` read contract lets a workflow read public web pages and hand their
+text to an agent step as input, the same way data reads do. There is no web search: a workflow names the pages itself.
+Naming `web.fetch` in an agent step's `tools` is refused at save. It uses `credential_source: owner_service` only so
+that the owner's activation and authority are checked like any other read; it sends no credentials of any kind.
+
+**Domains.** A `web_domain` binding is one exact lowercase ASCII (punycode) host such as `example.com`. There are no
+wildcards: an author lists each host (`example.com` and `www.example.com`), and a value with `*`, a port, a path, a
+trailing dot, an IP address or a non-ASCII name is refused at save. The step's `domains` input lists the bindings it
+may use (`$bindings.x`, never a literal), so one fetch does not inherit every domain of the workflow. Readiness pins each
+step's domain list in `pins["web_domains"]` and the executor compares it again before every send
+(`web_domains_changed`). The policy (exact host matching, limits) carries a revision that is part of the
+contract fingerprint, so a release that changes it shows as contract drift until the workflow is activated again.
+
+**Urls.** `urls` holds one to five entries. Each is either an `https` URL written in the definition (its host must match
+a domain of the step) or exactly `$<step>.output.results[N].links[M].url` of an earlier `web.fetch` step. Nothing else
+can build a URL: not a query result, a mail, the run input or an agent's text, because the address itself would carry
+the data out before any approval. At execution a link reference must be a link that step actually returned in this run
+(`url_not_from_fetch`), checked against its stored output.
+
+**URL policy,** applied to every input URL and to every redirect hop before the request is sent: `https` only, port 443
+only, no user name or password, no IP literal, no control characters, spaces or backslashes, at most 2048 characters, the
+fragment dropped, and the host lowercased (IDNA to A-labels) and matched against the step's domains. Addresses are also
+required to be globally reachable, which excludes private, loopback, link-local and shared (`100.64.0.0/10`) ranges.
+
+**Request.** One fresh client per URL, redirects followed by hand (at most five) from the logical URL so the pinned IP never
+appears in the answer, no cookies, no authorization, no referer, fixed `User-Agent: Agnes-Workflow/1 (+web.fetch)`,
+`Accept-Encoding: identity` (a compressed answer is refused), no read waits more than 2 seconds for a chunk, a charset other than UTF-8, ASCII, ISO-8859-1..15 or Windows-1250..1258 is read as UTF-8, only `text/html`, `text/plain` and `application/json`.
+Each URL has 10 seconds in total across the lookup, connecting, the TLS handshake, the response headers (including any `100 Continue`), redirects and body: the exchange runs in a worker, and every socket operation checks the absolute deadline and a cancel flag, so nothing is sent or read after it, the body is cut at 2 MiB while streaming, and a
+call has 60 seconds. A run reads at most 50 pages across loops, retries and nested runs (`fetch_budget_exhausted`).
+
+**Answer.** `results` has exactly one entry per input URL, in the same order (a repeated URL is read again and counts again toward the run budget): `url`, `final_url` (the logical address after redirects), `status`
+(`ok` or `error` with an `error_code`), `title`, `text` (scripts, styles and embeds removed, `<base>` ignored, at most
+20,000 characters; only the first 256 KB of HTML is parsed and a cut sets `truncated`), `links` (`text`, `url`; the same final host and inside the step's domains, at most 50), `truncated`,
+`fetched_at` and `content_digest`; `sources` is `web:<domain>` for each pinned domain, never read from the page. The whole
+answer is kept under 120 KB. A page that fails is reported in its own entry and never dropped. When every page fails the
+step fails: a refusal by the policy, a 3xx answer that is not followed, a 4xx answer or a body that is too large is permanent and is not retried, a network
+error, a timeout or a 5xx answer is transient and follows the step's `retry`.
+
+**Snapshot and retries.** The successful step output is the snapshot: a resumed run replays it and a new run fetches fresh
+pages. `retry: safe` means a fetch may be repeated, so a crash after the pages were read but before the output was saved
+reads them again. A test run fetches the live pages (only writes are simulated); a step seeded from an earlier run keeps
+its original content and timestamps.
+
+**Disclosure.** `web` is a source kind (`web:<domain>` from the pinned domains). Web pages may reach an artifact, and an
+email when `workflow_email_send` is on, with the owner's acknowledgement like any other source; they may not reach a Slack
+channel, a Linear issue or a Jira project. Because page text can try to steer an agent, a workflow that contains a
+`web.fetch` (or a nested workflow that does) must give every outside write an unconditional `person` approval: `agent` and
+`agent ... or person ...` do not count, including inside nested workflows, switches, forks and loops
+(`web_write_needs_person`). `agent.start` is not an outside write.
 
 ## Contracts of the data model
 

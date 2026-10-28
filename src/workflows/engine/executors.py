@@ -165,6 +165,7 @@ class SendResult:
     response_digest: str | None = None
     error: str | None = None
     cost_usd: Decimal | None = None
+    permanent: bool = False
 
 
 @runtime_checkable
