@@ -1048,10 +1048,12 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
 REVISED = {"check": 1, "must_state": "Bench is counted with the is_bench flag.", "must_not_contain": []}
 
 
-def _correction_of_a_checked_item(world):
+def _correction_of_a_checked_item(world, unrelated=None):
     from src.repositories import improvement_proposals_repo, memory_checks_repo
 
     item_id = world.approve(OLD, domains=["md_company"])
+    if unrelated:
+        _item_check(item_id, unrelated)
     own = memory_checks_repo().create_check(
         question="Who counts as on bench?",
         expectations=_expectations(must_contain=["zero billable hours"]),
@@ -1074,12 +1076,15 @@ def test_a_correction_re_expects_its_targets_check_and_applies(world):
     from src.repositories import memory_checks_repo
 
     world.config["approval_policy"] = "auto"
-    proposal, item_id, own = _correction_of_a_checked_item(world)
+    proposal, item_id, own = _correction_of_a_checked_item(world, unrelated="bench")
     _run(_executor(), extractor=DraftingExtractor(revised=[REVISED]))
     latest = _latest(proposal["id"])
     checks = memory_checks_repo()
-    [revised] = [c for c in checks.list_checks(item_id=item_id, reader=MemoryReader.organisation()) if c["source_ref"]]
+    active = checks.list_checks(item_id=item_id, reader=MemoryReader.organisation())
+    [revised] = [c for c in active if c["source_ref"]]
+    [unrelated] = [c for c in active if c["expectations"]["must_contain"] == ["bench"]]
     assert own["id"] not in latest["regression_check_ids"]
+    assert unrelated["id"] in latest["regression_check_ids"]
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
     assert _status(proposal["id"]) == "applied"
     assert (revised["source_ref"], revised["question"]) == (own["id"], own["question"])

@@ -1055,7 +1055,9 @@ Under `auto`, a `verified` `create` or `update` proposal that meets the policy
 is applied without a person. Applying a proposal, by anyone, makes its checks
 the item's checks; an `update` or `resolve_conflict` supersedes the item's
 old checks only when it brings checks of its own, which it always does when it
-revised one of them. Re-running an item's checks against later revisions
+revised one of them. When its latest evaluation is `verified` and the statement
+was not edited at approval, the target's checks that evaluation ran as
+regression checks stay active: they held with the correction applied. Re-running an item's checks against later revisions
 is M6's scheduled re-check.
 
 ### REST and CLI

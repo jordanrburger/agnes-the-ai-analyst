@@ -8,4 +8,5 @@
   expected claim becomes the corrected fact. The revised check runs in place
   of the original, and on approval it replaces the original as the item's
   check. Target checks the correction leaves alone, and every other item's
-  checks, still run as regression checks.
+  checks, still run as regression checks; after a verified correction is
+  applied, the target checks that held stay active on the item.

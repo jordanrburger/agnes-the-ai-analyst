@@ -36,7 +36,7 @@ DRAFT_POLICY = """Write one or two checks.
 For a retirement, the check asks what the retired statement claimed, must_state says the claim no longer holds, and must_not_contain holds the claim's distinguishing phrase.
 
 Revise the current checks.
-- The current checks of the statements this change replaces are listed by number, each with its question and what it expects today.
+- The current checks of the item this change corrects are listed by number, each with its question and what it expects today.
 - revised: one entry for each current check whose correct answer the change alters. check is its number, must_state is the claim a correct answer to its question states after the change, and must_not_contain follows the rule above.
 - Leave out a check whose correct answer the change does not alter, including a claim the change no longer mentions. Leave revised empty when there is no current check or none is altered."""
 
@@ -120,7 +120,7 @@ def build_draft_prompt(proposal: Mapping, current: Mapping[str, Mapping], revisa
         f"- entities: {', '.join(collapse(e) for e in payload.get('entities') or []) or 'none'}",
         "Current statements this change replaces or removes",
         *([f"- {collapse(r.get('statement'))}" for r in replaced] or ["(none)"]),
-        "Current checks of the statements this change replaces",
+        "Current checks of the item this change corrects",
         *(checks or ["(none)"]),
         "END DATA",
     ]
