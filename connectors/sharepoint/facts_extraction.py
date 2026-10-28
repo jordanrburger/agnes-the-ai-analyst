@@ -135,7 +135,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
-from connectors.sharepoint.facts_ontology import drop_off_ontology, render_ontology, vocabulary_for
+from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
 
 logger = logging.getLogger(__name__)
 
@@ -3065,7 +3065,7 @@ class _Report:
     facts is counted under exactly one reason — the same "nothing goes
     un-indexed invisibly" rule the crawl report follows."""
 
-    def __init__(self) -> None:
+    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None) -> None:
         self.started = time.monotonic()
         self.started_at = _now_iso()
         self.docs_seen = 0
@@ -3083,6 +3083,7 @@ class _Report:
         self.docs_skipped_not_indexed = 0
         self.docs_skipped_excluded = 0
         self.facts_dropped_off_ontology = 0
+        self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
         #: A document skipped OUTRIGHT — never sent to the model at all —
         #: because :func:`_looks_garbled` classified its text as binary/
         #: decode-garbage (an xlsx-conversion "symbol soup", the live
@@ -4977,7 +4978,7 @@ def run_facts_extraction(
 
     llm_cache = _resolve_llm_cache()
 
-    report = _Report()
+    report = _Report(ontology_models)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
     anonymize_marked = anonymize_marked_collection_ids(connection)
     shipper = _BatchShipper(
@@ -5306,7 +5307,7 @@ def _run_batch_pass(
     """
     from src.repositories import corpus_file_sources_repo, corpus_files_repo
 
-    report = _Report()
+    report = _Report(ontology_models)
     state = load_state(connection_id)
     docs_state: Dict[str, Any] = state["docs"]
     batch_attempts: Dict[str, int] = state.setdefault("batch_attempts", {})

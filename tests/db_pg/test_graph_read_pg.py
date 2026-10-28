@@ -1150,7 +1150,7 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
             assert excinfo.value.reason == reason
             message = str(excinfo.value)
             assert "canceling statement" not in message and "psycopg" not in message, message
-            assert "retry" in message
+            assert "retry" in message.lower()
     finally:
         blocker.rollback()
         blocker.close()

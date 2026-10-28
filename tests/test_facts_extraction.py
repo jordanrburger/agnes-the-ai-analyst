@@ -238,6 +238,20 @@ def test_facts_outside_the_ontology_are_dropped_before_ingest():
     assert [e["dst"] for e in result.edges] == ["client:acme"]
 
 
+def test_the_gate_uses_the_ontology_the_pass_prompted_with():
+    from connectors.sharepoint.facts_extraction import _Report
+    from connectors.sharepoint.facts_ontology import vocabulary_for
+
+    report = _Report([ONTOLOGY_MODEL])
+
+    def edited_ontology():
+        raise AssertionError("the gate must not reload the ontology mid-pass")
+
+    node_types, edge_types = vocabulary_for(report, edited_ontology)
+    assert node_types == {"engagement", "client"}
+    assert edge_types == {"for_client"}
+
+
 def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
     """A semantic model may hold ordinary datasets beside its node types;
     only the ontology-marked ones are entity types."""
