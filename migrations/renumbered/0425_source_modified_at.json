@@ -1,7 +1,8 @@
 {
   "apply": [
     "0425_cant_answer_reports",
-    "0426_voice_outbound_calls"
+    "0426_voice_outbound_calls",
+    "0427_workflow_form_trigger"
   ],
-  "stamp": "0427_source_modified_at"
+  "stamp": "0428_source_modified_at"
 }
