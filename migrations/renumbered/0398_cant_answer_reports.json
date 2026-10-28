@@ -24,7 +24,8 @@
     "0419_workflow_event_webhooks",
     "0420_otlp_inbox",
     "0421_workflow_webhook_trigger",
-    "0422_mcp_source_instructions"
+    "0422_mcp_source_instructions",
+    "0423_workflow_restored_from"
   ],
-  "stamp": "0423_cant_answer_reports"
+  "stamp": "0424_cant_answer_reports"
 }

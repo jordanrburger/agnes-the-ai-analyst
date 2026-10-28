@@ -1,7 +1,8 @@
 {
   "apply": [
     "0421_workflow_webhook_trigger",
-    "0422_mcp_source_instructions"
+    "0422_mcp_source_instructions",
+    "0423_workflow_restored_from"
   ],
-  "stamp": "0423_cant_answer_reports"
+  "stamp": "0424_cant_answer_reports"
 }
