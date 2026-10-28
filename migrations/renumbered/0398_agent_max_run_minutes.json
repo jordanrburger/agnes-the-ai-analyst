@@ -27,7 +27,8 @@
     "0422_mcp_source_instructions",
     "0423_workflow_restored_from",
     "0424_workflow_jira_trigger",
-    "0425_cant_answer_reports"
+    "0425_cant_answer_reports",
+    "0426_voice_outbound_calls"
   ],
-  "stamp": "0426_agent_max_run_minutes"
+  "stamp": "0427_agent_max_run_minutes"
 }

@@ -34,10 +34,12 @@ describe('diagramModel', () => {
       do: [
         { customers: { call: 'agnes.query', input: { sql: 'select 1' } } },
         { background: { call: 'agnes.search_collection', input: { query: 'x' } } },
+        { pages: { call: 'web.fetch', input: { urls: ['https://example.com/'] } } },
       ],
     } as never)
     expect(g.byTitle('Customers').kindLabel).toBe('Data query')
     expect(g.byTitle('Background').kindLabel).toBe('Collection search')
+    expect(g.byTitle('Pages').kindLabel).toBe('Web page read')
   })
 
   it('labels each branch of a decision in plain words and keeps the exact condition for the tooltip', () => {

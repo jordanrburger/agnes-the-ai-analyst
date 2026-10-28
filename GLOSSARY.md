@@ -297,6 +297,10 @@ _Avoid_: Writing skill, template skill
 A Store Item's automated review that has not started because no LLM provider was ready when it was submitted or released; it waits for an admin to retry it or override it. A review that has started and not finished is **In flight**, and an admin cannot start a second one.
 _Avoid_: Stuck review, paused review
 
+**Review gate**:
+One of the three reasons a Store Item's automated review can block it, named to the submitter: the **security check** (the review found a risk, confirmed by a second review on a stronger model), **too large to review in full** (the review could not read the whole submission, so an admin reviews it; nothing to fix) and the **content-quality check** (a description is too vague; a rewrite that follows the reviewer's earlier suggestion passes). Shown only while the `store_review_gates` rollout switch is on.
+_Avoid_: Held for an admin, size block, guardrail failure
+
 **Marketplace Token**:
 The git credential an admin stores for a private curated-marketplace repository. The vault holds the value and the registry only the name of the variable that carries it; Agnes records who set it, when, and when it expires, warns from seven days before that date (**expiring**, then **expired**), and reports a sync the host refuses as a rejected credential. Agnes never rotates it.
 _Avoid_: PAT (one host's name for one kind of it), secret, API key
@@ -1374,6 +1378,17 @@ _Avoid_: Connector, integration, tool schema
 **Workflow Data Read**:
 A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches an agent step only as its input. An agent step never calls it as a tool.
 _Avoid_: Data tool, data access step
+
+**Web Domain**:
+A host a Workflow may read public pages from, fixed as a `web_domain` binding (`example.com`; each host is listed on its own, there are no wildcards) and pinned when the Workflow is activated. A step names which of them it may use.
+_Avoid_: Allowlist, whitelist, site
+
+**Web Page Read**:
+A call step (`web.fetch`) that reads up to five public pages from a Workflow's Web Domains, without sign-in or cookies, and hands their text and same-site links to an agent step as its input. Page text is untrusted, so every outside write in a Workflow that reads pages needs a person's approval. Distinct from a Workflow Data Read, which reads Agnes's own data, and from web search, which Agnes does not offer.
+_Avoid_: Web search, scraping, crawler
+**Workflow Phone Call**:
+A call step in which an agent rings the number of a phone binding, after a person approved that exact call, asks one to five fixed questions and returns the outcome, a short summary and quotes from the written transcript. It opens by saying it is an AI assistant calling on behalf of the Workflow's owner, never rings a number twice for one step, and finishes the step only when its result is published. Distinct from a Voice Call, which a person places to an agent.
+_Avoid_: Outbound call (alone), robocall, dial step
 
 **Validation Check**:
 The deterministic check of a Workflow definition before it is saved: its structure, references, destinations, approvals, loops, nesting and step profiles. Every problem comes back with a code and a place. Distinct from a rule inside a step that checks that step's output.

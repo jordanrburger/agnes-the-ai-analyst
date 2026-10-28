@@ -2532,6 +2532,12 @@ def _run_voice_call_post(payload: dict) -> dict:
     return run_voice_call_post(payload)
 
 
+def _run_phone_call_result(payload: dict) -> Any:
+    from app.worker.kinds_voice import run_phone_call_result
+
+    return run_phone_call_result(payload)
+
+
 def _run_voice_call_sweep(payload: dict) -> dict:
     from app.worker.kinds_voice import run_voice_call_sweep
 
@@ -3261,6 +3267,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-phone-call-result",
+            handler=_run_phone_call_result,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=30,
         )
     )
     register_kind(

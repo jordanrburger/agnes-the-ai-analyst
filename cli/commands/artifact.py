@@ -414,7 +414,7 @@ def _submit_version(
     summary: str | None = None,
     summary_file: Path | None = None,
     keywords: str | None = None,
-    require_head: bool = False,
+    require_head: bool = True,
     content_system: str | None = None,
     clear_content_system: bool = False,
     writing_style: str | None = None,
@@ -423,8 +423,7 @@ def _submit_version(
 ) -> None:
     body = _content_body(html, markdown, markdown_source)
     body["base_version"] = base_version
-    if require_head:
-        body["require_head"] = True
+    body["require_head"] = bool(require_head)
     if title is not None:
         body["title"] = title
     if note is not None:
@@ -523,10 +522,11 @@ def update(
         "version's actions are kept; a file with [] removes them. Republishing them accepts a changed agent.",
     ),
     require_head: bool = typer.Option(
-        False,
-        "--require-head",
-        help="Refuse (409 base_not_head) if --base-version is no longer the latest version, "
-        "so an edit built on an earlier read never overwrites a publish that landed meanwhile.",
+        True,
+        "--require-head/--no-require-head",
+        help="On by default: refuse (409 base_not_head) if --base-version is no longer the latest version, "
+        "so an edit built on an earlier read never overwrites a publish that landed meanwhile. "
+        "--no-require-head publishes on purpose from an older base.",
     ),
     summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
     summary_file: Path | None = typer.Option(

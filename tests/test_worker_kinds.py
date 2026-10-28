@@ -145,6 +145,7 @@ class TestRegisterAllKinds:
         "agent-job-deliveries",
         "agent-job-sweep",
         "voice-call-post",
+        "workflow-phone-call-result",
         "voice-call-sweep",
         "artifacts-refresh",
         "artifacts-filtered-run",

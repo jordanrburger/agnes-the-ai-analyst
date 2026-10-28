@@ -17,7 +17,8 @@ Artifacts are served from their own address, separate from the rest of
 {{ brand }}. Each one has:
 
 - **Versions.** Every publish is a new numbered version; older versions stay
-  available.
+  available. If someone published a newer version since you started your
+  edit, your publish is refused instead of overwriting their change.
 - **Sharing.** Groups and individual people get a role; the link can be
   limited to them, open to everyone signed in, or public.
 - **Comments.** Readers can comment on a passage or on the whole document.
@@ -1332,6 +1333,7 @@ agnes artifact create --html report.html --title "Q3 review"
 agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
+agnes artifact update <id> --html report.html --base-version 2 --no-require-head   # publish from an older version on purpose
 agnes artifact list --status draft
 agnes artifact list --reports       # only pages with metric- or certified-query-bound numbers
 agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows

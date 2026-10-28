@@ -2719,10 +2719,11 @@ the agent then reads the comment (`artifact_comment_get`), edits the current
 source (`artifact_read(representation="source")`, `base_version` = head),
 publishes (`artifact_update`) and marks the comment addressed
 (`artifact_comment_status`) — each write through the chat's usual approval
-card. No new write path. The publish carries `require_head=True`: another
+card. No new write path. The publish carries `require_head=True` (the
+default on every surface): another
 Editor may publish while the agent edits or waits for the approval card,
-and `submit_version` otherwise accepts any existing `base_version`, so the
-fold would publish stale content over their change — with the opt-in the
+and without it `submit_version` accepts any existing `base_version`, so the
+fold would publish stale content over their change — with it the
 server refuses a base that is no longer the latest version (`409
 base_not_head`, `head_version` naming the new head; checked inside the
 write transaction after the version-number allocation that serializes
@@ -2973,6 +2974,17 @@ link**; the created thread and reply carry `url`. A link grants no access.
   the head when `head_mode=latest`. Anyone else is refused (`403
   insufficient_level`) with a hint to post a document comment instead.
   There are no proposed versions.
+- A publish whose `base_version` is no longer the latest version is refused
+  with `409 base_not_head` (`head_version` names the latest), so an edit
+  never silently overwrites a version published meanwhile. "Latest" is the
+  newest live or in-flight version, not the pinned head: under a pinned head
+  an edit is made against the newest version. The check is on by default on
+  every surface (REST `require_head`, default `true`; MCP
+  `artifact_update(require_head=True)`; CLI `agnes artifact update
+  --require-head/--no-require-head`, on by default), and the clients always
+  send it. Publishing on purpose from an older version takes the explicit
+  override (`require_head: false`, `require_head=False`,
+  `--no-require-head`).
 - An Editor can delete a version unless it is the head, a pinned version,
   the only version, quoted by an open passage comment, or the artifact is
   `final`.
@@ -3025,7 +3037,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   with no port. `*.localhost` resolves to the browser's own machine
   (RFC 6761) and can hold no public certificate, so a deployed instance whose
   readers use their own browsers never has a reason to name one.
-- The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
+- The retention cap (`max_live_versions`, 9999 by default) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
   (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never
@@ -4100,7 +4112,8 @@ The tool docstrings carry the same operating rules as the
 `artifact-publisher` skill below: read `artifact_get` (or
 `artifact_versions`) before writing, always send `markdown_source`
 alongside HTML content, always send `base_version` when publishing a
-version, always send a one-to-two sentence `summary` and a few `keywords`
+version (a base that is no longer the latest is refused with `409
+base_not_head` unless the call passes `require_head=False`), always send a one-to-two sentence `summary` and a few `keywords`
 when publishing, post ONE document comment per review round, and stop once
 an artifact is `final`.
 
@@ -5254,6 +5267,7 @@ agnes artifact create --html report.html --title "Q3 review"
 agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region, for the board." --keywords revenue,q3
+agnes artifact update <id> --html report.html --base-version 2 --no-require-head   # publish on purpose from an older version
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
 agnes artifact connections <id>            # related, references, referenced by
@@ -5846,7 +5860,7 @@ the table below except the form response cap, are set in
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
-| versions per artifact | 50 |
+| versions per artifact (`max_live_versions`) | 9999 |
 | concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
 | diff size per side | 2 MiB |

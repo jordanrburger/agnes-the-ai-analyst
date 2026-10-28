@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import itertools
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import sqlalchemy as sa
 
@@ -66,7 +68,26 @@ def _drop_app_engines() -> None:
     db_pg.dispose()
 
 
+@contextmanager
+def _without_item_timeout(item) -> Iterator[None]:
+    from pytest_timeout import _get_item_settings
+
+    settings = _get_item_settings(item)
+    armed = bool(settings.timeout) and settings.timeout > 0 and not settings.func_only
+    hooks = item.config.pluginmanager.hook
+    if armed:
+        hooks.pytest_timeout_cancel_timer(item=item)
+    try:
+        yield
+    finally:
+        if armed:
+            hooks.pytest_timeout_set_timer(item=item, settings=settings)
+
+
 def engine_for(request, base: sa.Engine, *, head: bool) -> sa.Engine:
+    if head and S.template is None:
+        with _without_item_timeout(request.node):
+            _ensure_template(base)
     if S.clone is None:
         name = f"{base.url.database}_{os.getpid()}_c{next(_counter)}"
         kind = "head" if head else "empty"

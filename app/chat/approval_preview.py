@@ -1084,9 +1084,8 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         if args.get("clear_writing_style") is True:
             full["writing_style"] = None
         _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
-        preview["require_head"] = args.get("require_head") is True
-        if preview["require_head"]:
-            full["require_head"] = True
+        preview["require_head"] = args.get("require_head") is not False
+        full["require_head"] = preview["require_head"]
         # `require_head` is checked against the service's own newest
         # live-or-in-flight number (deleted numbers do not count); the write
         # re-checks inside its transaction.
