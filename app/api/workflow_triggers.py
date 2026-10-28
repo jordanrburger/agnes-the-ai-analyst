@@ -35,6 +35,7 @@ from src.repositories.workflow_triggers_pg import (
     NotTriggerOwner,
     TriggerNotDeclared,
 )
+from src.workflows import jira_events
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ MAX_BODY_BYTES = 256 * 1024
 MAX_JSON_DEPTH = 20
 MAX_JSON_NODES = 10_000
 _EMBEDDED_ID_KEYS = ("delivery_id", "event_id", "deliveryId", "eventId")
-_SUPPLIED_SECRET_PROVIDERS = frozenset(core.SUPPLIABLE_SECRET_VERIFIERS)
+_SUPPLIED_SECRET_PROVIDERS = frozenset(core.SUPPLIABLE_SECRET_VERIFIERS) | {"jira"}
 
 
 def require_artifacts(user: Any = Depends(get_current_user)) -> None:
@@ -56,13 +57,14 @@ _require_manage = require_artifact_level("manage")
 
 
 class WebhookTriggerPut(BaseModel):
-    provider: Literal["agnes", "github", "linear"] = Field(
-        default="agnes", description="How deliveries are signed: agnes, github or linear."
+    provider: Literal["agnes", "github", "linear", "jira"] = Field(
+        default="agnes",
+        description="How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.",
     )
     secret: str | None = Field(
         default=None,
         max_length=core.MAX_SECRET_LEN,
-        description="The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.",
+        description="The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.",
     )
     rate_limit_per_hour: int = Field(default=DEFAULT_RATE_LIMIT_PER_HOUR, ge=1, le=MAX_RATE_LIMIT_PER_HOUR)
     max_concurrent_runs: int = Field(default=DEFAULT_MAX_CONCURRENT_RUNS, ge=1, le=MAX_CONCURRENT_RUNS)
@@ -81,10 +83,30 @@ class WebhookTriggerRotate(BaseModel):
     secret: str | None = Field(default=None, max_length=core.MAX_SECRET_LEN)
 
 
+class DeclaredJiraEvent(BaseModel):
+    site: str
+    project: str
+
+
 class WebhookTriggerOut(BaseModel):
     armed: bool = Field(description="False when this workflow has no webhook trigger; the other fields are empty.")
     declared: bool = Field(
-        default=False, description="True when the latest version declares `trigger: {webhook: true}`."
+        default=False,
+        description="True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
+    )
+    declared_event: DeclaredJiraEvent | None = Field(
+        default=None,
+        description="The Jira site and project the active version starts on; the latest version's when nothing is active.",
+    )
+    pending_event: DeclaredJiraEvent | None = Field(
+        default=None,
+        description="The Jira site and project the latest saved version starts on, when that differs from the active version's.",
+    )
+    latest_start: Literal["webhook", "jira"] | None = Field(
+        default=None, description="The kind of start the latest saved version declares."
+    )
+    active_start: Literal["webhook", "jira"] | None = Field(
+        default=None, description="The kind of start the active version declares."
     )
     fire_url: str | None = None
     provider: str | None = None
@@ -141,7 +163,9 @@ def _secret_for(provider: str, supplied: str | None) -> tuple[str, bool]:
     if supplied is None:
         return secrets.token_hex(32), True
     if provider not in _SUPPLIED_SECRET_PROVIDERS:
-        raise _error(422, "secret_not_allowed", "a secret may be supplied only for the github and linear providers")
+        raise _error(
+            422, "secret_not_allowed", "a secret may be supplied only for the github, linear and jira providers"
+        )
     value = supplied.strip()
     if not core.MIN_SECRET_LEN <= len(value) <= core.MAX_SECRET_LEN:
         raise _error(
@@ -150,12 +174,42 @@ def _secret_for(provider: str, supplied: str | None) -> tuple[str, bool]:
     return value, False
 
 
-def _declared(artifact_id: str) -> bool:
-    from src.repositories import workflows_repo
+def _event_view(definition: Any) -> dict[str, str] | None:
+    event = jira_events.declared_event(definition)
+    return {"site": event["site"], "project": event["project"]} if event is not None else None
+
+
+def _start_kind(definition: Any, event: dict[str, str] | None) -> str | None:
     from src.repositories.workflow_triggers_pg import declares_webhook
 
-    version = workflows_repo().latest_version(artifact_id)
-    return declares_webhook((version or {}).get("definition"))
+    if event is not None:
+        return "jira"
+    return "webhook" if declares_webhook(definition) else None
+
+
+def _declaration(artifact_id: str) -> dict[str, Any]:
+    from src.repositories import workflow_activations_repo, workflows_repo
+
+    latest = (workflows_repo().latest_version(artifact_id) or {}).get("definition")
+    latest_event = _event_view(latest)
+    latest_start = _start_kind(latest, latest_event)
+    out: dict[str, Any] = {
+        "declared": latest_start is not None,
+        "declared_event": latest_event,
+        "pending_event": None,
+        "latest_start": latest_start,
+        "active_start": None,
+    }
+    active = workflow_activations_repo().get_active(artifact_id)
+    if active is None:
+        return out
+    version = workflows_repo().get_version(artifact_id, active["version_number"])
+    definition = (version or {}).get("definition")
+    active_event = _event_view(definition)
+    out["declared_event"] = active_event
+    out["active_start"] = _start_kind(definition, active_event)
+    out["pending_event"] = latest_event if latest_event is not None and latest_event != active_event else None
+    return out
 
 
 def _view(artifact_id: str, request: Request) -> dict[str, Any]:
@@ -163,12 +217,12 @@ def _view(artifact_id: str, request: Request) -> dict[str, Any]:
 
     repo = workflow_triggers_repo()
     row = repo.get(artifact_id)
-    declared = _declared(artifact_id)
+    declaration = _declaration(artifact_id)
     if row is None:
-        return {"armed": False, "declared": declared}
+        return {"armed": False, **declaration}
     return {
         "armed": True,
-        "declared": declared,
+        **declaration,
         "fire_url": f"{public_base_url(request=request)}/api/v1/workflow-triggers/{artifact_id}/fire",
         "provider": row["provider"],
         "rate_limit_per_hour": row["rate_limit_per_hour"],
@@ -364,6 +418,85 @@ def _kick(run_id: str) -> None:
         logger.warning("workflow_trigger: could not start run %s; the sweep will pick it up", run_id, exc_info=True)
 
 
+async def _admit_signed(
+    request: Request, repo: Any, artifact_id: str, trigger: dict, secret_value: str, body: bytes
+) -> dict[str, Any]:
+    provider = trigger["provider"]
+    try:
+        delivery = core.verify_delivery(provider, secret_value, request.headers, body, now=time.time())
+    except core.DeliveryRejected as exc:
+        _audit_reject(request, artifact_id, provider, exc.reason)
+        message = (
+            "timestamp outside the accepted window"
+            if exc.reason == "stale_timestamp"
+            else "signature verification failed"
+        )
+        raise _refuse(401, exc.reason, message)
+    except (core.InvalidPayload, RecursionError):
+        raise _refuse(400, "invalid_payload", "body must be a non-empty JSON object")
+
+    problem = payload_problem(delivery.payload)
+    if problem is not None:
+        raise _refuse(400, "invalid_payload", f"the body has {problem}")
+
+    key = dedupe_key(provider, request.headers, body, delivery.payload)
+    try:
+        result = await run_in_threadpool(
+            lambda: repo.admit(
+                artifact_id,
+                dedupe_key=key,
+                size_bytes=len(body),
+                payload=delivery.payload,
+                generation=trigger["generation"],
+                provider=provider,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("workflow_trigger: admission failed for workflow %s (%s)", artifact_id, type(exc).__name__)
+        raise _refuse(500, "admission_failed", "the delivery could not be recorded; retry it") from None
+    return result
+
+
+async def _admit_jira(
+    request: Request, repo: Any, artifact_id: str, trigger: dict, secret_value: str, body: bytes
+) -> dict[str, Any]:
+    try:
+        jira_events.verify_signature(secret_value, request.headers, body)
+    except jira_events.BadSignature:
+        _audit_reject(request, artifact_id, "jira", "bad_signature")
+        raise _refuse(401, "bad_signature", "signature verification failed")
+    try:
+        payload = jira_events.parse_body(body)
+    except jira_events.InvalidEvent:
+        raise _refuse(400, "invalid_payload", "body must be a non-empty JSON object")
+    try:
+        jira_events.check_timestamp(payload, now=time.time())
+    except jira_events.StaleTimestamp:
+        _audit_reject(request, artifact_id, "jira", "stale_timestamp")
+        raise _refuse(401, "stale_timestamp", "timestamp outside the accepted window")
+    problem = jira_events.value_problem(payload)
+    if problem is not None:
+        raise _refuse(400, "invalid_payload", f"the body has {problem}")
+    try:
+        event = jira_events.facts(payload)
+        event_input = jira_events.projection(payload, event) if event.event == jira_events.ISSUE_CREATED_EVENT else {}
+    except jira_events.InvalidEvent as exc:
+        raise _refuse(400, "invalid_payload", str(exc))
+    try:
+        return await run_in_threadpool(
+            lambda: repo.admit_jira(
+                artifact_id,
+                facts=event,
+                event_input=event_input,
+                size_bytes=len(body),
+                generation=trigger["generation"],
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("workflow_trigger: admission failed for workflow %s (%s)", artifact_id, type(exc).__name__)
+        raise _refuse(500, "admission_failed", "the delivery could not be recorded; retry it") from None
+
+
 @public_router.post("/{artifact_id}/fire", status_code=202, response_model=WebhookFireOut)
 async def fire_workflow_trigger(artifact_id: str, request: Request):
     """Receive one signed delivery and start a live run of the workflow. The answer is a status and a run id, never the run's output."""
@@ -392,37 +525,10 @@ async def fire_workflow_trigger(artifact_id: str, request: Request):
         _audit_reject(request, artifact_id, provider, "secret_unreadable")
         raise _refuse(401, "bad_signature", "signature verification failed")
 
-    try:
-        delivery = core.verify_delivery(provider, secret_value, request.headers, body, now=time.time())
-    except core.DeliveryRejected as exc:
-        _audit_reject(request, artifact_id, provider, exc.reason)
-        message = (
-            "timestamp outside the accepted window"
-            if exc.reason == "stale_timestamp"
-            else "signature verification failed"
-        )
-        raise _refuse(401, exc.reason, message)
-    except (core.InvalidPayload, RecursionError):
-        raise _refuse(400, "invalid_payload", "body must be a non-empty JSON object")
-
-    problem = payload_problem(delivery.payload)
-    if problem is not None:
-        raise _refuse(400, "invalid_payload", f"the body has {problem}")
-
-    key = dedupe_key(provider, request.headers, body, delivery.payload)
-    try:
-        result = await run_in_threadpool(
-            lambda: repo.admit(
-                artifact_id,
-                dedupe_key=key,
-                size_bytes=len(body),
-                payload=delivery.payload,
-                generation=trigger["generation"],
-            )
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.error("workflow_trigger: admission failed for workflow %s (%s)", artifact_id, type(exc).__name__)
-        raise _refuse(500, "admission_failed", "the delivery could not be recorded; retry it") from None
+    if provider == "jira":
+        result = await _admit_jira(request, repo, artifact_id, trigger, secret_value, body)
+    else:
+        result = await _admit_signed(request, repo, artifact_id, trigger, secret_value, body)
     outcome = result["outcome"]
     if outcome == "unknown":
         raise _not_found()

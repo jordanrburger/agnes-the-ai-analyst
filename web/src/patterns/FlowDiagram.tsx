@@ -370,9 +370,9 @@ function toFlow(
   specs: ReadonlyMap<string, FlowNodeSpec>,
   props: Overlay,
 ): { nodes: Node[]; edges: Edge[] } {
-  const ordered = [...layout.nodes].sort(
-    (a, b) => Number(a.parent !== undefined) - Number(b.parent !== undefined),
-  )
+  const ordered = layout.nodes
+    .filter((placed) => placed.anchor || specs.has(placed.id))
+    .sort((a, b) => Number(a.parent !== undefined) - Number(b.parent !== undefined))
   const tracked = props.statuses !== undefined
   const names = new Map((props.lanes ?? []).map((lane) => [lane.id, lane.label]))
   const banded = layout.lanes !== undefined
@@ -602,7 +602,13 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
   widthRef.current = width
   const narrow = width > 0 && width < NARROW_PX
   const [vertical, setVertical] = useState(false)
-  const [layout, setLayout] = useState<FlowLayout | null>(null)
+  const [drawn, setDrawn] = useState<{
+    key: string
+    layout: FlowLayout
+    nodes: FlowDiagramProps['nodes']
+    edges: FlowDiagramProps['edges']
+    lanes: FlowDiagramProps['lanes']
+  } | null>(null)
   const [failed, setFailed] = useState(false)
   const row = useRef<RowMemo | null>(null)
   const tooBig = nodes.length > MAX_FLOW_NODES
@@ -627,7 +633,13 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
       .then((next) => {
         if (stale) return
         if (!vertical) row.current = { key, width: next.width }
-        setLayout(next)
+        setDrawn({
+          key,
+          layout: next,
+          nodes: current.nodes,
+          edges: current.edges,
+          lanes: current.lanes,
+        })
         const wanted = nextVertical(vertical, widthRef.current, rowFor(row.current, key), banded)
         if (wanted !== vertical) setVertical(wanted)
       })
@@ -652,18 +664,20 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
         message="The diagram could not be drawn. The list below has every step."
       />
     )
-  } else if (!layout) {
+  } else if (!drawn) {
     content = <StateView state="loading" message="Drawing the workflow…" />
   } else {
+    const { layout } = drawn
+    const current = drawn.key === key ? { nodes, edges, lanes } : drawn
     const height = frameHeight(layout, width, narrow)
     content = (
       <Frame height={height}>
         <Canvas
           key={`${layout.vertical}:${layout.width}:${layout.height}:${height}`}
           label={label}
-          nodes={nodes}
-          edges={edges}
-          lanes={lanes}
+          nodes={current.nodes}
+          edges={current.edges}
+          lanes={current.lanes}
           statuses={statuses}
           selectedId={selectedId}
           onOpen={onOpen}

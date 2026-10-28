@@ -494,6 +494,24 @@ class ImprovementProposalsPgRepository:
             )
         return conn.execute(stmt.limit(1)).first() is not None
 
+    def open_conflicts_on(self, target_id: str, statement_norm: str, *, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_id == target_id,
+                proposals.c.action == "resolve_conflict",
+                proposals.c.status.in_(OPEN_STATUSES),
+                _normalised(proposals.c.payload["statement"].astext) == statement_norm,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(stmt)]
+
     def delete_evidence_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
         evidence = self._evidence
@@ -541,7 +559,12 @@ class ImprovementProposalsPgRepository:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
     def open_proposal_with_statement(
-        self, statement_norm: str, *, target_kind: str = TARGET_KIND_MEMORY, reader: MemoryReader
+        self,
+        statement_norm: str,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        target_id: str | None = None,
+        reader: MemoryReader,
     ) -> str | None:
         reader.require_organisation()
         evidence, proposals = self._evidence, self._proposals
@@ -558,6 +581,8 @@ class ImprovementProposalsPgRepository:
             .order_by(proposals.c.created_at, proposals.c.id)
             .limit(1)
         )
+        if target_id is not None:
+            stmt = stmt.where(proposals.c.target_id == target_id)
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 

@@ -82,6 +82,18 @@ opening its row shows them and marks the ones that can change data in that
 system. A tool marked **Writes not allowed** is one your agents cannot call
 until an admin allows writes for one of your groups.
 
+If you are an admin, you can call every connection's tools yourself, in your
+own chats too, but the agents you create cannot: an agent gets only the tools,
+and the permission to change data, granted to its owner's groups, in web chat,
+Slack, scheduled runs and the agent API alike. When an instance has **Show which
+connection tools agents get** turned on, a tool granted to none of your groups
+is marked **Not granted to your groups** (or **Writes not allowed** when only
+the permission to change data is missing), and the connection's row says how
+many of its tools agents you create get. Grant the tool to one of your groups
+in MCP sources to let them use it. With the same setting on, the agent is told
+about the missing tool when a conversation starts, so it says so instead of
+looking for it.
+
 You do not add or remove connections yourself. An admin decides which ones
 your groups get, so if one you expected is missing, ask your admin.
 

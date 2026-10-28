@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 
 export type WorkflowListItem = components['schemas']['WorkflowListItem']
 export type WorkflowShow = components['schemas']['WorkflowShow']
+export type WorkflowRestored = components['schemas']['WorkflowRestored']
 export type WorkflowVersion = components['schemas']['WorkflowVersionOut']
 export type WorkflowReadiness = components['schemas']['WorkflowReadinessOut']
 export type WorkflowCheck = components['schemas']['WorkflowCheckOut']
@@ -19,6 +20,7 @@ export type WorkflowPause = components['schemas']['WorkflowPauseOut']
 export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
 
 export type WorkflowRun = components['schemas']['RunConsoleOut']
+export type RunsSummary = components['schemas']['RunsSummaryOut']
 export type WorkflowRunDetail = components['schemas']['RunDetailConsoleOut']
 export type RunConsole = components['schemas']['RunConsoleDetailOut']
 export type RunBudget = components['schemas']['RunBudgetOut']
@@ -79,6 +81,8 @@ export type WorkflowReconcileOutcome = 'accepted' | 'not_sent'
 export type WorkflowReconcile = components['schemas']['ReconcileOut']
 
 export type WorkflowApproval = components['schemas']['ApprovalItem']
+export type FieldOrigin = components['schemas']['FieldOriginOut']
+export type OriginSource = components['schemas']['OriginSourceOut']
 export type WorkflowApprovalDetail = components['schemas']['ApprovalDetail']
 export type WorkflowApprovalDecision =
   components['schemas']['app__api__workflow_approvals__DecisionOut']

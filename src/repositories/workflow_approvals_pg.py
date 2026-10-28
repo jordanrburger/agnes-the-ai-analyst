@@ -401,7 +401,7 @@ class WorkflowApprovalsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT a.id, i.contract_name, i.invocation_key, i.run_id, r.artifact_id, "
+                    "SELECT a.id, i.contract_name, i.invocation_key, i.run_id, r.artifact_id, r.activation_id, "
                     "s.step_path, s.branch, s.decision FROM workflow_approvals a "
                     "JOIN workflow_invocations i ON i.id = a.invocation_id "
                     "JOIN workflow_runs r ON r.id = i.run_id "
