@@ -240,3 +240,28 @@ export const CYCLE_EDGES: FlowEdgeSpec[] = [
   { from: 'a', to: 'b' },
   { from: 'b', to: 'a', label: 'again' },
 ]
+
+const CASE_LANES = ['people', 'agents', 'checks', 'actions', 'agents', 'actions']
+
+export const SWITCH_NODES: FlowNodeSpec[] = [
+  step('sw', 'checks', { shape: 'pill', tone: 'flow', glyph: 'decision' }),
+  ...CASE_LANES.map((lane, i) => step(`case-${i + 1}`, lane)),
+]
+
+export const SWITCH_EDGES: FlowEdgeSpec[] = CASE_LANES.map((_, i) => ({
+  from: 'sw',
+  to: `case-${i + 1}`,
+  label: `When the priority is ${i + 1}`,
+}))
+
+export const FANOUT_NODES: FlowNodeSpec[] = [
+  step('g', undefined, { shape: 'group', tone: 'flow', glyph: 'fork' }),
+  step('a', 'agents', { parent: 'g' }),
+  step('b', 'actions', { tone: 'action', glyph: 'action' }),
+  step('c', 'people', { tone: 'person', glyph: 'person' }),
+]
+
+export const FANOUT_EDGES: FlowEdgeSpec[] = [
+  { from: 'g', to: 'b', label: 'yes' },
+  { from: 'g', to: 'c', label: 'no' },
+]

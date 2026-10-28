@@ -477,7 +477,8 @@ const BRACKET_HEADER = 40
 const BRACKET_FOOT = 10
 const ROW_TRACK = 10
 const LABEL_MAX = 34
-const SPREAD_STEP = 22
+const SPREAD_STEP = 24
+const STUB = 6
 
 interface Entry {
   id: string
@@ -515,6 +516,8 @@ interface Plan {
   row: number
   sy: number
   ty: number
+  ry: number
+  stubX: number
   segE?: Seg
   segB?: Seg
 }
@@ -704,6 +707,17 @@ export function placeLanes(
   }
   const cards = entries.filter((e) => e.kind === 'card')
 
+  const memberCards = (group: string): Entry[] =>
+    (kids.get(group) ?? []).flatMap((child) =>
+      isGroup(child) ? memberCards(child) : [byId.get(child) as Entry],
+    )
+  for (const spec of nodes) {
+    if (!isGroup(spec.id)) continue
+    const members = memberCards(spec.id)
+    const first = Math.min(...members.filter((m) => m.lane >= 0).map((m) => m.lane))
+    if (Number.isFinite(first)) for (const m of members) if (m.lane < 0) m.lane = first
+  }
+
   const lanedCols = new Set(cards.filter((c) => c.lane >= 0).map((c) => c.value))
   const scaled = new Map(
     cards.map((c) => [c.id, c.lane < 0 && lanedCols.has(c.value) ? c.value + 0.5 : c.value]),
@@ -713,7 +727,12 @@ export function placeLanes(
   for (const card of cards) card.value = rank(scaled.get(card.id) as number)
   for (const entry of entries) if (entry.kind !== 'card') entry.value = rank(entry.value)
   const columns = Math.max(1, distinct.length)
-  const neutralLane = laneCount % 2 === 1 ? mid : laneCount / 2 - 0.5
+  const centralRow = cards.some((c) => c.lane < 0)
+    ? laneCount >= 2
+      ? Math.floor(laneCount / 2)
+      : 0
+    : -1
+  const neutralLane = centralRow - 0.5
   const laneOfEntry = (e: Entry) => (e.lane >= 0 ? e.lane : neutralLane)
 
   const descendants = (group: string): Entry[] =>
@@ -751,12 +770,13 @@ export function placeLanes(
       if (mode === 'back') row = laneCount
       else row = fa > fb ? Math.ceil(fa) : Math.floor(fa) + 1
     }
-    return { link, mode, straight, ge, gb, row, sy: 0, ty: 0 }
+    return { link, mode, straight, ge, gb, row, sy: 0, ty: 0, ry: 0, stubX: 0 }
   }
   const plans = links.filter((l) => l.draw).map(planFor)
 
   const trackBound = Array.from<number>({ length: columns + 1 }).fill(0)
   const labelW = Array.from<number>({ length: columns + 1 }).fill(0)
+  const labelled = Array.from<number>({ length: columns + 1 }).fill(0)
   const rowCount = Array.from<number>({ length: laneCount + 1 }).fill(0)
   for (const plan of plans) {
     if (plan.mode === 'same') {
@@ -766,9 +786,12 @@ export function placeLanes(
       trackBound[plan.gb] = (trackBound[plan.gb] as number) + 1
       rowCount[plan.row] = (rowCount[plan.row] as number) + 1
     }
-    if (plan.link.label)
+    if (plan.link.label) {
       labelW[plan.ge] = Math.max(labelW[plan.ge] as number, labelSize(plan.link.label)[0])
+      labelled[plan.ge] = (labelled[plan.ge] as number) + 1
+    }
   }
+  const stubW = labelled.map((count) => (count >= 2 ? STUB * count : 0))
   const slotsJ = Array.from({ length: columns + 1 }, () => [] as Entry[])
   const slotsS = Array.from({ length: columns + 1 }, () => [] as Entry[])
   for (const entry of [...entries].sort((a, b) => a.topo - b.topo)) {
@@ -781,6 +804,7 @@ export function placeLanes(
     ((slotsJ[g] as Entry[]).length + (slotsS[g] as Entry[]).length) * LANE_SLOT +
     (trackBound[g] as number) * LANE_TRACK +
     (labelW[g] as number) +
+    (stubW[g] as number) +
     (g === 0 ? LANE_LABEL_W : 0) +
     (g === columns ? LANE_TAIL : 0)
   const colW = Array.from<number>({ length: columns }).fill(0)
@@ -803,6 +827,10 @@ export function placeLanes(
     })
   }
 
+  const zoneLeft = (g: number) =>
+    (gl[g] as number) + LANE_PAD + (slotsJ[g] as Entry[]).length * LANE_SLOT
+  const zoneRight = (g: number) =>
+    (gr[g] as number) - LANE_PAD - (slotsS[g] as Entry[]).length * LANE_SLOT
   const stackHeight = (list: readonly Entry[]) =>
     list.reduce((sum, c) => sum + c.h, 0) + LANE_GAP * Math.max(0, list.length - 1)
   const neutralStacks = new Map<number, Entry[]>()
@@ -811,13 +839,12 @@ export function placeLanes(
       neutralStacks.set(card.value, [...(neutralStacks.get(card.value) ?? []), card])
   }
   const neutralH = Math.max(0, ...[...neutralStacks.values()].map(stackHeight))
-  const centralRow = laneCount % 2 === 0 && neutralH > 0 ? laneCount / 2 : -1
   const tracksPart = (r: number) =>
     (rowCount[r] as number) > 0 ? 14 + ROW_TRACK * (rowCount[r] as number) : 14
   const rowH = (r: number): number => {
     const count = rowCount[r] as number
-    if (r === 0) return 12
     if (r === centralRow) return tracksPart(r) + 6 + neutralH + 14
+    if (r === 0) return 12
     if (r === laneCount) return count > 0 ? 24 + ROW_TRACK * count : 14
     return count > 0 ? 14 + ROW_TRACK * count : 28
   }
@@ -905,7 +932,6 @@ export function placeLanes(
     contentH[l] = pack(list)
     tops.push(list)
   }
-  if (laneCount % 2 === 1) contentH[mid] = Math.max(contentH[mid] as number, neutralH)
   const rowTop = Array.from<number>({ length: laneCount + 1 }).fill(0)
   const laneTop = Array.from<number>({ length: laneCount }).fill(0)
   const bandH = Array.from<number>({ length: laneCount }).fill(0)
@@ -940,12 +966,7 @@ export function placeLanes(
     }
   })
   for (const list of neutralStacks.values()) {
-    let y =
-      centralRow >= 0
-        ? (rowTop[centralRow] as number) + tracksPart(centralRow) + 6
-        : (laneTop[mid] as number) +
-          LANE_PAD_TOP +
-          ((bandH[mid] as number) - LANE_PAD_TOP - LANE_PAD_BOTTOM - stackHeight(list)) / 2
+    let y = (rowTop[centralRow] as number) + tracksPart(centralRow) + 6
     for (const card of list) {
       card.y = y
       y += card.h + LANE_GAP
@@ -998,17 +1019,39 @@ export function placeLanes(
     })
   }
   for (const plan of plans) {
-    if (plan.straight) {
-      plan.ty = plan.sy
-      continue
+    plan.ry = plan.sy
+    if (plan.straight) plan.ty = plan.sy
+  }
+  const byGutter = new Map<number, Plan[]>()
+  for (const plan of plans) {
+    if (plan.link.label && !plan.straight)
+      byGutter.set(plan.ge, [...(byGutter.get(plan.ge) ?? []), plan])
+  }
+  const slotGap = labelSize('x')[1] + 4
+  for (const list of byGutter.values()) {
+    const ordered = [...list].sort((p, q) => p.sy - q.sy || p.ty - q.ty)
+    let previous = Number.NEGATIVE_INFINITY
+    for (const plan of ordered) {
+      plan.ry = Math.max(plan.sy, previous + slotGap)
+      previous = plan.ry
     }
+    const overflow = (ordered[ordered.length - 1] as Plan).ry - (height - slotGap / 2)
+    if (overflow > 0)
+      for (const plan of ordered) plan.ry = Math.max(slotGap / 2, plan.ry - overflow)
+    const jogged = ordered.filter((plan) => plan.ry !== plan.sy)
+    jogged.forEach((plan, i) => {
+      plan.stubX = zoneLeft(plan.ge) + 3 + i * STUB
+    })
+  }
+  for (const plan of plans) {
+    if (plan.straight) continue
     if (plan.mode === 'same') {
-      if (plan.sy !== plan.ty) plan.segE = addSeg(plan.ge, plan.sy, plan.ty)
+      if (plan.ry !== plan.ty) plan.segE = addSeg(plan.ge, plan.ry, plan.ty)
       continue
     }
     const [top, bottom] = bandOfRow(plan.row)
     const reach = (y: number) => (y <= top ? bottom : top)
-    plan.segE = addSeg(plan.ge, plan.sy, reach(plan.sy))
+    plan.segE = addSeg(plan.ge, plan.ry, reach(plan.ry))
     plan.segB = addSeg(plan.gb, plan.ty, reach(plan.ty))
   }
   const trackCount = Array.from<number>({ length: columns + 1 }).fill(0)
@@ -1019,14 +1062,10 @@ export function placeLanes(
     })
     trackCount[g] = Math.max(0, ...result.map((t) => t + 1))
   }
-  const zoneLeft = (g: number) =>
-    (gl[g] as number) + LANE_PAD + (slotsJ[g] as Entry[]).length * LANE_SLOT
-  const zoneRight = (g: number) =>
-    (gr[g] as number) - LANE_PAD - (slotsS[g] as Entry[]).length * LANE_SLOT
   const trackX = (g: number, track: number): number => {
     const count = Math.max(1, trackCount[g] as number)
     return (
-      (zoneLeft(g) + (labelW[g] as number) + zoneRight(g)) / 2 +
+      (zoneLeft(g) + (stubW[g] as number) + (labelW[g] as number) + zoneRight(g)) / 2 +
       (track - (count - 1) / 2) * LANE_TRACK
     )
   }
@@ -1059,32 +1098,35 @@ export function placeLanes(
         from.kind === 'S'
           ? [s, { x: s.x, y: plan.sy }, e]
           : [{ x: s.x, y: plan.sy }, { x: e.x, y: plan.sy }, e]
-    } else if (plan.mode === 'same') {
-      if (plan.segE) {
-        const tx = trackX(plan.ge, plan.segE.track)
-        points = [{ x: s.x, y: plan.sy }, { x: tx, y: plan.sy }, { x: tx, y: e.y }, e]
-      } else
-        points = [
-          { x: s.x, y: plan.sy },
-          { x: e.x, y: plan.sy },
-        ]
     } else {
-      const xa = trackX(plan.ge, (plan.segE as Seg).track)
-      const xb = trackX(plan.gb, (plan.segB as Seg).track)
-      const ry = rowY.get(plan) as number
-      points = [
-        { x: s.x, y: plan.sy },
-        { x: xa, y: plan.sy },
-        { x: xa, y: ry },
-        { x: xb, y: ry },
-        { x: xb, y: e.y },
-        e,
-      ]
+      const lead: Point[] = [{ x: s.x, y: plan.sy }]
+      if (plan.ry !== plan.sy)
+        lead.push({ x: plan.stubX, y: plan.sy }, { x: plan.stubX, y: plan.ry })
+      if (plan.mode === 'same') {
+        if (plan.segE) {
+          const tx = trackX(plan.ge, plan.segE.track)
+          points = [...lead, { x: tx, y: plan.ry }, { x: tx, y: e.y }, e]
+        } else points = [...lead, e]
+      } else {
+        const xa = trackX(plan.ge, (plan.segE as Seg).track)
+        const xb = trackX(plan.gb, (plan.segB as Seg).track)
+        const rowLine = rowY.get(plan) as number
+        points = [
+          ...lead,
+          { x: xa, y: plan.ry },
+          { x: xa, y: rowLine },
+          { x: xb, y: rowLine },
+          { x: xb, y: e.y },
+          e,
+        ]
+      }
     }
     points = dedupe(points)
-    const first = points[0] as Point
     const labelAt: Point | null = plan.link.label
-      ? { x: zoneLeft(plan.ge) + (labelW[plan.ge] as number) / 2, y: first.y }
+      ? {
+          x: zoneLeft(plan.ge) + (stubW[plan.ge] as number) + (labelW[plan.ge] as number) / 2,
+          y: plan.ry,
+        }
       : null
     return {
       id: plan.link.id,
@@ -1143,7 +1185,8 @@ export function placeLanes(
     ]
   })
   const placedLanes: PlacedLane[] = occ.map((laneDef, l) => {
-    const y = l === 0 ? 0 : (rowTop[l] as number)
+    const y =
+      l === centralRow ? (rowTop[l] as number) + rowH(l) : l === 0 ? 0 : (rowTop[l] as number)
     const end = l === laneCount - 1 ? height : (rowTop[l + 1] as number)
     const def = lanes[laneDef] as FlowLane
     return { id: def.id, label: def.label, y, height: end - y }

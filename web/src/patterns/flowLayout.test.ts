@@ -3,6 +3,8 @@ import {
   CYCLE_EDGES,
   CYCLE_NODES,
   EDGES,
+  FANOUT_EDGES,
+  FANOUT_NODES,
   LANED_NODES,
   LANES,
   NESTED_EDGES,
@@ -14,6 +16,8 @@ import {
   SIBLING_NODES,
   SPLIT_EDGES,
   SPLIT_NODES,
+  SWITCH_EDGES,
+  SWITCH_NODES,
 } from './fixtures/flow'
 import {
   absolutize,
@@ -414,6 +418,31 @@ describe('placeLanes', () => {
     expect(at('read').x).toBeGreaterThan(at('start').x + at('start').width)
   })
 
+  it('keeps neutral nodes outside every band rectangle', () => {
+    for (const id of ['start', 'end']) {
+      const node = at(id)
+      for (const band of placed.lanes ?? []) {
+        const hit = node.y < band.y + band.height && node.y + node.height > band.y
+        expect(hit, `${id} inside ${band.id}`).toBe(false)
+      }
+    }
+  })
+
+  it('gives a step without a lane inside a group the first lane of its members', () => {
+    const nodes: FlowNodeSpec[] = [
+      card('x', { lane: 'people' }),
+      card('g', { shape: 'group' }),
+      card('m', { lane: 'agents', parent: 'g' }),
+      card('n', { parent: 'g' }),
+    ]
+    const layout = placeLanes(elkLike(nodes), nodes, [{ from: 'x', to: 'g' }], LANES)
+    const n = layout.nodes.find((c) => c.id === 'n') as PlacedNode
+    const bracket = (layout.brackets ?? []).find((b) => b.group === 'g')!
+    expect(n.lane).toBe('agents')
+    expect(n.y).toBeGreaterThan(bracket.y)
+    expect(n.y + n.height).toBeLessThan(bracket.y + bracket.height)
+  })
+
   it('treats an unknown lane id as neutral', () => {
     const odd = LANED_NODES.map((n) => (n.id === 'read' ? { ...n, lane: 'nope' } : n))
     const out = placeLanes(elkLike(odd), odd, EDGES, LANES)
@@ -427,6 +456,8 @@ describe('placeLanes', () => {
     ['two sibling groups in one lane', SIBLING_NODES, SIBLING_EDGES],
     ['two edges between the same steps', PARALLEL_NODES, PARALLEL_EDGES],
     ['a group whose steps form a cycle', CYCLE_NODES, CYCLE_EDGES],
+    ['a six-case switch', SWITCH_NODES, SWITCH_EDGES],
+    ['a join with two labelled exits', FANOUT_NODES, FANOUT_EDGES],
   ]
 
   it.each(fixtures)('routes %s without a line through any card', (_name, nodes, edges) => {
@@ -479,21 +510,42 @@ describe('placeLanes', () => {
   })
 
   it.each(fixtures)(
-    'keeps every label on the first horizontal run of its edge in %s',
+    'keeps every label on a horizontal run of its edge in %s',
     (_name, nodes, edges) => {
       const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
-      const labelled = layout.edges.filter((e) => e.label)
-      for (const edge of labelled) {
-        const [a, b] = [edge.points[0] as Point, edge.points[1] as Point]
+      for (const edge of layout.edges.filter((e) => e.label)) {
         const w = labelSize(edge.label as string)[0]
         const at = edge.labelAt as Point
-        expect(a.y, edge.id).toBe(b.y)
-        expect(at.y, edge.id).toBe(a.y)
-        expect(at.x - w / 2, edge.id).toBeGreaterThanOrEqual(Math.min(a.x, b.x))
-        expect(at.x + w / 2, edge.id).toBeLessThanOrEqual(Math.max(a.x, b.x))
+        const carried = edge.points.slice(1).some((b, i) => {
+          const a = edge.points[i] as Point
+          return (
+            a.y === b.y &&
+            a.y === at.y &&
+            at.x - w / 2 >= Math.min(a.x, b.x) &&
+            at.x + w / 2 <= Math.max(a.x, b.x)
+          )
+        })
+        expect(carried, edge.id).toBe(true)
       }
     },
   )
+
+  it.each(fixtures)('never lets two labels overlap in %s', (_name, nodes, edges) => {
+    const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+    const rects = layout.edges
+      .filter((e) => e.label)
+      .map((e) => {
+        const w = labelSize(e.label as string)[0]
+        const at = e.labelAt as Point
+        return { id: e.id, x1: at.x - w / 2, x2: at.x + w / 2, y1: at.y - 10, y2: at.y + 10 }
+      })
+    for (const [i, one] of rects.entries()) {
+      for (const two of rects.slice(i + 1)) {
+        const hit = one.x1 < two.x2 && two.x1 < one.x2 && one.y1 < two.y2 && two.y1 < one.y2
+        expect(hit, `${one.id} and ${two.id}`).toBe(false)
+      }
+    }
+  })
 
   it.each(fixtures)(
     'keeps every bracket clear of cards that are not its members in %s',
