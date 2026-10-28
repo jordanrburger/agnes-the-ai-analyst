@@ -50,12 +50,16 @@ run.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TextIO, cast
 
 import typer
 
@@ -69,6 +73,35 @@ update_app = typer.Typer(
 
 # Keep the report from growing unbounded across hundreds of SessionStart runs.
 _REPORT_MAX_BYTES = 256 * 1024
+_CAUSE_MAX_CHARS = 300
+
+
+class _StderrTail:
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+        self._tail = ""
+
+    def write(self, text: str) -> int:
+        self._tail = (self._tail + text)[-4 * _CAUSE_MAX_CHARS :]
+        return self._stream.write(text)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._stream, name)
+
+    def cause(self) -> str:
+        text = " ".join(self._tail.split())
+        return text if len(text) <= _CAUSE_MAX_CHARS else "..." + text[3 - _CAUSE_MAX_CHARS :]
+
+
+@contextlib.contextmanager
+def _stderr_tail() -> Iterator[_StderrTail]:
+    tail = _StderrTail(sys.stderr)
+    with contextlib.redirect_stderr(cast(TextIO, tail)):
+        yield tail
+
+
+def _with_cause(detail: str, cause: str) -> str:
+    return f"{detail}: {cause}" if cause else detail
 
 
 def _agnes_version() -> str:
@@ -210,11 +243,12 @@ def _run_step(name: str, fn: Callable[[], None], report: list[dict]) -> None:
     from cli.client import RedirectHardStop
 
     try:
-        fn()
+        with _stderr_tail() as tail:
+            fn()
     except typer.Exit as exc:  # reused internals signal via exit codes
         code = getattr(exc, "exit_code", 0)
         if code not in (0, None):
-            report.append({"stage": name, "status": "error", "detail": f"exit_code={code}"})
+            report.append({"stage": name, "status": "error", "detail": _with_cause(f"exit_code={code}", tail.cause())})
     except RedirectHardStop as exc:
         # Opting in by name: this does not derive from `Exception`, so the
         # clause below never sees it. Before, it was a `sys.exit(2)` that
@@ -627,23 +661,24 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
     from cli.commands.refresh_marketplace import _EXIT_MARKETPLACE_DRIFT, refresh_marketplace
     from cli.lib.marketplace import clone_dir
 
-    def _invoke(*, check: bool, bootstrap: bool) -> int:
+    def _invoke(*, check: bool, bootstrap: bool) -> tuple[int, str]:
         # refresh_marketplace echoes progress to stdout; under --json/--quiet
         # that corrupts the single-JSON contract (and the quiet-hook promise),
         # so capture and discard its stdout. Its git subprocesses use
         # capture_output=True, so nothing leaks past this at the fd level.
         sink = contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
-        try:
-            with sink:
-                refresh_marketplace(check=check, bootstrap=bootstrap)
-            return 0
-        except typer.Exit as exc:
-            return int(getattr(exc, "exit_code", 0) or 0)
+        with _stderr_tail() as tail:
+            try:
+                with sink:
+                    refresh_marketplace(check=check, bootstrap=bootstrap)
+                return 0, ""
+            except typer.Exit as exc:
+                return int(getattr(exc, "exit_code", 0) or 0), tail.cause()
 
     from cli.commands.refresh_marketplace import _verify_profile_marketplace
 
     if not (clone_dir() / ".git").is_dir():
-        rc = _invoke(check=False, bootstrap=True)
+        rc, cause = _invoke(check=False, bootstrap=True)
         unverified = _verify_profile_marketplace() if rc == 0 else None
         if unverified is not None:
             report.append(
@@ -659,7 +694,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
             {
                 "stage": "marketplace",
                 "status": "bootstrapped" if rc == 0 else "error",
-                "detail": f"clone missing; bootstrap exit={rc}",
+                "detail": _with_cause(f"clone missing; bootstrap exit={rc}", cause),
             }
         )
         return
@@ -674,14 +709,14 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
             }
         )
         return
-    rc = _invoke(check=True, bootstrap=False)
+    rc, cause = _invoke(check=True, bootstrap=False)
     if rc == _EXIT_MARKETPLACE_DRIFT:
-        full = _invoke(check=False, bootstrap=False)
+        full, full_cause = _invoke(check=False, bootstrap=False)
         report.append(
             {
                 "stage": "marketplace",
                 "status": "reconciled" if full == 0 else "error",
-                "detail": f"drift detected; reconcile exit={full}",
+                "detail": _with_cause(f"drift detected; reconcile exit={full}", full_cause),
             }
         )
     elif rc == 0:
@@ -719,7 +754,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         else:
             report.append({"stage": "marketplace", "status": "ok", "detail": "plugins already current"})
     else:
-        report.append({"stage": "marketplace", "status": "error", "detail": f"check exit={rc}"})
+        report.append({"stage": "marketplace", "status": "error", "detail": _with_cause(f"check exit={rc}", cause)})
 
 
 # --------------------------------------------------------------------------- #

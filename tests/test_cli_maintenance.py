@@ -119,12 +119,40 @@ class TestClientPath:
         assert cli_client.api_get("/api/thing").status_code == 200
         assert len(calls) == 3
 
-    def test_connect_error_without_maintenance_is_a_transport_error(self, monkeypatch, clock):
+    def test_persistent_connect_error_is_the_same_transport_error_after_the_blip_retries(self, monkeypatch, clock):
         calls = _scripted_get_client(monkeypatch, [httpx.ConnectError("refused")])
         with pytest.raises(cli_client.AgnesTransportError) as exc:
             cli_client.api_get("/api/thing")
         assert not isinstance(exc.value, cli_client.AgnesMaintenanceError)
+        assert exc.value.user_message == "Can't reach the agnes server for GET /api/thing."
+        assert calls == ["GET"] * 4
+        assert clock.sleeps == list(maintenance.BLIP_BACKOFFS_S)
+
+    def test_a_blip_that_took_longer_than_the_window_is_not_retried(self, monkeypatch, clock):
+        calls = _scripted_get_client(
+            monkeypatch, [httpx.RemoteProtocolError("disconnected"), _ok()], clock=clock, latency=6.0
+        )
+        with pytest.raises(cli_client.AgnesTransportError):
+            cli_client.api_get("/api/thing")
         assert calls == ["GET"]
+
+    def test_a_read_timeout_is_not_retried(self, monkeypatch, clock):
+        calls = _scripted_get_client(monkeypatch, [httpx.ReadTimeout("slow"), _ok()])
+        with pytest.raises(cli_client.AgnesTransportError):
+            cli_client.api_get("/api/thing")
+        assert calls == ["GET"]
+
+    @pytest.mark.parametrize("call", ["post", "own_deadline", "wait_disabled"])
+    def test_a_blip_is_not_retried_where_waiting_is_off(self, monkeypatch, clock, call):
+        calls = _scripted_get_client(monkeypatch, [httpx.ConnectError("refused"), _ok()])
+        if call == "wait_disabled":
+            monkeypatch.setattr(maintenance, "_wait_enabled", False)
+        with pytest.raises(cli_client.AgnesTransportError):
+            if call == "post":
+                cli_client.api_post("/api/upload/sessions", json={})
+            else:
+                cli_client.api_get("/api/thing", on_client=(lambda c: None) if call == "own_deadline" else None)
+        assert len(calls) == 1
         assert clock.sleeps == []
 
     def test_get_gives_up_after_budget(self, monkeypatch, clock, capsys):
@@ -205,6 +233,83 @@ class TestClientPath:
         detail = cli_client.error_detail(_html_502())
         assert detail.startswith("The Agnes server is temporarily unavailable (HTTP 502)")
         assert "<" not in detail
+
+
+def _blip_once_per_path(monkeypatch, routes: dict[str, httpx.Response]) -> list[str]:
+    hits: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(request.url.path)
+        if hits.count(request.url.path) == 1:
+            raise httpx.ConnectError("blip", request=request)
+        return routes.get(request.url.path, httpx.Response(404))
+
+    def fake_get_client(timeout: float = 30.0) -> httpx.Client:
+        return httpx.Client(base_url="http://agnes.test", transport=httpx.MockTransport(handler), timeout=timeout)
+
+    def fake_get(url, **kwargs) -> httpx.Response:
+        with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+            return c.get(url, **kwargs)
+
+    monkeypatch.setattr(cli_client, "get_client", fake_get_client)
+    monkeypatch.setattr(v2_client.httpx, "get", fake_get)
+    return hits
+
+
+def _update_server_features():
+    from cli.lib.server_features import fetch_server_features
+
+    return fetch_server_features()
+
+
+def _update_workspace_probe():
+    from cli.lib.initial_workspace import probe_status
+
+    return probe_status("http://agnes.test", "tok").configured
+
+
+def _update_pull(tmp_path):
+    from cli.lib.pull import run_pull
+
+    return [e for e in run_pull("http://agnes.test", "tok", tmp_path).errors if e.get("stage") == "manifest"]
+
+
+def _update_telemetry_policy():
+    from cli.lib.telemetry_policy import required_by_server
+
+    return required_by_server()
+
+
+def _update_marketplace_subscriptions():
+    from cli.commands.refresh_marketplace import _undelivered_subscriptions
+
+    return _undelivered_subscriptions()
+
+
+class TestUpdatePathBlips:
+    @pytest.mark.parametrize(
+        ("path", "body", "step", "expected"),
+        [
+            ("/api/health", None, lambda tmp: _update_server_features(), {"claude-http-mcp"}),
+            ("/api/initial-workspace", {"configured": True}, lambda tmp: _update_workspace_probe(), True),
+            ("/api/sync/manifest", {"tables": {}}, _update_pull, []),
+            ("/api/me", {"telemetry": {"required": True}}, lambda tmp: _update_telemetry_policy(), True),
+            ("/api/my-stack", {"undelivered": []}, lambda tmp: _update_marketplace_subscriptions(), []),
+        ],
+    )
+    def test_one_blip_on_an_update_get_is_retried_and_the_step_succeeds(
+        self, monkeypatch, clock, server, tmp_path, path, body, step, expected
+    ):
+        monkeypatch.setattr("cli.config.get_token", lambda: "tok")
+        resp = (
+            httpx.Response(200, headers={"X-Agnes-Accepts": "claude-http-mcp"})
+            if body is None
+            else httpx.Response(200, json=body)
+        )
+        hits = _blip_once_per_path(monkeypatch, {path: resp})
+        assert step(tmp_path) == expected
+        assert hits.count(path) == 2
+        assert clock.sleeps[0] == maintenance.BLIP_BACKOFFS_S[0]
 
 
 class TestV2Path:

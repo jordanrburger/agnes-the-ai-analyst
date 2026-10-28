@@ -375,7 +375,9 @@ automatically when a Claude Code session starts or ends in that folder:
   next session. It leaves the files in `.claude/` alone when their content
   has not changed, and records each run as one line in
   `.claude/agnes/update.log`, with the UTC times the run started (`started`)
-  and finished (`ts`), to the second.
+  and finished (`ts`), to the second. A step that fails carries the error it
+  hit in that line. A read that fails on a brief connection drop is tried
+  again a few times within a few seconds before the step gives up.
 - **Outside Claude Code too,** any `agnes` command checks at most once an
   hour whether the server has a newer CLI. If it does, the CLI updates itself
   in the background and the new version takes effect from your next command.

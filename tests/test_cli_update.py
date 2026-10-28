@@ -77,6 +77,20 @@ def test_run_step_records_nonzero_typer_exit():
     assert report == [{"stage": "demo", "status": "error", "detail": "exit_code=1"}]
 
 
+def test_run_step_names_the_cause_a_typer_exit_printed(capsys):
+    report: list[dict] = []
+
+    def fails():
+        typer.echo("HTTP 401: auth_failed\n  hint: Token expired", err=True)
+        raise typer.Exit(1)
+
+    upd._run_step("workspace", fails, report)
+    assert report == [
+        {"stage": "workspace", "status": "error", "detail": "exit_code=1: HTTP 401: auth_failed hint: Token expired"}
+    ]
+    assert "auth_failed" in capsys.readouterr().err
+
+
 # --- lock: single-runner --------------------------------------------------------
 
 
@@ -169,6 +183,26 @@ def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
     upd._step_marketplace(report=report)
     assert seq == [(True, False), (False, False)]  # check, then full on drift
     assert report[0]["status"] == "reconciled"
+
+
+@pytest.mark.parametrize("quiet", [True, False])
+def test_marketplace_check_failure_names_the_cause(monkeypatch, tmp_path, capsys, quiet):
+    import cli.commands.refresh_marketplace as rm
+
+    (tmp_path / "clone" / "marketplace" / ".git").mkdir(parents=True)
+    use_clone(monkeypatch, tmp_path / "clone" / "marketplace")
+    monkeypatch.setattr(rm, "_verify_profile_marketplace", lambda: None)
+    fatal = "fatal: unable to access 'https://agnes.test/marketplace.git/': Could not resolve host: agnes.test"
+
+    def fake_refresh(*, check, bootstrap):
+        typer.echo(fatal + "\n", err=True)
+        raise typer.Exit(1)
+
+    monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
+    report: list[dict] = []
+    upd._step_marketplace(report=report, quiet=quiet)
+    assert report == [{"stage": "marketplace", "status": "error", "detail": f"check exit=1: {fatal}"}]
+    assert fatal in capsys.readouterr().err
 
 
 def test_marketplace_skips_full_when_no_drift(monkeypatch, tmp_path):

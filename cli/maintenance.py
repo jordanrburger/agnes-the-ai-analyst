@@ -13,6 +13,9 @@ WAIT_BUDGET_S = 120.0
 MIN_RETRY_S = 5.0
 MAX_RETRY_S = 30.0
 DEFAULT_RETRY_S = 15.0
+BLIP_BACKOFFS_S = (0.3, 1.0, 3.0)
+BLIP_WINDOW_S = 5.0
+BLIP_ERRORS = (httpx.ConnectError, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 
 UPGRADING_MESSAGE = "The Agnes server is upgrading or restarting. Try again in a minute."
 OUTCOME_UNKNOWN_NOTE = (
@@ -95,9 +98,21 @@ def _should_wait(resp: Any) -> bool:
     return is_maintenance_response(resp) and has_upgrade_marker(resp)
 
 
+def _send_through_blips(method: str, send: Callable[[float | None], Any], *, wait: bool) -> Any:
+    started = _clock()
+    for backoff in BLIP_BACKOFFS_S:
+        try:
+            return send(None)
+        except BLIP_ERRORS:
+            if not wait or not _wait_enabled or not is_retryable(method) or _clock() - started >= BLIP_WINDOW_S:
+                raise
+        _sleep(backoff)
+    return send(None)
+
+
 def send_with_maintenance_wait(method: str, send: Callable[[float | None], Any], *, wait: bool = True) -> Any:
     deadline = _clock() + WAIT_BUDGET_S
-    resp = send(None)
+    resp = _send_through_blips(method, send, wait=wait)
     if not wait or not _wait_enabled or not is_retryable(method) or not _should_wait(resp):
         return resp
     sys.stderr.write(WAITING_NOTICE + "\n")
