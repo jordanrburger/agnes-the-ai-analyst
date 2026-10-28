@@ -12830,21 +12830,6 @@
             ],
             "title": "Base Version"
           },
-          "created_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
           "finalized_at": {
             "anyOf": [
               {

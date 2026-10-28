@@ -190,7 +190,6 @@ def _version_item(row: dict) -> dict:
         "author_user_id": row.get("author_user_id"),
         "author_agent_id": row.get("author_agent_id"),
         "base_version": row.get("base_version"),
-        "created_at": row.get("created_at"),
         "finalized_at": row.get("finalized_at"),
     }
 

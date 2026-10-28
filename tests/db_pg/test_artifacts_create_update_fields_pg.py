@@ -114,3 +114,26 @@ def test_cli_create_with_visibility_public_reaches_the_server(state_backend, see
     row = json.loads(result.output)
     assert row["visibility"] == "public"
     assert c.get(f"/api/artifacts/{row['id']}", headers=tok).json()["visibility"] == "public"
+
+
+@pytest.mark.parametrize("argv", [["show", "{id}", "--version", "1"], ["knowledge", "{id}"]])
+def test_cli_version_line_shows_when_it_was_published(state_backend, seeded_app_both, monkeypatch, argv):
+    _pg(state_backend)
+    import cli.commands.artifact as artifact_mod
+    from app import switches
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "artifact_knowledge_spaces" else real(name)
+    )
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    monkeypatch.setattr(artifact_mod, "api_get", lambda path, **kw: c.get(path, headers=tok, **kw))
+    pub = c.post("/api/artifacts", json={"html": "<h1>Hi</h1>", "title": "T"}, headers=tok).json()
+    published = c.get(f"/api/artifacts/{pub['id']}/versions/1", headers=tok).json()["finalized_at"]
+    result = CliRunner().invoke(app, ["artifact", *[a.format(id=pub["id"]) for a in argv]])
+    assert result.exit_code == 0, result.output
+    line = next(row for row in result.output.splitlines() if row.lstrip().startswith("v1"))
+    assert published and published in line
+    assert "None" not in line
