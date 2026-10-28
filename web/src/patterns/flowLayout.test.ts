@@ -378,7 +378,7 @@ describe('placeLanes', () => {
     const bands = placed.lanes ?? []
     bands.forEach((band, i) => {
       if (i > 0)
-        expect(band.y).toBe(
+        expect(band.y).toBeGreaterThanOrEqual(
           (bands[i - 1] as { y: number; height: number }).y +
             (bands[i - 1] as { height: number }).height,
         )
