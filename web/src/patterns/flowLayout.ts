@@ -146,8 +146,10 @@ export function nextVertical(
   current: boolean,
   availableWidth: number,
   rowWidth: number | null,
+  rowOnly = false,
 ): boolean {
   if (availableWidth < NARROW_PX) return true
+  if (rowOnly) return false
   if (rowWidth === null || rowWidth <= 0) return false
   const ratio = availableWidth / rowWidth
   return current ? ratio < GROW_BACK_TO_ROW : ratio < SHRINK_TO_STACK
@@ -512,7 +514,7 @@ function assignTracks(items: { a: number; b: number }[]): number[] {
       return x.a - y.a || x.b - y.b || p - q
     })
   const ends: number[] = []
-  const out: number[] = new Array(items.length).fill(0)
+  const out: number[] = Array.from<number>({ length: items.length }).fill(0)
   for (const index of order) {
     const item = items[index] as { a: number; b: number }
     let track = ends.findIndex((end) => end + 4 < item.a)
@@ -728,9 +730,9 @@ export function placeLanes(
   }
   const plans = links.filter((l) => l.draw).map(planFor)
 
-  const trackBound = new Array<number>(columns + 1).fill(0)
-  const labelW = new Array<number>(columns + 1).fill(0)
-  const rowCount = new Array<number>(laneCount + 1).fill(0)
+  const trackBound = Array.from<number>({ length: columns + 1 }).fill(0)
+  const labelW = Array.from<number>({ length: columns + 1 }).fill(0)
+  const rowCount = Array.from<number>({ length: laneCount + 1 }).fill(0)
   for (const plan of plans) {
     if (plan.mode === 'same') {
       if (!plan.straight) trackBound[plan.ge] = (trackBound[plan.ge] as number) + 1
@@ -755,10 +757,10 @@ export function placeLanes(
     Math.max((trackBound[g] as number) * LANE_TRACK, labelW[g] as number) +
     (g === 0 ? LANE_LABEL_W : 0) +
     (g === columns ? LANE_TAIL : 0)
-  const colW = new Array<number>(columns).fill(0)
+  const colW = Array.from<number>({ length: columns }).fill(0)
   for (const card of cards) colW[card.value] = Math.max(colW[card.value] as number, card.w)
-  const gl = new Array<number>(columns + 1).fill(0)
-  const gr = new Array<number>(columns + 1).fill(0)
+  const gl = Array.from<number>({ length: columns + 1 }).fill(0)
+  const gr = Array.from<number>({ length: columns + 1 }).fill(0)
   for (let g = 0; g <= columns; g++) {
     gr[g] = (gl[g] as number) + gutter(g)
     if (g < columns) gl[g + 1] = (gr[g] as number) + (colW[g] as number)
@@ -788,14 +790,14 @@ export function placeLanes(
   }
   const stackHeight = (list: readonly Entry[]) =>
     list.reduce((sum, c) => sum + c.h, 0) + LANE_GAP * Math.max(0, list.length - 1)
-  const contentH = new Array<number>(laneCount).fill(0)
+  const contentH = Array.from<number>({ length: laneCount }).fill(0)
   for (const [key, list] of stacks) {
     const lane = Number(key.split(':')[0])
     contentH[lane] = Math.max(contentH[lane] as number, stackHeight(list))
   }
-  const rowTop = new Array<number>(laneCount + 1).fill(0)
-  const laneTop = new Array<number>(laneCount).fill(0)
-  const bandH = new Array<number>(laneCount).fill(0)
+  const rowTop = Array.from<number>({ length: laneCount + 1 }).fill(0)
+  const laneTop = Array.from<number>({ length: laneCount }).fill(0)
+  const bandH = Array.from<number>({ length: laneCount }).fill(0)
   let cursor = 0
   for (let l = 0; l < laneCount; l++) {
     rowTop[l] = cursor
@@ -890,7 +892,7 @@ export function placeLanes(
     plan.segE = addSeg(plan.ge, plan.sy, reach(plan.sy))
     plan.segB = addSeg(plan.gb, plan.ty, reach(plan.ty))
   }
-  const trackCount = new Array<number>(columns + 1).fill(0)
+  const trackCount = Array.from<number>({ length: columns + 1 }).fill(0)
   for (const [g, list] of segsByGutter) {
     const result = assignTracks(list)
     list.forEach((seg, i) => {
@@ -930,11 +932,10 @@ export function placeLanes(
     const e = endOf(to)
     let points: Point[]
     if (plan.straight) {
-      const x = to.kind === 'J' ? e.x : e.x
-      points = [
-        { x: s.x, y: plan.sy },
-        { x, y: plan.sy },
-      ]
+      points =
+        from.kind === 'S'
+          ? [s, { x: s.x, y: plan.sy }, e]
+          : [{ x: s.x, y: plan.sy }, { x: e.x, y: plan.sy }, e]
     } else if (plan.mode === 'same') {
       if (plan.segE) {
         const tx = trackX(plan.ge, plan.segE.track)

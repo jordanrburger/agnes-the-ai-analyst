@@ -486,7 +486,13 @@ function Canvas({
   const focusId = nodes[0]?.id
   useEffect(() => {
     if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
-    else void fitView({ padding: 0.1, maxZoom: 1, duration: 0 })
+    else
+      void fitView({
+        padding: 0.1,
+        maxZoom: 1,
+        minZoom: layout.lanes ? 0.6 : undefined,
+        duration: 0,
+      })
   }, [fitView, setViewport, layout, height, narrow, width, focusId])
   return (
     <ReactFlow
@@ -540,7 +546,8 @@ function rowFor(memo: RowMemo | null, key: string): number | null {
 }
 
 function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
-  const scale = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
+  const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
+  const scale = layout.lanes ? Math.max(fit, 0.6) : fit
   return Math.round(
     narrow
       ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), 1600)
@@ -549,6 +556,13 @@ function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number
           layout.vertical ? 1600 : layout.lanes ? 960 : 640,
         ),
   )
+}
+
+function wantsBands(
+  nodes: readonly FlowNodeSpec[],
+  lanes: readonly FlowLane[] | undefined,
+): boolean {
+  return lanes !== undefined && nodes.some((node) => lanes.some((lane) => lane.id === node.lane))
 }
 
 function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: FlowDiagramProps) {
@@ -564,14 +578,15 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
   const tooBig = nodes.length > MAX_FLOW_NODES
   const measured = width > 0
   const key = layoutKey(nodes, edges, lanes)
+  const banded = wantsBands(nodes, lanes)
   const latest = useRef({ nodes, edges, lanes })
   latest.current = { nodes, edges, lanes }
 
   useEffect(() => {
     if (!measured || tooBig) return
-    const wanted = nextVertical(vertical, width, rowFor(row.current, key))
+    const wanted = nextVertical(vertical, width, rowFor(row.current, key), banded)
     if (wanted !== vertical) setVertical(wanted)
-  }, [measured, tooBig, width, vertical, key])
+  }, [measured, tooBig, width, vertical, key, banded])
 
   useEffect(() => {
     if (!measured || tooBig) return
@@ -583,7 +598,7 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
         if (stale) return
         if (!vertical) row.current = { key, width: next.width }
         setLayout(next)
-        const wanted = nextVertical(vertical, widthRef.current, rowFor(row.current, key))
+        const wanted = nextVertical(vertical, widthRef.current, rowFor(row.current, key), banded)
         if (wanted !== vertical) setVertical(wanted)
       })
       .catch(() => {
@@ -592,7 +607,7 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
     return () => {
       stale = true
     }
-  }, [measured, tooBig, key, vertical, narrow])
+  }, [measured, tooBig, key, vertical, narrow, banded])
 
   let content: ReactNode
   let hint = false

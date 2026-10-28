@@ -322,8 +322,8 @@ button.flow-diagram__node:focus-visible {
   top: 14px;
   left: 14px;
   max-width: 92px;
-  color: var(--ds-text-muted);
-  font-size: 11px;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;

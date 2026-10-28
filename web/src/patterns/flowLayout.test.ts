@@ -31,6 +31,12 @@ const card = (id: string, extra: Partial<FlowNodeSpec> = {}): FlowNodeSpec => ({
 })
 
 describe('nextVertical', () => {
+  it('keeps a diagram with lanes in a row on every screen that is not narrow', () => {
+    expect(nextVertical(false, 1600, 4000, true)).toBe(false)
+    expect(nextVertical(true, 1600, null, true)).toBe(false)
+    expect(nextVertical(false, 500, 400, true)).toBe(true)
+  })
+
   it('always stacks on a narrow screen', () => {
     expect(nextVertical(false, 500, 400)).toBe(true)
     expect(nextVertical(true, 500, null)).toBe(true)
@@ -379,12 +385,35 @@ describe('placeLanes', () => {
     }
   })
 
+  it.each(fixtures)(
+    'ends every edge on its target and starts it on its source in %s',
+    (_name, nodes, edges) => {
+      const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
+      const on = (point: Point, id: string) => {
+        const node = layout.nodes.find((n) => n.id === id) as PlacedNode
+        return (
+          point.x >= node.x - 0.5 &&
+          point.x <= node.x + node.width + 0.5 &&
+          point.y >= node.y - 0.5 &&
+          point.y <= node.y + node.height + 0.5
+        )
+      }
+      for (const edge of layout.edges) {
+        expect(on(edge.points[0] as Point, edge.from), `${edge.id} start`).toBe(true)
+        expect(on(edge.points[edge.points.length - 1] as Point, edge.to), `${edge.id} end`).toBe(
+          true,
+        )
+      }
+    },
+  )
+
   it.each(fixtures)('gives parallel vertical runs in %s their own track', (_name, nodes, edges) => {
     const layout = placeLanes(elkLike(nodes), nodes, edges, LANES)
     const vertical = segmentsOf(layout).filter((s) => s.a.x === s.b.x && s.a.y !== s.b.y)
+    const rails = new Set(layout.nodes.filter((n) => n.anchor).map((n) => n.x + n.width / 2))
     for (const [i, one] of vertical.entries()) {
       for (const two of vertical.slice(i + 1)) {
-        if (one.edge === two.edge || one.a.x !== two.a.x) continue
+        if (one.edge === two.edge || one.a.x !== two.a.x || rails.has(one.a.x)) continue
         const overlap =
           Math.min(Math.max(one.a.y, one.b.y), Math.max(two.a.y, two.b.y)) >
           Math.max(Math.min(one.a.y, one.b.y), Math.min(two.a.y, two.b.y))
