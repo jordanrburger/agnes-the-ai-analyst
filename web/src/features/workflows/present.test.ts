@@ -253,4 +253,12 @@ describe('originText', () => {
       ]),
     ).toEqual([{ label: 'Text', value: 'fixed in the workflow; from the run input (topic)' }])
   })
+
+  it('says a declared field left empty is not sent, without its declared sources', () => {
+    expect(
+      fieldOriginFacts([
+        { field: 'description', sent: false, truncated: false, sources: [{ kind: 'fixed' }] },
+      ]),
+    ).toEqual([{ label: 'Description', value: 'Not sent: it was left empty' }])
+  })
 })

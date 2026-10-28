@@ -44147,6 +44147,18 @@
             "title": "Field",
             "type": "string"
           },
+          "sent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On an approval, false for a declared field that was left empty and so is not sent.",
+            "title": "Sent"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/OriginSourceOut"

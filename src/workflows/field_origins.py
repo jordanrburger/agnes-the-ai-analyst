@@ -208,14 +208,19 @@ def approval_origins(
     if not isinstance(payload, Mapping) or payload.get("contract") != contract_name:
         return None
     declared = _entries(index, located[0], located[1])
+    given = payload.get("input")
+    destination = content.get("destination")
+    present = {
+        *(given if isinstance(given, Mapping) else ()),
+        *(destination if isinstance(destination, Mapping) else ()),
+    }
     for entry in declared:
         entry["declared"] = True
+        entry["sent"] = entry["field"] in present
     known = {e["field"] for e in declared}
     contract = REGISTRY.get(contract_name)
     sender_binding = contract.sender_binding if contract else None
     connected = _connected(index, contract_name)
-    given = payload.get("input")
-    destination = content.get("destination")
     extra: list[dict[str, Any]] = []
     for key in sorted(given) if isinstance(given, Mapping) else []:
         if key not in known:

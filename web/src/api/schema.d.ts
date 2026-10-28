@@ -49447,6 +49447,11 @@ export interface components {
             declared?: boolean | null;
             /** Field */
             field: string;
+            /**
+             * Sent
+             * @description On an approval, false for a declared field that was left empty and so is not sent.
+             */
+            sent?: boolean | null;
             /** Sources */
             sources: components["schemas"]["OriginSourceOut"][];
             /**

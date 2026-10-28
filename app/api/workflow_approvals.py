@@ -40,6 +40,9 @@ class FieldOriginOut(BaseModel):
     declared: bool | None = Field(
         default=None, description="False for a field the action added itself; absent in the run console."
     )
+    sent: bool | None = Field(
+        default=None, description="On an approval, false for a declared field that was left empty and so is not sent."
+    )
     truncated: bool = False
 
 

@@ -211,3 +211,16 @@ def test_the_run_console_lists_origins_only_while_workflows_are_on(monkeypatch):
     assert console._field_origins(definition) == {}
     monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
     assert list(console._field_origins(definition)) == ["post"]
+
+
+def test_a_declared_field_missing_from_the_verified_content_is_marked_not_sent():
+    definition = {
+        "do": [{"post": {"call": "slack.post_message", "input": {"channel": "#c", "text": "$run.input.note"}}}]
+    }
+    content = {
+        "destination": {"channel": "#c"},
+        "payload": {"contract": "slack.post_message", "input": {"channel": "#c"}},
+    }
+    entries = {e["field"]: e for e in approval_origins(definition, "post", "slack.post_message", content) or []}
+    assert entries["channel"]["sent"] is True
+    assert entries["text"]["sent"] is False

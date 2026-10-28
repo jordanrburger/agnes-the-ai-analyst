@@ -591,6 +591,9 @@ export function originText(source: OriginSource): string {
 export function fieldOriginFacts(entries: readonly FieldOrigin[]): Fact[] {
   return entries.map((entry) => ({
     label: entry.field ? humanize(entry.field) : 'More',
-    value: `${entry.sources.map(originText).join('; ')}${entry.truncated ? '; and more' : ''}`,
+    value:
+      entry.sent === false
+        ? 'Not sent: it was left empty'
+        : `${entry.sources.map(originText).join('; ')}${entry.truncated ? '; and more' : ''}`,
   }))
 }
