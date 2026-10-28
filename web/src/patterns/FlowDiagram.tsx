@@ -633,7 +633,13 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
       .then((next) => {
         if (stale) return
         if (!vertical) row.current = { key, width: next.width }
-        setDrawn({ key, layout: next, nodes: current.nodes, edges: current.edges, lanes: current.lanes })
+        setDrawn({
+          key,
+          layout: next,
+          nodes: current.nodes,
+          edges: current.edges,
+          lanes: current.lanes,
+        })
         const wanted = nextVertical(vertical, widthRef.current, rowFor(row.current, key), banded)
         if (wanted !== vertical) setVertical(wanted)
       })
