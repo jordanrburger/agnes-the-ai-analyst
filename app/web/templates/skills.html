@@ -4225,7 +4225,9 @@
     done(); done = busy('sk-save', 'Reviewing with AI…');
     postJson('/api/store/entities/from-markdown', markdownPayload({ dry_run: true, include_llm: true }))
       .then(function (res) {
-        if (!res.guardrails_active || res.llm_safe || res.llm_error) {
+        var gates = (res.llm_findings && Array.isArray(res.llm_findings.blocked_by)) ? res.llm_findings.blocked_by : [];
+        var sizeOnly = gates.length > 0 && gates.every(function (g) { return g === 'size'; });
+        if (!res.guardrails_active || res.llm_safe || res.llm_error || sizeOnly) {
           // Passed, guardrails toggled off, or reviewer itself errored —
           // pass the verdict_token so the BG review skips the Anthropic call.
           commitSave(res.verdict_token || null);

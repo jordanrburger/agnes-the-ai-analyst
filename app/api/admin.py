@@ -7296,6 +7296,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is rescaled to 0 to 1. Takes effect on the next search."
             ),
         },
+        "store_review_gates": {
+            "kind": "bool",
+            "default": _flag_default("features", "store_review_gates", False),
+            "hint": (
+                "The Store's AI review reads up to 256 KB, holds a bundle it could not read in full for an admin, "
+                "gets a second opinion before a security block, reuses the verdict for unchanged files and accepts "
+                "a description that follows its earlier rewrite. OFF by default. Takes effect on the next review."
+            ),
+        },
         "memory_decision_effects": {
             "kind": "bool",
             "default": _flag_default("features", "memory_decision_effects", False),
@@ -19819,6 +19828,7 @@ def _rescan_under_claim(
             api_key_loader=default_api_key_loader,
             model_loader=default_model_loader,
             review_token=review_token,
+            reuse_earlier=False,
         )
     else:
         review_marker.clear(submission_id, review_token)
@@ -19930,6 +19940,7 @@ async def admin_retry_store_submission(
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
         review_token=review_token,
+        reuse_earlier=False,
     )
     return {"ok": True, "submission_id": submission_id, "status": "pending_llm"}
 

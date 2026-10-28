@@ -3134,6 +3134,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
     },
+    "features.store_review_gates": {
+        "label": "Fairer AI check of large uploads",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "The AI check reads up to 256 KB of an upload, sends an upload it could not read in full to an "
+        "admin, gets a second opinion before blocking for security, and tells the uploader which check stopped "
+        "it. Off by default.",
+    },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",
         "area": "knowledge",

@@ -140,6 +140,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "memory_curator_tools"),
         (StatusProbe("admin", "/api/memory/curated-questions", (404,), (200, 403, 501)),),
     ),
+    "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
