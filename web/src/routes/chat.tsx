@@ -114,9 +114,7 @@ function ChatRoute() {
       voice={bootstrap.voice}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
-      onClearLink={() =>
-        void navigate({ search: workflow ? { workflow } : {}, replace: true })
-      }
+      onClearLink={() => void navigate({ search: workflow ? { workflow } : {}, replace: true })}
       onClearQuestion={() =>
         void navigate({ search: (prev) => withoutKeys(prev, ['q']), replace: true })
       }

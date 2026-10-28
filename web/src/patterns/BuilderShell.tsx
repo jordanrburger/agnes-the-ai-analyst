@@ -382,26 +382,27 @@ export function BuilderShell(props: BuilderShellProps) {
         <LeaveGuard dirty={dirty} tabParam={tabParam} />
       </div>
     )
-  const lead = props.chatLabel !== undefined ? (
-    <section
-      className="builder-shell__chat builder-shell__chat--framed"
-      aria-label={props.chatLabel}
-    >
-      {props.chat}
-    </section>
-  ) : props.preview ? (
-    <Pane label={props.preview.label} hint={props.preview.hint}>
-      {props.preview.children}
-    </Pane>
-  ) : (
-    <Conversation
-      conversation={props.conversation}
-      intro={props.intro}
-      placeholder={props.placeholder}
-      notes={props.notes}
-      approvals={props.approvals}
-    />
-  )
+  const lead =
+    props.chatLabel !== undefined ? (
+      <section
+        className="builder-shell__chat builder-shell__chat--framed"
+        aria-label={props.chatLabel}
+      >
+        {props.chat}
+      </section>
+    ) : props.preview ? (
+      <Pane label={props.preview.label} hint={props.preview.hint}>
+        {props.preview.children}
+      </Pane>
+    ) : (
+      <Conversation
+        conversation={props.conversation}
+        intro={props.intro}
+        placeholder={props.placeholder}
+        notes={props.notes}
+        approvals={props.approvals}
+      />
+    )
   const pane = (
     <Pane
       label={configLabel}

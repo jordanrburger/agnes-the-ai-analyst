@@ -11,7 +11,11 @@ stubFetch()
 
 afterEach(() => vi.restoreAllMocks())
 
-function post(frame: HTMLIFrameElement, data: unknown, init: { origin?: string; source?: Window | null } = {}) {
+function post(
+  frame: HTMLIFrameElement,
+  data: unknown,
+  init: { origin?: string; source?: Window | null } = {},
+) {
   window.dispatchEvent(
     new MessageEvent('message', {
       data,
@@ -28,7 +32,11 @@ describe('Designer chat bridge', () => {
     const frame = view.container.querySelector('iframe')!
     expect(frame.getAttribute('src')).toBe(`/chat?embedded=1&workflow=${WF_ID}`)
 
-    post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID }, { origin: 'https://evil.example' })
+    post(
+      frame,
+      { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID },
+      { origin: 'https://evil.example' },
+    )
     post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID }, { source: window })
     post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: 'other-workflow' })
     post(frame, { type: 'agnes:something-else', artifactId: WF_ID })
@@ -48,7 +56,9 @@ describe('Designer entry', () => {
 
   it('is offered to an editor of a live workflow', async () => {
     renderAt(`/workflows/${WF_ID}`)
-    expect(await screen.findByRole('button', { name: /Edit this workflow with the designer/ })).toBeTruthy()
+    expect(
+      await screen.findByRole('button', { name: /Edit this workflow with the designer/ }),
+    ).toBeTruthy()
   })
 
   it.each([

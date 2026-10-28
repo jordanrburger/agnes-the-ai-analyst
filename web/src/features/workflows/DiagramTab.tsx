@@ -90,7 +90,11 @@ export function DiagramTab({
         title="Workflow diagram"
         actions={
           onDesign && (
-            <IconButton variant="secondary" label="Edit this workflow with the designer chat" onClick={onDesign}>
+            <IconButton
+              variant="secondary"
+              label="Edit this workflow with the designer chat"
+              onClick={onDesign}
+            >
               Edit with designer
             </IconButton>
           )

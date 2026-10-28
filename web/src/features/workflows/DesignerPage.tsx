@@ -46,7 +46,11 @@ export function DesignerPage({
         back: { href: `/workflows/${id}`, label: 'Back to the workflow' },
         status,
         primaryAction: (
-          <IconButton variant="primary" label="Close the designer and go back to the workflow" onClick={onDone}>
+          <IconButton
+            variant="primary"
+            label="Close the designer and go back to the workflow"
+            onClick={onDone}
+          >
             Done
           </IconButton>
         ),

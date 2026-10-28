@@ -5,7 +5,13 @@ import { designerChatSrc, isWorkflowSignal } from './designer'
 
 const IGNORE = () => undefined
 
-export function DesignerChat({ artifactId, onChange }: { artifactId: string; onChange: () => void }) {
+export function DesignerChat({
+  artifactId,
+  onChange,
+}: {
+  artifactId: string
+  onChange: () => void
+}) {
   const [unavailable, setUnavailable] = useState(false)
   const onMessage = useCallback(
     (message: Record<string, unknown>) => {

@@ -133,7 +133,8 @@ function WorkflowRoute() {
   }, [show, bootstrap.instance.name])
 
   const latest = show?.versions[0]?.version_number ?? null
-  const designerOpen = wantsDesigner && show !== undefined && canDesign(show) && !isGone(query.error)
+  const designerOpen =
+    wantsDesigner && show !== undefined && canDesign(show) && !isGone(query.error)
 
   if (designerOpen) {
     return (
