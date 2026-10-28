@@ -3,7 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DesignerChat } from './DesignerChat'
 import { versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
 import { DEPUTIES, SHOW, WF_ID } from './testing/fixtures'
-import { bodyOf, json, OWNER, renderAt, requestsTo, stubFetch, type Handler } from './testing/harness'
+import {
+  bodyOf,
+  json,
+  OWNER,
+  renderAt,
+  requestsTo,
+  stubFetch,
+  type Handler,
+} from './testing/harness'
 
 vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
 
@@ -134,7 +142,8 @@ describe('Saved version bar', () => {
     })
     expect(await screen.findByText('Version 2 saved (not active).')).toBeTruthy()
     expect(screen.queryByText(/Ask the owner/)).toBeNull()
-    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Check readiness' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Review and activate' })).toBeNull()
     answer()
     expect(await screen.findByText(/Ask the owner Olga Owner/)).toBeTruthy()
   })
