@@ -18,6 +18,14 @@ class TwilioError(Exception):
     pass
 
 
+class TwilioRefused(TwilioError):
+    pass
+
+
+class TwilioUncertain(TwilioError):
+    pass
+
+
 def compute_signature(url: str, params: Mapping[str, str], auth_token: str) -> str:
     payload = url + "".join(key + value for key, value in sorted(params.items()))
     digest = hmac.new(auth_token.encode("utf-8"), payload.encode("utf-8"), hashlib.sha1).digest()
@@ -136,6 +144,19 @@ def twiml_connect_stream(stream_url: str, parameters: dict[str, str], fallback_t
     )
 
 
+def twiml_say_then_stream(
+    spoken: str, stream_url: str, parameters: dict[str, str], fallback_text: str, language: str
+) -> str:
+    params = "".join(
+        f"<Parameter name={quoteattr(name)} value={quoteattr(value)}/>" for name, value in parameters.items()
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><Response>'
+        f"{_say(spoken, language)}<Connect><Stream url={quoteattr(stream_url)}>{params}</Stream></Connect>"
+        f"{_say(fallback_text, language)}<Hangup/></Response>"
+    )
+
+
 class TwilioClient:
     def __init__(self, account_sid: str, auth_token: str, *, transport: httpx.BaseTransport | None = None) -> None:
         self._account_sid = account_sid
@@ -150,14 +171,42 @@ class TwilioClient:
             transport=self._transport,
         )
 
-    def create_call(self, *, to: str, from_: str, twiml: str) -> str:
-        with self._client() as client:
-            resp = client.post("/Calls.json", data={"To": to, "From": from_, "Twiml": twiml})
+    def create_call(
+        self,
+        *,
+        to: str,
+        from_: str,
+        twiml: str,
+        status_callback: str | None = None,
+        timeout_s: int | None = None,
+        time_limit_s: int | None = None,
+    ) -> str:
+        data: dict[str, str | list[str]] = {"To": to, "From": from_, "Twiml": twiml}
+        if status_callback:
+            data["StatusCallback"] = status_callback
+            data["StatusCallbackMethod"] = "POST"
+            data["StatusCallbackEvent"] = ["initiated", "ringing", "answered", "completed"]
+        if timeout_s is not None:
+            data["Timeout"] = str(timeout_s)
+        if time_limit_s is not None:
+            data["TimeLimit"] = str(time_limit_s)
+        try:
+            with self._client() as client:
+                resp = client.post("/Calls.json", data=data)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            raise TwilioRefused("twilio_create_call_failed: not connected") from exc
+        except httpx.HTTPError as exc:
+            raise TwilioUncertain(f"twilio_create_call_unknown: {type(exc).__name__}") from exc
+        if 400 <= resp.status_code < 500:
+            raise TwilioRefused(f"twilio_create_call_failed: HTTP {resp.status_code}")
         if resp.status_code not in (200, 201):
-            raise TwilioError(f"twilio_create_call_failed: HTTP {resp.status_code}")
-        sid = resp.json().get("sid")
-        if not sid:
-            raise TwilioError("twilio_create_call_failed: no call sid")
+            raise TwilioUncertain(f"twilio_create_call_unknown: HTTP {resp.status_code}")
+        try:
+            sid = resp.json().get("sid")
+        except ValueError as exc:
+            raise TwilioUncertain("twilio_create_call_unknown: unreadable body") from exc
+        if not sid or not _CALL_SID.fullmatch(str(sid)):
+            raise TwilioUncertain("twilio_create_call_unknown: no call sid")
         return str(sid)
 
     def hangup(self, call_sid: str) -> bool:
@@ -168,3 +217,19 @@ class TwilioClient:
         if resp.status_code == 404:
             return True
         return resp.status_code in (200, 201)
+
+    def get_call(self, call_sid: str) -> dict[str, str | None]:
+        if not _CALL_SID.fullmatch(call_sid):
+            raise ValueError("invalid_twilio_call_sid")
+        with self._client() as client:
+            resp = client.get(f"/Calls/{call_sid}.json")
+        if resp.status_code != 200:
+            raise TwilioError(f"twilio_get_call_failed: HTTP {resp.status_code}")
+        body = resp.json()
+        return {
+            "CallSid": str(body.get("sid") or call_sid),
+            "CallStatus": str(body.get("status") or ""),
+            "CallDuration": str(body["duration"]) if body.get("duration") is not None else None,
+            "Price": str(body["price"]) if body.get("price") is not None else None,
+            "PriceUnit": str(body["price_unit"]) if body.get("price_unit") is not None else None,
+        }

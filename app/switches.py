@@ -2501,6 +2501,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_phone_calls",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-28",
+        config_keys=("features", "workflow_phone_calls"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow phone calls: the `phone.call` action lets an agent ring a person and ask fixed questions, "
+            "after a person approves the exact number, questions and brief. The number comes from a `phone` binding. "
+            "A daily cap on dial attempts bounds dialling. The step's output is the outcome, a short "
+            "summary and quotes from the written transcript. Needs `agent_workflows` and `voice_calls`, the Twilio "
+            "and Gemini secrets, and an extraction model. Off by default. Off: the action does not exist and no "
+            "new call is placed; callbacks, cancellation, cost accounting and results of calls already placed keep "
+            "working. Read on every call."
+        ),
+    ),
+    Switch(
         name="desktop_app_download",
         purpose="rollout",
         introduced="2026-10-18",

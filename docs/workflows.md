@@ -173,6 +173,7 @@ releases refuse to activate or dispatch it.
 | `linear.create_comment` | write | once | `issue` |
 | `slack.post_message` | write | once | `channel` |
 | `jira.create_issue` (switch `workflow_jira_actions`) | write | once | `project`, a `jira_project` binding only |
+| `phone.call` (switch `workflow_phone_calls`, also needs `voice_calls`) | write | once | `to`, a `phone` binding only; asynchronous: the step finishes when the call's result is published |
 | `artifact.update` | write | keyed | `artifact` |
 | `agent.start` | write | once | `agent`; written as an `agent` step |
 | `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
@@ -622,6 +623,87 @@ their behavior.
 
 Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalated`, `approver_unavailable`, `escalated_without_person`) and
 `escalated_from`, and the state `escalated`. The TLA+ model is `formal/workflows/WorkflowsRework.tla`.
+
+## Phone calls (`workflow_phone_calls`)
+
+Switch `workflow_phone_calls` (rollout, default off; also needs `agent_workflows` and `voice_calls`). Off: `phone.call`
+is not in the contract list, the validator answers `unknown_action` and readiness is red, and no new call is placed.
+Calls already placed keep working: Twilio status callbacks, cancellation, the sweep, the result job and cost
+settlement do not read the switch, and a step whose call is in flight still observes it to the end.
+
+- Contract `phone.call`: write, retry `once`, `owner_service`, asynchronous. Input: `to` (a `phone` binding, an E.164
+  number, never a literal and never taken from a step), `agent` (a `$bindings.<name>` of kind `agent`: who speaks, its
+  voice and caller ID; its instructions are not used, only the brief), `questions` (1 to 5 texts of at most 300
+  characters), `brief` (at most 2000 characters) and `language` (`cs` or `en`). The output: `call_id`, `outcome`
+  (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `failed`, `unknown`), `provider_status`, `summary`,
+  `quotes` (each `speaker: callee`, `text`, `chunk_id`, `start`, `end`, `label: transcript quote`), `transcript_url`
+  (nullable), `duration_s`, `processing_failed` and `placement_uncertain`. The provider status is kept apart from the
+  conversational outcome. Everything in the output is untrusted content downstream, like any step output.
+- Approval: `requires_person_approval`. The validator refuses a `phone.call` whose approval lacks a stage
+  `person($bindings.<person binding>)`, and `agent(...) or person(...)` is not allowed. The approved payload holds the
+  resolved number, the agent, the represented owner, the questions, the brief, the language, the exact spoken
+  disclosure and the duration and cost limits, so a change to any of them is a different payload. Just before the
+  dial the executor plans again, compares the digest, checks authority and requires a consumed `person` approval of
+  exactly this payload for this attempt; otherwise it dials nothing.
+- Anti-abuse: there is no number list. The protection is the person approval on every call, the rollout switch, the
+  audit trail (`voice.outbound.place`, `.outcome`, `.cancel`, `.quarantine`), a cap on dial attempts per 24 hours
+  (`voice.outbound.max_calls_per_day`, default 20, reserved atomically under an advisory lock, counting unanswered
+  and uncertain attempts); the same number may be rung again right away. A call held back by the cap blocks the run
+  and is retried; a call is never dialled twice.
+- Engine: an action contract with `asynchronous` goes through plan, authorize, approve and dispatch as any write. An
+  accepted dispatch does not finish the step; the step then waits (`StepWaiting` reason `external`), observes the
+  operation on every wake (`kick_run` from the Twilio callbacks and the result job) and on its periodic poll (30
+  seconds, the backstop for a lost wake-up), and finishes only when the result is published. A run cancel reaches
+  the action's `cancel`, which hangs the call up. The record `voice_outbound_calls` is keyed on the root run and
+  invocation key, never on the attempt number, so a retried tick observes the same call.
+- The record (`voice_outbound_calls`, Postgres only): intent and the claim to submit are stored before the Twilio
+  POST. States: `intent`, `submitting`, `placement_unknown`, `queued`, `ringing`, `in_progress`, `ended`,
+  `result_pending`, `done`, `failed`, `cancelled`; a state only moves forward. A lost Twilio response is
+  `placement_unknown`: never redialled; a status callback carrying the opaque correlation id (query `oc`) or the media
+  stream start binds the call SID. A callback with no correlation, another destination or another SID is refused and
+  only its call SID and status reach the audit trail (`voice.outbound.quarantine`). Cancelling during placement is
+  stored first and the call is hung up when its SID arrives.
+- A `phone.call` is refused inside a `rework` block (validator code `phone_in_rework`): a retired round cannot take
+  back a call that is in progress.
+- Deadlines: ringing 30 seconds plus a 60 second queue allowance, then the call is hung up and reported as
+  `no_answer` (only when nobody answered). A hang-up Twilio does not confirm leaves the call in `stop_pending`; the
+  sweep retries it and "ended" is recorded only once the hang-up is confirmed or Twilio reports the call finished. A
+  row still `submitting` after 60 seconds with no SID becomes `placement_unknown` (never redialled); an `intent` that
+  never reached the submit is closed as `not_placed` after 5 minutes, freeing its slot, and an invocation a lost worker
+  left in `outcome_unknown` is settled from the call record by the sweep. Provider data that arrives after the call was
+  closed locally (status, duration) is merged into the record without moving its state; the conversation is the smallest of `voice.max_call_minutes`, the time left in the workflow and what the
+  workflow budget affords, enforced locally and with Twilio `TimeLimit`; the result has two minutes after the call
+  ends, then a degraded result (`processing_failed: true`) is published. The `voice-call-sweep` job covers a missing
+  SID, queued, ringing, active, hang-up pending and result pending calls.
+- Opening and scope: the opening is fixed and played by the telephone system itself (a TwiML `<Say>` in the call's
+  language, before the media stream starts), so no brief and no model can skip it; the model is told it was already
+  played. It says the caller is an AI assistant calling on behalf of the workflow owner and that a written transcript
+  is kept (no audio is recorded). The approved payload holds that exact text; the owner and agent names in it, and
+  the duration and cost limits, are pinned at the first plan of the step so a rename or a config change while the
+  approval is pending does not change the approved payload.
+  The system instruction forbids payments, codes, PINs, transaction authorisation, binding commitments and
+  substantive voicemail messages. The brief and questions are delimited data.
+- A call that finished but left no callee speech in the transcript is `unknown` with `processing_failed`, never
+  `no_answer`. Status callbacks of an outbound call are accepted only through the correlation id in their URL; one
+  without it, or with another destination or SID, is refused and nothing is finalised.
+- Result: one worker job (`workflow-phone-call-result`) per call reads the transcript, asks the extraction model for
+  the outcome, summary and quotes, and keeps a quote only when it is a verbatim substring of one callee chunk
+  (chunk id and offsets kept). It publishes once and wakes the run. The call's transcript still becomes a chat session
+  of the owner through the normal voice path.
+- Budget: before the dial the step reserves (kind `phone_call`) a telephony allowance
+  (`voice.outbound.telephony_usd_per_minute`), a bounded Gemini estimate and a result allowance. After the call the
+  components (Gemini, Twilio with its currency, the result model) are settled once when all are final; an unknown
+  result-model cost keeps the reservation unknown like the others. A missing
+  Twilio price or Gemini usage leaves the reservation `unknown`, also after a cancel, and it is never released as
+  zero; 24 hours after the call ends an estimate is settled.
+- Disclosure: `phone` is a destination kind. A source that can reach a call needs an acknowledged pair, as for email
+  (`linear_project` and, with their switches, `email_reply` and the data sources to `phone`).
+- Readiness: both switches, the Twilio and Gemini secrets, an extraction model, the instance's public URL (it must be https, so status callbacks and the call stream are encrypted; a call is refused otherwise), the owner's
+  right to run the agent, voice turned on for the agent and a caller ID (the agent's own number or
+  `voice.enrolment_from_number`), and a daily cap above zero.
+- Not covered here: the live transcript (the `place_call` chat tool and its approval card) is a separate follow-up.
+  The organisation deploying Agnes decides its recording and retention policy; Twilio and Gemini are third-party
+  processors that its data-protection officer assesses.
 
 ## Email in a person's name (`workflow_email_send`)
 

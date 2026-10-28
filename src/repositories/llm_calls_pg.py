@@ -26,7 +26,7 @@ from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.observability.llm_context import PERSONAL_MEMORY_PURPOSE, PERSONAL_PURPOSES
 
@@ -357,7 +357,13 @@ class LlmCallsPgRepository:
         return float(value or 0)
 
     def cost_usd_since(
-        self, *, workload: str, purposes: Sequence[str], since: datetime, subject_id: str | None = None
+        self,
+        *,
+        workload: str,
+        purposes: Sequence[str],
+        since: datetime,
+        subject_id: str | None = None,
+        conn: Connection | None = None,
     ) -> float:
         stmt = sa.text(
             "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
@@ -365,8 +371,10 @@ class LlmCallsPgRepository:
             "AND (CAST(:subject_id AS TEXT) IS NULL OR subject_id = :subject_id)"
         )
         params = {"workload": workload, "purposes": list(purposes), "since": since, "subject_id": subject_id}
-        with self._engine.connect() as conn:
-            value = conn.execute(stmt, params).scalar()
+        if conn is not None:
+            return float(conn.execute(stmt, params).scalar() or 0)
+        with self._engine.connect() as own:
+            value = own.execute(stmt, params).scalar()
         return float(value or 0)
 
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
