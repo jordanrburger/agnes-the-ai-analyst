@@ -14,6 +14,7 @@ from app.agent_execution_policy import ExecutionPolicy, ProfileValidationError
 from src.agents_managed import MANAGED_SLUG_PREFIX
 from src.workflows import contracts as contract_registry
 from src.workflows import data_sources, web_sources
+from src.workflows import form as form_rules
 from src.workflows import rework as rework_rules
 from src.workflows.approval_policy import parse_stage
 from src.workflows.canonical import canonical_json, definition_digest
@@ -255,6 +256,8 @@ class _Walk:
         self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.nested_sources: list[dict[str, Any]] = []
         self.rework_stack: list[dict[str, bool]] = []
+        self.form_by: list[str] = []
+        self.person_approvers: set[str] = set()
         self.write_approvals: list[tuple[str, str, Any]] = []
         self.nested_unguarded: list[str] = []
 
@@ -370,6 +373,8 @@ class _Walk:
             if not jira_events.project_valid(event["project"]):
                 self.error("invalid_trigger", "trigger.event.project", "the project is a literal Jira project key")
             return {"event": {"jira": event["jira"], "site": event["site"], "project": event["project"]}}
+        if "form" in raw:
+            return self.form_trigger(raw["form"])
         manual = raw["manual"]
         if isinstance(manual, dict):
             unknown = sorted(set(manual) - {"by"})
@@ -377,6 +382,29 @@ class _Walk:
                 self.error("invalid_trigger", "trigger.manual", f"unknown key {unknown[0]!r}; only 'by' is allowed")
             self.check_references(manual, set(), "trigger.manual")
         return {"manual": manual if manual is not False else True}
+
+    def form_trigger(self, raw: dict[str, Any]) -> dict[str, Any]:
+        _schema, problems = form_rules.compile_fields(raw["fields"])
+        for path, message in problems:
+            self.error("invalid_trigger", path, message)
+        out: dict[str, Any] = {"form": {"fields": copy.deepcopy(raw["fields"])}}
+        if "by" in raw:
+            names: list[str] = []
+            for index, ref in enumerate(raw["by"]):
+                path = f"trigger.form.by[{index}]"
+                match = _BINDING_REF.match(ref)
+                if match is None or self.bindings.get(match.group(1)) != "person":
+                    self.error(
+                        "invalid_trigger", path, "who may submit is a list of $bindings.<name> of person bindings"
+                    )
+                elif match.group(1) in names:
+                    self.error("invalid_trigger", path, f"{ref} is listed twice")
+                else:
+                    names.append(match.group(1))
+                    self.used_bindings.add(match.group(1))
+            self.form_by = names
+            out["form"]["by"] = [f"$bindings.{n}" for n in names]
+        return out
 
     def declare_bindings(self, raw: dict[str, Any]) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -980,6 +1008,10 @@ class _Walk:
                 continue
             mode = stage.mode
             entry: dict[str, Any] = {"mode": mode}
+            if mode == "person" and stage.binding is not None:
+                self.person_approvers.add(stage.binding)
+            if stage.or_binding is not None:
+                self.person_approvers.add(stage.or_binding)
             if stage.binding is not None:
                 if mode == "none":
                     self.error("invalid_approval", where, "approval: none takes no approver")
@@ -1517,6 +1549,13 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
     normalized = walk.top_level()
     scope: set[str] = set()
     normalized["do"] = walk.steps(raw["do"], "do", scope, 0, 0)
+    for name in walk.form_by:
+        if name in walk.person_approvers:
+            walk.error(
+                "form_submitter_approves",
+                "trigger.form.by",
+                f"{name!r} may submit the form and is also a person approver: a submitter does not approve their own submission",
+            )
     walk.check_web_writes()
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])

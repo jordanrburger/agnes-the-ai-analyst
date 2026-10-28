@@ -222,7 +222,7 @@ def workflow_json_schema() -> dict[str, Any]:
                         "type": "object",
                         "minProperties": 1,
                         "maxProperties": 1,
-                        "propertyNames": {"enum": ["manual", "schedule", "webhook", "event"]},
+                        "propertyNames": {"enum": ["manual", "schedule", "webhook", "event", "form"]},
                         "properties": {
                             "manual": {"type": ["boolean", "object"]},
                             "schedule": _string(100),
@@ -235,6 +235,15 @@ def workflow_json_schema() -> dict[str, Any]:
                                     "jira": {"const": "issue_created"},
                                     "site": {"type": "string", "pattern": JIRA_SITE_PATTERN},
                                     "project": {"type": "string", "pattern": JIRA_PROJECT_KEY_PATTERN},
+                                },
+                            },
+                            "form": {
+                                "type": "object",
+                                "required": ["fields"],
+                                "additionalProperties": False,
+                                "properties": {
+                                    "fields": {"type": "object", "minProperties": 1, "maxProperties": 20},
+                                    "by": {"type": "array", "maxItems": 20, "items": _string(100)},
                                 },
                             },
                         },

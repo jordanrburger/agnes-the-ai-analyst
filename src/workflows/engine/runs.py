@@ -5,6 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
+from src.workflows import form as form_rules
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
 from src.workflows.errors import ActivationInactive, SeedNotAllowed, WorkflowError, WorkflowPaused
@@ -17,10 +18,11 @@ INTERNAL_STEPS = ("__input",)
 class RunRefused(WorkflowError):
     status = 409
 
-    def __init__(self, code: str, message: str, status: int = 409):
+    def __init__(self, code: str, message: str, status: int = 409, retry_after: int | None = None):
         super().__init__(message)
         self.code = code
         self.status = status
+        self.retry_after = retry_after
 
 
 def _workflow(artifact_id: str) -> dict[str, Any]:
@@ -49,6 +51,33 @@ def _budget_cap(activation: dict[str, Any]) -> Decimal | None:
     return Decimal(str(usd)) if usd is not None else None
 
 
+def _active_definition(activation: dict[str, Any]) -> dict[str, Any]:
+    from src.repositories import workflows_repo
+
+    version = workflows_repo().get_version(activation["artifact_id"], activation["version_number"])
+    return (version or {}).get("definition") or {}
+
+
+def _test_input(definition: dict[str, Any], raw_input: Any, seeded: bool) -> dict[str, Any] | None:
+    schema = form_rules.schema_for(definition)
+    if seeded:
+        if raw_input is not None:
+            raise RunRefused("invalid_request", "a test run from a saved run keeps that run's input; send none", 422)
+        return None
+    if schema is None:
+        if raw_input is not None:
+            raise RunRefused("invalid_request", "this workflow does not start from a form; send no input", 422)
+        return None
+    if raw_input is None:
+        raise RunRefused(
+            "input_required", "this workflow starts from a form; send the input a submission would carry", 422
+        )
+    cleaned, problems = form_rules.clean_input(schema, raw_input)
+    if cleaned is None:
+        raise RunRefused("invalid_input", "; ".join(problems), 422)
+    return cleaned
+
+
 def _require_owner(workflow: dict[str, Any], caller_user_id: str) -> None:
     if workflow["owner_user_id"] != caller_user_id:
         raise RunRefused("not_owner", "only the workflow's owner starts a run", 403)
@@ -60,6 +89,8 @@ def start_run(*, caller_user_id: str, artifact_id: str, idempotency_key: str | N
     workflow = _workflow(artifact_id)
     _require_owner(workflow, caller_user_id)
     activation = _active(artifact_id)
+    if form_rules.declares_form(_active_definition(activation)):
+        raise RunRefused("form_required", "this workflow starts from its form; submit the form instead")
     try:
         run, created = workflow_runs_repo().create_root_run(
             activation_id=activation["id"],
@@ -85,6 +116,7 @@ def start_test_run(
     from_step: str | None = None,
     seed_run_id: str | None = None,
     idempotency_key: str | None = None,
+    input_value: Any = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo, workflows_repo
     from src.workflows import service as workflow_service
@@ -94,6 +126,7 @@ def start_test_run(
     activation = _active(artifact_id)
     if (from_step is None) != (seed_run_id is None):
         raise RunRefused("invalid_request", "from_step and seed_run_id go together", 422)
+    test_input = _test_input(_active_definition(activation), input_value, seed_run_id is not None)
     try:
         if seed_run_id is None:
             run, created = workflow_runs_repo().create_root_run(
@@ -103,6 +136,7 @@ def start_test_run(
                 trigger_key=f"test:{idempotency_key}" if idempotency_key else None,
                 mode="test",
                 budget_cap_usd=_budget_cap(activation),
+                input_value=test_input,
             )
         else:
             version = workflows_repo().get_version(artifact_id, activation["version_number"])
@@ -168,9 +202,15 @@ def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_
     if level is None:
         raise RunRefused("run_not_found", "no such run", 404)
     is_person = not isinstance(user, PRINCIPAL_TYPES)
+    submitted_by_other = root["trigger_kind"] == "form" and root["initiator_user_id"] != root["owner_user_id"]
     if not (
         at_least(level, "manage")
-        or (is_person and root["initiator_user_id"] is not None and caller_user_id == root["initiator_user_id"])
+        or (
+            is_person
+            and not submitted_by_other
+            and root["initiator_user_id"] is not None
+            and caller_user_id == root["initiator_user_id"]
+        )
     ):
         raise RunRefused("insufficient_level", "only an Editor or the person who started the run may do this", 403)
     if whole_tree:

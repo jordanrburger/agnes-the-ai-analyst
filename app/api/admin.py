@@ -3843,7 +3843,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "float",
                     "default": 0.3,
                     "hint": (
-                        "Smallest share of the query's content words (0 to 1) a passage must match to be kept. "
+                        "Smallest match score (0 to 1) a passage must reach to be kept. Each content word of the "
+                        "query counts by how rare it is, and a word found once counts for half its weight "
+                        "(twice: two thirds), so a passage with every word once scores 0.5: keep this below 0.5. "
                         "A value outside 0 to 1 is ignored and the default is used. Only used while "
                         "knowledge_search_relevance_floor is on. Read on every search."
                     ),

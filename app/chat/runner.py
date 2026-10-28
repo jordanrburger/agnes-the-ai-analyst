@@ -435,6 +435,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
+        "workflow_form",
+        "workflow_form_runs",
         "workflow_list",
         "workflow_run_show",
         "workflow_runs",
