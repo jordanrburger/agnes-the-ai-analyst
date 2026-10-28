@@ -298,6 +298,8 @@ class Coordinator:
             kind = next((k for k in spec if k in BINDING_KINDS), None)
             if kind is not None:
                 bindings[name] = {"kind": kind, "value": spec[kind]}
+                if kind == "agent" and isinstance(spec.get("owner"), str):
+                    bindings[name]["owner"] = spec["owner"]
                 values[name] = spec[kind]
         bodies: dict[str, dict[str, Any]] = {}
         _bodies(definition.get("do") or [], bodies)

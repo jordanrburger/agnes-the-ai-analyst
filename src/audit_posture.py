@@ -240,6 +240,9 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims": (
         "sharepoint_connection.facts_reset_no_claims"
     ),
+    "POST /api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "sharepoint_connection.facts_prune_excluded"
+    ),
     "POST /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_confirm",
     # Bulk scope-add (split-a-large-site workflow) and connection clone both
     # write their own row with richer params than the fallback could derive

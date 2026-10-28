@@ -325,6 +325,18 @@ class LlmCallsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text("SELECT COUNT(*) FROM llm_calls")).scalar() or 0)
 
+    def first_span_for_agent_run(self, agent_run_id: str) -> tuple[str, str] | None:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT c.trace_id, c.span_id FROM agent_runs a JOIN llm_calls c ON c.session_id = a.session_id "
+                    "WHERE a.id = :id AND c.trace_id IS NOT NULL AND c.span_id IS NOT NULL "
+                    "ORDER BY c.created_at LIMIT 1"
+                ),
+                {"id": agent_run_id},
+            ).first()
+        return (str(found[0]), str(found[1])) if found is not None else None
+
     # ------------------------------------------------ per-run spend cap
 
     def session_cost_usd(self, session_id: str) -> float:

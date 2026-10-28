@@ -28,6 +28,26 @@ wait_http() {
   return 1
 }
 
+owned_here() {
+  local name="$1" target="$2" want="$3" cmd="$4" source owner
+  docker ps -a --format '{{.Names}}' | grep -qx "$name" || return 0
+  source=$(docker inspect "$name" \
+    --format "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Source}}{{end}}{{end}}")
+  source="${source#/host_mnt}"
+  [ "$source" = "$want" ] && return 0
+  owner="${source%/.bench-runs/instance/pg.secret}"
+  owner="${owner%/.bench-runs/ui-engine}"
+  echo "$name belongs to another checkout (${owner:-unknown: it has no $target mount}); run $cmd from there" >&2
+  return 1
+}
+
+require_own_stack() {
+  owned_here agnes-bench-pg /run/bench/pg.secret "$STATE/pg.secret" "$1" \
+    && owned_here agnes-bench-gateway /src "$REPO" "$1" \
+    && owned_here agnes-bench-engine /ui "$REPO/.bench-runs/ui-engine" "$1" \
+    || exit 1
+}
+
 secrets() {
   mkdir -p "$STATE/data/state" "$STATE/config"
   chmod 700 "$STATE"
@@ -252,6 +272,7 @@ case "$cmd" in
     [ -n "$KEY_FROM" ] && [ -f "$KEY_FROM" ] && grep -q '^ANTHROPIC_API_KEY=' "$KEY_FROM" || usage
     [ -n "$UI_REPO" ] && [ -d "$UI_REPO/.git" ] || [ -f "$UI_REPO/.git" ] || usage
     [ -n "$ENGINE_MODEL" ] || usage
+    require_own_stack up
     secrets
     postgres
     sandbox_image
@@ -261,8 +282,8 @@ case "$cmd" in
     bootstrap
     status
     ;;
-  reset) reset ;;
-  down) down ;;
+  reset) require_own_stack reset; reset ;;
+  down) require_own_stack down; down ;;
   status) status ;;
   *) usage ;;
 esac

@@ -2087,6 +2087,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
     },
+    "features.workflow_shared_agents": {
+        "label": "Other people's agents in workflows",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a person lend an agent to run or approve steps of a workflow; the workflow's owner runs a copy "
+        "under their own account. Needs Agentic workflows. Off by default.",
+    },
     "features.workflow_data_reads": {
         "label": "Data for workflow agents",
         "area": "server",
@@ -2935,6 +2943,15 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "features.facts_exclude_paths": {
+        "label": "Exclude paths from fact extraction",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Each SharePoint connection can list folders whose documents never reach fact extraction, "
+        "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
+        "control": "toggle",
     },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
@@ -4500,8 +4517,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Removals and conflicts always wait for a person. Automatic approval applies "
-        "nothing yet, because the memory checks it relies on aren't built.",
+        "help": "Automatic approval applies a new or changed item once its memory check verifies it and enough "
+        "people agree, and settles a verified conflict only when its decision owner stated the newer version themselves. "
+        "Removals and every other conflict wait for a person.",
         "option_labels": {
             "review": ["A person reviews each one", ""],
             "auto": ["Automatic when enough people agree", ""],

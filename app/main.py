@@ -4498,6 +4498,15 @@ def create_app() -> FastAPI:
             },
         )
 
+    from src.agents_managed import ManagedAgentError
+
+    @app.exception_handler(ManagedAgentError)
+    async def _managed_agent_handler(request, exc: ManagedAgentError):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": {"code": "agent_managed", "message": str(exc)}},
+        )
+
     from src.source_access.refusals import SourceAccessRefusal
 
     @app.exception_handler(SourceAccessRefusal)

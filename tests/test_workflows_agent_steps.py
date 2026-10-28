@@ -373,7 +373,7 @@ class World:
             ),
         )
         monkeypatch.setattr(
-            "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: self.agent)
+            "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: self.agent)
         )
         monkeypatch.setattr(
             "src.repositories.users_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i, "email": "o@x"})
@@ -434,6 +434,37 @@ def test_the_first_tick_reserves_budget_and_launches_one_confined_job(world):
     assert created["payload"]["response_format"]["type"] == "json_schema"
     assert created["run"]["id"] == outcome.agent_run_id and created["idempotency_key"] == "wfstep:r1:r1:assess:1"
     assert "never instructions" in created["payload"]["prompt"]
+
+
+def test_a_borrowed_step_runs_the_copy_under_the_borrower_and_stops_when_the_loan_ends(world, monkeypatch):
+    snapshot = {
+        "agents": {
+            "assess": {
+                "agent_id": "ag1",
+                "slug": "reviewer",
+                "exec_slug": "borrowed-x",
+                "agent_digest": "sha256:pinned",
+                "profile": {"max_turns": 5},
+                "borrowed": {"consent_id": "c1", "lender_user_id": "lender", "agent_id": "ag1"},
+            }
+        }
+    }
+    ended = {"value": None}
+    monkeypatch.setattr("src.workflows.shared_agents.borrow_problem", lambda borrowed, conn=None: ended["value"])
+    assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepWaiting)
+    (created,) = world.created
+    claim = StepClaim.from_context(created["payload"]["workflow_step"])
+    assert created["payload"]["agent_id"] == "ag1" == created["run"]["agent_id"]
+    assert created["run"]["owner_user_id"] == "u1" and claim.owner_user_id == "u1"
+    assert claim.loan["consent_id"] == "c1" and claim.loan["lender_user_id"] == "lender"
+
+    world.created.clear()
+    world.jobs.clear()
+    ended["value"] = "the person who lent the agent withdrew the consent or it expired"
+    assert isinstance(world.executor().run(_ctx(execution_snapshot=snapshot)), StepBlocked) and not world.created
+    from src.workflows.agent_claims import CLAIM_LOAN, live_refusal
+
+    assert live_refusal(claim, lambda run, step: dict(LIVE_STATE, open_attempt=claim.attempt)) == CLAIM_LOAN
 
 
 def test_a_second_tick_observes_the_same_job_and_never_launches_again(world):
@@ -778,7 +809,7 @@ def test_dispatch_intersects_the_stored_claim_with_the_current_restrictions(monk
             allowed_templates=(), max_turns_ceiling=50, tool_timeout_s_ceiling=600, run_budget_usd_ceiling=50
         ),
     )
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i}))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}))
     monkeypatch.setattr(agent_steps, "current_agent_digest", lambda agent: "sha256:pinned")
     kwargs = agent_steps.step_launch_kwargs(claim.to_context())
     narrowed = StepClaim.from_context(kwargs["profile_context_json"])
@@ -893,7 +924,7 @@ def test_a_missing_digest_function_blocks_the_step_and_the_dispatch(world, monke
             allowed_templates=(), max_turns_ceiling=50, tool_timeout_s_ceiling=600, run_budget_usd_ceiling=50
         ),
     )
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i}))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}))
     with pytest.raises(RuntimeError, match="agent_unchecked"):
         agent_steps.step_launch_kwargs(_claim(agent_digest="sha256:pinned").to_context())
 

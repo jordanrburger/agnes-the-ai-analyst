@@ -437,7 +437,6 @@ def _client(monkeypatch, user_id: str):
     from app.auth.dependencies import get_current_user
 
     monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
-    monkeypatch.setattr("app.api.workflows.get_agent_workflows_enabled", lambda: True)
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: {"id": user_id, "email": f"{user_id}@example.com"}

@@ -2979,6 +2979,12 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin reset a SharePoint connection's facts ledger entries that carry no claims, "
         "so the next pass re-extracts them.",
     ),
+    "sharepoint_connection.facts_prune_excluded": AuditEvent(
+        "sharepoint_connection.facts_prune_excluded",
+        "mutation",
+        "An admin removed fact-graph evidence from documents a SharePoint connection's exclude_paths "
+        "keep out of fact extraction, or counted it with a dry run.",
+    ),
     # -- Cooperative stop (owner-frustration fix, 2026-09-01) -----------------
     "extraction.stop_requested": AuditEvent(
         "extraction.stop_requested",

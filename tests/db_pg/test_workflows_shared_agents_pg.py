@@ -1,0 +1,569 @@
+from __future__ import annotations
+
+import pytest
+
+from src.workflows import approvals as A
+from src.workflows import consents as cons
+from src.workflows import errors as E
+from src.workflows import service as workflows
+from src.workflows.actions.common import digest_of
+from src.workflows.authority import Operation, authorize_operation
+from src.workflows.engine.executors import ApprovalSpec, EffectPlan, StepContext
+from src.workflows.readiness import readiness
+from src.workflows.validator import iter_steps
+from tests.db_pg.test_workflows_authority_pg import (  # noqa: F401
+    LENDER,
+    OWNER,
+    STRANGER,
+    Prober,
+    _acks,
+    _activate,
+    _artifacts_env,
+    _definition,
+    _grant,
+    _plan_slack,
+    _run,
+    _sql,
+    switch,
+    world,
+)
+
+pytestmark = pytest.mark.pg_only
+
+LENDER_EMAIL = f"{LENDER}@example.com"
+APPROVE_NOTIFY = "agent:chief"
+
+
+@pytest.fixture
+def shared(monkeypatch, switch):  # noqa: F811
+    from app import switches
+
+    state = {"on": True}
+    inner = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, *a, **k: state["on"] if name == "workflow_shared_agents" else inner(name, *a, **k),
+    )
+    return state
+
+
+def _lent_definition(*, approver: bool = True, step_agent: bool = False) -> dict:
+    raw = _definition(consent=True)
+    if approver:
+        raw["bindings"]["cos"] = {"agent": "chief", "owner": "$bindings.lender"}
+        for name, body in iter_steps(raw["do"]):
+            if name == "notify":
+                body["approval"] = "agent($bindings.cos)"
+    if step_agent:
+        raw["bindings"]["analyst"] = {"agent": "analyst", "owner": "$bindings.lender"}
+        for name, body in iter_steps(raw["do"]):
+            if name == "assess":
+                body["agent"] = "$bindings.analyst"
+    return raw
+
+
+def _save_raw(world, raw: dict) -> str:  # noqa: F811
+    return workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+
+
+def _lender_agent(slug: str = "chief", agent_id: str = "wfa-chief", owner: str = LENDER) -> str:
+    from src.repositories import agents_repo
+
+    agents_repo().create(id=agent_id, owner_user_id=owner, name=slug, slug=slug, status="ready")
+    return agent_id
+
+
+def _lend(aid: str, **kwargs) -> dict:
+    args = {"connection": APPROVE_NOTIFY, "operations": ["approve:notify"]}
+    args.update(kwargs)
+    return _grant(aid, **args)
+
+
+def _codes(report) -> set[str]:
+    return {c.code for c in report.checks if c.status != "ok"}
+
+
+def _ready(aid: str):
+    return readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober())
+
+
+def _ctx(run: dict, bindings: dict, budget) -> StepContext:
+    return StepContext(
+        run_id=run["id"],
+        root_run_id=run["root_run_id"],
+        depth=0,
+        artifact_id=run["artifact_id"],
+        activation_id=run["activation_id"],
+        owner_user_id=OWNER,
+        initiator_user_id=OWNER,
+        mode="live",
+        authority_epoch=run["authority_epoch"],
+        step_run_id="sr",
+        step_name="notify",
+        step_path="do[3].notify",
+        branch="",
+        iteration=0,
+        attempt=1,
+        max_attempts=1,
+        invocation_key="k",
+        kind="call",
+        body={"call": "slack.post_message"},
+        resolved={},
+        bindings=bindings,
+        execution_snapshot={},
+        worker="w",
+        budget=budget,
+    )
+
+
+class _Budget:
+    root_run_id = "x"
+
+    def reserve(self, kind, bound_usd, invocation_id=None):
+        return "res"
+
+    def settle(self, reservation_id, actual_usd):
+        return True
+
+    def mark_unknown(self, reservation_id):
+        return True
+
+    def release(self, reservation_id):
+        return True
+
+
+BINDINGS = {
+    "cos": {"kind": "agent", "value": "chief", "owner": "$bindings.lender"},
+    "lender": {"kind": "person", "value": LENDER_EMAIL},
+}
+
+
+def _invocation(run: dict, key: str, **claim_fields) -> tuple[dict, EffectPlan]:
+    from src.repositories import workflow_dispatch_repo
+
+    payload = {"channel": "#support-alerts", "text": key}
+    row, _ = workflow_dispatch_repo().plan_invocation(
+        root_run_id=run["root_run_id"],
+        run_id=run["id"],
+        invocation_key=key,
+        contract_name="slack.post_message",
+        effect="write",
+        retry="once",
+        payload_hash=digest_of(payload),
+        destination_digest="d",
+        approvals_required=1,
+        evidence_digest=digest_of({"e": 1}),
+        policy_digest=digest_of({"p": 1}),
+        **claim_fields,
+    )
+    plan = EffectPlan(
+        contract_name="slack.post_message",
+        effect="write",
+        retry="once",
+        payload=payload,
+        destination={"channel": "#support-alerts"},
+        evidence={"e": 1},
+        policy={"p": 1},
+        approvals=(ApprovalSpec("agent", "cos"),),
+    )
+    return row, plan
+
+
+LENDER_PROMPT = "Lender instructions."
+
+
+def _set_prompt(world, agent_id: str, prompt: str) -> None:  # noqa: F811
+    _sql(world, "UPDATE agents SET system_prompt = :p WHERE id = :a", p=prompt, a=agent_id)
+
+
+@pytest.fixture
+def lent_run(world, shared):  # noqa: F811
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="wfa-own-chief", owner_user_id=OWNER, name="chief", slug="chief", status="ready")
+    _lender_agent()
+    _set_prompt(world, "wfa-chief", LENDER_PROMPT)
+    aid = _save_raw(world, _lent_definition())
+    slack = _grant(aid)
+    _lend(aid)
+    run = _run(_activate(aid))
+    run["slack_consent_id"] = slack["id"]
+    return run
+
+
+def _pins(run: dict) -> dict:
+    from src.repositories import workflow_activations_repo
+
+    return workflow_activations_repo().get(run["activation_id"])["pins"]["borrowed_agents"]
+
+
+def _approve_once(run: dict, key: str, **claim_fields):
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    invocation, plan = _invocation(run, key, **claim_fields)
+    assert gate.evaluate(_ctx(run, BINDINGS, _Budget()), invocation, plan).status == "ready"
+    return gate, invocation, plan
+
+
+def _claimable(run: dict, key: str):
+    from src.repositories import workflow_approvals_repo
+
+    subject = {"credential_subject_user_id": LENDER, "consent_id": run["slack_consent_id"]}
+    _, invocation, _plan = _approve_once(run, key, **subject)
+    return invocation["id"], tuple(r["id"] for r in workflow_approvals_repo().for_invocation(invocation["id"]))
+
+
+def _stop(world, how: str, run: dict, shared) -> None:  # noqa: F811
+    if how == "revoked":
+        from datetime import UTC, datetime
+
+        from src.repositories import workflow_authority_repo
+
+        consent = next(
+            c
+            for c in workflow_authority_repo().list_consents(run["artifact_id"], datetime.now(UTC))
+            if c["connection_ref"] == APPROVE_NOTIFY
+        )
+        cons.revoke_consent(user_id=LENDER, artifact_id=run["artifact_id"], consent_id=consent["id"])
+    elif how == "expired":
+        _sql(
+            world,
+            "UPDATE workflow_consents SET expires_at = CURRENT_TIMESTAMP - interval '1 minute' "
+            "WHERE connection_ref = 'agent:chief'",
+        )
+    elif how == "lender deactivated":
+        _sql(world, "UPDATE users SET active = FALSE WHERE id = :u", u=LENDER)
+    else:
+        shared["on"] = False
+
+
+STOPS = ["revoked", "expired", "lender deactivated", "switched off"]
+
+
+def test_a_lent_approver_is_ready_only_with_the_switch_the_agent_and_a_live_consent(world, shared):  # noqa: F811
+    aid = _save_raw(world, _lent_definition())
+    _grant(aid)
+
+    shared["on"] = False
+    assert "shared_agents_off" in _codes(_ready(aid))
+    shared["on"] = True
+
+    assert "agent_missing" in _codes(_ready(aid))
+    _lender_agent()
+    assert "agent_loan_missing" in _codes(_ready(aid))
+
+    consent = _lend(aid)
+    assert consent["scope"]["agent_id"] == "wfa-chief" and consent["scope"]["discloses_instructions"] is True
+    assert "copied into runs" in consent["scope"]["disclosure"] and "agent_digest" not in consent["scope"]
+    report = _ready(aid)
+    assert report.ready, _codes(report)
+    assert report.pins["borrowed_agents"]["cos"]["agent_id"].startswith("bw-")
+
+    _sql(world, "UPDATE agents SET system_prompt = 'edited later' WHERE id = 'wfa-chief'")
+    assert _ready(aid).ready
+
+
+def test_the_lenders_grant_is_refused_when_it_is_not_theirs_not_asked_or_switched_off(world, shared):  # noqa: F811
+    aid = _save_raw(world, _lent_definition())
+
+    with pytest.raises(cons.ConsentConnectionUnavailable):
+        _lend(aid)
+    _lender_agent()
+    with pytest.raises(cons.ConsentInvalid):
+        _lend(aid, operations=["approve:other"])
+    with pytest.raises(cons.ConsentNotRequested):
+        _lend(aid, connection="agent:linear-reviewer")
+    with pytest.raises(cons.ConsentNotRequested):
+        _lend(aid, person_user_id=STRANGER)
+    shared["on"] = False
+    with pytest.raises(cons.ConsentNotRequested):
+        _lend(aid)
+    shared["on"] = True
+    assert _lend(aid)["connection_ref"] == APPROVE_NOTIFY
+
+
+def test_activation_copies_the_lent_agent_into_an_agent_of_the_borrower(lent_run):
+    from src.repositories import agents_repo, notifications_inbox_repo
+
+    pin = _pins(lent_run)["cos"]
+    clone = agents_repo().get_by_id(pin["agent_id"], include_managed=True)
+    assert clone["owner_user_id"] == OWNER and clone["status"] == "ready"
+    assert clone["system_prompt"] == LENDER_PROMPT and clone["slug"] == pin["slug"]
+    assert pin["source_agent_id"] == "wfa-chief" and pin["lender_user_id"] == LENDER
+    assert "workflow_agent_borrowed" in [n["kind"] for n in notifications_inbox_repo().list_for_user(LENDER)]
+
+
+def test_a_lent_approver_runs_the_copy_for_the_borrower_and_nobody_sees_it_through_the_source_agent(lent_run):
+    from src.repositories import agent_runs_repo
+
+    seen: list[dict] = []
+    budget_events: list[str] = []
+
+    class Budget(_Budget):
+        def reserve(self, kind, bound_usd, invocation_id=None):
+            budget_events.append(kind)
+            return "res"
+
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: seen.append(agent) or A.Verdict(True, "fine"))
+    invocation, plan = _invocation(lent_run, "k1")
+    assert gate.evaluate(_ctx(lent_run, BINDINGS, Budget()), invocation, plan).status == "ready"
+
+    clone_id = _pins(lent_run)["cos"]["agent_id"]
+    assert [a["id"] for a in seen] == [clone_id]
+    assert seen[0]["system_prompt"] == LENDER_PROMPT and seen[0]["owner_user_id"] == OWNER
+    assert budget_events == ["approver"]
+    runs = agent_runs_repo()
+    assert runs.list_for_agent("wfa-chief") == [] and runs.list_for_agent("wfa-own-chief") == []
+    (run,) = runs.list_for_agent(clone_id)
+    assert run["owner_user_id"] == OWNER and run["triggered_by_user_id"] == OWNER
+
+
+def test_the_lent_approver_stays_advisory(lent_run):
+    from src.repositories import workflow_approvals_repo
+
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    bindings = {**BINDINGS, "checker": {"kind": "person", "value": f"{STRANGER}@example.com"}}
+    invocation, plan = _invocation(lent_run, "adv")
+    plan = EffectPlan(
+        **{**plan.__dict__, "approvals": (ApprovalSpec("agent", "cos"), ApprovalSpec("person", "checker"))}
+    )
+    state = gate.evaluate(_ctx(lent_run, bindings, _Budget()), invocation, plan)
+    assert state.status == "pending" and state.detail["stage"] == 2
+    assert [r["policy"] for r in workflow_approvals_repo().for_invocation(invocation["id"])] == ["agent", "person"]
+
+
+@pytest.mark.parametrize("how", STOPS)
+def test_every_stop_condition_denies_the_next_approval_and_a_reused_one(lent_run, world, shared, how):  # noqa: F811
+    called: list[int] = []
+
+    def runner(action, agent):
+        called.append(1)
+        return A.Verdict(True, "fine")
+
+    gate = A.WorkflowApprovalGate(runner=runner)
+    ctx = _ctx(lent_run, BINDINGS, _Budget())
+    invocation, plan = _invocation(lent_run, "s1")
+    assert gate.evaluate(ctx, invocation, plan).status == "ready"
+    _stop(world, how, lent_run, shared)
+    assert gate.evaluate(ctx, invocation, plan).status == "denied"
+    fresh, fresh_plan = _invocation(lent_run, "s2")
+    assert gate.evaluate(ctx, fresh, fresh_plan).status == "denied" and len(called) == 1
+
+
+@pytest.mark.parametrize("how", ["expired", "lender deactivated"])
+def test_the_claim_refuses_an_approval_once_the_loan_has_ended(lent_run, world, shared, how):  # noqa: F811
+    from src.repositories import workflow_dispatch_repo
+
+    dispatch = workflow_dispatch_repo()
+    first, first_ids = _claimable(lent_run, "c1")
+    second, second_ids = _claimable(lent_run, "c2")
+    assert dispatch.claim_attempt(first, worker="w1", approval_ids=first_ids)
+    _stop(world, how, lent_run, shared)
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(second, worker="w1", approval_ids=second_ids)
+
+
+def test_a_borrowed_step_agent_runs_as_a_copy_and_stops_with_the_loan(world, shared):  # noqa: F811
+    from src.repositories import agents_repo, workflow_dispatch_repo
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    _set_prompt(world, "wfa-analyst", LENDER_PROMPT)
+    aid = _save_raw(world, _lent_definition(approver=False, step_agent=True))
+    _grant(aid)
+    assert "agent_loan_missing" in _codes(_ready(aid))
+    _lend(aid, connection="agent:analyst", operations=["run:assess"])
+    activation = _activate(aid)
+
+    entry = activation["execution_snapshot"]["agents"]["assess"]
+    assert entry["slug"] == "analyst" and entry["exec_slug"].startswith("borrowed-")
+    assert entry["borrowed"]["lender_user_id"] == LENDER
+    clone = agents_repo().get_by_id(entry["agent_id"], include_managed=True)
+    assert clone["owner_user_id"] == OWNER and clone["system_prompt"] == LENDER_PROMPT
+
+    run = _run(activation)
+    step = Operation(run["id"], "agent.start", step="assess", agent_slug="analyst")
+    dispatch = workflow_dispatch_repo()
+    assert authorize_operation(step).allowed
+    assert dispatch.claim_attempt(_plan_slack(run, "agent-ok", contract_name="agent.start")["id"], worker="w1")
+
+    _sql(
+        world,
+        "UPDATE workflow_consents SET expires_at = CURRENT_TIMESTAMP - interval '1 minute' "
+        "WHERE connection_ref = 'agent:analyst'",
+    )
+    assert authorize_operation(step).code == "agent_loan_ended"
+    with pytest.raises(E.AuthorityRevoked):
+        dispatch.claim_attempt(_plan_slack(run, "agent-gone", contract_name="agent.start")["id"], worker="w1")
+
+
+def test_a_step_profile_is_checked_against_the_agent_of_the_binding_owner(world, monkeypatch):  # noqa: F811
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="wfa-own-analyst", owner_user_id=OWNER, name="a", slug="analyst", status="ready")
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    held = {"wfa-own-analyst": {"max_turns": 50}, "wfa-analyst": {"max_turns": 5}}
+    monkeypatch.setattr(
+        "app.agent_execution_policy.load_effective_profile", lambda agent_id, strict=False: held[agent_id]
+    )
+    raw = _lent_definition(approver=False, step_agent=True)
+    for name, body in iter_steps(raw["do"]):
+        if name == "assess":
+            body["profile"] = {"max_turns": 10}
+    result = workflows.validate(raw, owner_user_id=OWNER)
+    assert "profile_widens_agent" in {issue.code for issue in result.errors}
+
+    raw["bindings"]["analyst"] = {"agent": "analyst"}
+    result = workflows.validate(raw, owner_user_id=OWNER)
+    assert "profile_widens_agent" not in {issue.code for issue in result.errors}
+
+
+def test_the_copy_is_managed_the_borrower_cannot_change_it_and_a_tampered_copy_stops_admissions(lent_run, world):  # noqa: F811
+    from src.agents_managed import ManagedAgentError
+    from src.repositories import (
+        agent_action_policy_repo,
+        agent_execution_profiles_repo,
+        agent_pauses_repo,
+        agents_repo,
+        resource_grants_repo,
+    )
+
+    clone_id = _pins(lent_run)["cos"]["agent_id"]
+    repo = agents_repo()
+    for change in (
+        lambda: repo.update(clone_id, system_prompt=""),
+        lambda: repo.soft_delete(clone_id),
+        lambda: repo.transfer_owner(clone_id, from_user_id=OWNER, to_user_id=STRANGER, slug="x"),
+        lambda: repo.set_scope(clone_id, []),
+        lambda: agent_action_policy_repo().replace(clone_id, {}, OWNER),
+        lambda: agent_execution_profiles_repo().upsert(
+            clone_id, sandbox_template=None, egress_allow=[], max_turns=1, tool_timeout_s=None,
+            run_budget_usd=None, updated_by=OWNER,
+        ),
+        lambda: agent_pauses_repo().pause(clone_id, OWNER),
+        lambda: resource_grants_repo().create("g", "agent", clone_id),
+    ):
+        with pytest.raises(ManagedAgentError):
+            change()
+    assert clone_id not in [a["id"] for a in repo.list_for_user(OWNER)]
+
+    called: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "fine"))
+    _sql(world, "UPDATE agents SET system_prompt = '' WHERE id = :a", a=clone_id)
+    invocation, plan = _invocation(lent_run, "t1")
+    assert gate.evaluate(_ctx(lent_run, BINDINGS, _Budget()), invocation, plan).status == "denied" and not called
+
+
+def test_a_widened_tool_policy_of_the_copy_stops_admissions(lent_run, world):  # noqa: F811
+    from src.repositories import workflow_dispatch_repo
+
+    clone_id = _pins(lent_run)["cos"]["agent_id"]
+    invocation_id, approval_ids = _claimable(lent_run, "t2")
+    _sql(
+        world,
+        "INSERT INTO agent_action_tools (agent_id, tool_id, arg_constraints, set_by) "
+        "VALUES (:a, 't-comment', '{}'::jsonb, :u)",
+        a=clone_id,
+        u=OWNER,
+    )
+    with pytest.raises(E.AuthorityRevoked, match="changed"):
+        workflow_dispatch_repo().claim_attempt(invocation_id, worker="w1", approval_ids=approval_ids)
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    invocation, plan = _invocation(lent_run, "t3")
+    assert gate.evaluate(_ctx(lent_run, BINDINGS, _Budget()), invocation, plan).status == "denied"
+
+
+def test_another_workflow_cannot_bind_the_copy(lent_run, world):  # noqa: F811
+    from src.workflows import rights
+
+    pin = _pins(lent_run)["cos"]
+    raw = _lent_definition(approver=False)
+    raw["bindings"]["other"] = {"agent": pin["slug"]}
+    assert "managed_agent" in {issue.code for issue in workflows.validate(raw, owner_user_id=OWNER).errors}
+    result, _ = rights.agent_rights(OWNER, pin["slug"])
+    assert result.code == "agent_missing"
+
+    called: list[int] = []
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "fine"))
+    stray = {"other": {"kind": "agent", "value": pin["slug"]}}
+    invocation, plan = _invocation(lent_run, "b1")
+    plan = EffectPlan(**{**plan.__dict__, "approvals": (ApprovalSpec("agent", "other"),)})
+    assert gate.evaluate(_ctx(lent_run, stray, _Budget()), invocation, plan).status == "denied" and not called
+
+
+def test_one_copy_per_workflow_and_a_deleted_copy_is_made_again_on_activation(lent_run, world):  # noqa: F811
+    from src.repositories import agents_repo
+
+    first = _pins(lent_run)["cos"]["agent_id"]
+    other = _save_raw(world, _lent_definition())
+    _grant(other)
+    _lend(other)
+    second = _activate(other)["pins"]["borrowed_agents"]["cos"]["agent_id"]
+    assert second != first
+
+    _sql(world, "UPDATE agents SET deleted_at = CURRENT_TIMESTAMP WHERE id = :a", a=first)
+    renewed = _activate(lent_run["artifact_id"])["pins"]["borrowed_agents"]["cos"]["agent_id"]
+    assert renewed.startswith(first) and renewed != first
+    assert agents_repo().get_by_id(renewed, include_managed=True)["deleted_at"] is None
+
+
+@pytest.fixture
+def rework_on(monkeypatch):
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    monkeypatch.setattr("src.workflows.readiness.rework_enabled", lambda: True)
+
+
+def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(rework_on, lent_run):  # noqa: F811
+    from src.repositories import agent_runs_repo, workflow_activations_repo, workflow_approvals_repo, workflow_dispatch_repo
+
+    pin = _pins(lent_run)["cos"]
+    approvers = workflow_activations_repo().get(lent_run["activation_id"])["execution_snapshot"]["approvers"]
+    assert approvers["cos"]["agent_id"] == pin["agent_id"] and approvers["cos"]["slug"] == pin["slug"]
+
+    bindings = {**BINDINGS, "checker": {"kind": "person", "value": f"{STRANGER}@example.com"}}
+    either = ApprovalSpec("agent", "cos", escalate_person=True, escalate_binding="checker", offer_escalation=True)
+
+    def decide(key: str, verdict: A.Verdict):
+        invocation, plan = _invocation(lent_run, key)
+        plan = EffectPlan(**{**plan.__dict__, "approvals": (either,)})
+        gate = A.WorkflowApprovalGate(runner=lambda action, agent: verdict)
+        return gate.evaluate(_ctx(lent_run, bindings, _Budget()), invocation, plan), invocation
+
+    allowed, _ = decide("rw1", A.Verdict(True, "fine"))
+    assert allowed.status == "ready"
+    denied, denied_invocation = decide("rw2", A.Verdict(False, "wrong tone, shorten it"))
+    assert denied.status == "denied"
+    (row,) = workflow_approvals_repo().for_invocation(denied_invocation["id"])
+    assert row["state"] == "denied" and "shorten" in str(row.get("decision_reason"))
+    escalated, escalated_invocation = decide("rw3", A.Verdict(False, "not sure", escalate=True))
+    assert escalated.status == "pending"
+    escalated_rows = workflow_approvals_repo().for_invocation(escalated_invocation["id"])
+    assert {r["policy"] for r in escalated_rows} == {"agent", "person"}
+
+    runs = agent_runs_repo()
+    assert runs.list_for_agent("wfa-chief") == []
+    assert {r["owner_user_id"] for r in runs.list_for_agent(pin["agent_id"])} == {OWNER}
+
+    subject = {"credential_subject_user_id": LENDER, "consent_id": lent_run["slack_consent_id"]}
+    claimable, ids = _claimable(lent_run, "rw4")
+    assert workflow_dispatch_repo().claim_attempt(claimable, worker="w1", approval_ids=ids)
+    assert subject
+
+
+def test_a_lent_approver_in_an_agent_or_person_stage_needs_the_consent_for_that_step(world, shared, monkeypatch):  # noqa: F811
+    import copy
+
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    raw = _lent_definition()
+    for name, body in iter_steps(raw["do"]):
+        if name == "route":
+            case = body["switch"][0]["do"]
+            second = copy.deepcopy(case[0])
+            second["notify2"] = second.pop("notify")
+            second["notify2"]["approval"] = "agent($bindings.cos) or person($bindings.lender)"
+            case.append(second)
+    from src.workflows import shared_agents
+
+    uses = shared_agents.agent_uses(raw)
+    assert uses["cos"] == {"approve:notify", "approve:notify2"}

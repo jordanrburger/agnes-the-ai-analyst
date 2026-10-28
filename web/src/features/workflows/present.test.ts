@@ -10,7 +10,7 @@ describe('summarizeSteps', () => {
     expect(steps[0]!.text).toBe(
       'Agent support-reviewer works on: Read the new comments and mark the real problems',
     )
-    expect(steps[3]!.text).toBe('Calls slack.post_message, approved by person')
+    expect(steps[3]!.text).toBe('Calls slack.post_message, approved by Person')
   })
 
   it('counts by kind', () => {

@@ -2284,6 +2284,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 - /api/admin/sharepoint/connections/{connection_id}/facts-extract
 - /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims
+- /api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded
 
 `GET …/tree` browses the live Microsoft Graph folder tree one level per call
 (no `site_id`/`drive_id` → sites; `site_id` alone → that site's document
@@ -2770,6 +2771,32 @@ key that is off in `switch` (`extraction.facts.enabled` or `graph.enabled`).
 CLI: `agnes admin sharepoint facts-extract <connection_id>`; UI: the source
 card's **Extract facts now** button (next to **Run extraction now**), which
 renders disabled with that same reason while either switch is off.
+
+**Fact-extraction path exclusions (`facts_exclude_paths` switch).** `PATCH
+…/extraction/facts-config` accepts `exclude_paths`: a list of globs matched
+case-insensitively against each document's whole stored path (`*` is any run
+of characters, `/` included, `?` one character, everything else literal; at
+most 200 patterns of 512 characters). The given list replaces the
+stored one, `null` or an empty list clears it, and omitting the field leaves it
+alone. Matching documents are skipped by this connection's facts-extraction
+passes, counted as `docs_skipped_excluded`, and recorded in the facts ledger
+as `skipped-excluded` so they no longer count as pending. While the switch is off the field is
+refused with `409 facts_exclude_paths_disabled` and a stored list is ignored.
+`POST …/facts/prune-excluded` (body: `dry_run`, `max_files` 1–20 000, default
+2 000; `sweep_limit` 1–200 000, default 20 000) deletes the claims of up to
+`max_files` excluded files per call; once none carry claims, each call
+removes up to `sweep_limit` edges and nodes left with no evidence, with the
+end-of-pass orphan sweep's rule and 15-minute grace period. Repeat until
+`done` is true. `dry_run` returns `files_excluded`, `files_with_claims` and
+`claims` and writes nothing. Collections another SharePoint connection also
+routes into are left alone and counted as `shared_collections_skipped`. `404`
+while the switch is off; `409 facts_exclude_paths_empty` when the connection
+has no exclude paths; `409 facts_extraction_running` while a facts pass runs
+for it and `409 facts_batch_in_flight` while any of its documents sit in a
+submitted batch. CLI:
+`agnes admin sharepoint facts-config <id> --exclude-path '<glob>'` and
+`agnes admin sharepoint facts-prune-excluded <id> [--dry-run]`, which repeats
+the call until done.
 
 **Facts ledger reset-no-claims (TCRD-296 gap #62).** `POST
 …/facts/reset-no-claims` is the recovery surface for a facts-ledger entry a
@@ -5399,7 +5426,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
   `DELETE` (owner only) retires the active activation, `204`; a saved version is kept as evidence. CLI `agnes workflow deactivate`, MCP `workflow_deactivate`.
 - /api/workflows/{artifact_id}/pause — `POST` (owner or an active deputy): `{paused, changed, by, paused_reason}`. A deputy's pause is stored under the deputy's identity and the owner is notified. CLI `agnes workflow pause`, MCP `workflow_pause`.
 - /api/workflows/{artifact_id}/resume — `POST` (owner; a deputy only after a pause the owner or a failure limit set; `403 not_eligible` otherwise, `403` while the artifact is in the bin): `{paused, changed, by}`. CLI `agnes workflow resume`, MCP `workflow_resume`.
-- /api/workflows/{artifact_id}/consents — `GET` the consents (owner or deputy): `{data: [{id, person_user_id, person_name, person_email, connection_ref, scope, succession_allowed, expires_at, revoked_at, live}]}`. `POST {connection, operations, resources?, outputs?, expires_at?, succession_allowed?}` lends the caller's own connection to a workflow whose definition asks for it (`403 consent_not_requested` otherwise, `422` for a wider scope than the workflow asks, `409 consent_exists`): `201`, the authority epoch moves and the owner is notified. CLI `agnes workflow consent list|grant`, MCP `workflow_consents`, `workflow_consent_grant`.
+- /api/workflows/{artifact_id}/consents — `GET` the consents (owner or deputy): `{data: [{id, person_user_id, person_name, person_email, connection_ref, scope, succession_allowed, expires_at, revoked_at, live}]}`. `POST {connection, operations, resources?, outputs?, expires_at?, succession_allowed?}` lends the caller's own connection to a workflow whose definition asks for it; with `connection: agent:<slug>` and operations `run:<step>` or `approve:<step>` it lends one of the caller's agents to run or approve those steps instead (the workflow's owner then runs a copy under their own account), behind the `workflow_shared_agents` switch (`403 consent_not_requested` otherwise, `422` for a wider scope than the workflow asks, `409 consent_exists`): `201`, the authority epoch moves and the owner is notified. CLI `agnes workflow consent list|grant`, MCP `workflow_consents`, `workflow_consent_grant`.
 - /api/workflows/{artifact_id}/consents/{consent_id} — `DELETE` (the person who gave it or the owner): `204`; the epoch moves and an active workflow is paused. CLI `agnes workflow consent revoke`, MCP `workflow_consent_revoke`.
 - /api/workflows/{artifact_id}/deputies — `GET` the active deputies and their recorded operations (owner or deputy): `{deputies, events}`; each deputy carries `deputy_name` and `deputy_email` for display. CLI `agnes workflow deputy list`, MCP `workflow_deputies`.
 - /api/workflows/{artifact_id}/deputies/{deputy_user_id} — `PUT {ends_at}` names a deputy (owner only; `ends_at` is required, in the future and at most 366 days ahead). `DELETE` ends the grant. A deputy can see runs and readiness, pause, resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner, nothing else. CLI `agnes workflow deputy add|remove`, MCP `workflow_deputy_set`, `workflow_deputy_remove`.

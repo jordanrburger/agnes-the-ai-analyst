@@ -16,8 +16,8 @@ def _parser() -> argparse.ArgumentParser:
         "--arms",
         default=None,
         help=(
-            "comma-separated subset of a0,a1,a2,b1,b1i,b2,b1e2e (dev: a0,a1,a2,b1,b1i; otherwise all but b2); "
-            "b2 runs on LoCoMo only"
+            "comma-separated subset of a0,a1,a2,b1,b1i,b2,b1e2e,b2e2e (dev: a0,a1,a2,b1,b1i; otherwise all but b2 "
+            "and b2e2e); b2 and b2e2e run on LoCoMo only"
         ),
     )
     parser.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
@@ -74,7 +74,7 @@ def main() -> None:
     from scripts.bench_memory.refusal import ProviderRefused, missing_judge_dependencies
     from scripts.bench_memory.run import (
         ALL_ARMS,
-        E2E_ARM,
+        E2E_ARMS,
         Settings,
         answer,
         diagnose,
@@ -96,8 +96,9 @@ def main() -> None:
     unknown = set(arms) - set(ALL_ARMS)
     if unknown:
         raise SystemExit(f"unknown arms: {sorted(unknown)}")
-    if E2E_ARM in arms and "b1" not in arms:
-        raise SystemExit("b1e2e is asked during b1's ingest; include b1 as well")
+    for e2e_arm, base in E2E_ARMS.items():
+        if e2e_arm in arms and base not in arms:
+            raise SystemExit(f"{e2e_arm} is asked during {base}'s ingest; include {base} as well")
     token_file = args.instance_dir / "pat"
     settings = Settings(
         tier=args.tier,

@@ -15,7 +15,7 @@ from scripts.bench_memory.run import (
     ARM_NAMES,
     CAPTURE_ARM,
     CAPTURE_DATASETS,
-    E2E_ARM,
+    E2E_ARMS,
     NOTEBOOK_ARMS,
     Settings,
     _answer_row,
@@ -25,13 +25,14 @@ from scripts.bench_memory.run import (
     current_for,
     latest,
     read_jsonl,
+    spend_records,
     verdict_key,
 )
 
 
 KEYWORD_SEARCH_ARM = "a2"
 SEARCH_TOOL = "past_conversations_search"
-NOTES_ARMS = (*NOTEBOOK_ARMS, E2E_ARM)
+NOTES_ARMS = (*NOTEBOOK_ARMS, *E2E_ARMS)
 
 
 def _judged(rows: list[dict], key: str) -> list[dict]:
@@ -158,8 +159,9 @@ def engine_models(settings: Settings, items: list[Item]) -> dict[str, int]:
     ]
     rows += [
         r
-        for r in latest(read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl"))
-        if r.get("item_id") in by_id and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
+        for arm in E2E_ARMS
+        for r in latest(read_jsonl(settings.run_dir / arm / "answers.jsonl"))
+        if r.get("item_id") in by_id and current_for(settings, arm, by_id[r["item_id"]], r)
     ]
     admin = agnes.Admin(settings.base_url, settings.admin_token) if settings.admin_token else None
     seen: Counter = Counter()
@@ -202,7 +204,8 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         "items": Counter(item.dataset for item in items),
         "arms": {},
         "ingest": {},
-        "e2e_cost_usd": None,
+        "e2e_cost_usd": {},
+        "e2e_searched": {},
     }
     for arm in ALL_ARMS:
         by_id = {item.item_id: item for item in items}
@@ -253,16 +256,16 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         summary = _ingest_summary(settings, items, arm)
         if summary:
             result["ingest"][arm] = summary
-    e2e = [r for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl") if r["item_id"] in item_ids]
-    if e2e:
-        result["e2e_cost_usd"] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
-        by_id = {item.item_id: item for item in items}
+    by_id = {item.item_id: item for item in items}
+    for arm in E2E_ARMS:
+        e2e = [r for r in read_jsonl(settings.run_dir / arm / "answers.jsonl") if r["item_id"] in item_ids]
+        if not e2e:
+            continue
+        result["e2e_cost_usd"][arm] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
         observed = [
-            r
-            for r in latest(e2e)
-            if r.get("tools") is not None and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
+            r for r in latest(e2e) if r.get("tools") is not None and current_for(settings, arm, by_id[r["item_id"]], r)
         ]
-        result["e2e_searched"] = {
+        result["e2e_searched"][arm] = {
             "answers": len(observed),
             "searched": sum(1 for r in observed if any(SEARCH_TOOL in str(t) for t in r["tools"])),
         }
@@ -325,9 +328,9 @@ def capture_bar(result: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _expected(settings: Settings, arm: str, item: Item) -> list:
-    if arm == CAPTURE_ARM and item.dataset not in CAPTURE_DATASETS:
+    if E2E_ARMS.get(arm, arm) == CAPTURE_ARM and item.dataset not in CAPTURE_DATASETS:
         return []
-    return _e2e_questions(settings, item) if arm == E2E_ARM else list(item.questions)
+    return _e2e_questions(settings, item) if arm in E2E_ARMS else list(item.questions)
 
 
 def _unjudged(settings: Settings, items: list[Item], arm: str, judged_ids: set[str]) -> list[dict]:
@@ -345,12 +348,13 @@ def measured_spend(settings: Settings, items: list[Item]) -> dict[str, float]:
     instance = 0.0
     for arm in NOTEBOOK_ARMS:
         for item in items:
-            directory = _item_dir(settings, arm, item)
-            instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(directory / "ingest.jsonl"))
-            instance += _capture(directory).get("cost_usd", 0.0)
+            for records in spend_records(_item_dir(settings, arm, item)):
+                instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(records / "ingest.jsonl"))
+                instance += _capture(records).get("cost_usd", 0.0)
     instance += sum(
         (r.get("cost") or {}).get("cost_usd", 0.0)
-        for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl")
+        for arm in E2E_ARMS
+        for r in read_jsonl(settings.run_dir / arm / "answers.jsonl")
         if r["item_id"] in item_ids
     )
     harness = sum(
@@ -516,11 +520,13 @@ def markdown(result: dict[str, Any]) -> str:
                     f"{round(s['seconds'])} | {s['cost_usd']:.2f} |"
                 )
     lines += _capture_lines(result)
-    if result.get("e2e_cost_usd") is not None:
-        lines += ["", f"End-to-end answers, instance-side: ${result['e2e_cost_usd']}."]
-    searched = result.get("e2e_searched")
-    if searched and searched["answers"]:
-        lines += [f"End-to-end answers that searched past chats: {searched['searched']} of {searched['answers']}."]
+    for arm, spent in (result.get("e2e_cost_usd") or {}).items():
+        lines += ["", f"{ARM_NAMES[arm]}, instance-side: ${spent}."]
+        searched = (result.get("e2e_searched") or {}).get(arm)
+        if searched and searched["answers"]:
+            lines += [
+                f"{ARM_NAMES[arm]}, answers that searched past chats: {searched['searched']} of {searched['answers']}."
+            ]
     spend = result.get("spend") or {}
     if spend:
         lines += [
