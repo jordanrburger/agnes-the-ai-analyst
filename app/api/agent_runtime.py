@@ -752,10 +752,6 @@ def _close_sync_run(
     ``terminal_status`` files that status instead of the one ``status_code`` implies: a request
     the client cancelled is ``cancelled``, as in :func:`_abandon_run`, not a failure of the agent.
 
-    Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
-    cache-aware price table in the codebase — never a second multiplication
-    here.
-
     ``outcome`` is the schema-validated ``parsed`` object from
     ``response_format`` handling (never the raw/invalid shape — the caller
     only passes it when validation actually succeeded) and lands in

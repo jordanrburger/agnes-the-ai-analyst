@@ -117,8 +117,12 @@ interface Ref {
   path: string[]
 }
 
+let scope: ReadonlySet<string> = new Set()
+
 function source(ref: Ref): string {
-  return ref.root === 'bindings' || ref.root === 'run' ? 'Input' : humanize(ref.root)
+  if (ref.root === 'bindings' || ref.root === 'run') return 'Input'
+  if (scope.has(ref.root)) return `Current ${humanize(ref.root).toLowerCase()}`
+  return humanize(ref.root)
 }
 
 function name(ref: Ref): string {
@@ -195,8 +199,16 @@ function render(node: Node, nested: boolean): string {
   }
 }
 
-export function describeCondition(expression: string): ConditionText {
+export function describeCondition(
+  expression: string,
+  loops: ReadonlySet<string> = new Set(),
+): ConditionText {
   const tokens = tokenize(expression)
   const tree = tokens && tokens.length > 0 ? parse(tokens) : null
-  return { text: tree ? render(tree, false) : CONDITION_FALLBACK, exact: expression }
+  scope = loops
+  try {
+    return { text: tree ? render(tree, false) : CONDITION_FALLBACK, exact: expression }
+  } finally {
+    scope = new Set()
+  }
 }

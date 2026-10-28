@@ -9,11 +9,21 @@ export type WorkflowActivation = components['schemas']['WorkflowActivationOut']
 export type WorkflowConsent = components['schemas']['WorkflowConsentOut']
 export type WorkflowDeputy = components['schemas']['WorkflowDeputyOut']
 export type WorkflowDeputies = components['schemas']['WorkflowDeputiesOut']
+export type EventWebhook = components['schemas']['EventWebhookOut']
+export type EventWebhookSecret = components['schemas']['EventWebhookSecretOut']
+export type WebhookTrigger = components['schemas']['WebhookTriggerOut']
+export type WebhookTriggerSecret = components['schemas']['WebhookTriggerSecretOut']
+export type WebhookTriggerArm = components['schemas']['WebhookTriggerPut']
+export type WebhookProvider = WebhookTriggerArm['provider']
 export type WorkflowPause = components['schemas']['WorkflowPauseOut']
 export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
 
-export type WorkflowRun = components['schemas']['RunOut']
-export type WorkflowRunDetail = components['schemas']['RunDetailOut']
+export type WorkflowRun = components['schemas']['RunConsoleOut']
+export type WorkflowRunDetail = components['schemas']['RunDetailConsoleOut']
+export type RunConsole = components['schemas']['RunConsoleDetailOut']
+export type RunBudget = components['schemas']['RunBudgetOut']
+export type RunActivity = components['schemas']['ActivityOut']
+export type NextSchedule = components['schemas']['RunNextScheduleOut']
 export type WorkflowRunCancel = components['schemas']['CancelOut']
 
 export interface RunStep {
@@ -69,6 +79,7 @@ export type WorkflowReconcileOutcome = 'accepted' | 'not_sent'
 export type WorkflowReconcile = components['schemas']['ReconcileOut']
 
 export type WorkflowApproval = components['schemas']['ApprovalItem']
+export type WorkflowApprovalDetail = components['schemas']['ApprovalDetail']
 export type WorkflowApprovalDecision =
   components['schemas']['app__api__workflow_approvals__DecisionOut']
 

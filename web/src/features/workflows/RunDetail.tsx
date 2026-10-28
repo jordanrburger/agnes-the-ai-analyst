@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
+  AppLink,
   CodeBlock,
   CollapsibleList,
   ConfirmAction,
@@ -18,6 +19,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, isNothingToSettle, workflowError } from './errors'
+import { RunConsoleView } from './RunConsole'
 import { ALL_OF, RUNS_KEY, RUN_KEY } from './keys'
 import {
   attemptWord,
@@ -34,8 +36,10 @@ import {
   runNote,
   simulatedReceipt,
   stepMark,
+  stepState,
   stepName,
-  triggerLabel,
+  stepPathText,
+  startedBy,
 } from './runs'
 import type {
   RunInvocation,
@@ -131,10 +135,14 @@ function StepDetail({
   const preview = previewOf(step.output)
   const error = typeof step.decision?.error === 'string' ? step.decision.error : null
   const mine = invocationsOf(invocations, step)
+  const stopped = stepState(step) === 'cancelled'
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {error && (
-        <Note tone="danger" heading="This step failed">
+        <Note
+          tone={stopped ? 'neutral' : 'danger'}
+          heading={stopped ? 'This step was stopped' : 'This step failed'}
+        >
           {error}
         </Note>
       )}
@@ -186,12 +194,19 @@ function PathsFacts({ paths }: { paths: RunPaths }) {
   return <FactList facts={facts} layout="properties" label="What this run covered" />
 }
 
-function runFacts(run: WorkflowRun, onOpen: (id: string) => void): Fact[] {
+function runFacts(
+  run: WorkflowRun,
+  initiatorName: string | null | undefined,
+  onOpen: (id: string) => void,
+): Fact[] {
   const mark = runMark(run)
   return [
     { label: 'Result', value: <StatusMark {...mark} /> },
     ...(runNote(run) ? [{ label: 'What is happening', value: runNote(run) }] : []),
-    { label: 'Started by', value: triggerLabel(run.trigger_kind) },
+    {
+      label: 'Started by',
+      value: startedBy({ ...run, initiator_name: initiatorName ?? run.initiator_name }),
+    },
     { label: 'Started', value: <Timestamp value={run.started_at ?? run.created_at} /> },
     { label: 'Finished', value: run.finished_at ? <Timestamp value={run.finished_at} /> : '—' },
     ...(run.seeded_from_run_id
@@ -403,7 +418,7 @@ export function RunDetail({
       id: step.id,
       summary: (
         <>
-          <span>{stepName(step)}</span> <StatusMark {...mark} quiet />
+          <span title={stepPathText(step)}>{stepName(step)}</span> <StatusMark {...mark} quiet />
           {step.attempts > 0 && ` · Attempt ${step.attempts} of ${step.max_attempts}`}
         </>
       ),
@@ -423,7 +438,7 @@ export function RunDetail({
           }
         />
       ),
-      defaultOpen: step.state === 'failed' || step.state === 'blocked',
+      defaultOpen: stepState(step) === 'failed' || step.state === 'blocked',
     }
   })
 
@@ -442,15 +457,32 @@ export function RunDetail({
         id="workflow-run"
         title={modeLabel(run)}
         actions={
-          canCancel(run) ? (
-            <Button type="button" variant="danger" size="small" onClick={() => setCancelling(true)}>
-              Cancel run
-            </Button>
-          ) : undefined
+          <>
+            <AppLink
+              href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
+            >
+              Show on diagram
+            </AppLink>
+            {canCancel(run) && (
+              <Button
+                type="button"
+                variant="danger"
+                size="small"
+                onClick={() => setCancelling(true)}
+              >
+                Cancel run
+              </Button>
+            )}
+          </>
         }
       >
-        <FactList facts={runFacts(run, onOpen)} layout="properties" label="About this run" />
+        <FactList
+          facts={runFacts(run, detail.console?.initiator_name, onOpen)}
+          layout="properties"
+          label="About this run"
+        />
       </SectionCard>
+      {detail.console && <RunConsoleView data={detail.console} run={run} />}
       {run.mode === 'test' && (
         <SectionCard
           id="workflow-run-paths"

@@ -1,20 +1,14 @@
 import { FactList } from '../../patterns'
-import { wordDiff, type DiffLine } from '../../patterns/lineDiff'
+import {
+  DIFF_ADDED_STYLE as ADDED_STYLE,
+  DIFF_REMOVED_STYLE as REMOVED_STYLE,
+  wordDiff,
+  type DiffLine,
+} from '../../patterns/lineDiff'
 import { semanticOpText, semanticProbeText } from './semantic-title'
 import type { Proposal } from './types'
 
 type SemanticEdit = NonNullable<Proposal['semantic']>
-
-const ADDED_STYLE = {
-  background: 'var(--ds-accent-success-bg)',
-  color: 'var(--ds-accent-success-ink)',
-  textDecoration: 'none',
-}
-
-const REMOVED_STYLE = {
-  background: 'var(--ds-accent-danger-bg)',
-  color: 'var(--ds-accent-danger-ink)',
-}
 
 export const textAfterApproval = (edit: SemanticEdit): string => {
   if (edit.op !== 'append_caveat') return edit.new_text

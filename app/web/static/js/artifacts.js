@@ -1763,7 +1763,11 @@
       }
 
       function renderStatus(body) {
-        if (body.mode === "none") { setStatus("Live data is off for this artifact.", ""); return; }
+        if (body.mode === "none") {
+          setStatus("Live data is off for this artifact.", "");
+          sectionStatus("pd-data", "No live data");
+          return;
+        }
         if (body.mode === "viewer") {
           setStatus("Each reader's numbers are fetched when they open the artifact.", "");
           return;
@@ -1955,6 +1959,7 @@
 
         function render(body) {
           box.hidden = !body.applies;
+          if (!body.applies) return;
           const state = body.state;
           const author = body.author || {};
           // The headline reflects the COMBINED gate: even a passed code

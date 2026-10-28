@@ -335,7 +335,21 @@ def test_a_loop_variable_is_lexical_so_a_later_step_may_reuse_its_name():
     assert validate_definition(raw).valid
 
 
-def test_every_shipped_example_validates_without_warnings():
+def test_every_shipped_example_validates_without_warnings(monkeypatch):
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: (
+            name
+            in {
+                "agent_workflows",
+                "workflow_data_reads",
+                "workflow_jira_actions",
+                "workflow_email_send",
+                "workflow_rework_loops",
+                "workflow_shared_agents",
+            }
+        ),
+    )
     from src.marketplace import _BUILTIN_CONTENT_DIR
 
     examples = sorted(
@@ -345,6 +359,7 @@ def test_every_shipped_example_validates_without_warnings():
     )
     assert examples
     for path in examples:
+        assert "$run.input" not in path.read_text(encoding="utf-8"), path.name
         result = validate_definition(parse_definition_text(path.read_text(encoding="utf-8")))
         assert result.valid, (path.name, [i.public() for i in result.errors])
         assert result.warnings == [], (path.name, [i.public() for i in result.warnings])
@@ -491,3 +506,76 @@ def test_reply_sources_are_the_recipients_of_the_referenced_send(email_on):
         {"kind": "email_reply", "value": "p@example.com"},
         {"kind": "email_reply", "value": "o@example.com"},
     ]
+
+
+def test_an_agent_step_may_carry_its_own_dollar_bound_and_a_bad_one_is_refused():
+    raw = _base()
+    raw["do"][1]["assess"]["budget"] = {"usd": 1.5, "minutes": 5}
+    assert _codes(raw) == []
+    raw["do"][1]["assess"]["budget"] = {"usd": 0}
+    assert "schema" in _codes(raw)
+
+
+def test_a_default_beside_switch_says_it_is_a_list_item():
+    raw = _base()
+    raw["do"][3]["route"]["default"] = "end"
+    messages = [i.message for i in validate_definition(raw).errors]
+    assert any("'default'" in m and "switch" in m for m in messages)
+
+
+def test_readiness_is_red_when_a_step_bound_cannot_fit_the_run_budget():
+    from src.workflows import readiness
+
+    raw = _base()
+    raw["budget"] = {"usd": 2}
+    agents = {"linear-reviewer": {"agent_id": "a1", "digest": "d", "profile": {}}}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    reds = [c for c in run.checks if c.code == "step_budget_exceeds_run"]
+    assert {c.subject for c in reds} == {"read", "assess"}
+    assert all(c.path == f"do.{c.subject}.budget" for c in reds)
+
+    raw["do"][0]["read"]["budget"] = {"usd": 1}
+    raw["do"][1]["assess"]["budget"] = {"usd": 1}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    assert run.checks == []
+
+
+def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
+    from app.auth import _common
+    from src.workflows import definition_view as view
+    from src.workflows import readiness, rights
+    from src.workflows import reply_mailbox as rm
+    from src.workflows import sender_identity as si
+
+    monkeypatch.setattr(view, "used_contracts", lambda d: {si.SEND_CONTRACT, si.REPLIES_CONTRACT})
+    monkeypatch.setattr("app.switches.switch_value", lambda s: True)
+    monkeypatch.setattr(_common, "smtp_configured", lambda: True)
+    monkeypatch.setattr(_common, "smtp_settings", lambda: type("S", (), {"insecure_login": False})())
+    monkeypatch.setattr(rm, "reply_address_template", lambda: "replies@example.com")
+    monkeypatch.setattr(rm, "trusted_authserv_id", lambda: "mx")
+    monkeypatch.setattr(rm, "load_secret", lambda: None)
+    monkeypatch.setattr(si, "sender_email", lambda d: "gone@example.com")
+    monkeypatch.setattr(rights, "user_by_email", lambda e: {"id": "u1"})
+    monkeypatch.setattr(rights, "user_is_active", lambda u: False)
+    run = readiness._Run("art", None)
+    readiness._email_checks(run, readiness.ReadinessReport("art", 1, None, False, None), {}, "owner", None, False)
+    reds = [c.code for c in run.checks if c.status == "red"]
+    assert reds.count("replies_template_invalid") == 1
+    assert "sender_inactive" in reds
+
+
+def test_a_raised_agent_budget_above_the_run_budget_is_red():
+    from src.workflows import readiness
+
+    raw = _base()
+    raw["budget"] = {"usd": 2}
+    agents = {"linear-reviewer": {"agent_id": "a1", "digest": "d", "profile": {"run_budget_usd": 1}}}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    assert run.checks == []
+    agents["linear-reviewer"]["profile"] = {"run_budget_usd": 10}
+    run = readiness._Run("art", None)
+    readiness._step_budget_checks(run, raw, agents)
+    assert {c.subject for c in run.checks} == {"read", "assess"}

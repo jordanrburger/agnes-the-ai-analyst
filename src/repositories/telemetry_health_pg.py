@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 HISTOGRAM_BUCKETS = 8
+PROCESSING_OUTCOMES = ("processed", "processing_undecodable", "processing_failed")
 PROJECTION_KIND = "client-session-projection"
 
 _WAIT_HISTOGRAM = tuple(f"wait_h{i}" for i in range(HISTOGRAM_BUCKETS))
@@ -110,9 +111,10 @@ class TelemetryHealthPgRepository:
             rows = conn.execute(
                 sa.text(
                     "select signal, outcome, sum(requests)::bigint as requests from otlp_outcome_minutes "
-                    "where minute >= :since and minute < :until group by signal, outcome"
+                    "where minute >= :since and minute < :until and outcome <> all(:processing) "
+                    "group by signal, outcome"
                 ),
-                {"since": since, "until": until},
+                {"since": since, "until": until, "processing": list(PROCESSING_OUTCOMES)},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -122,9 +124,9 @@ class TelemetryHealthPgRepository:
                 sa.text(
                     "select to_timestamp(floor(extract(epoch from minute) / :step) * :step) as bucket, outcome, "
                     "sum(requests)::bigint as requests from otlp_outcome_minutes "
-                    "where minute >= :since and minute < :until group by 1, 2 order by 1"
+                    "where minute >= :since and minute < :until and outcome <> all(:processing) group by 1, 2 order by 1"
                 ),
-                {"since": since, "until": until, "step": step_seconds},
+                {"since": since, "until": until, "step": step_seconds, "processing": list(PROCESSING_OUTCOMES)},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -134,10 +136,10 @@ class TelemetryHealthPgRepository:
                 sa.text(
                     "select minute, replica, sum(requests)::bigint as requests, sum(busy_ms_sum)::bigint as busy_ms, "
                     "max(wait_ms_max) as wait_ms_max, max(ingest_ms_max) as ingest_ms_max "
-                    "from otlp_outcome_minutes where minute >= :since and minute < :until "
+                    "from otlp_outcome_minutes where minute >= :since and minute < :until and outcome <> all(:processing) "
                     "group by minute, replica order by minute"
                 ),
-                {"since": since, "until": until},
+                {"since": since, "until": until, "processing": list(PROCESSING_OUTCOMES)},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -148,9 +150,10 @@ class TelemetryHealthPgRepository:
                     sa.text(
                         "select coalesce(sum(wait_ms_sum), 0)::bigint as wait_ms_sum, "
                         "coalesce(sum(ingest_ms_sum), 0)::bigint as ingest_ms_sum, "
-                        f"{_HISTOGRAM_SUMS} from otlp_outcome_minutes where minute >= :since and minute < :until"
+                        f"{_HISTOGRAM_SUMS} from otlp_outcome_minutes where minute >= :since and minute < :until "
+                        "and outcome <> all(:processing)"
                     ),
-                    {"since": since, "until": until},
+                    {"since": since, "until": until, "processing": list(PROCESSING_OUTCOMES)},
                 )
                 .mappings()
                 .one()

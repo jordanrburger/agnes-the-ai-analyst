@@ -66,6 +66,7 @@ export const SHOW: WorkflowShow = {
   active_activation_id: 'a-1',
   needs_reactivation: false,
   deputy_view: false,
+  can_manage: true,
   versions: [
     {
       version_number: 2,
@@ -353,6 +354,13 @@ export const APPROVAL = {
     payload: { text: 'Two customers cannot log in' },
     evidence: {},
   },
+}
+
+export const APPROVAL_DETAIL = {
+  ...APPROVAL,
+  state: 'pending',
+  workflow_title: 'Support alerts',
+  workflow_url: `/workflows/${WF_ID}?tab=approvals`,
 }
 
 export const APPROVAL_UNVERIFIED = { ...APPROVAL, id: 'ap-3', content: null }

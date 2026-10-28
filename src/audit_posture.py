@@ -151,6 +151,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/mcp-sources/{source_id}/secret": "mcp_source.secret.set",
     "PUT /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.set",
     "DELETE /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.clear",
+    "PUT /api/admin/mcp-sources/{source_id}/instructions": "mcp_source.instructions.approve",
+    "DELETE /api/admin/mcp-sources/{source_id}/instructions": "mcp_source.instructions.revoke",
     "PUT /api/admin/mcp-tools/{tool_id}": "mcp_tool.update",
     "PUT /api/admin/mcp-tools/{tool_id}/projection-map": "mcp_tool.projection_map",
     # -- app.api.admin_extraction ----------------------------------------------
@@ -239,6 +241,9 @@ POSTURE: dict[str, str] = {
     # derive from the response body alone.
     "POST /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims": (
         "sharepoint_connection.facts_reset_no_claims"
+    ),
+    "POST /api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "sharepoint_connection.facts_prune_excluded"
     ),
     "POST /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_confirm",
     # Bulk scope-add (split-a-large-site workflow) and connection clone both
@@ -1188,6 +1193,14 @@ POSTURE: dict[str, str] = {
     "PUT /api/workflows/{artifact_id}/deputies/{deputy_user_id}": "workflow.deputy.set",
     "DELETE /api/workflows/{artifact_id}/deputies/{deputy_user_id}": "workflow.deputy.remove",
     "POST /api/workflows/{artifact_id}/handover": "workflow.handover",
+    "PUT /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.set",
+    "DELETE /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.remove",
+    "POST /api/workflows/{artifact_id}/event-webhook/rotate-secret": "workflow.event_webhook.rotate",
+    "POST /api/workflows/{artifact_id}/event-webhook/reenable": "workflow.event_webhook.reenable",
+    "PUT /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.arm",
+    "DELETE /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.disarm",
+    "POST /api/workflows/{artifact_id}/webhook-trigger/rotate-secret": "workflow.webhook_trigger.rotate",
+    "POST /api/v1/workflow-triggers/{artifact_id}/fire": "workflow_trigger.fire",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -1427,6 +1440,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-sources": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}/member-access": "exempt:ui_support",
+    "GET /api/admin/mcp-sources/{source_id}/instructions": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
@@ -1600,6 +1614,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /workflows": "exempt:ui_support",
     "GET /workflows/{artifact_id}": "exempt:ui_support",
     "GET /workflow-tasks/{task_id}": "exempt:ui_support",
+    "GET /workflow-approvals/{approval_id}": "exempt:ui_support",
     "GET /workflow-runs/{run_id}/settle": "exempt:ui_support",
     "GET /wallet/mandates": "exempt:ui_support",
     "GET /wallet/mandates/{mandate_id}": "exempt:ui_support",
@@ -2029,6 +2044,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.mcp_passthrough --
     "GET /api/mcp/passthrough/tools": "exempt:ui_support",
     "GET /api/mcp/passthrough/sources/{source_id}": "exempt:ui_support",
+    "GET /api/mcp/passthrough/instructions": "exempt:ui_support",
     # -- app.api.mcp_streamable --
     "GET /.well-known/oauth-authorization-server": "exempt:static",
     "GET /.well-known/oauth-authorization-server/api/mcp/http": "exempt:static",
@@ -2539,12 +2555,15 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflow-runs/{run_id}": "workflow.run.read",
     "GET /api/workflows/dsl": "exempt:static",
     "GET /api/workflow-approvals": "exempt:self",
+    "GET /api/workflow-approvals/{approval_id}": "exempt:self",
     "GET /api/workflow-tasks": "exempt:self",
     "GET /api/workflow-tasks/{task_id}": "exempt:self",
     "GET /api/workflows/{artifact_id}": "artifact.read",
     "GET /api/workflows/{artifact_id}/readiness": "artifact.read",
     "GET /api/workflows/{artifact_id}/consents": "artifact.read",
     "GET /api/workflows/{artifact_id}/deputies": "artifact.read",
+    "GET /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.read",
+    "GET /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2943,6 +2962,7 @@ JOB_POSTURE: dict[str, str] = {
     "agent-task-sweep": "job.run",
     "workflow-run": "job.run",
     "workflow-sweep": "job.run",
+    "workflow-event-deliveries": "job.run",
     "workflow-watch": "job.run",
     "personal-agent-digest": "job.run",
     "personal-agent-deliver": "job.run",
@@ -3027,6 +3047,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
+    "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
     "wallet-reconcile": "job.run",

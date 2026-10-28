@@ -2357,6 +2357,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_rework_loops",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_rework_loops"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow rework loops: a `rework` block in a workflow returns the flow to the start of the block "
+            "when an approval inside it is rejected, with the rejection reason, up to a declared number of "
+            "repeats, and an approver agent may answer \"not sure, ask a person\" in an `agent(...) or "
+            "person(...)` approval. Needs `agent_workflows`. Off by default. Off: a definition with a "
+            "`rework` block or an `or person` approval is refused when saved, and a run that already holds one "
+            "waits until the switch is turned on. Read on every request."
+        ),
+    ),
+    Switch(
         name="workflow_email_send",
         purpose="rollout",
         issue=5670,
@@ -2375,6 +2396,26 @@ SWITCHES: tuple[Switch, ...] = (
             "reply mailbox. Needs agent_workflows and a configured mail relay. Off by "
             "default. Off: the email.send and email.find_replies actions do not exist, a workflow using "
             "them does not validate and a run never sends. Read on every call."
+        ),
+    ),
+    Switch(
+        name="workflow_shared_agents",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-27",
+        config_keys=("features", "workflow_shared_agents"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Other people's agents in workflows: a person can lend one of their agents, by their own consent, "
+            "to run or approve named steps of one workflow. Activation copies the agent into an agent of the "
+            "workflow's owner, which runs under the owner's account and budget. Needs agent_workflows. Off "
+            "by default. Off: a workflow that uses another person's agent is not ready and its steps and "
+            "approvals stop. Read on every call."
         ),
     ),
     Switch(
@@ -2493,6 +2534,25 @@ SWITCHES: tuple[Switch, ...] = (
             "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
             "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
             "app-state backend the switch has no effect."
+        ),
+    ),
+    Switch(
+        name="product_events_unfinished_turns",
+        purpose="rollout",
+        issue=5764,
+        introduced="2026-10-27",
+        config_keys=("features", "product_events_unfinished_turns"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events record a chat answer that never finished: a chat turn asked more than 30 minutes "
+            "ago whose question was recorded but whose answer was not gets chat.answer_ended with outcome "
+            "not_answered (or error), and one whose answer was saved but never recorded gets completed. Needs "
+            "the product_events switch. Off: only an answer that reaches its end is recorded, as before."
         ),
     ),
     Switch(
@@ -2727,6 +2787,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_source_instructions",
+        purpose="rollout",
+        issue=5623,
+        introduced="2026-10-26",
+        config_keys=("features", "mcp_source_instructions"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "MCP Source instructions: Agnes keeps the instructions an MCP Source's server sends when Agnes "
+            "connects to it, and shows them on the source's admin page. Once an admin approves that text for "
+            "a source, the model receives it, labelled as coming from that source, wherever the caller can "
+            "see the source's tools: the Agnes MCP server (Claude Desktop, Claude Code, claude.ai), web chat "
+            "and agent runs. Off: nothing is kept or delivered and `PUT "
+            "/api/admin/mcp-sources/{source_id}/instructions` answers 404. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="telemetry_health",
         purpose="rollout",
         issue=5705,
@@ -2954,6 +3035,72 @@ SWITCHES: tuple[Switch, ...] = (
             "questions in their domains read-only; and a curator of one domain a proposal names can co-sign "
             'it ("Looks right for Sales") while an admin keeps the decision. Off: none of these, as before. '
             "Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="library_xlsm_and_visio",
+        purpose="rollout",
+        issue=5791,
+        introduced="2026-10-27",
+        config_keys=("features", "library_xlsm_and_visio"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Library accepts macro-enabled Excel workbooks (.xlsm) and Visio diagrams (.vsdx). An .xlsm "
+            "becomes a queryable table per sheet like an .xlsx (its macros are never run); a .vsdx is indexed "
+            "as the text on each page's shapes plus the connections between them, so it can be searched and "
+            "cited. Off: both are refused at upload as before. Live, read on every upload."
+        ),
+    ),
+    Switch(
+        name="facts_exclude_paths",
+        purpose="rollout",
+        issue=5803,
+        introduced="2026-10-27",
+        config_keys=("features", "facts_exclude_paths"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Fact-extraction path exclusions: a SharePoint connection's `exclude_paths` (case-insensitive "
+            "globs, set with `agnes admin sharepoint facts-config --exclude-path`) keeps matching documents "
+            "out of every facts-extraction pass, counted as `docs_skipped_excluded`, and "
+            "`agnes admin sharepoint facts-prune-excluded` removes the claims those documents already "
+            "contributed, then sweeps the nodes and edges left without evidence. Off: the setting is "
+            "refused, ignored if already stored, and the prune route answers 404. Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="otlp_store_first",
+        purpose="rollout",
+        issue=5705,
+        introduced="2026-10-27",
+        config_keys=("features", "otlp_store_first"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Store-first session telemetry ingest: `POST /api/otlp/v1/logs` and `/traces` authenticate, bound the "
+            "size, store the batch in the database inbox with a synchronous commit and answer `200`; the "
+            "worker's own `ingest` lane then decodes it and does the session, event and owner work within "
+            "seconds. A batch is no longer refused or timed out because that work is slow, and one that "
+            "cannot be decoded is answered `200` too and kept as failed for seven days. The receiver answers "
+            "`503` with `Retry-After: 1` only while the inbox holds more than 512 MiB of unprocessed batches. "
+            "`GET /api/admin/telemetry/ingest` (`agnes admin telemetry ingest-status`, MCP "
+            "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
+            "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
+            "emptying whatever is still in the inbox, so turning it off strands nothing. Needs the `ingest` "
+            "worker lane, which is on by default. Postgres only. Read on every request."
         ),
     ),
 )

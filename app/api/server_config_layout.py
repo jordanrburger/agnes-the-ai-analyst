@@ -953,7 +953,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "days",
-        "help": "How many days of the daily tables each run re-sends, 1 to 90. Grows by itself after a gap.",
+        "help": "How many days of the daily tables each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
     },
     "ops_export.include_recent": {
         "label": "Include recent rows",
@@ -2063,6 +2063,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.workflow_rework_loops": {
+        "label": "Workflow rework loops",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow return to the start of a declared block when an approval inside it is rejected, "
+        "and lets an approver agent hand an approval to a person. Needs Agentic workflows. Off by default.",
+    },
     "features.workflow_email_send": {
         "label": "Workflow email",
         "area": "server",
@@ -2078,6 +2086,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
         "Artifacts. Needs Artifacts. Off by default.",
+    },
+    "features.workflow_shared_agents": {
+        "label": "Other people's agents in workflows",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a person lend an agent to run or approve steps of a workflow; the workflow's owner runs a copy "
+        "under their own account. Needs Agentic workflows. Off by default.",
     },
     "features.workflow_data_reads": {
         "label": "Data for workflow agents",
@@ -2208,6 +2224,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.product_events_unfinished_turns": {
+        "label": "Report chat answers that never finish",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "A chat question still unanswered after 30 minutes is reported as not answered, so a crash or a "
+        "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
         "control": "toggle",
     },
     "features.admin_queue_skips_linked_reports": {
@@ -2442,6 +2467,15 @@ FIELDS: dict[str, _Field] = {
         "to the leaderboard on the Activity center. A skill is listed only once at least 3 people used it.",
         "control": "toggle",
     },
+    "features.mcp_source_instructions": {
+        "label": "Send MCP Source instructions to the model",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Keeps the instructions each MCP Source's server sends and shows them on the source's page. "
+        "Once an admin approves the text, the model receives it with that source's tools.",
+        "control": "toggle",
+    },
     "features.agnes_private_everywhere": {
         "label": "Mark sessions private in any folder",
         "area": "privacy",
@@ -2450,6 +2484,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Installs /agnes-private for Claude Code in every folder, not only the workspace folder, "
         "so people can keep any session's content out of live telemetry. Applied on each person's next "
         "agnes update.",
+        "control": "toggle",
+    },
+    "features.otlp_store_first": {
+        "label": "Store telemetry before processing it",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
+        "database never makes Agnes refuse or lose a batch. Off by default.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {
@@ -2909,6 +2952,15 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "features.facts_exclude_paths": {
+        "label": "Exclude paths from fact extraction",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Each SharePoint connection can list folders whose documents never reach fact extraction, "
+        "such as data rooms, and an admin can remove the facts those folders already produced. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
         "area": "knowledge",
@@ -3107,6 +3159,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shares collections an admin creates with everyone when they "
         "are made. Off by default. It can still be revoked per "
         "collection.",
+    },
+    "features.library_xlsm_and_visio": {
+        "label": "Accept .xlsm workbooks and Visio diagrams",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "The Library takes macro-enabled Excel workbooks (.xlsm), loaded as tables with macros never "
+        "run, and Visio diagrams (.vsdx), indexed as their shape text and connections. Off by default.",
+        "control": "toggle",
     },
     "library.rail_bands": {
         "label": "Show Library sections in sidebar",
@@ -4464,8 +4525,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Removals and conflicts always wait for a person. Automatic approval applies "
-        "nothing yet, because the memory checks it relies on aren't built.",
+        "help": "Automatic approval applies a new or changed item once its memory check verifies it and enough "
+        "people agree, and settles a verified conflict only when its decision owner stated the newer version themselves. "
+        "Removals and every other conflict wait for a person.",
         "option_labels": {
             "review": ["A person reviews each one", ""],
             "auto": ["Automatic when enough people agree", ""],

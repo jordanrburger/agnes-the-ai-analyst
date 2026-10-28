@@ -4217,6 +4217,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcp-sources/{source_id}/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Source Instructions
+         * @description The instructions this MCP Source's server sent when Agnes last connected, and the approved text the model
+         *     receives. Nothing is delivered until an admin approves it; a change upstream is kept here and waits for a new
+         *     approval while the approved text stays in use.
+         */
+        get: operations["get_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_get"];
+        /**
+         * Approve Mcp Source Instructions
+         * @description Approve the instructions this MCP Source sent, so the model receives them wherever the caller sees the
+         *     source's tools. `received_sha` must name the text you reviewed; 409 when the source has sent different text
+         *     since.
+         */
+        put: operations["approve_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_put"];
+        post?: never;
+        /**
+         * Revoke Mcp Source Instructions
+         * @description Stop delivering this MCP Source's instructions to the model. The received text stays on record.
+         */
+        delete: operations["revoke_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-sources/{source_id}/introspect": {
         parameters: {
             query?: never;
@@ -6606,7 +6638,8 @@ export interface paths {
          *     ``web_journeys``, ``session_transcripts`` (the transcript files of
          *     the session store, each removed together with the rows derived from it),
          *     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-         *     events), ``telemetry_batches`` (raw OTLP request bodies) and
+         *     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
+         *     (OTLP request bodies the worker failed to process, fixed at 7 days) and
          *     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
@@ -6614,10 +6647,10 @@ export interface paths {
          *     ``run-audit-prune``); admins can also run it on demand.
          *
          *     Every trail's window comes from ``retention.<trail>_days`` in
-         *     ``instance.yaml``, except two: ``client_sessions`` follows
-         *     ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
-         *     at 7 days and always runs. A configured window defaults to 0 (keep
-         *     forever) — nothing is pruned until an admin explicitly sets one — except
+         *     ``instance.yaml``, except ``client_sessions``, which follows
+         *     ``retention.session_transcripts_days``, and ``telemetry_batches`` and
+         *     ``otlp_inbox``, which are fixed at 7 days and always run. A configured
+         *     window defaults to 0 (keep forever) — nothing is pruned until an admin explicitly sets one — except
          *     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
          *     never content or a user id, so a bounded default is the safer one.
          *     ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
@@ -9835,6 +9868,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prune Excluded Facts
+         * @description Remove the fact-graph evidence of documents this connection's
+         *     ``exclude_paths`` now keeps out of fact extraction, in bounded chunks.
+         *
+         *     Each call deletes the claims of up to ``max_files`` excluded files that
+         *     still carry claims. Once none are left, each call instead removes up to
+         *     ``sweep_limit`` edges and nodes left with no evidence, using the same
+         *     rule and 15-minute grace period as the end-of-pass orphan sweep. Call it
+         *     repeatedly until ``done`` is true; ``agnes admin sharepoint
+         *     facts-prune-excluded`` does that loop. ``dry_run`` returns the counts
+         *     (``files_excluded``, ``files_with_claims``, ``claims``) and writes
+         *     nothing. A collection another SharePoint connection also routes into is
+         *     left alone, because its claims may come from that connection's passes.
+         *
+         *     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
+         *     is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
+         *     ``exclude_paths``; ``409 facts_extraction_running`` while a
+         *     facts-extraction pass runs for it and ``409 facts_batch_in_flight`` while
+         *     any of its documents sit in a submitted batch, so no extraction result
+         *     can land after the prune.
+         */
+        post: operations["prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims": {
         parameters: {
             query?: never;
@@ -12277,7 +12348,7 @@ export interface paths {
         };
         /**
          * Ingest Status
-         * @description Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities.
+         * @description Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities, and the inbox of batches stored but not yet processed.
          */
         get: operations["ingest_status_api_admin_telemetry_ingest_get"];
         put?: never;
@@ -13852,12 +13923,15 @@ export interface paths {
          * Assist Message
          * @description Send what the person typed in the composer and let Agnes decide what to do with it.
          *
-         *     The message, the text of the whole document without code, diagrams, link
-         *     targets and image contents, and the selection if any are sent to the
-         *     configured model. The answer is a reply, a rewrite of the selection, new
-         *     text to insert, or a diagram. Nothing is written: the proposal comes back
-         *     for the person to accept in the editor. A diagram costs a second turn.
-         *     Held against the person's daily limit like any assistant turn.
+         *     The message, the document and the selection if any are sent to the
+         *     configured model. With document_snapshot the document is flat text without
+         *     code, diagrams, link targets and image contents; with blocks it is every
+         *     top-level block as Markdown, link and image addresses included, and the
+         *     answer can also be an edit that moves, deletes, replaces or inserts blocks.
+         *     The answer is a reply, a rewrite of the selection, new text to insert, a
+         *     diagram or an edit. Nothing is written: the proposal comes back for the
+         *     person to accept in the editor. A diagram costs a second turn. Held
+         *     against the person's daily limit like any assistant turn.
          */
         post: operations["assist_message_api_artifacts_working_copies__working_copy_id__assist_message_post"];
         delete?: never;
@@ -21578,6 +21652,27 @@ export interface paths {
          * @description Authorization-code redemption: the upstream AS redirects the browser here after authorize or decline.
          */
         get: operations["oauth_connect_callback_api_mcp_oauth_client_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/passthrough/instructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Passthrough Instructions
+         * @description The instructions admins approved for the MCP Sources whose tools ``GET /tools`` lists to this caller, as
+         *     one block the stdio MCP server (``agnes mcp``) adds to its own server instructions.
+         */
+        get: operations["list_passthrough_instructions_api_mcp_passthrough_instructions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -31499,6 +31594,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workflow-triggers/{artifact_id}/fire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fire Workflow Trigger
+         * @description Receive one signed delivery and start a live run of the workflow. The answer is a status and a run id, never the run's output.
+         */
+        post: operations["fire_workflow_trigger_api_v1_workflow_triggers__artifact_id__fire_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/catalog": {
         parameters: {
             query?: never;
@@ -31866,6 +31981,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Approval
+         * @description One workflow approval, for the person it was asked of, or for the owner or an active deputy of an owner-routed one. It needs no access to the workflow itself.
+         */
+        get: operations["show_approval_api_workflow_approvals__approval_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-approvals/{approval_id}/decision": {
         parameters: {
             query?: never;
@@ -32222,6 +32357,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/event-webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Event Webhook
+         * @description The address that receives this workflow's run events and how its deliveries are going. The owner only; the signing secret is never shown again.
+         */
+        get: operations["show_event_webhook_api_workflows__artifact_id__event_webhook_get"];
+        /**
+         * Set Event Webhook
+         * @description Set the HTTPS address that receives run events (started, waiting, finished) and get a new signing secret, shown once. Events still queued for the old address are dropped. The owner only.
+         */
+        put: operations["set_event_webhook_api_workflows__artifact_id__event_webhook_put"];
+        post?: never;
+        /**
+         * Remove Event Webhook
+         * @description Stop sending run events. Events still queued are dropped. The owner only.
+         */
+        delete: operations["remove_event_webhook_api_workflows__artifact_id__event_webhook_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/event-webhook/reenable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reenable Event Webhook
+         * @description Turn deliveries back on after they were stopped by repeated failures. The owner only.
+         */
+        post: operations["reenable_event_webhook_api_workflows__artifact_id__event_webhook_reenable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/event-webhook/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Event Webhook Secret
+         * @description Replace the signing secret and show the new one once. The owner only.
+         */
+        post: operations["rotate_event_webhook_secret_api_workflows__artifact_id__event_webhook_rotate_secret_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/handover": {
         parameters: {
             query?: never;
@@ -32362,6 +32565,54 @@ export interface paths {
          * @description Save a new version of a workflow. An Editor writes it; activating a version is a separate, owner-only step.
          */
         post: operations["add_version_api_workflows__artifact_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/webhook-trigger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Webhook Trigger
+         * @description Whether this workflow can be started by a signed webhook, where to send it and how deliveries went. The owner only; the secret is never shown again.
+         */
+        get: operations["show_webhook_trigger_api_workflows__artifact_id__webhook_trigger_get"];
+        /**
+         * Arm Webhook Trigger
+         * @description Arm the webhook trigger and get its signing secret, shown once. Arming again replaces the secret. The owner only, from a signed-in session.
+         */
+        put: operations["arm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_put"];
+        post?: never;
+        /**
+         * Disarm Webhook Trigger
+         * @description Stop accepting webhook deliveries. Runs already started continue. The owner only, from a signed-in session.
+         */
+        delete: operations["disarm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Webhook Trigger Secret
+         * @description Replace the signing secret and show the new one once. The owner only, from a signed-in session.
+         */
+        post: operations["rotate_webhook_trigger_secret_api_workflows__artifact_id__webhook_trigger_rotate_secret_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35509,6 +35760,26 @@ export interface components {
             /** Ts */
             ts: string;
         };
+        /** ActivityOut */
+        ActivityOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Attempts */
+            attempts?: number | null;
+            /** Branch */
+            branch?: string | null;
+            /** Kind */
+            kind: string;
+            /** Run Id */
+            run_id: string;
+            /** State */
+            state?: string | null;
+            /** Step Path */
+            step_path?: string | null;
+        };
         /** ActivityPrompts */
         ActivityPrompts: {
             /** Per Session */
@@ -37674,6 +37945,69 @@ export interface components {
              */
             decision?: string | null;
         };
+        /** ApprovalDetail */
+        ApprovalDetail: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /**
+             * Content
+             * @description The exact destination, payload and evidence digests; null when the content cannot be verified.
+             */
+            content?: {
+                [key: string]: unknown;
+            } | null;
+            /** Contract */
+            contract?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Evidence Digest */
+            evidence_digest: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Owner Routed */
+            owner_routed: boolean;
+            /** Payload Hash */
+            payload_hash: string;
+            /** Policy */
+            policy: string;
+            /** Policy Digest */
+            policy_digest: string;
+            /**
+             * Reason Required
+             * @description True when rejecting needs a reason, because the action sits inside a rework block that repeats with it.
+             * @default false
+             */
+            reason_required: boolean;
+            /** Run Id */
+            run_id?: string | null;
+            /** Stage */
+            stage: number;
+            /**
+             * State
+             * @description pending, approved, consumed, denied, expired or cancelled; a pending approval past its deadline reads expired.
+             */
+            state: string;
+            /** Step */
+            step?: string | null;
+            /**
+             * Workflow Title
+             * @description The workflow's title, shown even to a reader without access to the workflow.
+             */
+            workflow_title?: string | null;
+            /**
+             * Workflow Url
+             * @description Where the reader may open the workflow; null when they have no access to it.
+             */
+            workflow_url?: string | null;
+        };
         /** ApprovalFinding */
         ApprovalFinding: {
             /** Code */
@@ -37718,6 +38052,12 @@ export interface components {
             policy: string;
             /** Policy Digest */
             policy_digest: string;
+            /**
+             * Reason Required
+             * @description True when rejecting needs a reason, because the action sits inside a rework block that repeats with it.
+             * @default false
+             */
+            reason_required: boolean;
             /** Run Id */
             run_id?: string | null;
             /** Stage */
@@ -37753,6 +38093,11 @@ export interface components {
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Warnings */
             warnings: string[];
+        };
+        /** ApproveInstructionsRequest */
+        ApproveInstructionsRequest: {
+            /** Received Sha */
+            received_sha: string;
         };
         /** ArchiveSessionBody */
         ArchiveSessionBody: {
@@ -46021,7 +46366,10 @@ export interface components {
              * @description The payload_hash of the content you reviewed; a mismatch is refused.
              */
             payload_hash: string;
-            /** Reason */
+            /**
+             * Reason
+             * @description Why you reject it. Required when the item says reason_required; a rework block repeats with it.
+             */
             reason?: string | null;
         };
         /** DecisionCreate */
@@ -47287,6 +47635,29 @@ export interface components {
             /** Tone */
             tone?: string | null;
         };
+        /** EditOperation */
+        EditOperation: {
+            /**
+             * After
+             * @description For move and insert, the block to place the content after; -1 is the top. Null otherwise.
+             */
+            after?: number | null;
+            /**
+             * Block
+             * @description The block moved, deleted or replaced; null for insert.
+             */
+            block?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "move" | "delete" | "replace" | "insert";
+            /**
+             * Markdown
+             * @description The new Markdown for replace and insert.
+             */
+            markdown?: string | null;
+        };
         /** EffectiveAccessItem */
         EffectiveAccessItem: {
             /** Href */
@@ -47717,6 +48088,133 @@ export interface components {
             login: string;
             /** Ok */
             ok: boolean;
+        };
+        /** EventWebhookOut */
+        EventWebhookOut: {
+            /**
+             * Configured
+             * @description False when this workflow has no event address; the other fields are empty.
+             */
+            configured: boolean;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /**
+             * Dead
+             * @description Events given up on after eight failed attempts.
+             * @default 0
+             */
+            dead: number;
+            /**
+             * Delivered
+             * @default 0
+             */
+            delivered: number;
+            /** Disabled At */
+            disabled_at?: string | null;
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /**
+             * Enabled
+             * @description False after repeated failed deliveries until the owner re-enables it.
+             */
+            enabled?: boolean | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /**
+             * Last Error
+             * @description url_refused, request_failed or http_<status>.
+             */
+            last_error?: string | null;
+            /**
+             * Last Status
+             * @description The HTTP status of the last attempt, when it got one.
+             */
+            last_status?: number | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /** Url */
+            url?: string | null;
+        };
+        /** EventWebhookPut */
+        EventWebhookPut: {
+            /**
+             * Url
+             * @description The HTTPS address that receives the events. It must resolve to a public address.
+             */
+            url: string;
+        };
+        /** EventWebhookSecretOut */
+        EventWebhookSecretOut: {
+            /**
+             * Configured
+             * @description False when this workflow has no event address; the other fields are empty.
+             */
+            configured: boolean;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /**
+             * Dead
+             * @description Events given up on after eight failed attempts.
+             * @default 0
+             */
+            dead: number;
+            /**
+             * Delivered
+             * @default 0
+             */
+            delivered: number;
+            /** Disabled At */
+            disabled_at?: string | null;
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /**
+             * Enabled
+             * @description False after repeated failed deliveries until the owner re-enables it.
+             */
+            enabled?: boolean | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /**
+             * Last Error
+             * @description url_refused, request_failed or http_<status>.
+             */
+            last_error?: string | null;
+            /**
+             * Last Status
+             * @description The HTTP status of the last attempt, when it got one.
+             */
+            last_status?: number | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /**
+             * Secret
+             * @description The signing secret. Shown this once; save it now.
+             */
+            secret: string;
+            /** Url */
+            url?: string | null;
         };
         /** ExecutionPolicyOut */
         ExecutionPolicyOut: {
@@ -48385,6 +48883,8 @@ export interface components {
         FactsConfigPatch: {
             /** Cache User Turn */
             cache_user_turn?: boolean | null;
+            /** Exclude Paths */
+            exclude_paths?: string[] | null;
             /** Provider */
             provider?: string | null;
             /** Retry Mode */
@@ -48412,6 +48912,71 @@ export interface components {
              * @description Hard ceiling for this one run, seconds (0 = unbounded). Its OWN budget — see connectors.sharepoint.facts_extraction.run_standalone_facts_extraction's docstring for why this is never the crawl's extraction.timeout_s.
              */
             timeout_s?: number | null;
+        };
+        /**
+         * FactsPruneExcludedRequest
+         * @description Body for ``POST …/facts/prune-excluded``. ``dry_run`` counts without
+         *     writing; ``max_files`` bounds how many files' claims one call deletes;
+         *     ``sweep_limit`` bounds how many orphaned edges and nodes one call
+         *     removes once no excluded file has claims left.
+         */
+        FactsPruneExcludedRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Max Files
+             * @default 2000
+             */
+            max_files: number;
+            /**
+             * Sweep Limit
+             * @default 20000
+             */
+            sweep_limit: number;
+        };
+        /**
+         * FactsPruneExcludedResult
+         * @description What one ``POST …/facts/prune-excluded`` call found and did. A dry
+         *     run reports ``files_excluded``, ``files_with_claims`` and ``claims``; a
+         *     real call reports what it deleted and swept and whether it is ``done``.
+         *     ``shared_collections_skipped`` counts collections another connection
+         *     also routes into, which a prune leaves alone.
+         */
+        FactsPruneExcludedResult: {
+            /** Claims */
+            claims?: number | null;
+            /** Claims Deleted */
+            claims_deleted?: number | null;
+            /** Connection Id */
+            connection_id?: string | null;
+            /** Done */
+            done?: boolean | null;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Edges Swept */
+            edges_swept?: number | null;
+            /** Files Excluded */
+            files_excluded?: number | null;
+            /** Files Pruned */
+            files_pruned?: number | null;
+            /** Files With Claims */
+            files_with_claims?: number | null;
+            /** More Files */
+            more_files?: boolean | null;
+            /** Nodes Swept */
+            nodes_swept?: number | null;
+            /** Patterns */
+            patterns: number;
+            /**
+             * Shared Collections Skipped
+             * @default 0
+             */
+            shared_collections_skipped: number;
+            /** Sweep Skipped */
+            sweep_skipped?: boolean | null;
         };
         /**
          * FactsResetNoClaimsRequest
@@ -50480,6 +51045,23 @@ export interface components {
              */
             upgraded?: string[];
         };
+        /** InboxStatus */
+        InboxStatus: {
+            /** Failed */
+            failed: {
+                [key: string]: number;
+            };
+            /** Newest Pending At */
+            newest_pending_at: string | null;
+            /** Oldest Pending Age Seconds */
+            oldest_pending_age_seconds: number | null;
+            /** Oldest Pending At */
+            oldest_pending_at: string | null;
+            /** Pending Bytes */
+            pending_bytes: number;
+            /** Pending Rows */
+            pending_rows: number;
+        };
         /** IngestStatusResponse */
         IngestStatusResponse: {
             /** Batches Last 24H */
@@ -50489,9 +51071,12 @@ export interface components {
             /** Duplicate Summaries */
             duplicate_summaries: number;
             identities: components["schemas"]["IdentityCounts"];
+            inbox: components["schemas"]["InboxStatus"];
             /** Last Received At */
             last_received_at: string | null;
             sessions: components["schemas"]["SessionCounts"];
+            /** Store First */
+            store_first: boolean;
             /** Unassigned Sessions */
             unassigned_sessions: number;
         };
@@ -52911,6 +53496,7 @@ export interface components {
             has_vault_secret: boolean;
             /** Id */
             id: string;
+            instructions?: components["schemas"]["MCPSourceInstructions"] | null;
             last_check?: components["schemas"]["MCPSourceLastCheck"];
             /** Name */
             name?: string | null;
@@ -52979,6 +53565,65 @@ export interface components {
             skipped_disabled: number;
             /** Total */
             total: number;
+        };
+        /**
+         * MCPSourceInstructions
+         * @description What an MCP Source's server sent as its instructions at the last connection that changed them, and which
+         *     text an admin approved for delivery to the model.
+         */
+        MCPSourceInstructions: {
+            /**
+             * Approved
+             * @default false
+             */
+            approved: boolean;
+            /** Approved At */
+            approved_at?: string | null;
+            /** Approved By */
+            approved_by?: string | null;
+            /**
+             * Approved Is Current
+             * @default false
+             */
+            approved_is_current: boolean;
+            /** Approved Text */
+            approved_text?: string | null;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /**
+             * Limit Chars
+             * @default 0
+             */
+            limit_chars: number;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Received
+             * @default false
+             */
+            received: boolean;
+            /** Received At */
+            received_at?: string | null;
+            /**
+             * Received Chars
+             * @default 0
+             */
+            received_chars: number;
+            /** Received Sha */
+            received_sha?: string | null;
+            /**
+             * Received Text
+             * @default
+             */
+            received_text: string;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /** MCPSourceIntrospection */
         MCPSourceIntrospection: {
@@ -55534,6 +56179,14 @@ export interface components {
             /** Into Id */
             into_id: string;
         };
+        /** MessageEdit */
+        MessageEdit: {
+            /**
+             * Operations
+             * @description Changes addressed by block index in the request's blocks, checked on the server.
+             */
+            operations: components["schemas"]["EditOperation"][];
+        };
         /** MessageFile */
         MessageFile: {
             /** Name */
@@ -55567,11 +56220,17 @@ export interface components {
              */
             base_revision: number;
             /**
+             * Blocks
+             * @description Every top-level block of the document in order, position = index, empty paragraphs included. Over 16000 characters of text it is refused before any model call. Link and image addresses are part of the Markdown and are sent to the model. Send this or document_snapshot.
+             */
+            blocks?: components["schemas"]["OutlineBlock"][] | null;
+            /**
              * Conversation Generation
              * @description The generation of the saved conversation the editor holds, from GET /assist/chat. The turn is saved only while it equals the stored generation; omitted, the turn is answered but not saved.
              */
             conversation_generation?: number | null;
-            document_snapshot: components["schemas"]["DocumentSnapshot"];
+            /** @description The document as flat text. Send this or blocks; blocks allows edits to any part. */
+            document_snapshot?: components["schemas"]["DocumentSnapshot"] | null;
             /**
              * History
              * @description Earlier turns about this selection when a rewrite proposal is open, oldest first; needs selection, which must be the original text. At most 6 turns and 60000 characters; untrusted input.
@@ -55656,6 +56315,8 @@ export interface components {
              * @enum {string}
              */
             charged: "settled" | "unknown";
+            /** @description Set for kind edit: the changes to the document. */
+            edit?: components["schemas"]["MessageEdit"] | null;
             /**
              * Figure Html
              * @description Set for kind diagram: the sanitised figure.
@@ -55667,7 +56328,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary";
+            kind: "reply" | "rewrite" | "insert" | "diagram" | "summary" | "edit";
             /** @description Set for kind rewrite. */
             operation?: components["schemas"]["AssistOperation"] | null;
             /**
@@ -57325,6 +57986,29 @@ export interface components {
             /** Share */
             share: number;
         };
+        /** OutlineBlock */
+        OutlineBlock: {
+            /**
+             * Label
+             * @description A label with a short excerpt of what the block holds. Required when not replaceable.
+             */
+            label?: string | null;
+            /**
+             * Markdown
+             * @description The block as Markdown. Required when replaceable.
+             */
+            markdown?: string | null;
+            /**
+             * Replaceable
+             * @description True when the editor can rewrite the block from Markdown; false for drawings, embedded HTML, rules and anything holding an inline image.
+             */
+            replaceable: boolean;
+            /**
+             * Type
+             * @description The kind of block: paragraph, heading, list, table, drawing, and so on.
+             */
+            type: string;
+        };
         /** OverviewDelivery */
         OverviewDelivery: {
             /** Auto People */
@@ -57547,6 +58231,17 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /**
+         * PassthroughInstructionsDTO
+         * @description The approved MCP Source instructions for the sources whose tools the caller sees, composed.
+         */
+        PassthroughInstructionsDTO: {
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
         };
         /**
          * PassthroughToolDTO
@@ -58970,6 +59665,17 @@ export interface components {
             bot_username?: string | null;
             /** Linked */
             linked: boolean;
+        };
+        /** ProgressOut */
+        ProgressOut: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Current */
+            current: string[];
+            /** Finished */
+            finished: number;
         };
         /**
          * ProjectionMapRequest
@@ -60908,6 +61614,17 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** RunBudgetOut */
+        RunBudgetOut: {
+            /** Accounted Usd */
+            accounted_usd: string;
+            /** Includes Reserved */
+            includes_reserved: boolean;
+            /** Reserved Usd */
+            reserved_usd: string;
+            /** Settled Usd */
+            settled_usd: string;
+        };
         /** RunCard */
         RunCard: {
             /** Body */
@@ -61005,6 +61722,65 @@ export interface components {
             /** Topic Title */
             topic_title?: string | null;
         };
+        /** RunConsoleDetailOut */
+        RunConsoleDetailOut: {
+            /** Activity */
+            activity: components["schemas"]["ActivityOut"][];
+            /**
+             * Activity Truncated
+             * @default false
+             */
+            activity_truncated: boolean;
+            budget: components["schemas"]["RunBudgetOut"];
+            /** Definition */
+            definition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Definition Version */
+            definition_version?: number | null;
+            /** Initiator Name */
+            initiator_name?: string | null;
+            progress: components["schemas"]["ProgressOut"];
+        };
+        /** RunConsoleOut */
+        RunConsoleOut: {
+            /** Activation Id */
+            activation_id: string;
+            /** Artifact Id */
+            artifact_id: string;
+            budget?: components["schemas"]["RunBudgetOut"] | null;
+            /** Cancel Requested At */
+            cancel_requested_at?: string | null;
+            /** Created */
+            created?: boolean | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Initiator Name */
+            initiator_name?: string | null;
+            /** Initiator User Id */
+            initiator_user_id?: string | null;
+            /** Mode */
+            mode: string;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Seeded From Run Id */
+            seeded_from_run_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state: string;
+            /** Trigger Kind */
+            trigger_kind: string;
+        };
         /** RunConversationResponse */
         RunConversationResponse: {
             /** Live */
@@ -61023,8 +61799,9 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
-        /** RunDetailOut */
-        RunDetailOut: {
+        /** RunDetailConsoleOut */
+        RunDetailConsoleOut: {
+            console?: components["schemas"]["RunConsoleDetailOut"] | null;
             /** Invocations */
             invocations: {
                 [key: string]: unknown;
@@ -61064,10 +61841,21 @@ export interface components {
             /** Label */
             label: string;
         };
-        /** RunListOut */
-        RunListOut: {
+        /** RunListConsoleOut */
+        RunListConsoleOut: {
             /** Data */
-            data: components["schemas"]["RunOut"][];
+            data: components["schemas"]["RunConsoleOut"][];
+            next_schedule?: components["schemas"]["RunNextScheduleOut"] | null;
+        };
+        /** RunNextScheduleOut */
+        RunNextScheduleOut: {
+            /** Next At */
+            next_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "due" | "paused" | "inactive" | "previous_open";
         };
         /**
          * RunNowOut
@@ -69945,6 +70733,20 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** WebhookFireOut */
+        WebhookFireOut: {
+            /**
+             * Run Id
+             * @description The run the call started, or the earlier run for a duplicate.
+             */
+            run_id?: string | null;
+            /**
+             * Status
+             * @description accepted started a run, duplicate repeats an earlier call, ignored was dropped.
+             * @enum {string}
+             */
+            status: "accepted" | "duplicate" | "ignored";
+        };
         /** WebhookSecretStatus */
         WebhookSecretStatus: {
             /** Has Secret */
@@ -69961,6 +70763,133 @@ export interface components {
              * @description The receiver to try — it need not be a saved webhook yet.
              */
             url: string;
+        };
+        /** WebhookTriggerOut */
+        WebhookTriggerOut: {
+            /**
+             * Accepted 24H
+             * @default 0
+             */
+            accepted_24h: number;
+            /**
+             * Armed
+             * @description False when this workflow has no webhook trigger; the other fields are empty.
+             */
+            armed: boolean;
+            /** Armed At */
+            armed_at?: string | null;
+            /**
+             * Declared
+             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @default false
+             */
+            declared: boolean;
+            /** Fire Url */
+            fire_url?: string | null;
+            /**
+             * Ignored 24H
+             * @default 0
+             */
+            ignored_24h: number;
+            /** Last Delivery At */
+            last_delivery_at?: string | null;
+            /** Max Concurrent Runs */
+            max_concurrent_runs?: number | null;
+            /** Provider */
+            provider?: string | null;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
+            /**
+             * Rate Limited 24H
+             * @default 0
+             */
+            rate_limited_24h: number;
+            /**
+             * Rejected 24H
+             * @default 0
+             */
+            rejected_24h: number;
+        };
+        /** WebhookTriggerPut */
+        WebhookTriggerPut: {
+            /**
+             * Max Concurrent Runs
+             * @default 3
+             */
+            max_concurrent_runs: number;
+            /**
+             * Provider
+             * @description How deliveries are signed: agnes, github or linear.
+             * @default agnes
+             * @enum {string}
+             */
+            provider: "agnes" | "github" | "linear";
+            /**
+             * Rate Limit Per Hour
+             * @default 60
+             */
+            rate_limit_per_hour: number;
+            /**
+             * Secret
+             * @description The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.
+             */
+            secret?: string | null;
+        };
+        /** WebhookTriggerRotate */
+        WebhookTriggerRotate: {
+            /** Secret */
+            secret?: string | null;
+        };
+        /** WebhookTriggerSecretOut */
+        WebhookTriggerSecretOut: {
+            /**
+             * Accepted 24H
+             * @default 0
+             */
+            accepted_24h: number;
+            /**
+             * Armed
+             * @description False when this workflow has no webhook trigger; the other fields are empty.
+             */
+            armed: boolean;
+            /** Armed At */
+            armed_at?: string | null;
+            /**
+             * Declared
+             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @default false
+             */
+            declared: boolean;
+            /** Fire Url */
+            fire_url?: string | null;
+            /**
+             * Ignored 24H
+             * @default 0
+             */
+            ignored_24h: number;
+            /** Last Delivery At */
+            last_delivery_at?: string | null;
+            /** Max Concurrent Runs */
+            max_concurrent_runs?: number | null;
+            /** Provider */
+            provider?: string | null;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
+            /**
+             * Rate Limited 24H
+             * @default 0
+             */
+            rate_limited_24h: number;
+            /**
+             * Rejected 24H
+             * @default 0
+             */
+            rejected_24h: number;
+            /**
+             * Secret
+             * @description The signing secret, shown this once; empty when you supplied it yourself.
+             */
+            secret?: string | null;
         };
         /** WhatsNewEntryModel */
         WhatsNewEntryModel: {
@@ -70358,6 +71287,11 @@ export interface components {
             artifact_status?: string | null;
             /** Authority Epoch */
             authority_epoch: number;
+            /**
+             * Can Manage
+             * @default false
+             */
+            can_manage: boolean;
             /**
              * Deputy View
              * @default false
@@ -80058,6 +80992,149 @@ export interface operations {
             path: {
                 source_id: string;
                 group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPSourceInstructions"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveInstructionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPSourceInstructions"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_mcp_source_instructions_api_admin_mcp_sources__source_id__instructions_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
             };
             cookie?: never;
         };
@@ -91412,6 +92489,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FactsPruneExcludedRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactsPruneExcludedResult"];
                 };
             };
             /** @description Not authenticated */
@@ -114510,6 +115638,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_passthrough_instructions_api_mcp_passthrough_instructions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassthroughInstructionsDTO"];
                 };
             };
             /** @description Not authenticated */
@@ -137769,6 +138942,37 @@ export interface operations {
             };
         };
     };
+    fire_workflow_trigger_api_v1_workflow_triggers__artifact_id__fire_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookFireOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     catalog_api_v2_catalog_get: {
         parameters: {
             query?: never;
@@ -138512,6 +139716,53 @@ export interface operations {
             };
         };
     };
+    show_approval_api_workflow_approvals__approval_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     decide_approval_api_workflow_approvals__approval_id__decision_post: {
         parameters: {
             query?: never;
@@ -138582,7 +139833,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunDetailOut"];
+                    "application/json": components["schemas"]["RunDetailConsoleOut"];
                 };
             };
             /** @description Not authenticated */
@@ -139532,6 +140783,243 @@ export interface operations {
             };
         };
     };
+    show_event_webhook_api_workflows__artifact_id__event_webhook_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_event_webhook_api_workflows__artifact_id__event_webhook_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventWebhookPut"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_event_webhook_api_workflows__artifact_id__event_webhook_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reenable_event_webhook_api_workflows__artifact_id__event_webhook_reenable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_event_webhook_secret_api_workflows__artifact_id__event_webhook_rotate_secret_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     handover_api_workflows__artifact_id__handover_post: {
         parameters: {
             query?: never;
@@ -139751,7 +141239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunListOut"];
+                    "application/json": components["schemas"]["RunListConsoleOut"];
                 };
             };
             /** @description Not authenticated */
@@ -139899,6 +141387,200 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowSaved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_webhook_trigger_api_workflows__artifact_id__webhook_trigger_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    arm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookTriggerPut"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disarm_webhook_trigger_api_workflows__artifact_id__webhook_trigger_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_webhook_trigger_secret_api_workflows__artifact_id__webhook_trigger_rotate_secret_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WebhookTriggerRotate"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTriggerSecretOut"];
                 };
             };
             /** @description Not authenticated */

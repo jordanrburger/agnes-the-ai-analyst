@@ -653,6 +653,7 @@ from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.admin_mcp import router as admin_mcp_router
 from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
+from app.api.admin_mcp_source_instructions import router as admin_mcp_source_instructions_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
@@ -712,6 +713,9 @@ from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.workflow_approvals import router as workflow_approvals_router
 from app.api.workflow_tasks import router as workflow_tasks_router
+from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
+from app.api.workflow_triggers import public_router as workflow_triggers_public_router
+from app.api.workflow_triggers import router as workflow_triggers_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
@@ -3871,6 +3875,7 @@ def create_app() -> FastAPI:
     app.include_router(data_packages_router)
     app.include_router(admin_mcp_router)
     app.include_router(admin_mcp_member_access_router)
+    app.include_router(admin_mcp_source_instructions_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_wallet_secrets_router)
@@ -4041,6 +4046,9 @@ def create_app() -> FastAPI:
     app.include_router(workflow_approvals_router)
     app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
+    app.include_router(workflow_event_webhooks_router)
+    app.include_router(workflow_triggers_router)
+    app.include_router(workflow_triggers_public_router)
     app.include_router(workflows_authority_router)
     app.include_router(workflows_safety_router)
     app.include_router(workflows_bpmn_router)
@@ -4496,6 +4504,15 @@ def create_app() -> FastAPI:
             },
         )
 
+    from src.agents_managed import ManagedAgentError
+
+    @app.exception_handler(ManagedAgentError)
+    async def _managed_agent_handler(request, exc: ManagedAgentError):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": {"code": "agent_managed", "message": str(exc)}},
+        )
+
     from src.source_access.refusals import SourceAccessRefusal
 
     @app.exception_handler(SourceAccessRefusal)
@@ -4817,6 +4834,7 @@ _PUBLIC_API_PATHS = frozenset(
         # agents.inbound_triggers.enabled (404 when off), never a session/PAT
         # (see app/api/agent_triggers.py). It can never answer 403.
         "/api/v1/triggers/{trigger_id}/fire",
+        "/api/v1/workflow-triggers/{artifact_id}/fire",
         "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
         "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}",
     }

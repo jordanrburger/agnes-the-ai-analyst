@@ -1188,7 +1188,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, human tasks, receipts, budget reservations and cross-run event keys. With the workflow_data_reads switch it also holds the agnes.query and agnes.search_collection read actions, whose results reach an agent step as input. Behind the agent_workflows switch; Postgres-only.
+/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, human tasks, receipts, budget reservations and cross-run event keys. An armed workflow also takes signed webhook deliveries from an outside system and starts a live run per accepted delivery, with its own rate limit, open-run cap and 30-day dedupe. With the workflow_data_reads switch it also holds the agnes.query and agnes.search_collection read actions, whose results reach an agent step as input. Behind the agent_workflows switch; Postgres-only.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
@@ -1202,6 +1202,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiQuery` Query API — Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation [in-process]
   - → `apiKnowledgeSearch` Knowledge search — Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope [in-process]
 - Used by:
+  - ← `clientApp` Client application — Signed webhook deliveries that start a live workflow run [HTTPS + HMAC]
   - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — Validates and saves an inert draft version through the normal update path [in-process]
   - ← `spaWorkflows` Workflow pages — Workflows, their versions, readiness, activation, consents, deputies and handover [HTTPS]
@@ -1595,7 +1596,7 @@ Activity timeline and facets, telemetry export, ask (text to SQL) and prune, usa
 
 *Component · Python*
 
-Ingests Claude Code and Codex OTLP logs and traces from analyst machines into client_sessions and backs the admin sessions browser: listing, bounded transcript search, purge of transcripts and derived rows, the conversation-export record builder and validation of telemetry text-to-SQL.
+Ingests Claude Code and Codex OTLP logs and traces from analyst machines into client_sessions (with the otlp_store_first switch on, the request only stores the batch in the telemetry inbox and the worker's ingest lane does the ingest) and backs the admin sessions browser: listing, bounded transcript search, purge of transcripts and derived rows, the conversation-export record builder and validation of telemetry text-to-SQL.
 
 - Uses:
   - → `apiSessionPipeline` Session pipeline — Usage projection and telemetry merge [in-process]
@@ -2237,7 +2238,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
 
 *Component · Python*
 
-Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh lease_token per claim), heartbeat at a third of the lease, reap expired leases and drain on shutdown; a stale slot's late write is rejected by its lease_token. Lanes are heavy, light, agent and extraction, chosen with AGNES_WORKER_LANES; a process that runs extraction also starts an implicit interactive lane for sharepoint-folder-reindex. register_all_kinds holds the handlers for about 50 job kinds; agent_response and agent_run register only where a live ChatManager exists.
+Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh lease_token per claim), heartbeat at a third of the lease, reap expired leases and drain on shutdown; a stale slot's late write is rejected by its lease_token. Lanes are heavy, light, agent, ingest and extraction, chosen with AGNES_WORKER_LANES (the ingest lane runs no jobs: its slots drain the telemetry inbox of OTLP batches stored by the receiver); a process that runs extraction also starts an implicit interactive lane for sharepoint-folder-reindex. register_all_kinds holds the handlers for about 50 job kinds; agent_response and agent_run register only where a live ChatManager exists.
 
 - Uses:
   - → `apiSharepointAccess` SharePoint read scope — Marks SharePoint-origin files and rechecks folder reindex caller access [in-process]
@@ -2260,7 +2261,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiTelemetry` Metrics, logging and debug panels — Claim, failure, duration and running-job metrics [in-process]
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
-  - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
+  - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry, agent-job-deliveries and workflow-event-deliveries jobs [in-process]
   - → `wkPush` Push delivery — push-deliver jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
@@ -2352,7 +2353,7 @@ Per-owner watching of workflow runs behind the agent_workflows switch: the engin
 
 *Component · Python, HTTPS*
 
-One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, artifact watch digests and relays to Slack, Telegram and webhook channels, mention delivery and expiry reminders. A user-supplied URL leaves the instance only through this transport.
+One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, artifact watch digests and relays to Slack, Telegram and webhook channels, mention delivery and expiry reminders. A user-supplied URL leaves the instance only through this transport.
 
 - Uses:
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
@@ -2368,7 +2369,7 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - ← `apiArtifactsSharing` Artifacts sharing — Watch digests and relays [job queue]
   - ← `apiArtifactsSharing` Artifacts sharing — Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test [in-process]
   - ← `gwAgentRuns` Agent runs — Writes webhook and relay deliveries to the outbox when a job ends [job queue]
-  - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
+  - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry, agent-job-deliveries and workflow-event-deliveries jobs [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Slack and Telegram sends of high-importance messages [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Pinned-IP transport for the telemetry export [in-process]
 
@@ -2390,7 +2391,7 @@ The push-deliver job: one APNs push notification per ledger row. At send time it
 
 *Component · Python*
 
-The three product-events worker jobs. product-events-flush claims a batch from the outbox and POSTs it as JSON to the receiver the operator configured (https only, SSRF-guarded, no redirects, backoff, paused after five exhausted batches with one probe an hour); product-events-prune deletes events past retention_days; product-events-backfill rebuilds events from history that predates the day reporting was turned on, under the same deterministic event_id so a re-run adds nothing. The switch gates delivery as well as recording.
+The four product-events worker jobs. product-events-flush claims a batch from the outbox and POSTs it as JSON to the receiver the operator configured (https only, SSRF-guarded, no redirects, backoff, paused after five exhausted batches with one probe an hour); product-events-prune deletes events past retention_days; product-events-unfinished-turns records a chat.answer_ended with outcome not_answered for every chat turn asked more than 30 minutes ago that never produced an answer; product-events-backfill rebuilds events from history that predates the day reporting was turned on, under the same deterministic event_id so a re-run adds nothing. The switch gates delivery as well as recording.
 
 - Uses:
   - → `usageReceiver` Usage receiver — Product events as JSON batches [HTTPS]
@@ -3691,6 +3692,6 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **EVM chain (Base)** — `evmChain`: JSON-RPC node for USDC state and wallet reconciliation. Linked to: `agnes`, `apiWalletPayments`, `wkProductJobs`.
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
-- **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `caddy`, `gwAgentSessions`.
+- **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `apiWorkflows`, `caddy`, `gwAgentSessions`.
 - **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. Linked to: `analyst`, `apns`, `caddy`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`.

@@ -46,7 +46,9 @@ EXCLUDED_FROM_SWEEP = {
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
+    "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis_clustering": "turning it on starts embedding and topic-clustering jobs over the analyzed history",
+    "product_events_unfinished_turns": "has no surface of its own: it only adds events to the product events stream, which is off on the shared instance",
     "wallet": "grants new spending authority and starts an hourly sync of the external x402 catalog",
     "data_app_query_cost": "its surface is a section and a route of one existing hosted app, and the shared instance has none",
     "data_app_discuss_chat": "its surface is a header menu item of one existing hosted app, and the shared instance has none",
@@ -71,10 +73,12 @@ EXCLUDED_FROM_SWEEP = {
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
+    "workflow_rework_loops": "its only surfaces are the validator and the engine of a workflow run, and the shared instance has no activated workflow with a rework block",
     "workflow_email_send": "turning it on lets a workflow send real mail through the instance relay",
     "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
+    "library_xlsm_and_visio": "adds no route; it only widens which file types a Library upload accepts",
 }
 
 
@@ -263,6 +267,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
         surface_needs_on=("artifacts",),
     ),
+    "workflow_shared_agents": SweptFlag(("features", "workflow_shared_agents"), surface_needs_on=("agent_workflows",)),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
@@ -333,6 +338,10 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "personal_memory_capture"),
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
     ),
+    "mcp_source_instructions": SweptFlag(
+        ("features", "mcp_source_instructions"),
+        (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
+    ),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
@@ -340,6 +349,7 @@ SWEEP: dict[str, SweptFlag] = {
             StatusProbe("admin", "/api/admin/telemetry/quiet", (404,), (200,)),
         ),
     ),
+    "otlp_store_first": SweptFlag(("features", "otlp_store_first")),
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),

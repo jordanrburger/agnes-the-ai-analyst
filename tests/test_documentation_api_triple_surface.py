@@ -1383,6 +1383,35 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflows/{artifact_id}/webhook-trigger": (
+        "the owner arms, shows and disarms the signed webhook that starts a workflow with `agnes workflow "
+        "webhook-trigger show|arm|disarm`; no MCP tool, because an agent that could arm an entry point that starts "
+        "runs with the owner's authority, or read where it listens, would be an abuse and exfiltration seam, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/webhook-trigger/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow webhook-trigger rotate`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/webhook-trigger`"
+    ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "public inbound workflow-trigger receiver: system-to-system, admitted by the delivery's signature under the "
+        "workflow's own secret, never a session or PAT; same webhook carve-out class as "
+        "/api/v1/triggers/{trigger_id}/fire. No analyst CLI or MCP analogue, the outside sender is the only caller"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook": (
+        "the owner points a workflow's run events at an outside address with `agnes workflow event-webhook "
+        "set|show|remove`; no MCP tool, because an agent that could redirect where a person's run events are "
+        "delivered would be a data-exfiltration seam, on the same reasoning as the credential-provisioning exemption "
+        "in CONTRIBUTING.md"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/rotate-secret": (
+        "the owner rotates the signing secret with `agnes workflow event-webhook rotate`; no MCP tool, on the same "
+        "reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
+    "/api/workflows/{artifact_id}/event-webhook/reenable": (
+        "the owner turns deliveries back on with `agnes workflow event-webhook reenable`; no MCP tool, on the "
+        "same reasoning as `/api/workflows/{artifact_id}/event-webhook`"
+    ),
     "/api/workflow-tasks/{task_id}": (
         "the page a person opens from their Inbox to answer one task; it shows only what `agnes workflow tasks` "
         "and `workflow_tasks` already list for that person, so there is no separate CLI command or MCP tool"
@@ -1391,6 +1420,11 @@ _EXEMPT: dict[str, str] = {
         "answering a workflow task is done only by the named person in an interactive web session; a token, "
         "an agent or a command line is refused by design, so there is no CLI command or MCP tool "
         "(`agnes workflow tasks` and `workflow_tasks` list what is waiting)"
+    ),
+    "/api/workflow-approvals/{approval_id}": (
+        "the page a person opens from their Inbox to answer one approval; it shows only what "
+        "`agnes workflow approvals` and `workflow_approvals` already list for that person, so there is no "
+        "separate CLI command or MCP tool"
     ),
     "/api/workflow-approvals/{approval_id}/decision": (
         "approving or rejecting a workflow action is done only by a person in an interactive web session; "
@@ -3436,6 +3470,19 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/source-connections/{connection_id}/test": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/mcp-sources/{source_id}/grants": _MCP_SOURCE_GRANT_REASON,
     "/api/admin/mcp-sources/{source_id}/grants/{group_id}": _MCP_SOURCE_GRANT_REASON,
+    "/api/admin/mcp-sources/{source_id}/instructions": (
+        "shows the instructions an MCP source's server sent and approves or revokes "
+        "their delivery to the model. Reachable via `agnes admin mcp source "
+        "instructions show|approve|revoke`; never MCP-exposed, because approving "
+        "text that is then sent to models is a decision for a person, not for a "
+        "model holding an admin token"
+    ),
+    "/api/mcp/passthrough/instructions": (
+        "read by the stdio MCP server (`agnes mcp`, cli/mcp/_dynamic_passthrough.py) "
+        "at startup and added to its own server instructions; the Agnes MCP "
+        "server delivers the same block in its initialize reply, so there is no "
+        "tool or CLI command for a person to call"
+    ),
     "/api/admin/mcp-sources/{source_id}/member-access": (
         "enables an MCP source for groups and grants them every tool it offers, "
         "now and as members connect — an RBAC widening write. Reachable via "
@@ -3998,6 +4045,11 @@ _EXEMPT: dict[str, str] = {
         "but deliberately not MCP-exposed: it mutates per-document extraction "
         "state and can trigger a re-extraction spend on the next pass, an "
         "operator decision no analyst query needs"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": (
+        "admin/ops cleanup that deletes fact-graph evidence of excluded paths — CLI-reachable "
+        "(agnes admin sharepoint facts-prune-excluded) but deliberately not MCP-exposed: a bulk, "
+        "destructive operator decision no analyst query needs"
     ),
     # The config drawer's "Preview redaction" panel: paste a sample, see what
     # the anonymizer would do to it before a crawl runs over thousands of

@@ -134,6 +134,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
+
 logger = logging.getLogger(__name__)
 
 #: Characters of document text sent in one call. Above this the tail is
@@ -3063,25 +3065,6 @@ def _bound_failures_for_retry(
 # --------------------------------------------------------------------------
 
 
-def collection_ids_for(connection: Dict[str, Any]) -> List[str]:
-    """The collections this connection's confirmed scopes route into.
-
-    Same definition ``connectors.sharepoint.crawler._confirmed_scopes``
-    uses — a scope with no ``collection_id`` has nowhere to put documents,
-    so it has no documents to extract from either.
-    """
-    scopes = (connection.get("config") or {}).get("scopes")
-    if not isinstance(scopes, list):
-        return []
-    out: List[str] = []
-    for scope in scopes:
-        if isinstance(scope, dict) and scope.get("source_scope_id") and scope.get("collection_id"):
-            collection_id = str(scope["collection_id"])
-            if collection_id not in out:
-                out.append(collection_id)
-    return out
-
-
 def anonymize_marked_collection_ids(connection: Dict[str, Any]) -> set:
     """Collections this connection's wizard marked ``anonymize``.
 
@@ -3148,6 +3131,7 @@ class _Report:
         self.docs_skipped_tabular = 0
         self.docs_skipped_no_text = 0
         self.docs_skipped_not_indexed = 0
+        self.docs_skipped_excluded = 0
         #: A document skipped OUTRIGHT — never sent to the model at all —
         #: because :func:`_looks_garbled` classified its text as binary/
         #: decode-garbage (an xlsx-conversion "symbol soup", the live
@@ -3292,7 +3276,7 @@ class _Report:
         pass (where it is simply unused), the same "resolved regardless of
         whether it matters" posture ``transport`` already takes.
         """
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         elapsed = max(time.monotonic() - self.started, 1e-6)
         priced = dict(usage)
@@ -3302,13 +3286,13 @@ class _Report:
             field: int(usage.get(field, 0)) - int(batch_usage.get(field, 0))
             for field in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         }
-        cost = cost_usd(
+        cost = aggregate_cost_usd(
             model=model,
             input_tokens=sync_portion["input_tokens"],
             output_tokens=sync_portion["output_tokens"],
             cache_read_tokens=sync_portion["cache_read_input_tokens"],
             cache_creation_tokens=sync_portion["cache_creation_input_tokens"],
-        ) + cost_usd(
+        ) + aggregate_cost_usd(
             model=model,
             input_tokens=batch_usage.get("input_tokens", 0),
             output_tokens=batch_usage.get("output_tokens", 0),
@@ -3344,6 +3328,7 @@ class _Report:
             "docs_skipped_tabular": self.docs_skipped_tabular,
             "docs_skipped_no_text": self.docs_skipped_no_text,
             "docs_skipped_not_indexed": self.docs_skipped_not_indexed,
+            "docs_skipped_excluded": self.docs_skipped_excluded,
             "docs_skipped_garbled_text": self.docs_skipped_garbled_text,
             "docs_skipped_too_large_tabular": self.docs_skipped_too_large_tabular,
             "docs_truncated": self.docs_truncated,
@@ -3912,7 +3897,8 @@ def _plan_documents(
     pass nothing to skip.
     """
     for collection_id in collection_ids_for(connection):
-        for file_row in files_repo.list_for_corpus(collection_id):
+        rows = files_repo.list_for_corpus(collection_id)
+        for file_row in included_files(rows, connection, report, partition, docs_state):
             file_id = str(file_row["id"])
             if partition is not None and partition[1] > 1 and _partition_of(file_id, partition[1]) != partition[0]:
                 continue
@@ -6316,7 +6302,8 @@ def count_pending_documents(connection_id: str) -> int:
     sources_repo = corpus_file_sources_repo()
 
     pending = 0
-    for row in sources_repo.pending_extraction_candidates(collection_ids_for(connection)):
+    corpus_ids = collection_ids_for(connection)
+    for row in sources_repo.pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)):
         file_id = str(row["file_id"])
         entry = docs_state.get(file_id)
         if isinstance(entry, dict) and entry.get("status") in _TERMINAL_SKIP_STATUSES:

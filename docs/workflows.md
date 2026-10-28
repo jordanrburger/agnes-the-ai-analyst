@@ -52,7 +52,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | Part | Meaning |
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
-| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>` |
+| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes) or `cron <5 fields>`, or `webhook: true` (a signed call from outside starts a run once the owner arms it) |
 | `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`) or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
@@ -66,6 +66,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | step `workflow` | Another workflow of the same owner, pinned by `digest` |
 | step `by` | Dedupe by a business-event key (`by`, `scope: workflow`) |
 | control `switch`, `fork`, `for`, `do` | Cases with `when` and a `default`; 2 to 8 fixed branches joined when all finish; a loop with a required `max_iterations` (at most 20) |
+| control `rework` | A block that starts again from its first step when an approval inside it is rejected: `rework: {max_repeats: 1-5, do: [steps]}`. Behind `workflow_rework_loops`, see [Rework loops](#rework-loops) |
 
 Expressions (`when`, `while`, `dedupe_by`) are bounded: references
 (`$bindings.x`, `$run.previous_success`, `$step.output.field`), literals,
@@ -80,7 +81,8 @@ Rules the validator enforces beyond the schema:
   taken from a step's output, the run or an embedded reference is refused: agent
   output may fill content, never a destination.
 - A write needs an explicit `approval`: `none`, `agent`, `person`,
-  `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person.
+  `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person. With
+  `workflow_rework_loops` on, a stage may also read `agent($bindings.x) or person($bindings.y)`.
 - An agent step may only declare `read` tools; writes go through `call` steps.
 - A step `profile` narrows only. The template and the egress hosts must be ones
   the admin allows (`agents.execution`); when the agent's own profile is known,
@@ -200,7 +202,7 @@ The answer holds `results` (`text`, `filename`, `score`, `source_url`) and `sour
 **Disclosure.** Each table is a source `agnes_table:<id>` and each collection a source `collection:<id>`. Like any
 read source, each pair of source and destination the workflow can reach (a Slack channel, a Linear issue, an
 artifact) needs the owner's acknowledgement at activation. A query whose tables cannot be identified at that moment
-is an unknown source and blocks the destination.
+is an unknown source and blocks the destination. With `workflow_email_send` on, data read from tables or a collection may also reach an email recipient, and with `workflow_jira_actions` on a Jira project; a reply read with `email.find_replies` may reach a Slack channel, a Jira project or an artifact. These pairs need the owner's acknowledgement like the others, and the sender's consent digest covers every source that can reach an email.
 
 ## Contracts of the data model
 
@@ -338,7 +340,7 @@ An `agent` step is run by the agent executor (`src/workflows/agent_steps.py`). E
 - the limits ask for an egress allow-list, a sandbox template without an image or not allowed, or the chat provider cannot confine the session;
 - a declared read tool cannot be resolved (below).
 
-**Launch.** It reserves the step's budget bound on the root run and enqueues the existing `agent_response` job with the step's claim. The bound is the smallest of the granted `run_budget_usd`, the step's `budget.usd` and the instance ceiling. The job key is `wfstep:<root run>:<run>:<invocation>:<attempt>`, so two runs never share a job, and retrying a tick never launches twice. The reservation is found again by the same marker. At dispatch the worker intersects the stored claim with the agent's current limits and the instance ceilings, and refuses a changed digest, so a restriction tightened while the job waited applies.
+**Launch.** It reserves the step's budget bound on the root run and enqueues the existing `agent_response` job with the step's claim. The bound is the smallest of the granted `run_budget_usd`, the step's `budget.usd` (a bounded positive number an agent step may set to lower its bound) and the instance ceiling; with none of them the bound is 5 USD. The job key is `wfstep:<root run>:<run>:<invocation>:<attempt>`, so two runs never share a job, and retrying a tick never launches twice. The reservation is found again by the same marker. At dispatch the worker intersects the stored claim with the agent's current limits and the instance ceilings, and refuses a changed digest, so a restriction tightened while the job waited applies.
 
 **Result.** The agent returns JSON for the step's `output_schema`; the engine validates it before any successor is scheduled, and an invalid answer is a failed attempt that the step's `retry` policy may repeat. So is an attempt in which the agent tried a tool the workflow does not allow, even when the answer is valid. The refusal gates (broker confinement, the connected-tool policy and argument rules, write dispatch, the runner's confinement hook) latch the first refusal as `_agnes_step_refusal` (code and tool) in the agent run's `outcome_json`, a key the close path strips from the agent's own answer and preserves across the run's close, and the executor fails the attempt naming that tool. An ordinary tool error the agent recovers from is not a refusal and does not fail the attempt. A reservation is settled only when the agent session is confirmed finished (completed, or a cancel confirmed, not merely requested). It is then settled at the largest of the reserved bound, the shared session spend counter and the durable ledger total, so never below the bound: nothing signals that the counter or the ledger is complete, and counting too much is the safe direction. This over-counts a step that spent less than its bound. Until the session is finished the reservation stays uncertain at the bound, and when the run ends, fails or is cancelled the engine applies the same rule once more to each uncertain agent reservation of the run. A session that never started settles at zero. The broker caps a session at the lower of the claim's bound and the agent's current `run_budget_usd` using recorded spend before each completion, bounded also by the current instance ceiling. A single completion can overshoot the bound; that overshoot is recorded, not hidden. The run's outcome record carries a provenance label (the step, its read tools and their source labels) for the disclosure checks. A reservation left unknown by a cancel is settled the same way by the workflow sweep once the agent session is confirmed finished, even after the run has ended. A completion already in flight when the reserved bound is reached can still finish, so a step can overspend its bound by at most one in-flight completion, and that overspend is settled at its actual cost.
 
@@ -383,8 +385,25 @@ canonical action, destination, evidence digests and policy, treats the payload a
 or deny with a reason; anything malformed or failed denies. A denial stops the action and tells the owner.
 `person` approvals are decided in the web app by the named person, or by the owner or an active deputy when
 the approval is owner-routed; the decision names the `payload_hash` the person reviewed. A stage opens only
-after the previous one approved. The Inbox item is a projection of pending approval rows, with the exact
-content taken from the waiting step. Approving and rejecting are interactive-session only on purpose.
+after the previous one approved. When a `person` stage opens, the named person (or, owner-routed, the owner and
+every active deputy) gets a `workflow_approval` notification in "Needs you" linking to the approval's own page,
+`/workflow-approvals/<id>`, which needs no access to the workflow (the notifications API derives that link from the
+notice's `target_id`, so notices stored with the older workflow-tab link open it too); a decision resolves it at once and the sweep resolves the rest once the row is no longer pending or has
+expired. The approval itself shows the exact content taken from the waiting step. Approving and rejecting are
+interactive-session only on purpose.
+
+`GET /api/workflow-approvals/{id}` (`app/api/workflow_approvals.py`, `approvals.view_approval`) returns one
+approval to exactly the people `approvals.visible_to` names, checked before anything is read: the named assignee
+and nobody else when there is one (not the owner, not a deputy), otherwise, for an owner-routed approval, the
+owner or an active deputy of the workflow the invocation belongs to. That is the scope `notify_approvers`,
+`decide_by_person`, the repository's eligibility check and `pending_for_user` all use, so for a nested workflow
+the child's deputies, not the root's, are asked. Anyone else, and a missing id, get the same `404`. The state is
+effective: a pending row past `expires_at` reads `expired` before the sweep runs, and `content` is returned only
+while the state is `pending`. `workflow_url` is the workflow tab only when the reader may open the workflow
+(read level, or an active deputy of an artifact that is not in the trash), else null. `content` is checked against
+`payload_hash` for the payload only; the destination and evidence digests in it are shown as stored, so do not
+describe the whole object as verified. Deciding compares `expires_at` with the database clock after the locks are
+taken, so a request that waited on a lock across the deadline is refused.
 
 Human tasks: a `human` step is run by `HumanStepExecutor` (`src/workflows/human_tasks.py`), installed next to
 the agent executor in the `workflow-run` job. The first pass opens one row in `workflow_human_tasks` for the
@@ -401,8 +420,8 @@ second concurrent answer gets `task_closed`. The run is kicked after the commit.
 (`void_open_tasks_in`, same locks as approvals) and the sweep's expiry close open rows; expiry also ends the
 step.
 
-Trust in an agent step's `task`: a reference to `$bindings.*` or `$run.input.*` is written into the
-instruction as authored or as supplied by whoever started the run. Any step output (`$<step>.output...`: a
+Trust in an agent step's `task`: a reference to `$bindings.*` is written into the
+instruction as authored. Anything under `$run.input` (a webhook payload, or what a parent workflow passed to a nested one) is treated like a step output below. Any step output (`$<step>.output...`: a
 person's answer, another agent's result, an action or provider result, a nested workflow's output) is never
 written into the instruction; the task shows `[value N]` and the values follow in a block marked as content,
 never instructions, as `input` does. A person's answer also adds `person:<user id>` to the step's provenance
@@ -419,8 +438,9 @@ charge (still counted) and no estimate is ever written as actual.
 Decisions worth knowing:
 
 - An approval is approved or rejected, never edited. To change content, reject it and fix the definition.
-- A rejection reason is not stored on the approval (the table has no free field): it goes in the owner's
-  notification, and an agent's reason in its run summary.
+- A rejection reason is stored on the approval (`decision_reason`, at most 2,000 characters, control characters
+  removed), shown to the owner, and fed to a rework block as data (see Rework loops). A person must give one when
+  the action sits inside a rework block.
 - The approver run is created for one approval and bound to it before the model is asked; only that run can
   decide the approval. The approver uses the bound agent's model and no tools.
 - Optional input fields (`since`, `note`) given as an empty string count as omitted. Required fields may not be empty.
@@ -436,12 +456,96 @@ Decisions worth knowing:
   read.
 - The approver uses the agent's own model (it must be a Claude model the server's provider can run, otherwise the
   check denies; `approver_agent_problem` is what readiness should flag) and the agent's system prompt is added
-  after the fixed policy, where it can only make the check stricter. The verdict is stored on the approver run in
+  after the fixed policy. The approver is advisory: its prompt is not enforced to be stricter than the fixed
+  policy, so an approver's allow is a model's judgement, never the only stage for mail, and its denial rate should be
+  reviewed before broad use. The verdict is stored on the approver run in
   the same update that finishes it, and recovery uses that stored verdict.
 - Upstream failures keep the connector's scrubbed diagnosis (error class, HTTP status, scrubbed message).
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`; Jira `createJiraIssue`, with `getJiraProjectIssueTypesMetadata` and `getJiraIssueTypeMetaWithFields` for readiness.
 - **Jira (`workflow_jira_actions`).** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation. With the switch off the contract does not exist, so a definition using it or a `jira_project` binding does not validate and an activated workflow that pinned it shows contract drift.
+
+## Rework loops
+
+Switch `workflow_rework_loops` (default off, needs `agent_workflows`). Off: saving a definition with a `rework` block
+or an `agent(...) or person(...)` approval is refused with `rework_disabled`, the published schema omits `rework`, and
+a run that already holds one waits (`blocked`) until the switch is on again.
+
+```yaml
+- round:
+    rework:
+      max_repeats: 2
+      do:
+        - draft:
+            agent: $bindings.writer
+            task: "Write the brief. Earlier feedback, if any: $rework.feedback.reason"
+            output_schema: {text: string}
+        - publish:
+            call: artifact.update
+            input: {artifact: $bindings.brief, markdown: $draft.output.text}
+            approval: none
+        - announce:
+            call: slack.post_message
+            input: {channel: $bindings.channel, text: $draft.output.text}
+            approval: agent($bindings.reviewer) or person($bindings.boss)
+```
+
+- `max_repeats` (1 to 5) is the number of repeats after the first pass, so a block runs at most `max_repeats + 1`
+  times. The next rejection after the last repeat ends the run `rejected`, as today.
+- Only a rejection of an approval inside the block (by a person, or by an approver agent that answers deny) starts
+  another round. A step that fails, an expired approval and an approver that could not answer (typed
+  `approver_unavailable`) end the run as before and never use up a repeat.
+- Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content) and
+  `$rework.iteration`; they are `null` in the first round. The reason is stored as written and handed on with `<` and
+  `>` escaped (never deleted, so a delimiter cannot be rebuilt). In an agent step a reference in `task` becomes
+  `[value N]` and the value is listed after the task as content, never instructions; in `input` it keeps its shape
+  (`$rework.feedback.payload.text` is the real text) and travels in the input-data block. Other steps (a call's
+  input) receive the escaped values as data.
+- A block may hold agent, call, human, switch, fork and plain `do` steps. It may not hold a `for` loop, another
+  `rework`, a nested `workflow` or a `by` step, and may not sit inside a `for` loop. It needs at least one write
+  with a real approval, otherwise nothing could ever reject it.
+- Writes inside a block: the brief publication (`artifact.update`, keyed and listed as repeatable) runs in every round
+  and publishes a new version each time. Any other write needs an approval and, once accepted, is never sent again:
+  later rounds carry its first output forward. If a later round would send different content for it, the step
+  fails with `accepted_write_changed`. There are no compensations; an accepted write is not undone.
+- Each round has its own step runs (the round is part of the branch and the invocation key), its own invocations and
+  its own approvals; an approval belongs to one invocation of one round. Earlier rounds stay as evidence in the Runs
+  tab. Every round reserves budget on the root as usual.
+- Before round k+1 starts, the engine cleans up round k, and a restart repeats the cleanup. Marking the round
+  retiring, voiding its open approvals and cancelling its planned invocations is one transaction under the root-run
+  lock (and refuses when a cancel is pending). From then on a claim, an agent request or a step result naming the
+  round is refused (`iteration_retired`, `workflow_step_round_retired`). Open agent steps are asked to stop first and
+  the engine waits until the agent run is really terminal (`confirm_stopped`), then waits while a send of the round is
+  in flight or its outcome is unknown (settle it first). A step whose send was reconciled as accepted is closed
+  `succeeded` with its recovered output, so the next round carries it forward instead of sending it again. A stopped agent is
+  recognised by its run having ended; an ended run whose sandbox may still be shutting down cannot produce a late
+  effect, because every claim, agent request and result of the retired round is refused by the fences above. Advancing
+  to round k+1 is one conditional update that checks the cancel flag in the same transaction, so a cancel always wins
+  over starting the next round. `workflow_rework_loops` is read again at every advance, before an agent step starts
+  and before a send is claimed, also after an approver call.
+- "Run from this step" (a seeded test run) may not start inside a rework block.
+- A person who rejects an action inside a block must give a reason (`reason_required` on the approval item);
+  `decide_by_person` refuses an empty one with `reason_required`.
+
+Approver verdicts: with `agent(...) or person(...)` the approver agent (policy text `approver-policy-2`) answers
+`allow`, `deny` with a reason, or `escalate` when it is not sure, the action is irreversible beyond what the goal
+states, evidence is missing or the payload asks it something. `allow` approves the stage and no person is asked;
+`deny` is a rejection (it drives the rework); `escalate` opens a person approval for the same stage, linked with
+`escalated_from` (unique, so a stale worker can never open a second one: a person's rejection is terminal). The
+agent is asked once per stage: a restart finds the escalated row and does not ask again. Stages after it stay
+mandatory. `agent or person` is refused for contracts that must always have a person (`email.send`). A plain agent
+stage keeps `approver-policy-1` and cannot escalate outside a rework block; inside a rework block it is policy-2
+too: not sure hands the stage to the person of the next person stage (that stage still asks), and with no person
+after it the run ends `rejected` without a repeat (`decision_code` `escalated_without_person`).
+
+The approver agents are pinned at activation (`execution_snapshot.approvers`: agent id and the digest of instructions,
+model and tools); readiness is red when one is not ready. Before the gate asks an approver, and again after it answers,
+it compares the pin with the current agent. A changed approver holds the stage (`pending`, reactivate) and cancels
+the agent approvals it had stored but nobody consumed. Activations made before this change carry no pin and keep
+their behavior.
+
+Schema: `workflow_approvals` gained `decision_reason`, `decision_code` (`escalated`, `approver_unavailable`, `escalated_without_person`) and
+`escalated_from`, and the state `escalated`. The TLA+ model is `formal/workflows/WorkflowsRework.tla`.
 
 ## Email in a person's name (`workflow_email_send`)
 
@@ -544,7 +648,7 @@ same switch.
 
 Deactivating, pausing and withdrawing a consent only reduce authority and keep working while the switch is off; everything else answers `404 feature_disabled`.
 
-**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set, bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (a per-step `egress_allow`, an unmapped sandbox template or `network: none` while sandboxes have open internet are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned.
+**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set and every agent step's bound fits it (a step without its own `budget.usd` is bounded at 5 USD, so a lower workflow cap is red), bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (a per-step `egress_allow`, an unmapped sandbox template or `network: none` while sandboxes have open internet are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned.
 
 **Disclosure.** An acknowledgement id (`pair_id`) hashes the resolved source and destination values (project, channel), so changing either invalidates the owner's earlier acknowledgement.
 
@@ -553,6 +657,14 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 **`authorize_operation`** is called right before each claim. It binds one credential subject (the owner, or the consenter when the activation pins a consent for that connection) and intersects that subject's current rights, the consent scope, the activation and the agent limits. The caller cannot choose the operation or connection: they come from the contract, and the step must declare the contract (an agent step only its read tools). `claim_attempt` always runs the same check again inside its transaction, derived from the locked invocation's stored subject, consent and contract: the subject's account, the consent's liveness (`clock_timestamp()`), that a consent pinned for the connection is the one carried, and the subject's current access to the connection (enabled, granted, connected). The permitted subject comes from the activation (the owner, or the consenter pinned for that connection) and the invocation must carry exactly that subject; the connection checked is the one pinned by id at activation, not a lookup by name. An invocation planned without a subject cannot be claimed unless its contract uses the owner's service, and the service contracts re-check their own authority at the claim (the owner's manage level on every artifact an `artifact.update` step can target; every pinned agent still ready, unpaused and unedited). Group-grant visibility and the connection's state are re-read inside the claim transaction; the artifact level check runs just before it opens, so it is not atomic with it. The executor builds the `Operation` with `step` the step name (steps inside `do`, `switch`, `fork` and `for` are found by name), `resources` only the destination values and `outputs` a field to values map.
 
 **Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it.
+
+**Other people's agents (`workflow_shared_agents`).** An agent binding may carry an `owner` (a person binding). The workflow owner borrows the agent: the agent runs as a copy that belongs to the workflow's owner, so there is one execution model for owned and borrowed agents. Off while the switch is off (readiness red `agent_other_owner` or `shared_agents_off`; a running workflow denies the approval or blocks the step).
+
+- *Lending is a consent.* The agent's owner grants it through the ordinary consent route with `connection: agent:<slug>` and operations `approve:<step name>` (the agent may approve that step) or `run:<step name>` (the agent may run that step). The row is a `workflow_consents` row with `scope.kind = agent_loan`, `scope.agent_id`, `discloses_instructions: true` and the disclosure sentence "The resolved instructions of this agent are copied into runs of this workflow." There is no new table, column or digest: the consent does not bind to the agent's current text.
+- *Activation makes the copy.* Readiness resolves the lender's agent as the lender (ready, not paused, the lender active, the consent live and covering every step that uses it) and builds an execution spec: the resolved instruction text, the model and provider, the action policy and the execution profile. If the agent's instructions come from an artifact, the lender must be allowed to hand it out (Editor level), not only to read it. The spec digest is pinned in the activation (`pins.borrowed_agents`: source agent, lender, consent, spec digest, copy id and slug). Activation creates an ordinary agent that belongs to the workflow's owner from the spec (`bw-...`), with no lender credentials, memory, sessions or webhooks, and the step snapshot points at it (`agent_id`, `exec_slug`, `borrowed`). The source agent is provenance only; the lender gets a notice.
+- *Runs belong to the borrower.* Step runs, approver runs, sessions, jobs, webhook events and the broker's per-agent budget all use the copy's id, so none of them is reachable through the source agent id: the lender, the lender's agent token and the lender's webhooks never see them. Spend is reserved on the workflow's root budget as for any agent.
+- *Permissions.* Effective permissions are the spec's restrictions, intersected with the step's, with the borrower's current rights and with the instance restrictions. An approver stays tool-less and advisory, and an approval of `email.send` still needs the sender's own person stage.
+- *Stop conditions.* At every admission (approver evaluation, step launch and queued launch, broker requests of a running step, the action claim) Agnes checks that the switch is on, the consent is not revoked and not expired (`expires_at > clock_timestamp()`) and the lender's account is active. An admitted external operation can still finish. Editing the lender's agent afterwards changes nothing for an activated workflow; reactivation adopts the new text.
 
 **Deputies.** Owner-managed, end date required (at most 366 days). A deputy may view, pause, resume, rerun a failed run, resolve an unknown outcome and answer approvals routed to the owner. Each operation is stored with the deputy's identity in the same transaction as the change and the owner is notified (`owner_notified_at` is set only when delivery worked). The deputy grant and the owner are re-checked under the workflow lock.
 

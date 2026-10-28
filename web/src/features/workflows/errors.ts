@@ -30,6 +30,10 @@ export function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403
 }
 
+export function isRefused(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404)
+}
+
 export function isNothingToSettle(error: unknown): boolean {
   return detailOf(error)?.error === 'nothing_to_settle'
 }

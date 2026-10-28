@@ -84,6 +84,7 @@ from src.models.client_sessions import (
     ClientSession,
     ClientSessionEvent,
     ClientSessionProjection,
+    OtlpInboxRow,
     TelemetryBatch,
 )
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -156,6 +157,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.mcp_source_instructions import MCPSourceInstructions
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
@@ -298,12 +300,18 @@ from src.models.workflows import (
     WorkflowDeputy,
     WorkflowDeputyEvent,
     WorkflowEventKey,
+    WorkflowEventOutbox,
     WorkflowEventRevision,
+    WorkflowEventWebhook,
     WorkflowInvocation,
     WorkflowReceipt,
     WorkflowReceiptEvent,
     WorkflowRun,
+    WorkflowRunEventSequence,
+    WorkflowRunInput,
     WorkflowStepRun,
+    WorkflowTrigger,
+    WorkflowTriggerDelivery,
     WorkflowVersion,
 )
 from src.models.ui_preview_feedback import UiPreviewFeedback
@@ -319,12 +327,18 @@ __all__ = [
     "WorkflowDeputy",
     "WorkflowDeputyEvent",
     "WorkflowEventKey",
+    "WorkflowEventOutbox",
     "WorkflowEventRevision",
+    "WorkflowEventWebhook",
     "WorkflowInvocation",
     "WorkflowReceipt",
     "WorkflowReceiptEvent",
     "WorkflowRun",
+    "WorkflowRunEventSequence",
+    "WorkflowRunInput",
     "WorkflowStepRun",
+    "WorkflowTrigger",
+    "WorkflowTriggerDelivery",
     "WorkflowVersion",
     "AgentInstructionRevision",
     "AccessCredential",
@@ -455,6 +469,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
     "MaterializedResultBases",
@@ -479,6 +494,7 @@ __all__ = [
     "MCPSecret",
     "MCPSource",
     "MCPSourceMemberAccess",
+    "MCPSourceInstructions",
     "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",

@@ -80,7 +80,7 @@ def within_share(notes: Sequence[Mapping], scope: str, budget: RulesBudget | Non
 def _agent_row(agent_id: str) -> dict | None:
     from src.repositories import agents_repo
 
-    return agents_repo().get_by_id(agent_id)
+    return agents_repo().get_by_id(agent_id, include_managed=True)
 
 
 def _person(session: Any, owner: dict | None) -> dict | None:

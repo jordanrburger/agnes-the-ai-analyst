@@ -108,18 +108,15 @@ def cost_usd_for_session(agent_id: str, session_id: str) -> float:
     run's recorded cost would then be a number that never happened. Every
     ``llm_usage`` row carries the model the call actually used, so summing
     per-row cost is a measurement rather than a reconstruction.
-
-    Rows are priced through ``src.llm_pricing.cost_usd``, the one
-    model-aware, cache-aware table in the codebase.
     """
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
     from src.repositories import llm_usage_repo
 
     total = 0.0
     for row in llm_usage_repo().list_for_session(session_id, limit=_USAGE_SCAN_LIMIT):
         if row.get("agent_id") != agent_id:
             continue
-        total += cost_usd(
+        total += call_cost_usd(
             model=row.get("model"),
             input_tokens=int(row.get("input_tokens") or 0),
             output_tokens=int(row.get("output_tokens") or 0),

@@ -67,11 +67,17 @@ def _agent_profile_resolver(owner_user_id: str | None):
     if owner_user_id is None:
         return None
 
-    def resolve(slug: str) -> dict[str, Any] | None:
+    def resolve(slug: str, owner_email: str | None = None) -> dict[str, Any] | None:
         from app.agent_execution_policy import load_effective_profile
-        from src.repositories import agents_repo
+        from src.repositories import agents_repo, users_repo
 
-        agent = agents_repo().get_by_slug(owner_user_id, slug)
+        agent_owner = owner_user_id
+        if owner_email:
+            person = users_repo().get_by_email_ci(owner_email)
+            if person is None:
+                return None
+            agent_owner = str(person["id"])
+        agent = agents_repo().get_by_slug(agent_owner, slug)
         return load_effective_profile(agent["id"]) if agent else None
 
     return resolve
@@ -107,6 +113,7 @@ def _kind_label(body: dict[str, Any]) -> str:
         ("switch", "switch"),
         ("fork", "fork"),
         ("for", "loop"),
+        ("rework", "rework block"),
         ("do", "sequence"),
     ):
         if key in body:
@@ -116,7 +123,12 @@ def _kind_label(body: dict[str, Any]) -> str:
 
 def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     trigger = normalized.get("trigger", {})
-    trigger_line = f"schedule `{trigger['schedule']}`" if "schedule" in trigger else "manual"
+    if "schedule" in trigger:
+        trigger_line = f"schedule `{trigger['schedule']}`"
+    elif "webhook" in trigger:
+        trigger_line = "webhook"
+    else:
+        trigger_line = "manual"
     outline = [
         f"- `{name}`: {_kind_label(body)}" + (f" `{body['call']}`" if "call" in body else "")
         for name, body in iter_steps(normalized["do"])
@@ -146,9 +158,14 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
 
 
 def dsl_description() -> dict[str, Any]:
+    from src.workflows.rework import rework_enabled
+
+    schema = workflow_json_schema()
+    if not rework_enabled():
+        schema["$defs"]["step_body"]["properties"].pop("rework", None)
     return {
         "dsl_version": DSL_VERSION,
-        "json_schema": workflow_json_schema(),
+        "json_schema": schema,
         "contracts": [c.public() for c in contract_registry.list_contracts()],
     }
 

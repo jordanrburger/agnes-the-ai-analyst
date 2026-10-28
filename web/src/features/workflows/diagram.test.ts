@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diagramModel, overlayFor, stepAnchor } from './diagram'
+import { diagramModel, overlayFor, stepAnchor, WORKFLOW_LANES } from './diagram'
 import { summarizeSteps } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
 
@@ -27,6 +27,17 @@ describe('diagramModel', () => {
     const gate = g.byTitle('Person approves')
     expect(gate).toMatchObject({ shape: 'gate', detail: 'before Notify' })
     expect(g.next(gate.id)).toEqual([g.byTitle('Notify').id])
+  })
+
+  it('names the Agnes calls by what they do instead of the product name', () => {
+    const g = graphOf({
+      do: [
+        { customers: { call: 'agnes.query', input: { sql: 'select 1' } } },
+        { background: { call: 'agnes.search_collection', input: { query: 'x' } } },
+      ],
+    } as never)
+    expect(g.byTitle('Customers').kindLabel).toBe('Data query')
+    expect(g.byTitle('Background').kindLabel).toBe('Collection search')
   })
 
   it('labels each branch of a decision in plain words and keeps the exact condition for the tooltip', () => {
@@ -207,6 +218,25 @@ describe('overlayFor', () => {
     expect(marks[idOf('Notify')]).toBeUndefined()
   })
 
+  it('marks a step the run stopped as stopped, not failed', () => {
+    const marks = overlayFor(g, [
+      { step_path: 'ask', state: 'failed', decision: { cancelled: true } },
+    ])
+    expect(marks[idOf('Ask')]).toMatchObject({ tone: 'stopped' })
+  })
+
+  it('marks an approval stopped, not finished or unreached, when the run stopped its step', () => {
+    const marks = overlayFor(g, [
+      { step_path: 'notify', state: 'failed', decision: { cancelled: true } },
+    ])
+    expect(marks[idOf('Person approves')]).toMatchObject({ tone: 'stopped', label: 'Stopped' })
+    const approved = overlayFor(g, [
+      { step_path: 'notify', state: 'failed', decision: { cancelled: true }, approved: true },
+    ])
+    expect(approved[idOf('Person approves')]).toMatchObject({ finished: true })
+    expect(marks[idOf('Notify')]).toMatchObject({ tone: 'stopped' })
+  })
+
   it('takes the worst state when a step ran several times', () => {
     const marks = run(['read', 'succeeded'], ['read', 'failed'], ['read', 'succeeded'])
     expect(marks[idOf('Read')]).toMatchObject({ tone: 'failed' })
@@ -214,5 +244,65 @@ describe('overlayFor', () => {
 
   it('marks a skipped step as skipped, not as missing', () => {
     expect(run(['read', 'skipped'])[idOf('Read')]).toMatchObject({ skipped: true })
+  })
+})
+
+describe('workflow lanes', () => {
+  const lanesOf = (definition: Parameters<typeof diagramModel>[0]) => {
+    const { nodes } = diagramModel(definition)
+    return nodes.map((n) => [n.kindLabel === 'Approval' ? 'Approval' : n.title, n.lane])
+  }
+
+  it('names the four lanes top to bottom', () => {
+    expect(WORKFLOW_LANES.map((lane) => lane.label)).toEqual([
+      'People',
+      'Agents',
+      'Checks',
+      'Actions',
+    ])
+  })
+
+  it('files each element by its category and keeps the action apart from its approval', () => {
+    expect(
+      lanesOf({
+        do: [
+          { think: { agent: 'a' } },
+          { person: { human: 'p' } },
+          { read: { call: 'agnes.query' } },
+          { send: { call: 'slack.post_message', approval: 'person' } },
+          { wire: { call: 'slack.post_message', approval: 'agent' } },
+          { both: { call: 'slack.post_message', approval: ['agent', 'person'] } },
+          { hand: { call: 'slack.post_message', approval: 'agent or person' } },
+          { pick: { switch: [{ default: 'end' }] } },
+          { once: { by: '$x.id' } },
+          { child: { workflow: 'weekly' } },
+        ],
+      }),
+    ).toEqual([
+      ['Starts when someone runs it', 'people'],
+      ['Think', 'agents'],
+      ['Person', 'people'],
+      ['Read', 'actions'],
+      ['Approval', 'people'],
+      ['Send', 'actions'],
+      ['Approval', 'checks'],
+      ['Wire', 'actions'],
+      ['Approval', 'checks'],
+      ['Both', 'actions'],
+      ['Approval', 'checks'],
+      ['Hand', 'actions'],
+      ['Pick?', 'checks'],
+      ['End', undefined],
+      ['Once', 'checks'],
+      ['Child', 'actions'],
+    ])
+  })
+
+  it('leaves a scheduled start outside the lanes', () => {
+    expect(lanesOf({ trigger: { schedule: 'every 3h' }, do: [] })[0]?.[1]).toBeUndefined()
+  })
+
+  it('leaves a webhook start outside the lanes', () => {
+    expect(lanesOf({ trigger: { webhook: true }, do: [] })[0]?.[1]).toBeUndefined()
   })
 })

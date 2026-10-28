@@ -1,3 +1,5 @@
+import { describeCondition } from './conditions'
+import { describeApproval, describeReferences, loopScope } from './plain'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type { Definition, WorkflowCheck, WorkflowConsent, WorkflowStateKind, Viewer } from './types'
 
@@ -61,6 +63,7 @@ export function triggerText(definition: Definition | null | undefined): string {
       ? `Runs on the schedule ${schedule.slice(4).trim()}`
       : `Runs ${schedule}`
   }
+  if (trigger.webhook === true) return 'Starts when its webhook is called'
   return 'Starts when someone runs it'
 }
 
@@ -86,9 +89,8 @@ export function clip(text: string, max: number): string {
 }
 
 function approvalText(value: unknown): string {
-  const parts = (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(str)
-  const spoken = parts.filter((part) => part && part !== 'none')
-  return spoken.length === 0 ? 'no approval needed' : `approved by ${spoken.join(' and ')}`
+  const said = describeApproval(value)
+  return said ? `approved by ${said.who}` : 'no approval needed'
 }
 
 export type StepKind =
@@ -100,12 +102,24 @@ export type StepKind =
   | 'switch'
   | 'fork'
   | 'loop'
+  | 'rework'
   | 'group'
+
+export interface StepDetail {
+  label: string
+  text: string
+  lines?: string[]
+  code?: boolean
+  collection?: string
+}
 
 export interface StepSummary {
   path: string
   kind: StepKind
   text: string
+  line: string
+  exact: string
+  details: StepDetail[]
 }
 
 export function stepKind(body: Obj): StepKind {
@@ -117,26 +131,42 @@ export function stepKind(body: Obj): StepKind {
   if ('switch' in body) return 'switch'
   if ('fork' in body) return 'fork'
   if ('for' in body) return 'loop'
+  if ('rework' in body) return 'rework'
   return 'group'
 }
 
-function describe(definition: Definition, kind: StepKind, body: Obj): string {
+function describe(
+  definition: Definition,
+  kind: StepKind,
+  body: Obj,
+  loops: ReadonlySet<string>,
+): string {
   switch (kind) {
     case 'agent': {
-      const task = clip(str(body.task), 140)
+      const task = describeReferences(str(body.task), loops).replace(/\s+/g, ' ').trim()
       const who = resolve(definition, body.agent)
       return task ? `Agent ${who} works on: ${task}` : `Agent ${who} works on this step`
     }
-    case 'call':
-      return `Calls ${str(body.call) || str(body.action)}, ${approvalText(body.approval)}`
+    case 'call': {
+      const call = str(body.call) || str(body.action)
+      const input = isObj(body.input) ? body.input : {}
+      if (call === 'agnes.query')
+        return `Runs a read-only data query, ${approvalText(body.approval)}`
+      if (call === 'agnes.search_collection') {
+        const query = clip(describeReferences(str(input.query), loops), 80)
+        const top = typeof input.top_k === 'number' ? `, top ${input.top_k}` : ''
+        return `Searches a document collection${query ? ` for "${query}"` : ''}${top}, ${approvalText(body.approval)}`
+      }
+      return `Calls ${call}, ${approvalText(body.approval)}`
+    }
     case 'human':
-      return `Waits for ${resolve(definition, body.human)} to answer`
+      return `Asks ${resolve(definition, body.human)} a question and waits for the answer`
     case 'workflow':
       return `Runs the workflow ${str(body.workflow)}`
     case 'dedupe':
       return `Skips repeats of the same ${clip(str(body.by).replace(/^\$/, ''), 60)}`
     case 'switch':
-      return `Chooses between ${list(body.switch).length} cases`
+      return 'Follows the first case below whose condition is met'
     case 'fork': {
       const names = Object.keys(isObj(body.fork) ? body.fork : {})
       return `Runs ${names.length} branches at the same time: ${names.map(humanize).join(', ')}`
@@ -145,9 +175,160 @@ function describe(definition: Definition, kind: StepKind, body: Obj): string {
       const loop = isObj(body.for) ? body.for : {}
       return `Repeats up to ${typeof loop.max_iterations === 'number' ? loop.max_iterations : '?'} times`
     }
+    case 'rework': {
+      const block = isObj(body.rework) ? body.rework : {}
+      return `Repeats up to ${typeof block.max_repeats === 'number' ? block.max_repeats : '?'} times when rejected, passing on the reviewer's feedback`
+    }
     default:
       return 'Runs its steps in order'
   }
+}
+
+function stepNames(steps: unknown): string {
+  const names = items(steps).map(([name]) => humanize(name))
+  return names.length > 0 ? names.join(', then ') : 'nothing'
+}
+
+const TYPE_WORDS: Record<string, string> = {
+  int: 'whole number',
+  integer: 'whole number',
+  number: 'number',
+  bool: 'true or false',
+  boolean: 'true or false',
+  any: 'anything',
+  string: 'text',
+}
+
+const MAX_SHAPE_DEPTH = 6
+
+function isTypeToken(value: unknown): boolean {
+  return typeof value === 'string' && Object.hasOwn(TYPE_WORDS, value)
+}
+
+function shapeText(spec: unknown, depth: number): string {
+  if (depth > MAX_SHAPE_DEPTH) return '…'
+  if (typeof spec === 'string')
+    return Object.hasOwn(TYPE_WORDS, spec.trim()) ? TYPE_WORDS[spec.trim()]! : spec
+  if (Array.isArray(spec)) {
+    const [first] = spec
+    if (spec.length === 1 && (isObj(first) || Array.isArray(first) || isTypeToken(first)))
+      return `list of ${shapeText(first, depth + 1)}`
+    return spec.map(String).join(' or ')
+  }
+  if (isObj(spec)) return `{${fieldsText(spec, depth + 1, ', ')}}`
+  return ''
+}
+
+function fieldsText(schema: Obj, depth: number, separator: string): string {
+  const fields = Object.entries(schema).map(([key, type]) => {
+    const optional = key.endsWith('?')
+    const name = optional ? key.slice(0, -1) : key
+    const plainText = type === 'string' && depth === 0
+    const shape = plainText ? '' : shapeText(type, depth)
+    const head = `${name}${optional ? ' (optional)' : ''}`
+    return { optional, text: shape && shape !== 'text' ? `${head}: ${shape}` : head }
+  })
+  return [...fields.filter((f) => !f.optional), ...fields.filter((f) => f.optional)]
+    .map((f) => f.text)
+    .join(separator)
+}
+
+function answerFields(schema: unknown): string {
+  return isObj(schema) ? fieldsText(schema, 0, '; ') : ''
+}
+
+function valueText(definition: Definition, value: unknown, loops: ReadonlySet<string>): string {
+  if (typeof value === 'string') return describeReferences(resolve(definition, value), loops)
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (Array.isArray(value))
+    return value.map((item) => valueText(definition, item, loops)).join(', ')
+  if (isObj(value))
+    return Object.entries(value)
+      .map(([key, item]) => `${humanize(key).toLowerCase()} ${valueText(definition, item, loops)}`)
+      .join(', ')
+  return ''
+}
+
+function inputText(definition: Definition, input: Obj, loops: ReadonlySet<string>): string {
+  const parts: string[] = []
+  for (const [key, value] of Object.entries(input)) {
+    const text = valueText(definition, value, loops)
+    if (text) parts.push(`${humanize(key).toLowerCase()}: ${clip(text, 60)}`)
+  }
+  return parts.join('; ')
+}
+
+function details(
+  definition: Definition,
+  kind: StepKind,
+  body: Obj,
+  loops: ReadonlySet<string>,
+): StepDetail[] {
+  const out: StepDetail[] = []
+  if (kind === 'human') {
+    const task = describeReferences(str(body.task), loops).trim()
+    if (task) out.push({ label: 'Asks', text: task })
+    out.push({
+      label: 'Who answers',
+      text: `${resolve(definition, body.human)}, as an Agnes user`,
+    })
+    out.push({
+      label: 'Where',
+      text: 'In their Agnes Inbox under Needs you, not by email',
+    })
+    const fields = answerFields(body.output_schema)
+    if (fields) out.push({ label: 'Answer', text: fields })
+  } else if (kind === 'call') {
+    const call = str(body.call) || str(body.action)
+    const input = isObj(body.input) ? body.input : {}
+    if (call === 'agnes.query') {
+      const sql = str(input.sql).trim()
+      if (sql) out.push({ label: 'Query', text: sql, code: true })
+    } else if (call === 'agnes.search_collection') {
+      const collection = resolve(definition, input.collection)
+      const query = describeReferences(str(input.query), loops)
+      if (collection)
+        out.push(
+          collection.startsWith('$')
+            ? { label: 'Collection', text: describeReferences(collection, loops) }
+            : { label: 'Collection', text: collection, collection },
+        )
+      if (query) out.push({ label: 'Search for', text: query })
+      if (typeof input.top_k === 'number')
+        out.push({ label: 'Results', text: `The top ${input.top_k} matches` })
+    } else {
+      const given = inputText(definition, input, loops)
+      if (given) out.push({ label: 'Input', text: given })
+    }
+  } else if (kind === 'switch') {
+    const lines: string[] = []
+    let hasDefault = false
+    for (const [index, entry] of list(body.switch).entries()) {
+      if (!isObj(entry)) continue
+      if (Array.isArray(entry.do)) {
+        const said =
+          typeof entry.when === 'string'
+            ? describeCondition(entry.when, loops).text
+            : typeof entry.when === 'boolean'
+              ? entry.when
+                ? 'always'
+                : 'never'
+              : `option ${index + 1}`
+        lines.push(`If ${said} → ${stepNames(entry.do)}`)
+      }
+      if ('default' in entry) {
+        hasDefault = true
+        lines.push(
+          Array.isArray(entry.default)
+            ? `Otherwise → ${stepNames(entry.default)}`
+            : 'Otherwise → the run ends',
+        )
+      }
+    }
+    if (!hasDefault) lines.push('Otherwise → the run ends')
+    out.push({ label: 'Cases', text: lines.join('\n'), lines })
+  }
+  return out
 }
 
 export function items(steps: unknown): [string, Obj][] {
@@ -173,22 +354,41 @@ function children(body: Obj): [string, [string, Obj][]][] {
       if (isObj(branch)) out.push([name, [[name, branch]]])
   }
   if (isObj(body.for) && Array.isArray(body.for.do)) out.push(['', items(body.for.do)])
+  if (isObj(body.rework) && Array.isArray(body.rework.do)) out.push(['', items(body.rework.do)])
   return out
 }
 
 export function summarizeSteps(definition: Definition): StepSummary[] {
   const out: StepSummary[] = []
-  const visit = (entries: [string, Obj][], prefix: string) => {
+  const visit = (entries: [string, Obj][], prefix: string, loops: ReadonlySet<string>) => {
     for (const [name, body] of entries) {
       const kind = stepKind(body)
       const path = prefix ? `${prefix} › ${humanize(name)}` : humanize(name)
       if (kind !== 'group' || !Array.isArray(body.do)) {
-        out.push({ path, kind, text: describe(definition, kind, body) })
+        const exact = [str(body.task), describeApproval(body.approval)?.exact ?? '']
+          .filter(Boolean)
+          .join(' | ')
+        const text = describe(definition, kind, body, loops)
+        const found = details(definition, kind, body, loops)
+        const cases = found.find((detail) => detail.lines)?.lines
+        out.push({
+          path,
+          kind,
+          text,
+          line: cases
+            ? `Chooses the first matching case: ${cases.join('; ')}`
+            : kind === 'agent'
+              ? clip(text, 160)
+              : text,
+          exact,
+          details: found,
+        })
       }
-      for (const [, nested] of children(body)) visit(nested, path)
+      const inner = isObj(body.for) ? loopScope(loops, body.for) : loops
+      for (const [, nested] of children(body)) visit(nested, path, inner)
     }
   }
-  visit(items(definition.do), '')
+  visit(items(definition.do), '', new Set())
   return out
 }
 

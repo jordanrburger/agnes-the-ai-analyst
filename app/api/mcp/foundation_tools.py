@@ -6879,7 +6879,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Read Session Telemetry Ingest Status")
     async def admin_telemetry_ingest_status() -> dict:
-        """Session telemetry ingest status (admin only): last batch, session and batch counts, unassigned and claimed sessions, identities.
+        """Session telemetry ingest status (admin only): last batch, session and batch counts, unassigned and claimed sessions, identities, and the inbox of batches stored but not yet processed (pending rows and bytes, the oldest waiting one, failed rows by reason).
 
         Mirrors ``GET /api/admin/telemetry/ingest`` and ``agnes admin telemetry ingest-status``.
         """
@@ -7629,7 +7629,9 @@ def register_foundation_tools(
         about the current task, or anything personal to this chat. Never call it to save something
         the user has not stated as a general fact — do not infer or guess at organizational
         conventions. At most once per fact, and never for something you were already given as your
-        organization's knowledge.
+        organization's knowledge, unless the user corrects it: a correction of an organization memory
+        item (shown as "Memory item <id>") is the corrected fact suggested with ``scope="organization"``
+        and no ``replaces``; reviewers weigh it against the item, and the item's owner decides.
 
         Facts about the data and the business go to ``organization``; preferences, working context
         and the people the user works with go to ``personal``. At most one note per answer for each
@@ -7647,8 +7649,8 @@ def register_foundation_tools(
             reason: Required with ``origin="observed"``: one line, at most 200 characters, saying
                 what you saw.
             replaces: The id of one of this user's existing notes (shown as ``[id]`` in the notes
-                you were given) that this note supersedes (personal notes only). Approving the new
-                note retires that one.
+                you were given) that this note supersedes (personal notes only, never an organization
+                memory item). Approving the new note retires that one.
             scope: ``personal`` (the default) or ``organization``.
             client: From a laptop session only: ``claude_code`` or ``codex``, the client you run in.
             client_session_id: From a laptop session only: the id of the session you run in, so the
@@ -7657,7 +7659,8 @@ def register_foundation_tools(
         Returns ``{"ok": true, "id", "status", "scope", "can_suggest", "replaces", "agent_id",
         "flags", "message"}`` (``message`` states the outcome in a sentence; ``flags`` lists the
         parts of the text that read as an order to the assistant rather than a fact; it is empty for
-        an ordinary note and never blocks it) or ``{"ok": false, "code"}``. It works inside a chat
+        an ordinary note and never blocks it) or ``{"ok": false, "code"}``, with ``hint`` when the
+        refusal says what to do instead. It works inside a chat
         conversation, or from a laptop session (Claude Code, Codex) signed in with a personal access
         token, on an instance where user memory is turned on: ``memory_unavailable``,
         ``not_a_chat_session`` (neither a chat session nor a personal token), ``not_your_notebook``,
@@ -7667,7 +7670,8 @@ def register_foundation_tools(
         ``organization_scope_unavailable`` (sharing with everyone is not turned on here) mean the
         tool cannot be used this way in this conversation — do not retry.
         ``invalid_organization_note`` means an organization fact must be stated by the user and
-        cannot replace a note. ``memory_rate_limited`` and ``memory_pending_full`` mean stop
+        cannot replace a note: when it came with ``replaces``, call again once without it, as
+        ``hint`` says. ``memory_rate_limited`` and ``memory_pending_full`` mean stop
         proposing for now. Any other code describes what is wrong with this one note.
 
         The conversation, the user and the turn are taken from the caller's own session token, never

@@ -1225,6 +1225,48 @@ def emit_feedback_span(
             pass
 
 
+def emit_finished_span(
+    name: str,
+    attributes: Mapping[str, Any],
+    *,
+    start_ns: int,
+    end_ns: int,
+    error: bool = False,
+    link: tuple[str, str] | None = None,
+) -> None:
+    """Record a span for work that already finished: backdated start and end,
+    a root span (never parented under whatever is current), an optional link
+    to a span in another trace, and an ERROR status without a description.
+    Raises on failure; the caller decides what that costs."""
+    if not _OTEL_API:
+        return
+    from opentelemetry.context import Context
+    from opentelemetry.trace import Link, SpanContext, TraceFlags
+
+    links = []
+    if link is not None:
+        links.append(
+            Link(
+                SpanContext(
+                    trace_id=int(link[0], 16),
+                    span_id=int(link[1], 16),
+                    is_remote=True,
+                    trace_flags=TraceFlags(TraceFlags.SAMPLED),
+                )
+            )
+        )
+    span = tracer().start_span(
+        name,
+        kind=SpanKind.INTERNAL,
+        attributes=_clean(attributes),
+        context=Context(),
+        start_time=start_ns,
+        links=links,
+    )
+    span.set_status(StatusCode.ERROR if error else StatusCode.OK)
+    span.end(end_time=end_ns)
+
+
 __all__ = [
     "COMPLETION_EVENT",
     "ENDPOINT_CONFIG_PATH",
@@ -1242,6 +1284,7 @@ __all__ = [
     "endpoint_refusal",
     "describe_completion",
     "emit_feedback_span",
+    "emit_finished_span",
     "end_completion_span",
     "end_generation_span",
     "end_tool_span",

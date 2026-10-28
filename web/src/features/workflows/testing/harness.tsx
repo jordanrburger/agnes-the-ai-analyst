@@ -109,12 +109,14 @@ export function renderAt(
       { path: '/workflows', spa: true },
       { path: '/workflows/{artifact_id}', spa: true },
       { path: '/workflow-runs/{run_id}/settle', spa: true },
+      { path: '/workflow-approvals/{approval_id}', spa: true },
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return Object.assign(rendered, { router })
 }

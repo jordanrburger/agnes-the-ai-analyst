@@ -79,10 +79,16 @@ YAML or JSON. Keep it small.
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
   `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`
-  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do`.
+  (dedupe by an event key), and the controls `switch`, `fork`, `for`, `do` and, when it is in the schema
+  `workflow_dsl` returns, `rework`.
 - Agent output may fill content, never a destination: channels, issues,
   projects and artifacts are fixed values or `$bindings.<name>`.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
+- `rework: {max_repeats: 1-5, do: [...]}` sends the flow back to the start of the block when an approval
+  inside it is rejected, with `$rework.feedback.reason` (untrusted text) for the steps to use. Use it when a person
+  or reviewer agent may say "do it again, but...". It needs a write with an approval inside; a write other than
+  `artifact.update` is sent once and not repeated. `agent($bindings.x) or person($bindings.y)` lets the agent hand
+  the decision to a person when it is not sure. Offer it only when `rework` is in the schema.
 - A loop needs `max_iterations`. A retry is `{max_attempts: 1-3,
   backoff_seconds: 0-300}` and only for agent steps and reads, never for a
   write.
@@ -95,6 +101,12 @@ A complete worked example, with placeholders for the bindings, is in
 `examples/linear-watch.yaml` in this skill folder: a Linear project watched
 every 3 hours, duplicates dropped before the agent judges, one Slack message
 per real problem. Start from it when the process is a watch of that shape.
+A larger example is `examples/campaign-with-partner-email.yaml`: a fork of two
+analysts fed by `agnes.query` and `agnes.search_collection`, a compliance agent
+whose `switch` ends the run, a `rework` block with an `agent(...) or person(...)`
+hand-off and a borrowed reviewer agent (`owner:` binding), a `human` step,
+`jira.create_issue`, and `email.send` in the sender's name followed by
+`email.find_replies`. Use only the parts whose actions `workflow_dsl` lists.
 `by` dedupes each item of the list it is given; it keys on the whole item, so
 it drops comments that are unchanged and treats an edited comment as new.
 

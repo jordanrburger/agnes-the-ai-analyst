@@ -40,7 +40,9 @@ receiver can tell instances apart.
 - You send a message in chat: which surface it came from (web, Slack, Teams, the
   API, MCP) and its length.
 - An answer ends: whether it completed, failed, was cancelled or ran out of
-  budget, how long it took, how many tokens went in and out, and the model.
+  budget, how long it took, how long until the first words appeared, how many
+  tokens went in and out, and the model. A question that never gets an answer is
+  recorded as not answered after 30 minutes.
 - You rate an answer up or down.
 
 **Artifacts**

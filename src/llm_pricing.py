@@ -206,7 +206,39 @@ def resolve_price_key(model: str | None, *, external_rates: bool = False) -> str
     return _priced(model, external_rates)[0]
 
 
-def cost_usd(
+def lowest_long_prompt_tokens() -> int | None:
+    return min((p.long_prompt_tokens for p in PRICES.values() if p.long_prompt_tokens is not None), default=None)
+
+
+def crosses_long_prompt(
+    model: str | None,
+    *,
+    input_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    external_rates: bool = False,
+) -> bool:
+    threshold = resolve_price(model, external_rates=external_rates).long_prompt_tokens
+    return threshold is not None and input_tokens + cache_read_tokens + cache_creation_tokens > threshold
+
+
+def long_prompt_rates(model: str | None, *, long_prompt: bool, external_rates: bool = False) -> ModelPrice:
+    price = resolve_price(model, external_rates=external_rates)
+    return (price.long_prompt_price or price) if long_prompt else price
+
+
+def _cost_at(
+    p: ModelPrice, input_tokens: int, output_tokens: int, cache_read_tokens: int, cache_creation_tokens: int
+) -> float:
+    return (
+        input_tokens * p.input_per_mtok
+        + output_tokens * p.output_per_mtok
+        + cache_read_tokens * p.cache_read_per_mtok
+        + cache_creation_tokens * p.cache_write_per_mtok
+    ) / _MTOK
+
+
+def call_cost_usd(
     *,
     model: str | None,
     input_tokens: int = 0,
@@ -216,28 +248,42 @@ def cost_usd(
     batch: bool = False,
     external_rates: bool = False,
 ) -> float:
-    """USD cost of one call (or a summed set of calls) on ``model``.
+    crossed = crosses_long_prompt(
+        model,
+        input_tokens=input_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_creation_tokens=cache_creation_tokens,
+        external_rates=external_rates,
+    )
+    tokens = (input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+    cost = _cost_at(long_prompt_rates(model, long_prompt=crossed, external_rates=external_rates), *tokens)
+    return cost * BATCH_PRICE_MULTIPLIER if batch else cost
 
-    ``input_tokens`` is the UNCACHED input, matching the Anthropic usage
-    field of the same name — cached tokens are reported separately and
-    priced separately here, never double-counted.
 
-    ``batch=True`` prices the SAME token terms at :data:`BATCH_PRICE_
-    MULTIPLIER` instead of forking a second price table — a caller mixing
-    synchronous and Batches-API calls for one run (e.g. a fact-extraction
-    pass whose corrective retry fell back to a sync call) prices each
-    portion of its usage separately and sums the two costs.
-    """
-    p = resolve_price(model, external_rates=external_rates)
-    prompt_tokens = input_tokens + cache_read_tokens + cache_creation_tokens
-    if p.long_prompt_price is not None and p.long_prompt_tokens is not None and prompt_tokens > p.long_prompt_tokens:
-        p = p.long_prompt_price
-    cost = (
-        input_tokens * p.input_per_mtok
-        + output_tokens * p.output_per_mtok
-        + cache_read_tokens * p.cache_read_per_mtok
-        + cache_creation_tokens * p.cache_write_per_mtok
-    ) / 1_000_000
+def aggregate_cost_usd(
+    *,
+    model: str | None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    long_prompt_input_tokens: int = 0,
+    long_prompt_output_tokens: int = 0,
+    long_prompt_cache_read_tokens: int = 0,
+    long_prompt_cache_creation_tokens: int = 0,
+    batch: bool = False,
+    external_rates: bool = False,
+) -> float:
+    long_part = (
+        long_prompt_input_tokens,
+        long_prompt_output_tokens,
+        long_prompt_cache_read_tokens,
+        long_prompt_cache_creation_tokens,
+    )
+    total = (input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
+    price = resolve_price(model, external_rates=external_rates)
+    cost = _cost_at(price, *(t - lp for t, lp in zip(total, long_part, strict=True)))
+    cost += _cost_at(price.long_prompt_price or price, *long_part)
     return cost * BATCH_PRICE_MULTIPLIER if batch else cost
 
 

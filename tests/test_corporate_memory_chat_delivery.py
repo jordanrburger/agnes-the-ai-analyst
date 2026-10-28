@@ -513,7 +513,7 @@ def test_the_spawn_seam_narrows_a_scoped_agents_session(workdir, seeded_app, mon
         "connections_mode": "all",
         "memory_mode": "selected",
     }
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped_agent))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: scoped_agent))
     monkeypatch.setattr(
         repos,
         "users_repo",
@@ -556,7 +556,7 @@ def test_a_passthrough_agent_is_left_on_the_shared_workspace_set(workdir, seeded
         "connections_mode": "all",
         "memory_mode": "all",
     }
-    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: passthrough))
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: passthrough))
     monkeypatch.setattr(
         repos, "users_repo", lambda: SimpleNamespace(get_by_email=lambda _e: owner, get_by_id=lambda _i: owner)
     )

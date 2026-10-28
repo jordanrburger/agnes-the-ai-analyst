@@ -53,7 +53,7 @@ def in_process_agent(agent_id: str | None) -> dict[str, Any] | None:
         return None
     from src.repositories import agents_repo
 
-    agent = agents_repo().get_by_id(agent_id)
+    agent = agents_repo().get_by_id(agent_id, include_managed=True)
     if agent is None or agent.get("deleted_at") is not None or stored_runtime(agent) != RUNTIME_TOOLS:
         return None
     return agent
@@ -205,7 +205,9 @@ def record_prompt(turn: ToolTurn) -> None:
         action="chat.user_message",
         details={"session_id": turn.session_id, "chars": chars},
     )
-    _record_message_sent(turn.session_id, Surface.API, turn.caller_email, getattr(message, "id", None), chars)
+    _record_message_sent(
+        turn.session_id, Surface.API, turn.caller_email, getattr(message, "id", None), chars, turn.turn_id
+    )
     emit_chat_message_event(chat_id=turn.session_id, surface=Surface.API.value, sender=turn.caller_email)
 
 
