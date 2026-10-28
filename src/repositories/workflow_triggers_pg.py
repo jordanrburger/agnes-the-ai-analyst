@@ -73,7 +73,7 @@ def _record(
 
 
 def _load_trigger(
-    conn: Connection, artifact_id: str, generation: int, size_bytes: int
+    conn: Connection, artifact_id: str, generation: int, size_bytes: int, provider: str
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     trigger = (
         conn.execute(
@@ -90,7 +90,7 @@ def _load_trigger(
     )
     if trigger is None or not trigger["enabled"] or trigger["armed_by"] != trigger["owner_user_id"]:
         return {}, {"outcome": UNKNOWN, "run_id": None}
-    if trigger["generation"] != generation:
+    if trigger["generation"] != generation or trigger["provider"] != provider:
         _record(conn, artifact_id, REJECTED, None, size_bytes, None)
         return {}, {"outcome": UNKNOWN, "run_id": None}
     conn.execute(
@@ -260,14 +260,21 @@ class WorkflowTriggersPgRepository:
         return bool(result.rowcount)
 
     def admit(
-        self, artifact_id: str, *, dedupe_key: str, size_bytes: int, payload: dict[str, Any], generation: int
+        self,
+        artifact_id: str,
+        *,
+        dedupe_key: str,
+        size_bytes: int,
+        payload: dict[str, Any],
+        generation: int,
+        provider: str,
     ) -> dict[str, Any]:
         from src.repositories import workflow_runs_repo
 
         runs = workflow_runs_repo()
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
-            trigger, early = _load_trigger(conn, artifact_id, generation, size_bytes)
+            trigger, early = _load_trigger(conn, artifact_id, generation, size_bytes, provider)
             if early is not None:
                 return early
             seen = conn.execute(
@@ -321,16 +328,15 @@ class WorkflowTriggersPgRepository:
         size_bytes: int,
         generation: int,
     ) -> dict[str, Any]:
+        provider = "jira"
         from src.repositories import workflow_runs_repo
 
         runs = workflow_runs_repo()
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
-            trigger, early = _load_trigger(conn, artifact_id, generation, size_bytes)
+            trigger, early = _load_trigger(conn, artifact_id, generation, size_bytes, provider)
             if early is not None:
                 return early
-            if trigger["provider"] != "jira":
-                return {"outcome": UNKNOWN, "run_id": None}
             active = _active_definition(conn, artifact_id)
             declared = jira_events.declared_event(active["definition"]) if active is not None else None
             if active is None or declared is None or trigger["paused_at"] is not None:

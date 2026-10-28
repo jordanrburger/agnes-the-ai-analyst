@@ -17,7 +17,7 @@ import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
 import { WEBHOOK_TRIGGER_KEY } from './keys'
-import { startState } from './startState'
+import { pendingText, startState } from './startState'
 import type { WebhookProvider, WebhookTrigger, WorkflowShow } from './types'
 
 const PROVIDERS: { value: WebhookProvider; label: string }[] = [
@@ -83,7 +83,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   const armed = data?.armed === true
   const rateValue = whole(rateLimit, MAX_RATE_LIMIT_PER_HOUR)
   const openValue = whole(maxOpen, MAX_OPEN_RUNS)
-  const { armJira, jira, shownEvent, pendingNote, rearmNote } = startState(data)
+  const { armJira, jira, shownEvent, pending, rearmNote } = startState(data)
   const ownSecret = !jira && (armed ? data?.provider : provider) !== 'agnes'
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: WEBHOOK_TRIGGER_KEY(id) })
@@ -239,7 +239,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         ) : undefined
       }
     >
-      {pendingNote && <Note tone="neutral">{pendingNote}</Note>}
+      {pending && <Note tone="neutral">{pendingText(pending)}</Note>}
       {rearmNote && (
         <Note tone="warn">
           This workflow now starts differently from how it was turned on. Turn it off and on again

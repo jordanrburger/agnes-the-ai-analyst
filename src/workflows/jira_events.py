@@ -68,7 +68,7 @@ def project_valid(value: Any) -> bool:
 
 def verify_signature(secret: str, headers: Mapping[str, str], body: bytes) -> None:
     lowered = {str(k).lower(): str(v) for k, v in headers.items()}
-    provided = lowered.get("x-hub-signature", "").strip()
+    provided = (lowered.get("x-hub-signature-256") or lowered.get("x-hub-signature") or "").strip()
     if not provided.lower().startswith("sha256="):
         raise BadSignature
     expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()

@@ -24,9 +24,7 @@ describe('startState', () => {
     })
     expect(state.jira).toBe(false)
     expect(state.rearmNote).toBe(false)
-    expect(state.pendingNote).toBe(
-      'The saved version starts on OPS on acme.atlassian.net. Activate it, then turn the start off and on again.',
-    )
+    expect(state.pending).toEqual({ kind: 'activate_then_rearm', event: OPS })
   })
 
   it('asks to arm again when the active start no longer matches the armed provider', () => {
@@ -38,7 +36,7 @@ describe('startState', () => {
       active_start: 'jira',
     })
     expect(state.rearmNote).toBe(true)
-    expect(state.pendingNote).toBeNull()
+    expect(state.pending).toBeNull()
   })
 
   it('follows the armed provider for the layout', () => {
@@ -60,9 +58,7 @@ describe('startState', () => {
       latest_start: null,
       active_start: 'jira',
     })
-    expect(state.pendingNote).toBe(
-      'The saved version no longer has this start. Activate it, then turn the start off.',
-    )
+    expect(state.pending).toEqual({ kind: 'dropped_then_off', event: null })
     expect(state.rearmNote).toBe(false)
   })
 })

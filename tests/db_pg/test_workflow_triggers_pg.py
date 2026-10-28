@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.repositories.workflow_triggers_pg import NotTriggerOwner
+from src.workflows import jira_events
 from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
 from tests.db_pg.test_workflows_engine_pg import (  # noqa: F401
     OTHER,
@@ -93,13 +94,16 @@ def _world(svc, *, armed: bool = True) -> tuple[dict, str]:
     return saved, aid
 
 
-def _admit(aid: str, key: str, payload: dict | None = None, generation: int | None = None) -> dict:
+def _admit(
+    aid: str, key: str, payload: dict | None = None, generation: int | None = None, provider: str | None = None
+) -> dict:
     return _triggers().admit(
         aid,
         dedupe_key=key,
         size_bytes=10,
         payload=payload or {"message": "hello"},
         generation=(_triggers().get(aid) or {"generation": 0})["generation"] if generation is None else generation,
+        provider=provider or (_triggers().get(aid) or {"provider": "agnes"})["provider"],
     )
 
 
@@ -648,3 +652,32 @@ def test_the_settings_view_reads_the_active_event_and_names_a_different_saved_on
     )
     third = _declaration(aid)
     assert (third["latest_start"], third["active_start"], third["pending_event"]) == ("webhook", "jira", None)
+
+
+def test_jira_accepts_either_signature_header(svc, seeded_app_both, switch):
+    aid = _jira_world(svc)
+    client = seeded_app_both["client"]
+    body = json.dumps(_jira_payload()).encode()
+    headers = _jira_headers(body)
+    modern = {"x-hub-signature-256": headers["x-hub-signature"], "content-type": "application/json"}
+    assert _fire(client, aid, body, modern).json()["status"] == "accepted"
+    assert _fire(client, aid, body, headers).json()["status"] == "duplicate"
+
+
+def test_a_delivery_verified_for_one_provider_starts_nothing_once_the_row_has_another(svc, switch):
+    aid = _jira_world(svc)
+    with _triggers().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_triggers SET provider = 'agnes' WHERE workflow_artifact_id = :a"), {"a": aid}
+        )
+    event = jira_events.IssueFacts("jira:issue_created", "10001", "SUP-1", "SUP", "acme.atlassian.net")
+    result = _triggers().admit_jira(
+        aid, facts=event, event_input={"source": "jira"}, size_bytes=10, generation=_triggers().get(aid)["generation"]
+    )
+    assert result["outcome"] == "unknown"
+    with _triggers().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_triggers SET provider = 'jira' WHERE workflow_artifact_id = :a"), {"a": aid}
+        )
+    assert _admit(aid, "sha256:raw", provider="agnes")["outcome"] == "unknown"
+    assert _webhook_runs(aid) == []

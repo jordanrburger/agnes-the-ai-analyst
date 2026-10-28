@@ -448,6 +448,7 @@ async def _admit_signed(
                 size_bytes=len(body),
                 payload=delivery.payload,
                 generation=trigger["generation"],
+                provider=provider,
             )
         )
     except Exception as exc:  # noqa: BLE001
