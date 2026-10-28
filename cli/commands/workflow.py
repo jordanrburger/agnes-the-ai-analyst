@@ -275,7 +275,7 @@ def workflow_restore(
     base_version: int = typer.Option(..., "--base-version", min=1, help="The head version you looked at."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Save an older version's definition as a new version (Editors). The active version does not change."""
+    """Save an older version again as a new one (Editors); activation is unchanged."""
     resp = api_post(f"/api/workflows/{artifact_id}/versions/{version}/restore", json={"base_version": base_version})
     if resp.status_code != 201:
         _fail(resp)
