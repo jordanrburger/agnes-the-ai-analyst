@@ -8582,9 +8582,12 @@ caller. `404` while the `mcp_source_instructions` switch is off.
 
 `GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
 read model of the `/connections/{id}` page. `200 {id, name, scope, auth_kind, state, tools: [{name,
-description, mutating, allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
+description, mutating, allowed, agents_allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
 `secret`) and `state` (`connected`, `expired` or `sign_in_needed`) are set only for a `per_user`
-source; `allowed` says whether the caller may run that tool (a mutating tool needs its grant).
+source; `allowed` says whether the caller may run that tool (a mutating tool needs its grant);
+`agents_allowed` says whether the caller's agents get it. It differs from `allowed` only for an
+admin while the `connection_agent_tool_grants` switch is on: an agent runs under its owner's group
+grants, so a tool granted to none of the admin's groups is `false`.
 Listed under the same authority as `GET /api/mcp/passthrough/tools`, so a call made for an agent
 sees only what that agent may reach. `404 connection_not_found` when the source is unknown,
 disabled, or has no tool the caller may run.

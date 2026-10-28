@@ -88,9 +88,9 @@ web chat, Slack, scheduled runs and the agent API alike. When an instance has
 **Show which connection tools agents get** turned on, a tool granted to none of
 your groups is marked **Not granted to your groups**, and the connection's row
 says how many of its tools your agents get. Grant the tool to one of your
-groups in MCP sources to let your agents use it. The agent is told about the
-missing tool when a conversation starts, so it says so instead of looking for
-it.
+groups in MCP sources to let your agents use it. With the same setting on, the
+agent is told about the missing tool when a conversation starts, so it says so
+instead of looking for it.
 
 You do not add or remove connections yourself. An admin decides which ones
 your groups get, so if one you expected is missing, ask your admin.

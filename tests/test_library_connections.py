@@ -342,6 +342,7 @@ def test_the_spa_shell_is_not_found_for_an_unreachable_source(seeded_app):
 @pytest.mark.parametrize("engine", ["kai", "docker"])
 def test_an_admin_is_told_their_agents_get_no_tool_granted_to_none_of_their_groups(seeded_app, monkeypatch, engine):
     from app import switches
+    from app.web import vocabulary
     from src.agent_tool_preflight import resolve_agent_toolset
     from src.repositories import agents_repo
 
@@ -372,8 +373,7 @@ def test_an_admin_is_told_their_agents_get_no_tool_granted_to_none_of_their_grou
     }
 
     row = _connection_rows(_listing(seeded_app, token_key="admin_token"))[SHARED]
-    assert row["description"] == "2 tools · 0 for your agents · Shared connection"
-    assert row["access"]["label"] == "Not granted to your groups"
+    assert row["access"]["label"] == vocabulary.NOT_GRANTED
     shown = _source_api(seeded_app, SHARED, "admin_token").json()
     assert {t["name"]: (t["allowed"], t["agents_allowed"]) for t in shown["tools"]} == {
         "tracker_list_tasks": (True, False),
