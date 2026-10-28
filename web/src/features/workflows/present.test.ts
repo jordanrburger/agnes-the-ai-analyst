@@ -94,7 +94,9 @@ describe('step explanations', () => {
   it('keeps every input of a call, clipping each long one', () => {
     const long = 'x'.repeat(200)
     const call = summarizeSteps({
-      do: [{ send: { call: 'slack.post_message', input: { channel: '#a', text: long, more: long } } }],
+      do: [
+        { send: { call: 'slack.post_message', input: { channel: '#a', text: long, more: long } } },
+      ],
     } as never)[0]!
     const input = call.details.find((d) => d.label === 'Input')!.text
     expect(input).toContain('channel: #a')
