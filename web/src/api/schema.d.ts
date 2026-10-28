@@ -70791,7 +70791,7 @@ export interface components {
              * @default false
              */
             declared: boolean;
-            /** @description The Jira site and project the latest version starts on, when it declares an event trigger. */
+            /** @description The Jira site and project the active version starts on; the latest version's when nothing is active. */
             declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
@@ -70804,6 +70804,8 @@ export interface components {
             last_delivery_at?: string | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
+            /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
+            pending_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Provider */
             provider?: string | null;
             /** Rate Limit Per Hour */
@@ -70869,7 +70871,7 @@ export interface components {
              * @default false
              */
             declared: boolean;
-            /** @description The Jira site and project the latest version starts on, when it declares an event trigger. */
+            /** @description The Jira site and project the active version starts on; the latest version's when nothing is active. */
             declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
@@ -70882,6 +70884,8 @@ export interface components {
             last_delivery_at?: string | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
+            /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
+            pending_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Provider */
             provider?: string | null;
             /** Rate Limit Per Hour */

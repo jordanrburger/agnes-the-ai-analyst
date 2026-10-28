@@ -591,6 +591,8 @@ def test_the_jira_event_trigger_validates_without_the_jira_actions_switch_and_re
     assert validate_definition(good).normalized["trigger"] == {"event": event}
     for bad in (
         {**event, "site": "acme.example.com"},
+        {**event, "site": "acme.atlassian.net\n"},
+        {**event, "project": "SUP\n"},
         {**event, "site": "$bindings.site"},
         {**event, "project": "sup"},
         {**event, "project": "SUP/Bug"},

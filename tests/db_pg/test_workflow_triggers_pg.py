@@ -566,3 +566,66 @@ def test_jira_arms_only_an_event_workflow_and_the_other_providers_only_a_webhook
     webhook_saved, _ = _save(svc, WEBHOOK_FLOW)
     with pytest.raises(TriggerNotDeclared):
         _triggers().arm(webhook_saved["artifact_id"], encrypt_secret(SECRET), "jira", 60, 3, OWNER)
+
+
+def _adf_list(depth: int) -> dict:
+    node: dict = {"type": "paragraph", "content": [{"type": "text", "text": "deep"}]}
+    for _ in range(depth):
+        node = {"type": "bulletList", "content": [{"type": "listItem", "content": [node]}]}
+    return node
+
+
+def test_a_nested_or_malformed_description_is_accepted_and_a_long_one_stays_within_its_limit(
+    svc, seeded_app_both, switch
+):
+    from src.repositories import workflow_engine_repo
+
+    aid = _jira_world(svc)
+    client = seeded_app_both["client"]
+    payload = _jira_payload()
+    payload["issue"]["fields"]["description"] = {
+        "type": "doc",
+        "content": [
+            _adf_list(6),
+            {"type": [], "content": [{"type": "text", "text": "odd"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "é" * 20000}]},
+        ],
+    }
+    body = json.dumps(payload).encode()
+    response = _fire(client, aid, body, _jira_headers(body))
+    assert response.status_code == 202 and response.json()["status"] == "accepted", response.text
+    description = workflow_engine_repo().root_input(response.json()["run_id"])["description"]
+    assert "deep" in description and "odd" in description
+    assert len(description.encode("utf-8")) <= 8192 and description.endswith("[truncated]")
+
+
+def test_a_trailing_newline_in_an_identifier_is_refused_and_a_nan_stamp_is_stale(svc, seeded_app_both, switch):
+    aid = _jira_world(svc)
+    client = seeded_app_both["client"]
+    assert _jira_fire(client, aid).json()["status"] == "accepted"
+    for over in ({"issue_id": "10001\n"}, {"project": "SUP\n"}):
+        refused = _jira_fire(client, aid, **over)
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (400, "invalid_payload"), over
+    stale = _jira_fire(client, aid, timestamp=float("nan"))
+    assert (stale.status_code, stale.json()["detail"]["code"]) == (401, "stale_timestamp")
+    assert len(_webhook_runs(aid)) == 1
+
+
+def test_the_settings_view_reads_the_active_event_and_names_a_different_saved_one(svc, switch):
+    from app.api.workflow_triggers import _declaration
+    from src.workflows import service as workflow_service
+    from src.workflows.canonical import parse_definition_text
+
+    saved, _ = _save(svc, JIRA_FLOW)
+    aid = saved["artifact_id"]
+    site = "acme.atlassian.net"
+    assert _declaration(aid) == (True, {"site": site, "project": "SUP"}, None)
+    workflow_service.add_version(
+        actor={"id": OWNER},
+        artifact_id=aid,
+        raw=parse_definition_text(JIRA_FLOW.replace("SUP", "OPS")),
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+    assert _declaration(aid) == (True, {"site": site, "project": "SUP"}, {"site": site, "project": "OPS"})

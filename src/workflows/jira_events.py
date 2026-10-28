@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import re
 import time
 from collections.abc import Mapping
@@ -23,6 +24,8 @@ MAX_SUMMARY_CHARS = 500
 MAX_ISSUE_TYPE_CHARS = 100
 MAX_REPORTER_CHARS = 200
 MAX_CREATED_CHARS = 40
+MAX_VALUE_DEPTH = 64
+MAX_VALUE_NODES = 50_000
 MAX_ADF_NODES = 5000
 MAX_ADF_DEPTH = 30
 TRUNCATION_MARKER = "\n[truncated]"
@@ -56,11 +59,11 @@ class IssueFacts:
 
 
 def site_valid(value: Any) -> bool:
-    return isinstance(value, str) and _SITE.match(value) is not None
+    return isinstance(value, str) and _SITE.fullmatch(value) is not None
 
 
 def project_valid(value: Any) -> bool:
-    return isinstance(value, str) and _PROJECT.match(value) is not None
+    return isinstance(value, str) and _PROJECT.fullmatch(value) is not None
 
 
 def verify_signature(secret: str, headers: Mapping[str, str], body: bytes) -> None:
@@ -95,6 +98,43 @@ def check_timestamp(payload: Mapping[str, Any], *, now: float | None = None) -> 
         raise StaleTimestamp
 
 
+def _encodable(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def value_problem(payload: Any) -> str | None:
+    stack: list[tuple[Any, int]] = [(payload, 1)]
+    nodes = 0
+    while stack:
+        value, depth = stack.pop()
+        nodes += 1
+        if depth > MAX_VALUE_DEPTH:
+            return f"nesting deeper than {MAX_VALUE_DEPTH} levels"
+        if nodes > MAX_VALUE_NODES:
+            return f"more than {MAX_VALUE_NODES} values"
+        if isinstance(value, float) and not math.isfinite(value):
+            return "a number that is not finite"
+        if isinstance(value, str):
+            if "\x00" in value:
+                return "text with a null character"
+            if not _encodable(value):
+                return "text that is not valid Unicode"
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if "\x00" in key:
+                    return "a key with a null character"
+                if not _encodable(key):
+                    return "a key that is not valid Unicode"
+                stack.append((item, depth + 1))
+        elif isinstance(value, list):
+            stack.extend((item, depth + 1) for item in value)
+    return None
+
+
 def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -109,9 +149,9 @@ def facts(payload: Mapping[str, Any]) -> IssueFacts:
     issue_id = issue.get("id")
     issue_key = issue.get("key")
     project_key = _dict(_dict(issue.get("fields")).get("project")).get("key")
-    if not isinstance(issue_id, str) or _ISSUE_ID.match(issue_id) is None:
+    if not isinstance(issue_id, str) or _ISSUE_ID.fullmatch(issue_id) is None:
         raise InvalidEvent("issue.id is missing or not a number")
-    if not isinstance(issue_key, str) or _ISSUE_KEY.match(issue_key) is None:
+    if not isinstance(issue_key, str) or _ISSUE_KEY.fullmatch(issue_key) is None:
         raise InvalidEvent("issue.key is missing or malformed")
     if not project_valid(project_key):
         raise InvalidEvent("issue.fields.project.key is missing or malformed")
@@ -145,6 +185,8 @@ def _adf_text(node: Any) -> str:
         if not isinstance(current, dict) or depth > MAX_ADF_DEPTH:
             continue
         kind = current.get("type")
+        if not isinstance(kind, str):
+            kind = None
         if kind == "text" and isinstance(current.get("text"), str):
             out.append(current["text"])
             continue
@@ -174,10 +216,18 @@ def _description(value: Any) -> str:
     raw = text.encode("utf-8")
     if len(raw) <= MAX_DESCRIPTION_BYTES:
         return text
-    return raw[:MAX_DESCRIPTION_BYTES].decode("utf-8", "ignore") + TRUNCATION_MARKER
+    room = MAX_DESCRIPTION_BYTES - len(TRUNCATION_MARKER.encode("utf-8"))
+    return raw[:room].decode("utf-8", "ignore") + TRUNCATION_MARKER
 
 
 def projection(payload: Mapping[str, Any], event: IssueFacts) -> dict[str, Any]:
+    try:
+        return _projection(payload, event)
+    except (TypeError, ValueError, AttributeError, RecursionError) as exc:
+        raise InvalidEvent("the issue could not be read") from exc
+
+
+def _projection(payload: Mapping[str, Any], event: IssueFacts) -> dict[str, Any]:
     fields = _dict(_dict(payload.get("issue")).get("fields"))
     return {
         "source": "jira",

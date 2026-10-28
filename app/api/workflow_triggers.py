@@ -96,7 +96,11 @@ class WebhookTriggerOut(BaseModel):
     )
     declared_event: DeclaredJiraEvent | None = Field(
         default=None,
-        description="The Jira site and project the latest version starts on, when it declares an event trigger.",
+        description="The Jira site and project the active version starts on; the latest version's when nothing is active.",
+    )
+    pending_event: DeclaredJiraEvent | None = Field(
+        default=None,
+        description="The Jira site and project the latest saved version starts on, when that differs from the active version's.",
     )
     fire_url: str | None = None
     provider: str | None = None
@@ -164,15 +168,25 @@ def _secret_for(provider: str, supplied: str | None) -> tuple[str, bool]:
     return value, False
 
 
-def _declaration(artifact_id: str) -> tuple[bool, dict[str, str] | None]:
-    from src.repositories import workflows_repo
+def _event_view(definition: Any) -> dict[str, str] | None:
+    event = jira_events.declared_event(definition)
+    return {"site": event["site"], "project": event["project"]} if event is not None else None
+
+
+def _declaration(artifact_id: str) -> tuple[bool, dict[str, str] | None, dict[str, str] | None]:
+    from src.repositories import workflow_activations_repo, workflows_repo
     from src.repositories.workflow_triggers_pg import declares_webhook
 
-    version = workflows_repo().latest_version(artifact_id)
-    definition = (version or {}).get("definition")
-    event = jira_events.declared_event(definition)
-    declared_event = {"site": event["site"], "project": event["project"]} if event is not None else None
-    return declares_webhook(definition) or declared_event is not None, declared_event
+    latest = (workflows_repo().latest_version(artifact_id) or {}).get("definition")
+    latest_event = _event_view(latest)
+    declared = declares_webhook(latest) or latest_event is not None
+    active = workflow_activations_repo().get_active(artifact_id)
+    if active is None:
+        return declared, latest_event, None
+    version = workflows_repo().get_version(artifact_id, active["version_number"])
+    active_event = _event_view((version or {}).get("definition"))
+    pending = latest_event if latest_event is not None and latest_event != active_event else None
+    return declared, active_event, pending
 
 
 def _view(artifact_id: str, request: Request) -> dict[str, Any]:
@@ -180,13 +194,19 @@ def _view(artifact_id: str, request: Request) -> dict[str, Any]:
 
     repo = workflow_triggers_repo()
     row = repo.get(artifact_id)
-    declared, declared_event = _declaration(artifact_id)
+    declared, declared_event, pending_event = _declaration(artifact_id)
     if row is None:
-        return {"armed": False, "declared": declared, "declared_event": declared_event}
+        return {
+            "armed": False,
+            "declared": declared,
+            "declared_event": declared_event,
+            "pending_event": pending_event,
+        }
     return {
         "armed": True,
         "declared": declared,
         "declared_event": declared_event,
+        "pending_event": pending_event,
         "fire_url": f"{public_base_url(request=request)}/api/v1/workflow-triggers/{artifact_id}/fire",
         "provider": row["provider"],
         "rate_limit_per_hour": row["rate_limit_per_hour"],
@@ -432,19 +452,19 @@ async def _admit_jira(
         payload = jira_events.parse_body(body)
     except jira_events.InvalidEvent:
         raise _refuse(400, "invalid_payload", "body must be a non-empty JSON object")
-    problem = payload_problem(payload)
-    if problem is not None:
-        raise _refuse(400, "invalid_payload", f"the body has {problem}")
     try:
         jira_events.check_timestamp(payload, now=time.time())
     except jira_events.StaleTimestamp:
         _audit_reject(request, artifact_id, "jira", "stale_timestamp")
         raise _refuse(401, "stale_timestamp", "timestamp outside the accepted window")
+    problem = jira_events.value_problem(payload)
+    if problem is not None:
+        raise _refuse(400, "invalid_payload", f"the body has {problem}")
     try:
         event = jira_events.facts(payload)
+        event_input = jira_events.projection(payload, event) if event.event == jira_events.ISSUE_CREATED_EVENT else {}
     except jira_events.InvalidEvent as exc:
         raise _refuse(400, "invalid_payload", str(exc))
-    event_input = jira_events.projection(payload, event) if event.event == jira_events.ISSUE_CREATED_EVENT else {}
     try:
         return await run_in_threadpool(
             lambda: repo.admit_jira(

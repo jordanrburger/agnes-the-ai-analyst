@@ -6,6 +6,7 @@ import {
   ConfirmAction,
   CopyValue,
   FactList,
+  Note,
   ResultDialog,
   StateView,
   Timestamp,
@@ -45,17 +46,13 @@ const PROVIDER_WORDS: Record<string, string> = {
   jira: 'Jira',
 }
 
-function JiraSteps({ project }: { project: string | undefined }) {
-  return (
-    <ol className="tw:m-0 tw:pl-5 tw:text-sm">
-      <li>In Jira open System, then WebHooks, then Create a WebHook.</li>
-      <li>Paste the address as the URL and the signing secret as the Secret.</li>
-      <li>Choose the event Issue created.</li>
-      <li>
-        Filter with the JQL <code>project = {project ?? 'KEY'}</code>.
-      </li>
-    </ol>
-  )
+function jiraSteps(project: string | undefined): Fact[] {
+  return [
+    { label: 'Step 1', value: 'In Jira open System, then WebHooks, then Create a WebHook.' },
+    { label: 'Step 2', value: 'Paste the address as the URL and the signing secret as the Secret.' },
+    { label: 'Step 3', value: 'Choose the event Issue created.' },
+    { label: 'Step 4', value: `In the filter box enter project = ${project ?? 'KEY'}` },
+  ]
 }
 
 export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: WorkflowShow }) {
@@ -82,7 +79,9 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   const armed = data?.armed === true
   const rateValue = whole(rateLimit, MAX_RATE_LIMIT_PER_HOUR)
   const openValue = whole(maxOpen, MAX_OPEN_RUNS)
-  const jira = data?.declared_event != null || data?.provider === 'jira'
+  const shownEvent = data?.declared_event ?? data?.pending_event ?? null
+  const jira = armed ? data?.provider === 'jira' : shownEvent != null
+  const startChanged = armed && (shownEvent != null) !== jira
   const ownSecret = !jira && (armed ? data?.provider : provider) !== 'agnes'
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: WEBHOOK_TRIGGER_KEY(id) })
@@ -151,7 +150,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           ...(jira && data.declared_event
             ? [
                 {
-                  label: 'Jira',
+                  label: 'Jira project',
                   value: `${data.declared_event.project} on ${data.declared_event.site}`,
                 },
               ]
@@ -189,7 +188,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   return (
     <SectionCard
       id="workflow-webhook-trigger"
-      title={jira ? 'Start when a Jira issue is created' : 'Start from another system'}
+      title={jira ? 'Event start: a new Jira issue' : 'Start from another system'}
       description={
         jira
           ? "A new issue in the Jira project starts a live run with your rights. The issue (key, summary, description, reporter) becomes the run's input, handed to agents as content, never as instructions. Issues created while the workflow is paused are dropped."
@@ -238,6 +237,18 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         ) : undefined
       }
     >
+      {data?.pending_event && (
+        <Note tone="neutral">
+          The saved version starts on {data.pending_event.project} on {data.pending_event.site}.
+          Activate it to switch.
+        </Note>
+      )}
+      {startChanged && (
+        <Note tone="warn">
+          This workflow now starts differently from how it was turned on. Turn it off and on again
+          to use the new start.
+        </Note>
+      )}
       {trigger.isPending ? (
         <StateView state="loading" size="inline" message="Loading…" />
       ) : trigger.isError ? (
@@ -245,7 +256,13 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       ) : armed ? (
         <>
           <FactList facts={facts} layout="properties" label="Start from another system" />
-          {jira && <JiraSteps project={data?.declared_event?.project} />}
+          {jira && (
+            <FactList
+              facts={jiraSteps(shownEvent?.project)}
+              layout="properties"
+              label="Set up Jira"
+            />
+          )}
         </>
       ) : (
         <StateView
@@ -363,12 +380,18 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         >
           <p className="tw:m-0 tw:text-sm">
             {jira
-              ? 'Copy it now. It is shown only once. Paste it into Jira as the webhook secret.'
+              ? 'Copy it now. It is shown only once. Paste it into Jira as the Secret.'
               : 'Copy it now. It is shown only once. Sign each call with it as the user guide shows.'}
           </p>
           {fireUrl && <CopyValue label="Address" value={fireUrl} />}
           <CopyValue label="Signing secret" value={secret} secret />
-          {jira && <JiraSteps project={data?.declared_event?.project} />}
+          {jira && (
+            <FactList
+              facts={jiraSteps(shownEvent?.project)}
+              layout="properties"
+              label="Set up Jira"
+            />
+          )}
         </ResultDialog>
       )}
     </SectionCard>

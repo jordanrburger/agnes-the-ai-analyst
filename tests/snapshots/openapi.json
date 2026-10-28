@@ -106236,7 +106236,7 @@
                 "type": "null"
               }
             ],
-            "description": "The Jira site and project the latest version starts on, when it declares an event trigger."
+            "description": "The Jira site and project the active version starts on; the latest version's when nothing is active."
           },
           "fire_url": {
             "anyOf": [
@@ -106276,6 +106276,17 @@
               }
             ],
             "title": "Max Concurrent Runs"
+          },
+          "pending_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest saved version starts on, when that differs from the active version's."
           },
           "provider": {
             "anyOf": [
@@ -106418,7 +106429,7 @@
                 "type": "null"
               }
             ],
-            "description": "The Jira site and project the latest version starts on, when it declares an event trigger."
+            "description": "The Jira site and project the active version starts on; the latest version's when nothing is active."
           },
           "fire_url": {
             "anyOf": [
@@ -106458,6 +106469,17 @@
               }
             ],
             "title": "Max Concurrent Runs"
+          },
+          "pending_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest saved version starts on, when that differs from the active version's."
           },
           "provider": {
             "anyOf": [
