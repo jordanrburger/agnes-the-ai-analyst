@@ -1204,6 +1204,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 - Used by:
   - ← `clientApp` Client application — Signed webhook deliveries that start a live workflow run [HTTPS + HMAC]
   - ← `apiArtifactsService` Artifacts service — Pauses a trashed workflow and refuses to delete or purge what an activation pins [in-process]
+  - ← `gwChatApi` Chat API — Checks the workflow designer chat's workflow and the person's Editor level when a session is created, resumed or continued [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — Validates and saves an inert draft version through the normal update path [in-process]
   - ← `spaWorkflows` Workflow pages — Workflows, their versions, readiness, activation, consents, deputies and handover [HTTPS]
 
@@ -1918,6 +1919,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
   - → `gwProvider` Sandbox providers — Lists, previews and downloads session files from the engine sandbox [in-process]
   - → `apiCollectionsIngest` Collections ingestion — Saves a session file or chat upload to the Library [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiWorkflows` Workflows API — Checks the workflow designer chat's workflow and the person's Editor level when a session is created, resumed or continued [in-process]
 - Used by:
   - ← `apiIdentityApi` Users, groups and tokens API — Stops a deleted user's live chat sessions before the purge [in-process]
   - ← `apiChatClient` Chat browser client — Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket, HTTPS]

@@ -13,6 +13,24 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+export const TableWithTag: Story = {
+  args: {
+    label: 'Runs',
+    layout: 'table',
+    items: [
+      { id: 'r1', tone: 'ready', title: 'Live run', when: 'Today 09:12', onOpen: () => {} },
+      {
+        id: 'r2',
+        tone: 'ready',
+        title: 'Test run',
+        tag: 'Test',
+        when: 'Yesterday',
+        onOpen: () => {},
+      },
+    ],
+  },
+}
+
 export const Runs: Story = {
   parameters: {
     docs: {

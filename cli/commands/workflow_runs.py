@@ -51,17 +51,33 @@ def workflow_test_run(
     _show(body, as_json, f"Started test run {body['id']} ({body['state']})")
 
 
+def _filter_params(since: str | None, until: str | None, status: list[str] | None, mode: str | None) -> list[tuple]:
+    pairs = [("since", since), ("until", until), ("mode", mode)]
+    return [(k, v) for k, v in pairs if v] + [("status", g) for g in (status or [])]
+
+
+_SINCE = typer.Option(
+    None, "--since", help="Runs created at or after this timezone-aware time, e.g. 2026-10-01T00:00:00Z."
+)
+_UNTIL = typer.Option(None, "--until", help="Runs created before this timezone-aware time (default: now).")
+_STATUS = typer.Option(None, "--status", help="running, needs_you, failed, stopped or finished. Repeat to combine.")
+_MODE = typer.Option(None, "--mode", help="live or test; default both.")
+
+
 @workflow_app.command("runs", rich_help_panel="Read")
 def workflow_runs(
     artifact_id: str = _WORKFLOW,
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     before: str | None = typer.Option(None, "--before", help="A run id: only runs older than it."),
+    since: str | None = _SINCE,
+    until: str | None = _UNTIL,
+    status: list[str] | None = _STATUS,
+    mode: str | None = _MODE,
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List a workflow's runs, newest first."""
-    resp = api_get(
-        f"/api/workflows/{artifact_id}/runs", params={"limit": limit, **({"before": before} if before else {})}
-    )
+    params = [("limit", limit), *([("before", before)] if before else []), *_filter_params(since, until, status, mode)]
+    resp = api_get(f"/api/workflows/{artifact_id}/runs", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -72,6 +88,33 @@ def workflow_runs(
         typer.echo(f"{run['id']}  {run['mode']}  {run['state']}  {run['trigger_kind']}  {run['created_at']}")
     if not body["data"]:
         typer.echo("No runs yet.")
+
+
+@workflow_app.command("runs-summary", rich_help_panel="Read")
+def workflow_runs_summary(
+    artifact_id: str = _WORKFLOW,
+    since: str | None = _SINCE,
+    until: str | None = _UNTIL,
+    status: list[str] | None = _STATUS,
+    mode: str | None = _MODE,
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Summarize a workflow's runs: how many, steps run and cost.
+
+    Counts the runs created in a period (default: the last 30 days), their executed steps and their cost.
+    """
+    resp = api_get(f"/api/workflows/{artifact_id}/runs/summary", params=_filter_params(since, until, status, mode))
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    reserved = " (incl. reserved)" if body["includes_reserved"] else ""
+    average = body["average_usd"] if body["average_usd"] is not None else "-"
+    typer.echo(f"Runs {body['runs']}  Steps executed {body['steps_executed']}")
+    typer.echo(f"Total cost ${body['total_usd']}{reserved}  Average per run ${average}")
+    typer.echo(f"From {body['since']} to {body['until']}")
 
 
 @workflow_app.command("run-show", rich_help_panel="Read")
