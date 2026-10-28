@@ -222,13 +222,14 @@ def test_a_failed_rebuild_leaves_a_durable_marker_and_a_success_clears_it(data_d
     assert tables_service.pending_rebuild_sources() == []
 
 
-def test_a_change_owed_while_a_rebuild_runs_stays_owed_after_it(data_dir, monkeypatch):
-    def rebuild_that_races_a_declaration(source, *, full=False):
-        tables_service._stamp_rebuild_owed(source)
+@pytest.mark.parametrize("append", [False, True])
+def test_a_change_owed_while_a_rebuild_runs_stays_owed_after_it(data_dir, monkeypatch, append):
+    def rebuild_that_races_a_change(source, *, full=False):
+        tables_service._stamp_rebuild_owed(source, append=append)
         return True
 
-    monkeypatch.setattr(tables_service, "_best_effort_rebuild", rebuild_that_races_a_declaration)
-    tables_service._stamp_rebuild_owed("data_app_a")
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", rebuild_that_races_a_change)
+    tables_service._stamp_rebuild_owed("data_app_a", append=append)
 
     assert tables_service._rebuild_and_track("data_app_a") is True
     assert tables_service.pending_rebuild_sources() == ["data_app_a"]

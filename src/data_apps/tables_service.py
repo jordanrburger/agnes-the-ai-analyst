@@ -222,7 +222,7 @@ def _pending_dir() -> Path:
     return _extracts_dir() / _PENDING_DIR_NAME
 
 
-_APPEND_MARKER = "append"
+_APPEND_PREFIX = "append:"
 
 
 def _read_marker(source_name: str) -> str | None:
@@ -236,26 +236,25 @@ def _is_full(marker: str | None) -> bool:
     return marker is not None and marker.startswith(_FULL_PREFIX)
 
 
-def _mark_append_pending(source_name: str) -> None:
-    if rebuild_pending(source_name):
-        return
-    try:
-        with tables_store.table_lock(_pending_dir(), source_name):
-            if _read_marker(source_name) is None:
-                (_pending_dir() / source_name).write_text(_APPEND_MARKER)
-    except OSError as exc:  # pragma: no cover - a marker is best-effort bookkeeping
-        logger.warning("could not record pending rebuild for %s: %s", source_name, exc)
+def _is_append(marker: str | None) -> bool:
+    return marker is not None and marker.startswith(_APPEND_PREFIX)
 
 
-def _stamp_rebuild_owed(source_name: str, *, full: bool = False) -> None:
+def _stamp_rebuild_owed(source_name: str, *, full: bool = False, append: bool = False) -> None:
     with tables_store.table_lock(_pending_dir(), source_name):
-        keep_full = full or _is_full(_read_marker(source_name))
-        (_pending_dir() / source_name).write_text((_FULL_PREFIX if keep_full else "") + uuid.uuid4().hex)
+        marker = _read_marker(source_name)
+        if full or _is_full(marker):
+            prefix = _FULL_PREFIX
+        elif append and (marker is None or _is_append(marker)):
+            prefix = _APPEND_PREFIX
+        else:
+            prefix = ""
+        (_pending_dir() / source_name).write_text(prefix + uuid.uuid4().hex)
 
 
-def _try_stamp_rebuild_owed(source_name: str, *, full: bool = False) -> None:
+def _try_stamp_rebuild_owed(source_name: str, *, full: bool = False, append: bool = False) -> None:
     try:
-        _stamp_rebuild_owed(source_name, full=full)
+        _stamp_rebuild_owed(source_name, full=full, append=append)
     except OSError as exc:
         logger.warning("could not record the owed rebuild for %s: %s", source_name, exc)
 
@@ -271,16 +270,22 @@ def _owe_rebuild(source_name: str, *, full: bool = False, stamp: bool = True) ->
         logger.warning("could not queue the owed rebuild for %s (the marker keeps it owed): %s", source_name, exc)
 
 
+@contextmanager
+def _queue_owed_rebuild_on_failure(source_name: str) -> Iterator[None]:
+    try:
+        yield
+    except Exception:
+        if _view_rebuild_owed(source_name):
+            _owe_rebuild(source_name, stamp=False)
+        raise
+
+
 def _clear_if_unchanged(source_name: str, seen: str | None) -> None:
     if seen is None:
         return
     with tables_store.table_lock(_pending_dir(), source_name):
         if _read_marker(source_name) == seen:
             (_pending_dir() / source_name).unlink(missing_ok=True)
-
-
-def _clear_append_pending(source_name: str) -> None:
-    _clear_if_unchanged(source_name, _APPEND_MARKER)
 
 
 def pending_rebuild_sources() -> list[str]:
@@ -296,7 +301,7 @@ def rebuild_pending(source_name: str) -> bool:
 
 def _view_rebuild_owed(source_name: str) -> bool:
     marker = _read_marker(source_name)
-    return marker is not None and marker != _APPEND_MARKER
+    return marker is not None and not _is_append(marker)
 
 
 def _rebuild_and_track(source_name: str) -> bool:
@@ -427,7 +432,7 @@ def _invalidate_schema_caches(view: str) -> None:
 
 
 def _maybe_schedule_rebuild_for_append(source_name: str, table_name: str | None = None) -> None:
-    _mark_append_pending(source_name)
+    _try_stamp_rebuild_owed(source_name, append=True)
     if table_name is not None:
         with _debounce_lock:
             _appended_tables.setdefault(source_name, set()).add(table_name)
@@ -460,6 +465,7 @@ def _refresh_after_append(source_name: str) -> bool:
         appended = _appended_tables.pop(source_name, None)
     if analytics_backend() == "ducklake":
         return _rebuild_and_track(source_name)
+    seen = _read_marker(source_name)
     try:
         from src.orchestrator import SyncOrchestrator
 
@@ -469,9 +475,10 @@ def _refresh_after_append(source_name: str) -> bool:
         with _debounce_lock:
             if appended is not None:
                 _appended_tables.setdefault(source_name, set()).update(appended)
-        _mark_append_pending(source_name)
+        _try_stamp_rebuild_owed(source_name, append=True)
         return False
-    _clear_append_pending(source_name)
+    if _is_append(seen):
+        _clear_if_unchanged(source_name, seen)
     return True
 
 
@@ -571,7 +578,7 @@ def declare_table(
     # write, the quota count, the bootstrap and both persistence writes happen
     # under it, so concurrent declarations are serialized instead of racing
     # `count_for_app` or overwriting each other's `update_columns`.
-    with tables_store.table_lock(source_dir, _APP_LOCK_NAME):
+    with _queue_owed_rebuild_on_failure(source), tables_store.table_lock(source_dir, _APP_LOCK_NAME):
         existing = repo.get_by_app_table(app_row["id"], table)
         if existing is None:
             registry_row = table_registry_repo().get(view)
