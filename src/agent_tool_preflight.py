@@ -444,10 +444,10 @@ def _resolve_engine(
 
 
 def _person_is_admin(person_id: str) -> bool:
-    from app.auth.access import is_user_admin
+    from app.auth.elevation import admin_reach
     from app.switches import switch_value
 
-    return bool(person_id) and bool(switch_value("connection_agent_tool_grants")) and is_user_admin(person_id)
+    return bool(person_id) and bool(switch_value("connection_agent_tool_grants")) and admin_reach(person_id, rolling_out=True)
 
 
 def _admin_callable(rows: list[dict[str, Any]], sources: dict[str, dict[str, Any]]) -> frozenset:
