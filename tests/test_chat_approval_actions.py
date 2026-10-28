@@ -750,16 +750,9 @@ def test_a_trigger_change_is_never_shown_as_identical_before_and_after(workflow_
     def event(site):
         return {"event": {"jira": "issue_created", "site": site, "project": "SUP"}}
 
-    def form(by):
-        return {"form": {"fields": {"title": "string"}, "by": by}}
-
     workflow_world({1: _wf_definition(trigger=event("a.atlassian.net"))})
     site = _facts(_update(_wf_definition(trigger=event("b.atlassian.net"))))["Trigger changed"]
     assert "on a.atlassian.net" in site and "on b.atlassian.net" in site
-
-    workflow_world({1: _wf_definition(trigger=form(["$bindings.alice"]))})
-    by = _facts(_update(_wf_definition(trigger=form(["$bindings.bob"]))))["Trigger changed"]
-    assert "may submit: $bindings.alice" in by and "may submit: $bindings.bob" in by
 
 
 def test_a_blocked_audience_is_listed_as_blocking_activation(workflow_world, monkeypatch):

@@ -14,8 +14,8 @@ export const DesignerLanding = ({
     style={{ maxWidth: 784, marginBlock: 'auto' }}
   >
     <p className="tw:m-0 tw:max-w-prose tw:text-sm tw:text-muted-foreground">
-      Ask for a change to this workflow, or ask what it does. Every change is saved as a new version that
-      you review before it can run.
+      Ask for a change to this workflow, or ask what it does. Every change is saved as a new version
+      that you review before it can run.
     </p>
     <div className="tw:w-full tw:pt-3 tw:text-left">{composer}</div>
     {starters}
