@@ -32263,6 +32263,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/event-webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Event Webhook
+         * @description The address that receives this workflow's run events and how its deliveries are going. The owner only; the signing secret is never shown again.
+         */
+        get: operations["show_event_webhook_api_workflows__artifact_id__event_webhook_get"];
+        /**
+         * Set Event Webhook
+         * @description Set the HTTPS address that receives run events (started, waiting, finished) and get a new signing secret, shown once. Events still queued for the old address are dropped. The owner only.
+         */
+        put: operations["set_event_webhook_api_workflows__artifact_id__event_webhook_put"];
+        post?: never;
+        /**
+         * Remove Event Webhook
+         * @description Stop sending run events. Events still queued are dropped. The owner only.
+         */
+        delete: operations["remove_event_webhook_api_workflows__artifact_id__event_webhook_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/event-webhook/reenable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reenable Event Webhook
+         * @description Turn deliveries back on after they were stopped by repeated failures. The owner only.
+         */
+        post: operations["reenable_event_webhook_api_workflows__artifact_id__event_webhook_reenable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/event-webhook/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Event Webhook Secret
+         * @description Replace the signing secret and show the new one once. The owner only.
+         */
+        post: operations["rotate_event_webhook_secret_api_workflows__artifact_id__event_webhook_rotate_secret_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/handover": {
         parameters: {
             query?: never;
@@ -47790,6 +47858,133 @@ export interface components {
             login: string;
             /** Ok */
             ok: boolean;
+        };
+        /** EventWebhookOut */
+        EventWebhookOut: {
+            /**
+             * Configured
+             * @description False when this workflow has no event address; the other fields are empty.
+             */
+            configured: boolean;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /**
+             * Dead
+             * @description Events given up on after eight failed attempts.
+             * @default 0
+             */
+            dead: number;
+            /**
+             * Delivered
+             * @default 0
+             */
+            delivered: number;
+            /** Disabled At */
+            disabled_at?: string | null;
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /**
+             * Enabled
+             * @description False after repeated failed deliveries until the owner re-enables it.
+             */
+            enabled?: boolean | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /**
+             * Last Error
+             * @description url_refused, request_failed or http_<status>.
+             */
+            last_error?: string | null;
+            /**
+             * Last Status
+             * @description The HTTP status of the last attempt, when it got one.
+             */
+            last_status?: number | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /** Url */
+            url?: string | null;
+        };
+        /** EventWebhookPut */
+        EventWebhookPut: {
+            /**
+             * Url
+             * @description The HTTPS address that receives the events. It must resolve to a public address.
+             */
+            url: string;
+        };
+        /** EventWebhookSecretOut */
+        EventWebhookSecretOut: {
+            /**
+             * Configured
+             * @description False when this workflow has no event address; the other fields are empty.
+             */
+            configured: boolean;
+            /**
+             * Consecutive Failures
+             * @default 0
+             */
+            consecutive_failures: number;
+            /**
+             * Dead
+             * @description Events given up on after eight failed attempts.
+             * @default 0
+             */
+            dead: number;
+            /**
+             * Delivered
+             * @default 0
+             */
+            delivered: number;
+            /** Disabled At */
+            disabled_at?: string | null;
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /**
+             * Enabled
+             * @description False after repeated failed deliveries until the owner re-enables it.
+             */
+            enabled?: boolean | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /**
+             * Last Error
+             * @description url_refused, request_failed or http_<status>.
+             */
+            last_error?: string | null;
+            /**
+             * Last Status
+             * @description The HTTP status of the last attempt, when it got one.
+             */
+            last_status?: number | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /**
+             * Secret
+             * @description The signing secret. Shown this once; save it now.
+             */
+            secret: string;
+            /** Url */
+            url?: string | null;
         };
         /** ExecutionPolicyOut */
         ExecutionPolicyOut: {
@@ -139736,6 +139931,243 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    show_event_webhook_api_workflows__artifact_id__event_webhook_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_event_webhook_api_workflows__artifact_id__event_webhook_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventWebhookPut"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_event_webhook_api_workflows__artifact_id__event_webhook_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reenable_event_webhook_api_workflows__artifact_id__event_webhook_reenable_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_event_webhook_secret_api_workflows__artifact_id__event_webhook_rotate_secret_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventWebhookSecretOut"];
+                };
             };
             /** @description Not authenticated */
             401: {

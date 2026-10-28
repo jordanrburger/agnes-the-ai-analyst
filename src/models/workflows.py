@@ -673,3 +673,63 @@ class WorkflowWatchItem(Base):
         Index("ix_workflow_watch_items_artifact", "artifact_id"),
         Index("ix_workflow_watch_items_open", "created_at", postgresql_where=text("handled_at IS NULL")),
     )
+
+
+class WorkflowEventWebhook(Base):
+    __tablename__ = "workflow_event_webhooks"
+
+    workflow_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), primary_key=True
+    )
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    secret: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
+class WorkflowEventOutbox(Base):
+    __tablename__ = "workflow_event_outbox"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String, nullable=False)
+    workflow_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflow_event_webhooks.workflow_artifact_id", ondelete="CASCADE"), nullable=False
+    )
+    root_run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    type: Mapped[str] = mapped_column(String, nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'queued'"))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    last_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("state IN ('queued', 'delivered', 'dead', 'dropped')", name="ck_workflow_event_outbox_state"),
+        CheckConstraint(
+            "type IN ('workflow_run.started', 'workflow_run.waiting', 'workflow_run.finished')",
+            name="ck_workflow_event_outbox_type",
+        ),
+        UniqueConstraint("event_id", name="uq_workflow_event_outbox_event"),
+        UniqueConstraint("root_run_id", "sequence", name="uq_workflow_event_outbox_sequence"),
+        Index("ix_workflow_event_outbox_due", "next_attempt_at", postgresql_where=text("state = 'queued'")),
+        Index("ix_workflow_event_outbox_artifact", "workflow_artifact_id", "state"),
+    )

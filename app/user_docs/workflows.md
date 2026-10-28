@@ -132,6 +132,22 @@ The same actions are in the `workflow_*` tools of the MCP server and in the
 
 `agnes workflow runs WORKFLOW` lists runs, `agnes workflow run-show RUN` shows every step, attempt and receipt and which paths ran, and `agnes workflow cancel RUN` stops a run and everything nested in it. A restart of Agnes in the middle of a run loses and repeats nothing. If the outcome of a send is unknown, the run stops and says so; it never sends again by itself. You settle it yourself: check the outside service (for example the Slack channel), then tell {{ brand }} whether it was sent. `agnes workflow reconcile RUN ACTION --sent` (or `--not-sent`, with an optional `--note`) records your answer, and the run carries on as if the send had succeeded or failed. The workflow's owner, an active deputy, or the person whose connection made the send can settle it, in the Runs tab of the workflow or with the command; the action's id is in `run-show`. "Not sent" is final for that action: the step fails and the run never sends it again (if it actually went out, a later run may send it again). Answering twice the same way does nothing more; the opposite answer is refused. Someone who may settle an action but cannot open the workflow's runs sees just that action, with nothing else of the run. They find it through the notice in their inbox, which links straight to it, not through the Runs list.
 
+## Get events when a run starts, waits or finishes
+
+The owner can have {{ brand }} send a message to one HTTPS address of their own when a run starts, waits for a person or finishes. Set it in the **Settings** tab of the workflow, or with `agnes workflow event-webhook set WORKFLOW URL`. You get a signing secret once; copy it then. `rotate` makes a new one, `remove` stops the events, and `show` tells how deliveries are going. The address must be reachable from the internet; one that points to a private or internal host is refused.
+
+Only runs you start or that start by schedule send events, not the steps or the runs nested inside them. Three kinds:
+
+- `workflow_run.started`: the run began.
+- `workflow_run.waiting`: a new approval or a step for a person was opened. A run that waits for the same approval for a long time sends it once.
+- `workflow_run.finished`: the run ended as `succeeded`, `failed`, `rejected` or `cancelled`.
+
+Each message is JSON with these fields and nothing else: `event_id`, `sequence`, `type`, `occurred_at`, `workflow_artifact_id`, `version`, `run_id`, `state`, `trigger_kind`, `mode`, `started_at`, `finished_at` and `counts` (`steps_finished`, `waiting`). It never carries the goal, step text, errors, approval reasons, task text, destinations or outputs; fetch what you need from the run with your own access.
+
+To check a message, compute `HMAC-SHA256` of the raw request body with your secret, write it as `sha256=` followed by the hex digest, and compare it in constant time with the `x-agnes-signature` header.
+
+Delivery is at least once: a failed delivery is tried again up to eight times with growing pauses, so the same event can arrive twice or late. Ignore an `event_id` you have already seen, and use `sequence` (it grows by one for each event of a run) to put events in order. After several failed deliveries in a row the address is switched off and Settings says so; fix the receiver and choose **Turn deliveries on** (`agnes workflow event-webhook reenable`). Events that fail all eight attempts are listed as given up on. Changing or removing the address drops the events still waiting for the old one, events during a stopped period are not kept, and an event waiting for more than 7 days is discarded. Events need Workflows to be on.
+
 ## When a run fails
 
 {{ brand }} keeps an eye on the workflows you own. When a run fails, is blocked or stops with an unknown outcome, you get a notice in your inbox for the batch of problems (at most two workflows in each notice, so none is cut off) (the people named as deputies on the workflow get it too). If your personal agent is on, the notice says in plain words what went wrong and what to check; if you have paused it, the notice carries the recorded error only. The agent may also save a draft fix as a new version. A draft is never turned on: you read it, test it and activate it yourself, and it cannot change who the workflow acts for, where it sends, its schedule or budget, or add a new kind of action.
@@ -216,7 +232,7 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 - **Runs**: every run of the workflow, labelled live or test, with its result and when it started. Open a run to see each step with its attempts, receipts and output, and, for a test run, which steps ran and which did not. A receipt from a test run says it is simulated: nothing was sent. An Editor or the person who started a run can cancel it while it is open. An action marked "Not sure it was sent" has buttons for the people allowed to settle it: "Carry on, it was sent" and "Mark as not sent". The owner can start a test run, and from a finished run can start another one from any step, which reuses the earlier steps' saved results.
 - **Waiting for you**: the questions a step of this workflow asks you by name, with a field for each part of the answer, and the actions that wait for your approval, each with where it goes and exactly what is sent. Approve or reject after a confirmation; approving covers only what is shown. If the content cannot be checked, you can only reject.
 - **Definition**: the saved text of a version, the list of versions, and a comparison of two versions line by line.
-- **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner names deputies, always with an end date, and can hand the workflow over.
+- **Settings**: the owner activates, deactivates, pauses and resumes the workflow; a person the workflow asks lends their own connection here and can withdraw it; the owner sets the address for run events and sees how its deliveries go; the owner names deputies, always with an end date, and can hand the workflow over.
 
 ## Who can do what
 

@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
     ActivationInactive,
@@ -299,6 +300,14 @@ class WorkflowRunsPgRepository:
             if root is None:
                 return False
             lock_root(conn, root)
+            first_start = (
+                to_state == "running"
+                and run_id == root
+                and conn.execute(
+                    sa.text("SELECT started_at IS NULL FROM workflow_runs WHERE id = :id"), {"id": run_id}
+                ).scalar()
+                is True
+            )
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), error = COALESCE(CAST(:error AS TEXT), error), "
@@ -316,6 +325,11 @@ class WorkflowRunsPgRepository:
                     "terminal": list(_TERMINAL),
                 },
             )
+            if result.rowcount and run_id == root:
+                if first_start:
+                    enqueue_run_event_in(conn, root, EVENT_STARTED)
+                elif to_state in _TERMINAL:
+                    enqueue_run_event_in(conn, root, EVENT_FINISHED)
         return bool(result.rowcount)
 
     def request_cancel(self, run_id: str) -> int:

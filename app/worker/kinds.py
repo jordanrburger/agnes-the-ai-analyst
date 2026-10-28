@@ -1558,6 +1558,12 @@ def _run_workflow_sweep(payload: dict) -> dict:
     return run_sweep_job(payload)
 
 
+def _run_workflow_event_deliveries(payload: dict) -> dict:
+    from app.worker.kinds_workflow_event_deliveries import run_workflow_event_deliveries
+
+    return run_workflow_event_deliveries(payload)
+
+
 def _run_workflow_watch(payload: dict) -> dict:
     from src.workflows.watcher import run_watch_job
 
@@ -2899,6 +2905,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="workflow-sweep",
             handler=_run_workflow_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-event-deliveries",
+            handler=_run_workflow_event_deliveries,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

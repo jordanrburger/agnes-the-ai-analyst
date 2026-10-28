@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
 from src.workflows.errors import SWITCH_OFF_ERROR, WorkflowError, new_id
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import chain_gates, chain_problem, lock_root, run_chain_ids
@@ -774,6 +775,14 @@ class WorkflowEnginePgRepository:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             assert_fence(conn, fence)
+            first_start = (
+                to_state == "running"
+                and run_id == root_run_id
+                and conn.execute(
+                    sa.text("SELECT started_at IS NULL FROM workflow_runs WHERE id = :id"), {"id": run_id}
+                ).scalar()
+                is True
+            )
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_runs SET state = CAST(:to AS VARCHAR), "
@@ -821,6 +830,11 @@ class WorkflowEnginePgRepository:
                     ),
                     {"id": run_id, "outcome": to_state},
                 )
+            if result.rowcount and run_id == root_run_id:
+                if first_start:
+                    enqueue_run_event_in(conn, root_run_id, EVENT_STARTED)
+                elif to_state in TERMINAL:
+                    enqueue_run_event_in(conn, root_run_id, EVENT_FINISHED)
         return bool(result.rowcount)
 
     def ensure_step(
@@ -1070,4 +1084,6 @@ class WorkflowEnginePgRepository:
                 ),
                 {"root": root_run_id},
             )
+            if root_run_id in ids:
+                enqueue_run_event_in(conn, root_run_id, EVENT_FINISHED)
         return ids

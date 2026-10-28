@@ -14,6 +14,10 @@ consent_app = typer.Typer(
 deputy_app = typer.Typer(help="Name, list and remove a workflow's deputies.", no_args_is_help=True)
 workflow_app.add_typer(consent_app, name="consent", rich_help_panel="People")
 workflow_app.add_typer(deputy_app, name="deputy", rich_help_panel="People")
+event_webhook_app = typer.Typer(
+    help="Send a workflow's run events (started, waiting, finished) to an HTTPS address.", no_args_is_help=True
+)
+workflow_app.add_typer(event_webhook_app, name="event-webhook", rich_help_panel="Run and own")
 reply_mailbox_app = typer.Typer(
     help="Set, check and clear the mailbox that receives replies to workflow emails.", no_args_is_help=True
 )
@@ -354,3 +358,79 @@ def reply_mailbox_clear():
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("Reply mailbox settings removed.")
+
+
+def _echo_event_webhook(body: dict[str, Any]) -> None:
+    if not body["configured"]:
+        typer.echo("No event address is set.")
+        return
+    typer.echo(f"Address: {body['url']}")
+    typer.echo("Deliveries: " + ("on" if body["enabled"] else "STOPPED after repeated failures"))
+    typer.echo(f"Queued: {body['queued']}  delivered: {body['delivered']}  given up: {body['dead']}")
+    if body.get("last_attempt_at"):
+        outcome = body.get("last_error") or "ok"
+        typer.echo(f"Last attempt: {body['last_attempt_at']} ({outcome})")
+    if body["consecutive_failures"]:
+        typer.echo(f"Failed in a row: {body['consecutive_failures']}")
+
+
+def _echo_new_secret(body: dict[str, Any]) -> None:
+    typer.echo(f"Signing secret (shown once, save it now): {body['secret']}")
+
+
+@event_webhook_app.command("show")
+def event_webhook_show(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Show the address that receives run events and how its deliveries are going (owner only)."""
+    resp = api_get(f"/api/workflows/{artifact_id}/event-webhook")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_event_webhook(body)
+
+
+@event_webhook_app.command("set")
+def event_webhook_set(
+    artifact_id: str = _WORKFLOW,
+    url: str = typer.Argument(..., metavar="URL", help="An HTTPS address that resolves to a public host."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set the address (owner only). You get a new signing secret, shown once; events queued for the old address are dropped."""
+    resp = api_put(f"/api/workflows/{artifact_id}/event-webhook", json={"url": url})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_event_webhook(body)
+        _echo_new_secret(body)
+
+
+@event_webhook_app.command("rotate")
+def event_webhook_rotate(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Replace the signing secret (owner only); the new one is shown once."""
+    resp = api_post(f"/api/workflows/{artifact_id}/event-webhook/rotate-secret", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_new_secret(body)
+
+
+@event_webhook_app.command("reenable")
+def event_webhook_reenable(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False, "--json")):
+    """Turn deliveries back on after repeated failures stopped them (owner only)."""
+    resp = api_post(f"/api/workflows/{artifact_id}/event-webhook/reenable", json={})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not _print(body, as_json):
+        _echo_event_webhook(body)
+
+
+@event_webhook_app.command("remove")
+def event_webhook_remove(artifact_id: str = _WORKFLOW):
+    """Stop sending run events (owner only). Events still queued are dropped."""
+    resp = api_delete(f"/api/workflows/{artifact_id}/event-webhook")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Event address removed.")
