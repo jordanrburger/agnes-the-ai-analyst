@@ -206,9 +206,13 @@ def test_the_session_routes_gate_the_designer_and_never_cross_users(state_backen
 
 
 @pytest.mark.pg_only
-def test_an_unattended_approval_is_refused_once_the_editor_lost_access(state_backend, seeded_app_both, switch):
+def test_an_unattended_approval_is_refused_once_the_editor_lost_access(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
     from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
+    from app.chat import tool_approvals
     from app.chat.manager import ChatManager
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface
@@ -218,9 +222,28 @@ def test_an_unattended_approval_is_refused_once_the_editor_lost_access(state_bac
     session = repo.create_session(
         user_email="analyst@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
     )
+    monkeypatch.setattr(tool_approvals, "approved_grant_key_for_frame", lambda *a, **k: "grant-1")
+    monkeypatch.setattr("app.chat.manager.write_audit", lambda **k: None)
     manager = ChatManager.__new__(ChatManager)
     manager._repo = repo
-    live = SimpleNamespace(chat_id=session.id)
-    assert asyncio.run(manager._designer_still_allowed(live)) is True
+    manager._provider = SimpleNamespace()
+    manager._deliver_local_approval = AsyncMock()
+    live = SimpleNamespace(
+        chat_id=session.id,
+        agent_id="agent-1",
+        profile="workflow-designer",
+        user_email="analyst@test.com",
+        surface="web",
+    )
+    allow = lambda: asyncio.run(manager._auto_allow_if_approved(live, {"tool": "mcp__x__y"}, "req-1"))  # noqa: E731
+
+    assert allow() is True
+    assert manager._deliver_local_approval.await_count == 1
+
     assert c.delete(f"/api/artifacts/{wf}", headers=owner).status_code == 204
-    assert asyncio.run(manager._designer_still_allowed(live)) is False
+    assert allow() is False
+    assert manager._deliver_local_approval.await_count == 1
+
+    manager._repo = SimpleNamespace(get_session=lambda *_: (_ for _ in ()).throw(RuntimeError("db down")))
+    assert allow() is False
+    assert manager._deliver_local_approval.await_count == 1

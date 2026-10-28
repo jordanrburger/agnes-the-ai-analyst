@@ -8895,12 +8895,15 @@ class ChatManager:
         return True
 
     async def _designer_still_allowed(self, live: LiveSession) -> bool:
-        session = self._repo.get_session(live.chat_id)
-        if session is None:
-            return False
         try:
+            session = self._repo.get_session(live.chat_id)
+            if session is None:
+                return False
             await asyncio.to_thread(check_designer_session, session)
         except CompanionRefused:
+            return False
+        except Exception:
+            logger.warning("designer approval gate failed for %s; not auto-allowing", live.chat_id, exc_info=True)
             return False
         return True
 
