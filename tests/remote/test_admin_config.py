@@ -344,6 +344,10 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
     ),
+    "cant_answer_reports": SweptFlag(
+        ("features", "cant_answer_reports"),
+        (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
+    ),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (
