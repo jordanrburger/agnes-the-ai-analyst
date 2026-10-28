@@ -1253,6 +1253,145 @@ def test_the_run_list_pages_older_runs_by_a_keyset_cursor(svc):
     assert runs.list_for_artifact(saved["artifact_id"], 2, before="no-such-run") == []
 
 
+def _add_step(pg_engine, run_id: str, path: str, state: str, decision: dict | None = None) -> None:
+    import json
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_step_runs (id, run_id, step_path, invocation_key, state, decision) "
+                "VALUES (:id, :run, :path, :key, :state, CAST(:decision AS jsonb))"
+            ),
+            {
+                "id": f"wfs_{run_id}_{path}",
+                "run": run_id,
+                "path": path,
+                "key": f"{path}#0",
+                "state": state,
+                "decision": json.dumps(decision) if decision is not None else None,
+            },
+        )
+
+
+def _add_reservation(pg_engine, root_id: str, n: int, state: str, reserved: str, actual: str | None = None) -> None:
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_budget_reservations (id, root_run_id, run_id, kind, reserved_usd, actual_usd, state) "
+                "VALUES (:id, :root, :root, 'agent', :reserved, :actual, :state)"
+            ),
+            {"id": f"wfb_{root_id}_{n}", "root": root_id, "reserved": reserved, "actual": actual, "state": state},
+        )
+
+
+def test_the_runs_summary_counts_executed_steps_and_cost_once_per_root(svc, pg_engine):
+    from src.repositories import workflow_runs_repo
+    from src.workflows.engine import console
+
+    runs = workflow_runs_repo()
+    saved = _save(svc)
+    activation = _activate(saved)
+    busy = _running_run(activation, trigger_key="busy")
+    idle, _ = runs.create_root_run(
+        activation_id=activation["id"], initiator_user_id=OWNER, trigger_kind="manual", trigger_key="idle", mode="test"
+    )
+    cancelled = _running_run(activation, trigger_key="cancelled")
+    assert runs.transition(cancelled["id"], ("running",), "cancelled")
+    child, _ = runs.create_child_run(
+        parent_run_id=busy["id"], parent_invocation_key="k", activation_id=activation["id"]
+    )
+
+    _add_step(pg_engine, busy["id"], "read", "succeeded")
+    _add_step(pg_engine, busy["id"], "decide", "failed")
+    _add_step(pg_engine, busy["id"], "notify", "running")
+    _add_step(pg_engine, busy["id"], "later", "pending")
+    _add_step(pg_engine, busy["id"], "dedup", "skipped")
+    _add_step(pg_engine, busy["id"], "replayed", "succeeded", {"seeded": True})
+    _add_step(pg_engine, busy["id"], "__input", "succeeded")
+    _add_step(pg_engine, busy["id"], "loop:iter", "succeeded")
+    _add_step(pg_engine, child["id"], "nested", "succeeded")
+    _add_reservation(pg_engine, busy["id"], 1, "settled", "1.0", "0.5")
+    _add_reservation(pg_engine, busy["id"], 2, "reserved", "0.25")
+    _add_reservation(pg_engine, busy["id"], 3, "unknown", "0.125")
+    _add_reservation(pg_engine, busy["id"], 4, "released", "9")
+    _add_reservation(pg_engine, cancelled["id"], 1, "reserved", "1")
+
+    now = datetime.now(UTC)
+    summary = console.runs_summary(
+        saved["artifact_id"],
+        since=now - timedelta(days=1),
+        until=now + timedelta(days=1),
+        status_groups=None,
+        mode=None,
+    )
+    assert summary["runs"] == 3
+    assert summary["steps_executed"] == 4
+    assert summary["total_usd"] == "1.875"
+    assert summary["average_usd"] == "0.625"
+    assert summary["includes_reserved"] is True and summary["has_runs"] is True
+    assert idle["id"]
+
+    only_idle = console.runs_summary(
+        saved["artifact_id"],
+        since=now - timedelta(days=1),
+        until=now + timedelta(days=1),
+        status_groups=("finished",),
+        mode="test",
+    )
+    assert (only_idle["runs"], only_idle["steps_executed"], only_idle["total_usd"]) == (0, 0, "0")
+    assert only_idle["average_usd"] is None and only_idle["has_runs"] is True
+
+    queued_test = console.runs_summary(
+        saved["artifact_id"],
+        since=now - timedelta(days=1),
+        until=now + timedelta(days=1),
+        status_groups=("running",),
+        mode=None,
+    )
+    assert queued_test["runs"] == 2
+
+    elsewhere = console.runs_summary(
+        saved["artifact_id"],
+        since=now - timedelta(days=10),
+        until=now - timedelta(days=5),
+        status_groups=None,
+        mode=None,
+    )
+    assert (elsewhere["runs"], elsewhere["total_usd"], elsewhere["average_usd"]) == (0, "0", None)
+    assert elsewhere["has_runs"] is True
+
+
+def test_the_run_list_filters_by_group_and_mode_and_pages_from_a_cursor_whose_status_changed(svc):
+    from src.repositories import workflow_runs_repo
+
+    runs = workflow_runs_repo()
+    saved = _save(svc)
+    activation = _activate(saved)
+    made = [_running_run(activation, trigger_key=f"k{i}") for i in range(4)]
+    newest_first = [r["id"] for r in sorted(made, key=lambda r: (r["created_at"], r["id"]), reverse=True)]
+    assert runs.transition(newest_first[1], ("running",), "waiting_for_approval")
+    assert runs.request_cancel(newest_first[1]) > 0
+    assert runs.transition(newest_first[2], ("running",), "waiting_for_approval")
+    assert runs.transition(newest_first[3], ("running",), "failed")
+    artifact = saved["artifact_id"]
+
+    def ids(**kwargs):
+        return [r["id"] for r in runs.list_for_artifact(artifact, 50, **kwargs)]
+
+    assert ids(status_groups=("running",)) == newest_first[:2]
+    assert ids(status_groups=("needs_you",)) == [newest_first[2]]
+    assert ids(status_groups=("failed", "needs_you")) == newest_first[2:]
+    assert ids(status_groups=("finished",)) == []
+    assert ids(mode="test") == []
+    assert ids(mode="live") == newest_first
+
+    assert [
+        r["id"] for r in runs.list_for_artifact(artifact, 50, before=newest_first[3], status_groups=("running",))
+    ] == []
+    page = runs.list_for_artifact(artifact, 50, before=newest_first[0], status_groups=("failed",))
+    assert [r["id"] for r in page] == [newest_first[3]]
+
+
 def test_the_approval_list_filters_on_the_workflow_that_owns_the_action_not_the_root(svc):
     from src.repositories import workflow_approvals_repo, workflow_runs_repo
 

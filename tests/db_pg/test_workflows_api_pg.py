@@ -170,3 +170,45 @@ def test_the_route_gate_reads_the_switch_at_call_time(state_backend, seeded_app_
     monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
     r = c.get("/api/workflows/dsl", headers=tok)
     assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled")
+
+
+@pytest.mark.pg_only
+def test_the_runs_summary_is_for_editors_validates_its_window_and_reads_with_the_switch_off(
+    state_backend, seeded_app_both, switch
+):
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()
+    path = f"/api/workflows/{wf['artifact_id']}/runs/summary"
+    c.patch(f"/api/artifacts/{wf['artifact_id']}", json={"instance_audience": "everyone"}, headers=owner)
+
+    denied = c.get(path, headers=reader)
+    assert (denied.status_code, denied.json()["detail"]["error"]) == (403, "insufficient_level")
+
+    empty = c.get(path, headers=owner)
+    assert empty.status_code == 200, empty.text
+    body = empty.json()
+    assert (body["runs"], body["steps_executed"], body["total_usd"], body["average_usd"], body["has_runs"]) == (
+        0,
+        0,
+        "0",
+        None,
+        False,
+    )
+
+    for query in (
+        "since=2026-10-01T00:00:00&until=2026-10-02T00:00:00Z",
+        "since=2026-10-02T00:00:00Z&until=2026-10-01T00:00:00Z",
+        "since=2025-01-01T00:00:00Z&until=2026-10-01T00:00:00Z",
+        "status=bogus",
+        "mode=bogus",
+    ):
+        assert c.get(f"{path}?{query}", headers=owner).status_code == 422, query
+        assert c.get(f"/api/workflows/{wf['artifact_id']}/runs?{query}", headers=owner).status_code == 422, query
+
+    until = "2026-10-01T00:00:00Z"
+    derived = c.get(f"{path}?until={until}", headers=owner).json()
+    assert derived["until"].startswith("2026-10-01T00:00:00") and derived["since"].startswith("2026-09-01T00:00:00")
+
+    switch["on"] = False
+    assert c.get(path, headers=owner).status_code == 200
