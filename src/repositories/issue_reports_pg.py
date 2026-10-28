@@ -21,13 +21,13 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.issue_triage import NOT_HELD_FROM_TRACKER_SQL
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
     OUTBOUND_AUTHOR_KINDS_SQL,
     WIRE_UPLOAD_MAX_BYTES,
 )
+from src.repositories.issue_triage_pg import NOT_HELD_FROM_TRACKER_SQL, write_initial_triage
 
 logger = logging.getLogger(__name__)
 
@@ -497,7 +497,13 @@ class IssueReportsPgRepository:
         from src.issue_triage import initial_triage
 
         issue_id = f"iss_{uuid4().hex[:16]}"
-        triage = initial_triage(source_surface=source_surface, page_url=page_url)
+        try:
+            triage = initial_triage(source_surface=source_surface, page_url=page_url)
+        except Exception:
+            logger.exception(
+                "issue triage could not be planned for %s; the send path holds it by date instead", issue_id
+            )
+            triage = None
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -524,8 +530,6 @@ class IssueReportsPgRepository:
                 },
             )
             if triage is not None:
-                from src.repositories.issue_triage_pg import write_initial_triage
-
                 write_initial_triage(conn, issue_id, triage)
         if triage is not None and triage.state == "waiting":
             from src.repositories.jobs_pg import notify_job_waiters

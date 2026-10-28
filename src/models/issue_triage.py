@@ -9,9 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
 
-TRIAGE_STATES: tuple[str, ...] = ("waiting", "decided", "skipped", "failed")
 RESPONDER_KINDS: tuple[str, ...] = ("group", "support_tracker")
-RESPONDER_MOVES: tuple[str, ...] = ("triage", "reassign", "decline", "withdraw")
 DEFAULT_RESPONDER_ID = "default"
 RUBRIC_ROW_ID = "instance"
 TRIAGE_JOB_KIND = "issue-triage"

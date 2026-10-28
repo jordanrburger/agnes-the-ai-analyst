@@ -20,11 +20,6 @@ REASON_NO_CLASSIFIER = "no classifier: the default responder"
 REASON_CLASSIFIER_FAILED = "triage failed"
 REASON_RESPONDER_GONE = "the chosen responder is gone"
 
-NOT_HELD_FROM_TRACKER_SQL = (
-    "NOT EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id "
-    "AND t.responder_kind IS DISTINCT FROM 'support_tracker')"
-)
-
 
 @dataclass(frozen=True)
 class Responder:
@@ -204,7 +199,7 @@ def validate_rubric(raw: Mapping[str, Any]) -> tuple[tuple[Responder, ...], str 
     if coordinators is not None and _group(coordinators) is None:
         raise RubricError("unknown_group", f"coordinators: no group {coordinators}")
     staffed = coordinators if coordinators is not None else _admin_group_id()
-    if active_member_count(staffed) == 0:
+    if raw.get("enabled") and active_member_count(staffed) == 0:
         raise RubricError(
             "coordinators_empty",
             "the coordinators group has no active members, so reports nobody else takes would reach nobody",
@@ -212,10 +207,11 @@ def validate_rubric(raw: Mapping[str, Any]) -> tuple[tuple[Responder, ...], str 
     return responders, coordinators
 
 
-def gate_holds_unassigned(created_at: datetime, rubric: Rubric) -> bool:
-    if not (rubric.enabled and rubric.enabled_at is not None and triage_on()):
+def gate_holds_unassigned(created_at: datetime) -> bool:
+    if not triage_on():
         return False
-    return created_at >= rubric.enabled_at
+    rubric = load_rubric()
+    return rubric.enabled and rubric.enabled_at is not None and created_at >= rubric.enabled_at
 
 
 def held_from_tracker(row: Mapping[str, Any]) -> bool:
@@ -228,7 +224,7 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
     triage = repo.get(str(row["id"]))
     if triage is not None:
         return triage.get("responder_kind") != "support_tracker"
-    if row.get("status") == "resolved" or not gate_holds_unassigned(row["created_at"], load_rubric()):
+    if row.get("status") == "resolved" or not gate_holds_unassigned(row["created_at"]):
         return False
     repo.ensure_waiting(str(row["id"]))
     return True

@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 #: How many of each kind one tick will look at. Bounded so a large backlog
 #: drains over several ticks rather than one unbounded pass.
 _REPORT_BATCH = 50
+_TRIAGE_STALE_SECONDS = 600
 _COMMENT_BATCH = 100
 
 #: The most of one tick's comment window a SINGLE issue may occupy. Groups are
@@ -160,6 +161,12 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     # lands on the job row an operator can read — instead of asking Postgres
     # every tick for rows the configuration forbids (#2669). The comment
     # phase below is untouched: it has no cutover to be switched off by.
+    try:
+        from src.repositories import issue_triage_repo
+
+        summary["triage_requeued"] = issue_triage_repo().requeue_stale_waiting(older_than_seconds=_TRIAGE_STALE_SECONDS)
+    except Exception:
+        logger.exception("support-sync could not requeue issue reports stuck waiting for triage")
     cutover = support_config.cutover_at()
     if cutover is None:
         summary["reports_skipped"] = "no_cutover"

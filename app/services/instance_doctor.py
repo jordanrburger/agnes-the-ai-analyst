@@ -498,6 +498,13 @@ def check_issue_triage() -> dict:
     if not rubric.enabled:
         return _row("issue-triage", "info", "no issue triage rubric is on; reports go to the support tracker as before")
     group_id = default_group_id(rubric)
+    if rubric.coordinators_group_id and group_id != rubric.coordinators_group_id:
+        return _row(
+            "issue-triage",
+            "warning",
+            "the coordinators group named in the issue triage rubric is gone, so the default responder is the "
+            "Admin group. Name another group with `agnes admin issue rubric set`.",
+        )
     if active_member_count(group_id) == 0:
         return _row(
             "issue-triage",
@@ -505,13 +512,6 @@ def check_issue_triage() -> dict:
             "the coordinators group behind the default responder has no active members, so issue reports that "
             "triage cannot place, and reports withheld from outside services, reach nobody. Add a member, or name "
             "another group with `agnes admin issue rubric set`.",
-        )
-    if rubric.coordinators_group_id and group_id != rubric.coordinators_group_id:
-        return _row(
-            "issue-triage",
-            "warning",
-            "the coordinators group named in the issue triage rubric is gone, so the default responder is the "
-            "Admin group. Name another group with `agnes admin issue rubric set`.",
         )
     return _row("issue-triage", "ok", "issue triage is on and its coordinators group has active members")
 

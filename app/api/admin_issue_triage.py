@@ -110,11 +110,11 @@ async def put_rubric(body: RubricBody, user: dict = Depends(require_admin)) -> R
             updated_by=user.get("id"),
         )
 
-    row = await run_in_threadpool(_save)
+    view = await run_in_threadpool(lambda: _view(_save()))
     log_safe(
         user_id=user.get("id"),
         action="issue.triage_rubric_saved",
         resource="issue_triage_rubric",
         params={"responders": len(body.responders), "enabled": body.enabled},
     )
-    return _view(row)
+    return view

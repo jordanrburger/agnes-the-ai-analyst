@@ -13,6 +13,7 @@ from src.issue_triage import (
     default_responder,
     load_rubric,
     resolve_responder,
+    triage_on,
 )
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 from src.repositories import RequiresPostgresBackend, issue_reports_repo, issue_triage_repo
@@ -33,6 +34,13 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
     if report is None or current is None or current["state"] != "waiting":
         return {"skipped": "not_waiting"}
     rubric = load_rubric()
+    if not (triage_on() and rubric.enabled):
+        if not triage.release_waiting(str(issue_id)):
+            return {"skipped": "not_waiting"}
+        from app.services.support_sender import deliver_report
+
+        deliver_report(str(issue_id))
+        return {"released": "triage_off"}
     if withheld_from_sinks(report):
         state, responder, decision = "skipped", default_responder(rubric), None
         reason = REASON_WITHHELD

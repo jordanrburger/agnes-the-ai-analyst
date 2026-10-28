@@ -12,6 +12,11 @@ from src.issue_triage import InitialTriage, Responder
 from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 
+NOT_HELD_FROM_TRACKER_SQL = (
+    "NOT EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id "
+    "AND t.responder_kind IS DISTINCT FROM 'support_tracker')"
+)
+
 
 def _insert_move(
     conn: Connection,
@@ -46,16 +51,20 @@ def _insert_move(
     )
 
 
-def _enqueue_triage(conn: Connection, issue_id: str) -> None:
+def _max_attempts() -> int:
     from app.worker.registry import job_max_attempts
 
+    return job_max_attempts(TRIAGE_JOB_KIND)
+
+
+def _enqueue_triage(conn: Connection, issue_id: str) -> None:
     insert_job_row(
         conn,
         kind=TRIAGE_JOB_KIND,
         payload={"issue_id": issue_id},
         priority=0,
         run_after=None,
-        max_attempts=job_max_attempts(TRIAGE_JOB_KIND),
+        max_attempts=_max_attempts(),
         idempotency_key=f"{TRIAGE_JOB_KIND}:{issue_id}",
         created_at=datetime.now(UTC),
     )
@@ -182,6 +191,45 @@ class IssueTriagePgRepository:
             _enqueue_triage(conn, issue_id)
         notify_job_waiters(self._engine)
         return True
+
+    def requeue_stale_waiting(self, *, older_than_seconds: int, limit: int = 100) -> int:
+        with self._engine.begin() as conn:
+            ids = list(
+                conn.execute(
+                    sa.text(
+                        """SELECT issue_id FROM issue_triage
+                            WHERE state = 'waiting'
+                              AND set_at <= current_timestamp - make_interval(secs => :age)
+                            ORDER BY set_at
+                            LIMIT :limit"""
+                    ),
+                    {"age": older_than_seconds, "limit": limit},
+                ).scalars()
+            )
+            queued = 0
+            for issue_id in ids:
+                if insert_job_row(
+                    conn,
+                    kind=TRIAGE_JOB_KIND,
+                    payload={"issue_id": issue_id},
+                    priority=0,
+                    run_after=None,
+                    max_attempts=_max_attempts(),
+                    idempotency_key=f"{TRIAGE_JOB_KIND}:{issue_id}",
+                    created_at=datetime.now(UTC),
+                ):
+                    queued += 1
+        if queued:
+            notify_job_waiters(self._engine)
+        return queued
+
+    def release_waiting(self, issue_id: str) -> bool:
+        with self._engine.begin() as conn:
+            gone = conn.execute(
+                sa.text("DELETE FROM issue_triage WHERE issue_id = :id AND state = 'waiting' RETURNING issue_id"),
+                {"id": issue_id},
+            ).first()
+        return gone is not None
 
     def assign(
         self,

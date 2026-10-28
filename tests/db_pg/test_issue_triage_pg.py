@@ -178,3 +178,33 @@ def test_the_rubric_refuses_coordinators_nobody_staffs(env):
     assert unknown.status_code == 400, unknown.text
     env["flags"]["issue_triage"] = False
     assert env["client"].get(RUBRIC, headers=auth(env["admin_token"])).status_code == 404
+
+
+def test_switching_triage_off_releases_a_waiting_report(env):
+    _rubric_on(env, TRACKER)
+    row = file_report(env["client"], env["analyst_token"])
+    env["flags"]["issue_triage"] = False
+
+    assert _run_triage(row["id"]) == {"released": "triage_off"}
+    assert _triage(row["id"]) is None
+    assert env["filed"] == [row["id"]]
+
+
+def test_a_report_whose_triage_job_was_lost_is_queued_again(env):
+    from src.db_pg import get_engine
+    from src.repositories import issue_triage_repo
+
+    _rubric_on(env, TRACKER)
+    row = file_report(env["client"], env["analyst_token"])
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE jobs SET status = 'failed' WHERE idempotency_key = :k"), {"k": f"issue-triage:{row['id']}"}
+        )
+        conn.execute(
+            sa.text("UPDATE issue_triage SET set_at = set_at - interval '1 hour' WHERE issue_id = :id"),
+            {"id": row["id"]},
+        )
+
+    assert issue_triage_repo().requeue_stale_waiting(older_than_seconds=600) == 1
+    assert issue_triage_repo().requeue_stale_waiting(older_than_seconds=600) == 0
+    assert sorted(_triage_jobs(row["id"])) == ["failed", "queued"]

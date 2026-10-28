@@ -519,8 +519,12 @@ immediate send and from the retry worker alike; a report waiting for triage
 is never sent, across a restart too. A report filed before the rubric was
 switched on is sent as before. A report filed after that with no triage
 record is not sent: it is given one, and its job, on the next send attempt.
-Switching the rubric or the switch off changes only reports filed afterwards;
-a report already assigned keeps its responder.
+Switching the rubric or the switch off changes only reports filed afterwards:
+a report already assigned keeps its responder, and one still waiting is
+released when its job runs and sent as before. A report waiting more than ten
+minutes, because its job was lost or ran out of attempts, gets a new job from
+the `support-sync` worker. A rubric that is off saves even when its
+coordinators group has no active members, so it can always be switched off.
 
 The triage state and every assignment (with its reason, who made it and
 when) live in tables of their own, `issue_triage` and
