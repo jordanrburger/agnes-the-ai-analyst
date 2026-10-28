@@ -51715,6 +51715,46 @@
         "title": "LandingStarterSource",
         "type": "object"
       },
+      "LastActivationOut": {
+        "properties": {
+          "activated_at": {
+            "format": "date-time",
+            "title": "Activated At",
+            "type": "string"
+          },
+          "activated_by": {
+            "title": "Activated By",
+            "type": "string"
+          },
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "activation_id",
+          "activated_at",
+          "activated_by",
+          "state"
+        ],
+        "title": "LastActivationOut",
+        "type": "object"
+      },
       "LastDeposit": {
         "properties": {
           "amount_usd": {
@@ -106630,6 +106670,30 @@
             "title": "Acknowledged",
             "type": "array"
           },
+          "expected_active_activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The activation id the readiness check showed as active (null: nothing was active). Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed.",
+            "title": "Expected Active Activation Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this version is being activated; at most 500 characters, visible to everyone who can open the workflow.",
+            "title": "Note"
+          },
           "version": {
             "anyOf": [
               {
@@ -106682,6 +106746,17 @@
             "title": "Id",
             "type": "string"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
@@ -106708,6 +106783,52 @@
           "activated_at"
         ],
         "title": "WorkflowActivationOut",
+        "type": "object"
+      },
+      "WorkflowChangesOut": {
+        "properties": {
+          "against_activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Against Activation Id"
+          },
+          "against_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Against Version"
+          },
+          "other": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Other",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepChangeOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "other"
+        ],
+        "title": "WorkflowChangesOut",
         "type": "object"
       },
       "WorkflowCheckOut": {
@@ -107458,12 +107579,33 @@
             ],
             "title": "Authority Epoch"
           },
+          "changes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowChangesOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "checks": {
             "items": {
               "$ref": "#/components/schemas/WorkflowCheckOut"
             },
             "title": "Checks",
             "type": "array"
+          },
+          "current_activation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Activation Id"
           },
           "digest": {
             "anyOf": [
@@ -107707,6 +107849,29 @@
         "title": "WorkflowShow",
         "type": "object"
       },
+      "WorkflowStepChangeOut": {
+        "properties": {
+          "change": {
+            "enum": [
+              "added",
+              "removed",
+              "changed"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "change"
+        ],
+        "title": "WorkflowStepChangeOut",
+        "type": "object"
+      },
       "WorkflowTaskAnswerBody": {
         "properties": {
           "answer": {
@@ -107888,6 +108053,16 @@
           "digest": {
             "title": "Digest",
             "type": "string"
+          },
+          "last_activation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastActivationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version_number": {
             "title": "Version Number",
