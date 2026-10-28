@@ -1335,6 +1335,10 @@ _Avoid_: Job, execution, instance
 One unit of a Workflow: an agent step, a call, a human step, a nested workflow or a dedupe, arranged by do, switch, fork and for. Distinct from a Report action.
 _Avoid_: Task, node, stage
 
+**Workflow Lane**:
+One of the horizontal bands a Workflow's diagram is drawn in, grouping its steps by who or what kind of work does them: People (a manual start, person steps, person-only approvals), Agents (agent steps), Checks (switches, dedupe steps and agent or mixed approvals) and Actions (calls and nested workflows). A scheduled start and End sit between the lanes. It describes the drawing only; it never changes how a Workflow runs.
+_Avoid_: Swimlane (in user-facing text), column, track
+
 **Run Event**:
 A signed message Agnes sends to the one HTTPS address a Workflow's owner has set, when a root run starts, opens a new wait for a person or finishes. It carries ids, states, times and counts, never workflow text, and may arrive more than once or late, so a receiver dedupes on its event id and orders by its sequence.
 _Avoid_: Callback, notification, hook

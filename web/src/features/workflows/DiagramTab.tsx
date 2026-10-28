@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { FactList, StateView, type Fact } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ApiClient } from '../../api/client'
-import { diagramModel, stepAnchor } from './diagram'
+import { diagramModel, stepAnchor, WORKFLOW_LANES } from './diagram'
 import { RunOverlayDiagram } from './RunOverlay'
 import { countSteps, plural, summarizeSteps, triggerText } from './present'
 import type { Definition, WorkflowShow } from './types'
@@ -90,6 +90,7 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
               label="Workflow diagram"
               nodes={model.nodes}
               edges={model.edges}
+              lanes={WORKFLOW_LANES}
               selectedId={selected}
               onOpen={open}
             />
