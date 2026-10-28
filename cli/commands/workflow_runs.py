@@ -215,6 +215,8 @@ def form_submit(
             _fail(shown)
         activation = shown.json()["activation_id"]
     idempotency_key = key or uuid.uuid4().hex
+    typer.echo(f"Submitting with key {idempotency_key} on activation {activation}.", err=True)
+    typer.echo(f"If the answer is lost, send the same again with --key {idempotency_key}.", err=True)
     resp = api_post(
         f"/api/workflows/{artifact_id}/form-runs",
         json={"activation_id": activation, "input": answers, "idempotency_key": idempotency_key},

@@ -254,7 +254,7 @@ def _evaluate(
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
-    _form_checks(run, report, definition)
+    _form_checks(run, report, definition, owner)
     _data_read_checks(run, report, definition, owner)
     agents = _agent_checks(run, report, definition, owner)
     loans, loaned_agents = _borrowed_checks(run, definition, owner)
@@ -404,7 +404,7 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
 
 
-def _form_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any]) -> None:
+def _form_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
     spec = form_rules.form_spec(definition)
     if spec is None:
         return
@@ -425,6 +425,19 @@ def _form_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any])
         else:
             submitters.add(person["id"])
             run.ok("form_submitter", f"{email} may submit the form", path="trigger.form.by")
+    approvers: set[str] = set()
+    for name in form_rules.approver_bindings(definition):
+        email = (bindings.get(name) or {}).get("person")
+        person = rights.user_by_email(email) if isinstance(email, str) else None
+        if person is not None:
+            approvers.add(person["id"])
+    overlap = (submitters & approvers) - {owner}
+    if overlap:
+        run.red(
+            "form_submitter_approves",
+            "a person who may submit the form is also named as an approver: a submitter does not approve their own submission",
+            path="trigger.form.by",
+        )
     report.pins["form"] = {"schema_digest": form_rules.schema_digest(schema), "submitter_user_ids": sorted(submitters)}
 
 

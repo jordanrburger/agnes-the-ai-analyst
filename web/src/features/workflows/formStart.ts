@@ -72,17 +72,15 @@ export function formAnswers(
     const label = humanise(name)
     if (spec.type === 'boolean' && !Array.isArray(spec.enum)) {
       answers[name] = raw === true
-    } else if (
-      (spec.type === 'integer' || spec.type === 'number') &&
-      !Array.isArray(spec.enum)
-    ) {
+    } else if ((spec.type === 'integer' || spec.type === 'number') && !Array.isArray(spec.enum)) {
       if (raw === null || raw === undefined || raw === '') {
         if (required.has(name)) throw new Error(`${label} needs an answer.`)
         continue
       }
       const parsed = Number(raw)
       if (!Number.isFinite(parsed) || (spec.type === 'integer' && !Number.isInteger(parsed))) {
-        throw new Error(`${label} must be ${spec.type === 'integer' ? 'a whole number' : 'a number'}.`)
+        const kind = spec.type === 'integer' ? 'a whole number' : 'a number'
+        throw new Error(`${label} must be ${kind}.`)
       }
       answers[name] = parsed
     } else {

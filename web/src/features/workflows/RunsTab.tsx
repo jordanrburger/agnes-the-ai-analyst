@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -16,7 +16,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
-import { RUNS_KEY, RUNS_PAGE } from './keys'
+import { FORM_KEY, RUNS_KEY, RUNS_PAGE } from './keys'
 import { RunDetail } from './RunDetail'
 import { useNow } from './useNow'
 import { useRuns } from './useRuns'
@@ -82,6 +82,12 @@ export function RunsTab({
       }))
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
+  })
+  const form = useQuery({
+    queryKey: FORM_KEY(id),
+    queryFn: () => client.form(id),
+    enabled: isOwner && show.active_version != null,
+    retry: false,
   })
   const start = useMutation({
     mutationFn: () => client.startTestRun(id),
@@ -155,7 +161,11 @@ export function RunsTab({
             variant="secondary"
             size="small"
             disabled={start.isPending}
-            onClick={() => start.mutate()}
+            onClick={() =>
+              form.data
+                ? void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form?test=1` })
+                : start.mutate()
+            }
           >
             {start.isPending ? 'Starting…' : 'Start test run'}
           </Button>

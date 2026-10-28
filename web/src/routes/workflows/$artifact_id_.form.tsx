@@ -1,18 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { ApiError } from '../../api/errors'
 import { workflowsApi } from '../../features/workflows/api'
 import { workflowError } from '../../features/workflows/errors'
 import { FormReceipts } from '../../features/workflows/FormReceipts'
 import { formAnswers, formFields, formValues } from '../../features/workflows/formStart'
-import { FORM_KEY, FORM_RUNS_KEY } from '../../features/workflows/keys'
+import { FORM_KEY, FORM_RUNS_KEY, RUNS_KEY } from '../../features/workflows/keys'
 import type { WorkflowForm } from '../../features/workflows/types'
 import { Note, StateView } from '../../patterns'
 import { FormPage, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 
 export const Route = createFileRoute('/workflows/$artifact_id_/form')({
+  validateSearch: (raw: Record<string, unknown>): { test?: true } =>
+    raw.test === '1' || raw.test === 1 || raw.test === true ? { test: true } : {},
   remountDeps: ({ params }) => params.artifact_id,
   component: WorkflowFormRoute,
 })
@@ -25,6 +27,8 @@ function formChanged(error: unknown): boolean {
 
 function WorkflowFormRoute() {
   const { artifact_id: id } = Route.useParams()
+  const { test } = Route.useSearch()
+  const router = useRouter()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -42,6 +46,17 @@ function WorkflowFormRoute() {
 
   const submit = async (form: WorkflowForm, values: FormValues) => {
     const input = formAnswers(form.fields, values)
+    if (test) {
+      const run = await client.startTestRun(id, undefined, input).catch((error: unknown) => {
+        throw new Error(workflowError(error))
+      })
+      toast.success('Test run started')
+      await queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+      void router.navigate({
+        href: `/workflows/${encodeURIComponent(id)}?tab=runs&run=${encodeURIComponent(run.id)}`,
+      })
+      return
+    }
     const key = crypto.randomUUID()
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -71,7 +86,7 @@ function WorkflowFormRoute() {
       query={query}
       width="narrow"
       header={(form) => ({
-        eyebrow: 'Workflow form',
+        eyebrow: test ? 'Test run' : 'Workflow form',
         title: form.title?.trim() || form.workflow || 'Start a workflow',
         subtitle: form.goal ?? undefined,
         back: { href: `/workflows/${encodeURIComponent(id)}`, label: 'Back to the workflow' },
@@ -86,21 +101,25 @@ function WorkflowFormRoute() {
       sections={(form) => [
         {
           id: 'start',
-          title: 'Start',
+          title: test ? 'Test run' : 'Start',
           description:
             'Your answers start a run with the owner’s rights. You see its result as a receipt, not the run itself.',
           fields: formFields(form.fields),
           values: formValues(form.fields),
           revision: `${form.activation_id}:${receipts.data?.length ?? 0}`,
-          submitLabel: 'Submit',
-          submitDisabled: !form.can_submit,
+          submitLabel: test ? 'Start test run' : 'Submit',
+          submitDisabled: !test && !form.can_submit,
           onSubmit: (values: FormValues) => submit(form, values),
         },
-        {
-          id: 'submissions',
-          title: 'Your submissions',
-          body: () => <FormReceipts receipts={receipts.data} failed={receipts.isError} />,
-        },
+        ...(test
+          ? []
+          : [
+              {
+                id: 'submissions',
+                title: 'Your submissions',
+                body: () => <FormReceipts receipts={receipts.data} failed={receipts.isError} />,
+              },
+            ]),
       ]}
       loading="Loading form…"
       failed={

@@ -75,7 +75,12 @@ def show_form(artifact_id: str, user: Any = Depends(get_current_user)) -> dict[s
         raise _refused(exc) from exc
 
 
-@router.post("/api/workflows/{artifact_id}/form-runs", status_code=201, response_model=FormSubmitOut)
+@router.post(
+    "/api/workflows/{artifact_id}/form-runs",
+    status_code=201,
+    response_model=FormSubmitOut,
+    responses={200: {"model": FormSubmitOut, "description": "The same submission was already accepted"}},
+)
 def submit_form(
     artifact_id: str, body: FormSubmit, response: Response, user: Any = Depends(get_current_user)
 ) -> dict[str, Any]:

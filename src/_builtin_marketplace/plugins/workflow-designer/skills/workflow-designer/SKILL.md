@@ -74,7 +74,7 @@ validate it and continue as below.
 YAML or JSON. Keep it small.
 
 - `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
-  cron, or `{form: {fields: {title: string, level?: [low, high]}, by: [$bindings.person]}}`
+  cron, or `{form: {fields: {title: string, "level?": [low, high]}, by: [$bindings.person]}}`
   to start from a form: flat shorthand fields only, and nobody in `by` may also be a
   `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).

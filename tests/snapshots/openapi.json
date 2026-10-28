@@ -211814,6 +211814,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormSubmitOut"
+                }
+              }
+            },
+            "description": "The same submission was already accepted"
+          },
           "201": {
             "content": {
               "application/json": {

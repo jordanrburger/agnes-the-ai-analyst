@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import re
+from decimal import Decimal
 from typing import Any
 
+from src.workflows.approval_policy import parse_policy
 from src.workflows.canonical import canonical_json
 from src.workflows.dsl import NAME_PATTERN
 from src.workflows.shorthand import ShorthandError, compile_shorthand
@@ -42,6 +44,26 @@ def submitter_bindings(spec: dict[str, Any]) -> list[str]:
         if match is not None:
             names.append(match.group(1))
     return names
+
+
+def approver_bindings(definition: Any) -> set[str]:
+    found: set[str] = set()
+    stack: list[Any] = [definition]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "approval":
+                    for stage in parse_policy(value):
+                        if stage.mode == "person" and stage.binding:
+                            found.add(stage.binding)
+                        if stage.or_binding:
+                            found.add(stage.or_binding)
+                else:
+                    stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
+    return found
 
 
 def _looks_like_json_schema(fields: dict[str, Any]) -> bool:
@@ -83,6 +105,9 @@ def compile_fields(fields: Any) -> tuple[dict[str, Any] | None, list[tuple[str, 
                 (path, "a form field is a string, number, integer, boolean or a list of allowed words; nothing nested")
             )
             continue
+        if "enum" in compiled and any(len(option) > MAX_STRING_CHARS for option in compiled["enum"]):
+            problems.append((path, f"a list of allowed words has words of at most {MAX_STRING_CHARS} characters"))
+            continue
         if compiled["type"] == "string" and "enum" not in compiled:
             compiled["maxLength"] = MAX_STRING_CHARS
             if not optional:
@@ -107,8 +132,21 @@ def schema_digest(schema: dict[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(canonical_json(schema).encode("utf-8")).hexdigest()
 
 
+def _as_stored(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        exact = Decimal(repr(value))
+        return int(exact) if exact == exact.to_integral_value() else value
+    if isinstance(value, dict):
+        return {k: _as_stored(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_as_stored(v) for v in value]
+    return value
+
+
 def input_digest(value: dict[str, Any]) -> str:
-    return "sha256:" + hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+    return "sha256:" + hashlib.sha256(canonical_json(_as_stored(value)).encode("utf-8")).hexdigest()
 
 
 def clean_input(schema: dict[str, Any], raw: Any) -> tuple[dict[str, Any] | None, list[str]]:
@@ -122,6 +160,10 @@ def clean_input(schema: dict[str, Any], raw: Any) -> tuple[dict[str, Any] | None
         return None, [f"the input has {problem}"]
     if len(canonical_json(raw).encode("utf-8")) > MAX_INPUT_BYTES:
         return None, [f"the input is larger than {MAX_INPUT_BYTES // 1024} KB"]
+    declared = set((schema.get("properties") or {}).keys())
+    unknown = sorted(str(k) for k in raw if k not in declared)
+    if unknown:
+        return None, [f"{unknown[0]}: is not a field of this form"]
     required = set(schema.get("required") or [])
     cleaned = {k: v for k, v in raw.items() if not (isinstance(v, str) and v == "" and k not in required)}
     problems = [text[:200] for text in json_schema_problems(schema, cleaned)]

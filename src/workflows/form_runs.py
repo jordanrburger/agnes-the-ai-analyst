@@ -144,5 +144,5 @@ def list_receipts(*, caller_user_id: str, artifact_id: str, limit: int = 50) -> 
     is_owner = workflow["owner_user_id"] == caller_user_id
     rows = workflow_runs_repo().list_form_runs(artifact_id, None if is_owner else caller_user_id, limit)
     if not rows and not is_owner:
-        raise _not_found()
+        _active_form(artifact_id, caller_user_id)
     return [{"run_id": r["id"], **_receipt(r)} for r in rows]

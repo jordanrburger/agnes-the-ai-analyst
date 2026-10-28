@@ -97,6 +97,8 @@ export function triggerLabel(kind: string): string {
       return 'Another workflow'
     case 'rerun':
       return 'Run again from a step'
+    case 'form':
+      return 'Form'
     default:
       return kind
   }

@@ -26,14 +26,16 @@ describe('formStart', () => {
   })
 
   it('sends only what was answered and refuses what the form would refuse', () => {
-    expect(
-      formAnswers(SCHEMA, { title: 'Laptop', level: '', count: 2, urgent: true }),
-    ).toEqual({ title: 'Laptop', count: 2, urgent: true })
-    expect(() => formAnswers(SCHEMA, { title: ' ', level: '', count: null, urgent: false })).toThrow(
-      'needs an answer',
-    )
+    expect(formAnswers(SCHEMA, { title: 'Laptop', level: '', count: 2, urgent: true })).toEqual({
+      title: 'Laptop',
+      count: 2,
+      urgent: true,
+    })
     expect(() =>
-      formAnswers(SCHEMA, { title: 'x', level: '', count: 1.5, urgent: false }),
-    ).toThrow('whole number')
+      formAnswers(SCHEMA, { title: ' ', level: '', count: null, urgent: false }),
+    ).toThrow('needs an answer')
+    expect(() => formAnswers(SCHEMA, { title: 'x', level: '', count: 1.5, urgent: false })).toThrow(
+      'whole number',
+    )
   })
 })

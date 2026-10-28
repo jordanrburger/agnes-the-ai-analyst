@@ -92,3 +92,32 @@ def test_an_empty_optional_answer_is_dropped_and_a_good_answer_is_kept():
     schema = form_rules.schema_for(BASE)
     cleaned, problems = form_rules.clean_input(schema, {"title": "Laptop", "level": "", "count": 2})
     assert problems == [] and cleaned == {"title": "Laptop", "count": 2}
+
+
+def test_a_word_longer_than_a_text_answer_may_be_is_refused_in_the_definition():
+    definition = copy.deepcopy(BASE)
+    definition["trigger"]["form"]["fields"] = {"choice": ["short", "x" * 4001]}
+    assert "invalid_trigger" in _codes(definition)
+
+
+def test_an_undeclared_key_is_refused_even_when_its_value_is_empty():
+    schema = form_rules.schema_for(BASE)
+    cleaned, problems = form_rules.clean_input(schema, {"title": "Laptop", "admin_override": ""})
+    assert cleaned is None and problems
+
+
+def test_a_number_digest_is_the_same_before_and_after_the_database_stores_it():
+    assert form_rules.input_digest({"n": 1e22}) == form_rules.input_digest({"n": 10**22})
+    assert form_rules.input_digest({"n": 1.5e300}) == form_rules.input_digest({"n": 15 * 10**299})
+    assert form_rules.input_digest({"n": 0.1}) != form_rules.input_digest({"n": 0})
+
+
+def test_every_person_named_as_an_approver_is_found_including_the_rework_alternative():
+    definition = {
+        "do": [
+            {"a": {"approval": "person($bindings.one)"}},
+            {"b": {"approval": ["agent($bindings.bot) or person($bindings.two)"]}},
+            {"c": {"approval": "none"}},
+        ]
+    }
+    assert form_rules.approver_bindings(definition) == {"one", "two"}

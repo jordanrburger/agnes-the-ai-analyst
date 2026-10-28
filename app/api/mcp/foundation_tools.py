@@ -14269,13 +14269,12 @@ def register_foundation_tools(
         """Read the form that starts a workflow: its fields and the activation they belong to. Only the owner or a person named to submit it; anyone else gets not found.
 
         Args:
-            artifact_id: The workflow's artifact id, share id, or reader link.
+            artifact_id: The workflow's artifact id (not a share link: a person who may only submit the form cannot open the artifact).
 
         Returns ``{"artifact_id", "title", "workflow", "goal", "activation_id", "schema_digest", "fields", "can_submit"}``
         where ``fields`` is a JSON Schema object of flat properties. Needs a person's own credential. Mirrors
         ``GET /api/workflows/{id}/form`` and ``agnes workflow form show``.
         """
-        artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/form")
 
     @tool(read_only=False, title="Submit A Workflow Form")
@@ -14285,7 +14284,7 @@ def register_foundation_tools(
         """Submit a workflow's form and start a live run with the workflow owner's authority. Needs a person's own credential: an agent or shared-session credential is refused.
 
         Args:
-            artifact_id:     The workflow's artifact id, share id, or reader link.
+            artifact_id:     The workflow's artifact id (not a share link: a person who may only submit the form cannot open the artifact).
             activation_id:   The ``activation_id`` from ``workflow_form``; a newer activation refuses the submission (form_changed): read the form again.
             input:           The answers, an object that satisfies the form's ``fields``.
             idempotency_key: 1 to 128 printable characters. Send the same key and input again to get the same run; the same key with other input is refused.
@@ -14293,7 +14292,6 @@ def register_foundation_tools(
         Returns ``{"run_id", "created", "state", "submitted_at", "started_at", "finished_at"}``. Mirrors
         ``POST /api/workflows/{id}/form-runs`` and ``agnes workflow form submit``.
         """
-        artifact_id = await _artifact_id(artifact_id)
         payload = {"activation_id": activation_id, "input": input, "idempotency_key": idempotency_key}
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/form-runs", json=payload)
 
@@ -14302,12 +14300,11 @@ def register_foundation_tools(
         """List your submissions of a workflow's form as receipts: run id, state and times, nothing else. The owner sees everyone's.
 
         Args:
-            artifact_id: The workflow's artifact id, share id, or reader link.
+            artifact_id: The workflow's artifact id (not a share link: a person who may only submit the form cannot open the artifact).
             limit:       At most this many (1 to 200).
 
         Mirrors ``GET /api/workflows/{id}/form-runs`` and ``agnes workflow form list``.
         """
-        artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call(
             "get", f"/api/workflows/{_path_segment(artifact_id)}/form-runs?{urlencode({'limit': int(limit)})}"
         )

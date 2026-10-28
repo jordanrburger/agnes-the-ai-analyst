@@ -454,6 +454,8 @@ class WorkflowApprovalGate:
                 assignee = person_user_id(ctx, spec.approver_binding)
                 if assignee is None:
                     raise _Refused(f"the approver binding {spec.approver_binding!r} names nobody Agnes knows")
+                if assignee == ctx.initiator_user_id and assignee != ctx.owner_user_id:
+                    raise _Refused("the person who started this run cannot approve its actions")
             else:
                 owner_routed = True
         else:

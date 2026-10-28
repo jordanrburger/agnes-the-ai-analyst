@@ -21,7 +21,10 @@ workflow: intake
 goal: "Triage a request"
 trigger:
   form:
-    fields: {title: string, level?: [low, high], count?: integer}
+    fields:
+      title: string
+      "level?": [low, high]
+      "count?": integer
     by: [$bindings.checker]
 budget: {usd: 1}
 bindings:
@@ -215,3 +218,63 @@ def test_the_form_routes_answer_404_while_the_switch_is_off(svc, seeded_app_both
     ):
         r = getattr(client, method)(path, headers=_token(OTHER), **({"json": body} if body is not None else {}))
         assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled"), path
+
+
+ALIASED = FORM_FLOW.replace(
+    "  triager: {person: wf-owner@example.com}\n",
+    "  triager: {person: wf-owner@example.com}\n"
+    "  boss: {person: WF-Other@example.com}\n"
+    "  room: {slack_channel: '#ops'}\n",
+).replace(
+    "do:\n",
+    "do:\n"
+    "  - send:\n"
+    "      call: slack.post_message\n"
+    "      input: {channel: $bindings.room, text: hello}\n"
+    "      approval: person($bindings.boss)\n",
+)
+
+
+def test_two_bindings_for_one_person_cannot_hide_a_submitter_who_approves(svc):
+    from src.workflows.readiness import readiness
+
+    saved = workflows.create_workflow(
+        actor={"id": OWNER}, title=None, raw=parse_definition_text(ALIASED), artifacts_service=svc
+    )
+    report = readiness(saved["artifact_id"], 1, probe=False)
+    assert any(c.code == "form_submitter_approves" and c.status == "red" for c in report.checks)
+
+
+def test_an_approval_never_goes_to_the_person_who_started_the_run(svc):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from src.workflows.approvals import WorkflowApprovalGate, _Refused
+    from src.workflows.engine.executors import ApprovalSpec
+
+    ctx = SimpleNamespace(
+        bindings={"boss": {"person": f"{OTHER}@example.com"}}, initiator_user_id=OTHER, owner_user_id=OWNER
+    )
+    gate = WorkflowApprovalGate.__new__(WorkflowApprovalGate)
+    with pytest.raises(_Refused):
+        gate._open(ctx, {}, ApprovalSpec("person", "boss"), 0, datetime.now(UTC))
+
+
+def test_a_pinned_person_with_no_submissions_gets_an_empty_list_and_a_stranger_gets_404(svc, seeded_app_both, switch):
+    client = seeded_app_both["client"]
+    aid, _ = _world(svc)
+    empty = client.get(f"/api/workflows/{aid}/form-runs", headers=_token(OTHER))
+    assert (empty.status_code, empty.json()) == (200, {"data": []})
+    assert client.get(f"/api/workflows/{aid}/form-runs", headers=_token(THIRD)).status_code == 404
+
+
+def test_an_undeclared_key_is_refused_and_a_repeat_with_a_huge_number_is_the_same_run(svc, seeded_app_both, switch):
+    client = seeded_app_both["client"]
+    aid, activation = _world(svc)
+    unknown = _submit(client, aid, OTHER, activation["id"], "k1", {"title": "x", "sneaky": ""})
+    assert unknown.status_code == 422
+    big = {"title": "x", "count": 1e22}
+    first = _submit(client, aid, OTHER, activation["id"], "k2", big)
+    assert first.status_code == 201, first.text
+    again = _submit(client, aid, OTHER, activation["id"], "k2", big)
+    assert (again.status_code, again.json()["run_id"]) == (200, first.json()["run_id"])

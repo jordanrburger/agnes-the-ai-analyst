@@ -294,11 +294,15 @@ export function workflowsApi(api: ApiClient) {
     startTestRun: (
       id: string,
       from?: { fromStep: string; seedRunId: string },
+      input?: Record<string, unknown>,
     ): Promise<WorkflowRun> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/test-runs', {
           params: { path: { artifact_id: id } as never },
-          body: from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {},
+          body: {
+            ...(from ? { from_step: from.fromStep, seed_run_id: from.seedRunId } : {}),
+            ...(input ? { input } : {}),
+          },
         }),
       ),
     approvals: async (id: string): Promise<WorkflowApproval[]> =>
