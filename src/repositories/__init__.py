@@ -217,6 +217,7 @@ __all__ = [
     "metric_owners_repo",
     "certified_queries_repo",
     "certification_requests_repo",
+    "cant_answer_reports_repo",
     "metric_reference_links_repo",
     "metric_approvals_repo",
     "metric_execution_policies_repo",
@@ -906,6 +907,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "certification_requests": {
         PG: ("src.repositories.certification_requests_pg", "CertificationRequestsPgRepository"),
     },
+    "cant_answer_reports": {
+        PG: ("src.repositories.cant_answer_reports_pg", "CantAnswerReportsPgRepository"),
+    },
     "metric_approvals": {
         PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
     },
@@ -1496,6 +1500,10 @@ def certified_queries_repo() -> Any:
 
 def certification_requests_repo() -> Any:
     return _build("certification_requests")
+
+
+def cant_answer_reports_repo() -> Any:
+    return _build("cant_answer_reports")
 
 
 def metric_reference_links_repo() -> Any:

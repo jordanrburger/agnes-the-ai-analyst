@@ -6694,6 +6694,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "nothing. Needs a Postgres-backed instance."
             ),
         },
+        "cant_answer_reports": {
+            "kind": "bool",
+            "default": _flag_default("features", "cant_answer_reports", False),
+            "hint": (
+                "Can't-Answer Reports: agents report questions they could not answer because data or a "
+                "definition is missing; missing data becomes a Data Request in the admins' Inbox and on the "
+                "Data requests tab. OFF closes the routes and hides the tools and the tab. Needs a "
+                "Postgres-backed instance."
+            ),
+        },
         "access_policy_remote_surfaces": {
             "kind": "bool",
             "default": _flag_default("features", "access_policy_remote_surfaces", False),
