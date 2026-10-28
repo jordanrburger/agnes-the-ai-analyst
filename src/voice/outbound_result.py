@@ -305,10 +305,7 @@ def external_costs(
     twilio: Decimal | None = None
     currency: str | None = None
     twilio_final = False
-    seconds = row.get("call_seconds")
-    if seconds == 0:
-        twilio, currency, twilio_final = Decimal(0), "USD", True
-    elif row.get("twilio_call_sid"):
+    if row.get("twilio_call_sid"):
         client = _client()
         if client is not None:
             try:
@@ -319,7 +316,7 @@ def external_costs(
             price = _decimal(info.get("Price")) if info.get("Price") is not None else None
             if price is not None:
                 twilio, currency, twilio_final = price, str(info.get("PriceUnit") or "USD").upper(), True
-    elif row["state"] in ("failed", "cancelled") and not row.get("submitted_at"):
+    elif not row.get("submitted_at"):
         twilio, currency, twilio_final = Decimal(0), "USD", True
     return gemini, gemini_final, twilio, currency, twilio_final
 

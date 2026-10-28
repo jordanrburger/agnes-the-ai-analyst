@@ -645,7 +645,7 @@ settlement do not read the switch, and a step whose call is in flight still obse
   zero; 24 hours after the call ends an estimate is settled.
 - Disclosure: `phone` is a destination kind. A source that can reach a call needs an acknowledged pair, as for email
   (`linear_project` and, with their switches, `email_reply` and the data sources to `phone`).
-- Readiness: both switches, the Twilio and Gemini secrets, an extraction model, the instance's public URL, the owner's
+- Readiness: both switches, the Twilio and Gemini secrets, an extraction model, the instance's public URL (it must be https, so status callbacks and the call stream are encrypted; a call is refused otherwise), the owner's
   right to run the agent, voice turned on for the agent and a caller ID (the agent's own number or
   `voice.enrolment_from_number`), and a daily cap above zero.
 - Not covered here: the live transcript (the `place_call` chat tool and its approval card) is a separate follow-up.

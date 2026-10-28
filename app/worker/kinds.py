@@ -2517,7 +2517,7 @@ def _run_voice_call_post(payload: dict) -> dict:
     return run_voice_call_post(payload)
 
 
-def _run_phone_call_result(payload: dict) -> dict:
+def _run_phone_call_result(payload: dict) -> Any:
     from app.worker.kinds_voice import run_phone_call_result
 
     return run_phone_call_result(payload)

@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.worker.registry import Deferred
 from src.repositories import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
 
+RESULT_RETRY_SECONDS = 30
 SUMMARY_MAX_LINES = 5
 SUMMARY_MAX_CHARS = 600
 SUMMARY_MAX_TOKENS = 400
@@ -153,14 +156,16 @@ def run_voice_call_post(payload: dict) -> dict:
     return {"call_id": call_id, "reconciled_cost_usd": cost, "summary": summary}
 
 
-def run_phone_call_result(payload: dict) -> dict:
-    from src.voice.outbound_result import run_result_job
+def run_phone_call_result(payload: dict) -> dict | Deferred:
+    from src.voice.outbound_result import ResultNotReady, run_result_job
 
     call_id = str((payload or {}).get("call_id") or "")
     if not call_id:
         return {"skipped": "no call_id"}
     try:
         return run_result_job(call_id)
+    except ResultNotReady:
+        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=RESULT_RETRY_SECONDS))
     except RequiresPostgresBackend:
         return {"skipped": "requires the Postgres app-state backend"}
 

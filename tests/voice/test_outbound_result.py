@@ -110,3 +110,18 @@ def test_a_stored_summary_cost_never_hides_a_newer_ledger_charge_or_a_running_at
     assert compute_costs(stored, None).summary == Decimal("0.007")
     running = {**stored, "model_attempts_started": 2, "model_last_started_at": now}
     assert compute_costs(running, None).summary is None
+
+
+@pytest.mark.parametrize("price", ["-0.0200", "-0.0000"])
+def test_a_zero_second_call_with_a_sid_is_priced_from_twilio_and_never_assumed_free(monkeypatch, price):
+    class Twilio:
+        def get_call(self, sid):
+            return {"Price": price, "PriceUnit": "USD"}
+
+    monkeypatch.setattr(outbound, "_client", lambda: Twilio())
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r, conn=None: Decimal(0))
+    costs = compute_costs(row(call_seconds=0, twilio_call_sid="CA" + "a" * 32, result=None), None)
+    assert costs.twilio == Decimal(price).copy_abs() and costs.final is True
+    monkeypatch.setattr(outbound, "_client", lambda: None)
+    unknown = compute_costs(row(call_seconds=0, twilio_call_sid="CA" + "a" * 32, result=None), None)
+    assert unknown.twilio is None and unknown.final is False

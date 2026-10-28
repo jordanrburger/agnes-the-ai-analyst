@@ -104,6 +104,18 @@ def public_base() -> str:
     return pinned_public_base_url() or absolute_http_origin(get_public_url()) or "http://localhost:8000"
 
 
+def public_url_problem() -> tuple[str, str] | None:
+    base = public_base()
+    if base.startswith("http://localhost") or not base:
+        return "phone_public_url_missing", "the public URL of this instance is not set, so Twilio cannot call back"
+    if not base.startswith("https://"):
+        return (
+            "phone_public_url_not_https",
+            "the public URL of this instance is not https, so status callbacks and the call stream would be unencrypted",
+        )
+    return None
+
+
 def _ws_base(base: str) -> str:
     return re.sub(r"^http", "ws", base, count=1)
 
@@ -171,6 +183,13 @@ def approved_cost_ceiling(plan: dict[str, Any]) -> Decimal | None:
         return None
 
 
+def pinned_names(row: dict[str, Any], live_owner: str, live_agent: str) -> tuple[str, str]:
+    approved = ((row.get("plan") or {}).get("payload") or {}).get("input") or {}
+    agent = approved.get("agent_name")
+    owner = (approved.get("represented_owner") or {}).get("name")
+    return (str(agent) if agent else live_agent, str(owner) if owner else live_owner)
+
+
 def _people(owner_user_id: str, agent_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     from src.repositories import agents_repo, users_repo
 
@@ -211,6 +230,9 @@ def place(req: PlacementRequest, budget: Any) -> dict[str, Any]:
         config, credentials = require_voice_ready(phone=True)
     except VoiceNotConfigured as exc:
         raise OutboundRefusal("voice_not_configured", str(exc), transient=True) from exc
+    url_problem = public_url_problem()
+    if url_problem is not None:
+        raise OutboundRefusal(url_problem[0], url_problem[1], transient=True)
     owner, agent = _people(req.owner_user_id, req.agent_id)
     problem = agent_problem(owner, agent)
     if problem is not None:
@@ -330,7 +352,7 @@ def _ensure_voice_call(
         "voice_name": settings.get("voice_name") or config.default_voice,
         "language": language_of(str(row["language"])),
         "instruction_text": "",
-        "agent_name": agent.get("name") or agent.get("slug") or "",
+        "agent_name": pinned_names(row, "", agent.get("name") or agent.get("slug") or "")[0],
         "outbound": {"call_id": row["id"]},
     }
     limits = AdmissionLimits(
@@ -557,13 +579,38 @@ def on_status(correlation: str, params: dict[str, str]) -> str:
     if destination != row["to_e164"]:
         quarantine("destination_mismatch", params)
         return "quarantined"
+    problem = callback_origin_problem(row, params)
+    if problem is not None:
+        quarantine(problem, params)
+        return "quarantined"
     if row.get("twilio_call_sid") and row["twilio_call_sid"] != sid:
         quarantine("sid_mismatch", params)
         return "quarantined"
     if row.get("twilio_call_sid") is None and bind_sid(row, sid) is None:
         quarantine("sid_mismatch", params)
         return "quarantined"
-    return apply_status(repo.get(str(row["id"])) or row, str(params.get("CallStatus", "")), params)
+    try:
+        return apply_status(repo.get(str(row["id"])) or row, str(params.get("CallStatus", "")), params)
+    except Exception:
+        logger.exception("outbound call %s: the status callback was verified but not applied", row["id"])
+        return "deferred"
+
+
+def callback_origin_problem(row: dict[str, Any], params: dict[str, str]) -> str | None:
+    from src.voice.config import twilio_credentials
+
+    try:
+        caller = normalize_e164(str(params.get("From", "")))
+    except ValueError:
+        caller = ""
+    if caller != row["caller_id"]:
+        return "caller_mismatch"
+    if str(params.get("Direction", "")) != "outbound-api":
+        return "direction_mismatch"
+    credentials = twilio_credentials()
+    if credentials is None or str(params.get("AccountSid", "")) != credentials[0]:
+        return "account_mismatch"
+    return None
 
 
 def _hangup_pending(row: dict[str, Any]) -> bool:
@@ -916,7 +963,8 @@ def _context(snapshot: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
     if row is None:
         return None
     owner = users_repo().get_by_id(row["owner_user_id"]) or {}
-    return row, str(owner.get("name") or owner.get("email") or "the workflow owner")
+    live = str(owner.get("name") or owner.get("email") or "the workflow owner")
+    return row, pinned_names(row, live, "")[1]
 
 
 def sweep(now: datetime | None = None) -> int:

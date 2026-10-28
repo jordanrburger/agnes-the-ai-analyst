@@ -896,7 +896,7 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
     from app.switches import switch_value
     from src.repositories import users_repo
     from src.voice.config import outbound_config, twilio_credentials, voice_config, voice_credentials
-    from src.voice.outbound import agent_problem, caller_id_for, public_base
+    from src.voice.outbound import agent_problem, caller_id_for, public_url_problem
     from src.workflows.actions.phone import PHONE_CONTRACT
 
     steps = [
@@ -926,10 +926,11 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
         run.ok("phone_extraction_llm", "an extraction model is configured for call summaries")
     except ValueError:
         run.red("phone_extraction_llm_missing", "no extraction model is configured, so a call cannot be summarised")
-    if public_base().startswith("http://localhost"):
-        run.red("phone_public_url_missing", "the public URL of this instance is not set, so Twilio cannot call back")
+    url_problem = public_url_problem()
+    if url_problem is not None:
+        run.red(url_problem[0], url_problem[1])
     else:
-        run.ok("phone_public_url_set", "Twilio can call this instance back at its public URL")
+        run.ok("phone_public_url_set", "Twilio can call this instance back over https at its public URL")
     if outbound_config().max_calls_per_day <= 0:
         run.red("phone_daily_cap_zero", "voice.outbound.max_calls_per_day is 0, so no call can be placed")
     config = voice_config()

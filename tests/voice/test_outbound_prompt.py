@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from xml.etree import ElementTree
+
 import pytest
 
 from src.voice.outbound_prompt import (
@@ -73,7 +75,9 @@ def test_the_disclosure_is_spoken_by_the_telephone_system_before_the_stream_what
 
     text = disclosure_text("en", "Scout", "Jana")
     twiml = twiml_say_then_stream(text, "wss://x/stream", {"token": "t"}, "Sorry", "en-US")
-    assert text in twiml and twiml.index(text) < twiml.index("<Connect>")
+    first, second = list(ElementTree.fromstring(twiml))[:2]
+    assert first.tag == "Say" and first.text == text
+    assert second.tag == "Connect" and second.find("Stream").get("url") == "wss://x/stream"
 
 
 def test_a_delimiter_hidden_behind_a_removed_character_cannot_close_its_section():
