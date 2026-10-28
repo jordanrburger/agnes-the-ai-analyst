@@ -150,6 +150,8 @@ def start_test_run(
     except WorkflowPaused as exc:
         raise RunRefused("workflow_paused", exc.message) from exc
     except ActivationInactive as exc:
+        if replay_run_id is not None and expected_activation_id is not None:
+            raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409) from exc
         raise RunRefused("activation_inactive", exc.message) from exc
     kick_run(run["id"])
     return {**run, "created": created}
@@ -234,6 +236,7 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "owner_user_id",
         "initiator_user_id",
         "seeded_from_run_id",
+        "parent_run_id",
         "replayed_from_run_id",
         "replay_context",
         "error",

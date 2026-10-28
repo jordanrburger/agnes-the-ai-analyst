@@ -32,9 +32,10 @@ describe('Workflow runs', () => {
   it('labels live and test runs and opens one to show how a test run went', async () => {
     renderAt(RUNS)
     const list = await runList()
-    expect(within(list).getAllByRole('button')).toHaveLength(2)
-    expect(within(list).getByRole('button', { name: /Live run/ })).toBeInTheDocument()
-    fireEvent.click(within(list).getByRole('button', { name: /Test run/ }))
+    expect(within(list).getAllByRole('button', { name: /^(Live|Test) run/ })).toHaveLength(2)
+    expect(within(list).getAllByRole('button', { name: /^More for/ })).toHaveLength(2)
+    expect(within(list).getByRole('button', { name: /^Live run/ })).toBeInTheDocument()
+    fireEvent.click(within(list).getByRole('button', { name: /^Test run/ }))
     expect(await screen.findByText('escalate')).toBeInTheDocument()
     expect(requestsTo('GET', `/api/workflow-runs/${RUN_TEST.id}`)).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: /notify/i }))
@@ -162,6 +163,16 @@ describe('Workflow runs', () => {
       replay_run_id: RUN_TEST.id,
       expected_activation_id: 'a-1',
     })
+  })
+
+  it('offers no replay on a run that belongs to another run', async () => {
+    renderAt(RUNS, {
+      [`GET /api/workflow-runs/${RUN_TEST.id}`]: () =>
+        json({ ...RUN_TEST_DETAIL, run: { ...RUN_TEST, parent_run_id: RUN_LIVE.id } }),
+    })
+    await openRun(/Test run/)
+    await screen.findByText('escalate')
+    expect(screen.queryByRole('button', { name: 'Replay as test run' })).toBeNull()
   })
 
   it('does not offer to run from a step once another activation is the active one', async () => {

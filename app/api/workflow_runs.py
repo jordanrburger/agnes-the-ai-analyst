@@ -64,6 +64,7 @@ class RunOut(BaseModel):
     owner_user_id: str
     initiator_user_id: str | None = None
     seeded_from_run_id: str | None = None
+    parent_run_id: str | None = None
     replayed_from_run_id: str | None = None
     replay_context: dict[str, Any] | None = None
     error: str | None = None

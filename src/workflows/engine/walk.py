@@ -238,12 +238,15 @@ class Walk:
             and self.run["depth"] == 0
         )
 
-    def seed_step(self, name: str, sr: dict[str, Any], scope: Scope) -> Status:
+    def seed_step(self, name: str, sr: dict[str, Any], scope: Scope, body: dict[str, Any]) -> Status:
         outputs = self.seeds()
         states = self.seed_states or {}
         key = sr["invocation_key"]
         if key in outputs:
-            self.finish(sr, "succeeded", {"seeded": True, "from_run": self.run["seeded_from_run_id"]}, outputs[key])
+            decision: dict[str, Any] = {"seeded": True, "from_run": self.run["seeded_from_run_id"]}
+            if "by" in body:
+                decision |= {"dry_run": True, "source": body.get("source") or "workflow"}
+            self.finish(sr, "succeeded", decision, outputs[key])
             self.record_step(scope, name, "succeeded", outputs[key])
             return S.DONE
         if states.get(key) == "skipped":
@@ -256,7 +259,7 @@ class Walk:
         if sr["finished_at"] is not None:
             return self.replay(name, sr, scope)
         if self.seeded_before_start():
-            return self.seed_step(name, sr, scope)
+            return self.seed_step(name, sr, scope, body)
         deadline = self.step_deadline(sr)
         if deadline is not None and self.now() >= deadline:
             stopped = self.co.cancel_step(self.info, name, body, kind, sr, scope)

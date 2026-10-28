@@ -1345,12 +1345,17 @@ def test_a_replay_sees_events_as_new_after_a_live_run_saw_them_and_a_revoked_ini
     definition = BASIC.replace(
         "  - route:",
         "  - seen: {by: $assess.output.ids, scope: workflow}\n"
-        "  - seen_again: {by: $assess.output.ids, scope: workflow}\n  - route:",
+        "  - seen_again: {by: $assess.output.ids, scope: workflow}\n"
+        "  - reread: {call: linear.read_comments, input: {project: $bindings.project}, "
+        "output_schema: {comments: [{id: string, text: string}]}, dedupe_by: $assess.output.ids}\n  - route:",
     ).replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
     saved, activation = _save(svc, definition)
-    outputs = {"read": READ_OUT, "assess": {"problem": False, "ids": ["c1"]}}
+    outputs = {"read": READ_OUT, "reread": READ_OUT, "assess": {"problem": False, "ids": ["c1"]}}
     live = _root(activation)
     assert _drive(live, Scripted(outputs=outputs)).state == "succeeded"
+    again = _root(activation)
+    assert _drive(again, Scripted(outputs=outputs)).state == "succeeded"
+    assert _steps(again)["reread"]["decision"]["deduped"]
 
     replay, _ = workflow_service.start_replay_test_run(
         user={"id": OWNER},
@@ -1360,10 +1365,24 @@ def test_a_replay_sees_events_as_new_after_a_live_run_saw_them_and_a_revoked_ini
         budget_cap_usd=None,
         expected_activation_id=activation["id"],
     )
-    assert _drive(replay["id"], Scripted(outputs=outputs)).state == "succeeded"
+    replay_script = Scripted(outputs=outputs)
+    assert _drive(replay["id"], replay_script).state == "succeeded"
     steps = _steps(replay["id"])
     assert steps["seen"]["output"] == {"keys": ["c1"], "new": ["c1"], "unchanged": []}
     assert steps["seen_again"]["output"] == {"keys": ["c1"], "new": [], "unchanged": ["c1"]}
+    assert not steps["reread"]["decision"].get("deduped")
+    assert "reread" in [name for name, _ in replay_script.delivered]
+
+    from src.workflows.engine.coordinator import rerun_key
+
+    seeded, _ = workflow_service.start_seeded_test_run(
+        user={"id": OWNER},
+        activation_id=activation["id"],
+        seed_run_id=replay["id"],
+        trigger_key=rerun_key("seen_again", "one"),
+    )
+    assert _drive(seeded["id"], Scripted(outputs=outputs)).state == "succeeded"
+    assert _steps(seeded["id"])["seen_again"]["output"] == {"keys": ["c1"], "new": [], "unchanged": ["c1"]}
 
     co = Coordinator(fence=_fence(), executors=scripted_registry(Scripted(), None), switch=lambda: True)
     detached = {

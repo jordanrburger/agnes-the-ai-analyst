@@ -542,7 +542,9 @@ def test_a_seeded_run_is_a_test_run_of_the_same_workflow_started_through_a_servi
         )
 
 
-def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_workflow_may_start_one(svc, pg_engine):
+def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_workflow_may_start_one(
+    svc, pg_engine, monkeypatch
+):
     from src.repositories import workflow_engine_repo, workflow_runs_repo
     from src.workflows.engine import runs as engine_runs
     from src.workflows.grants import ReplayGrant
@@ -555,6 +557,9 @@ def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_
         activation_id=activation["id"], initiator_user_id=OWNER, trigger_kind="manual", trigger_key=None
     )
     foreign = _running_run(other_activation)
+    child, _ = runs.create_child_run(
+        parent_run_id=source["id"], parent_invocation_key="inv-1", activation_id=activation["id"]
+    )
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO workflow_run_inputs (run_id, input) VALUES (:id, CAST(:v AS jsonb))"),
@@ -623,7 +628,7 @@ def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_
         ({"replay_run_id": foreign["id"]}, "replay_not_allowed", 403),
         ({"replay_run_id": "wfr_missing"}, "run_not_found", 404),
         ({"replay_run_id": source["id"], "from_step": "a", "seed_run_id": source["id"]}, "invalid_request", 422),
-        ({"replay_run_id": source["id"], "from_step": "a"}, "invalid_request", 422),
+        ({"replay_run_id": child["id"]}, "replay_not_allowed", 403),
         ({"expected_activation_id": activation["id"]}, "invalid_request", 422),
         ({"replay_run_id": source["id"], "caller": OTHER}, "not_owner", 403),
     ]
@@ -631,6 +636,23 @@ def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_
         with pytest.raises(engine_runs.RunRefused) as refused:
             start(**kwargs)
         assert (refused.value.code, refused.value.status) == (code, status)
+
+    workflows.add_version(
+        actor=OWNER_ACTOR,
+        artifact_id=saved["artifact_id"],
+        raw=_definition("second"),
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+    _activate(saved, version=2, expect_current=activation["id"])
+    monkeypatch.setattr(engine_runs, "_active", lambda artifact_id: activation)
+    with pytest.raises(engine_runs.RunRefused) as raced:
+        start(replay_run_id=source["id"], expected_activation_id=activation["id"])
+    assert (raced.value.code, raced.value.status) == ("version_changed", 409)
+    with pytest.raises(engine_runs.RunRefused) as unguarded:
+        start(replay_run_id=source["id"])
+    assert unguarded.value.code == "activation_inactive"
 
 
 def test_cancelling_a_run_marks_an_in_flight_call_unknown_and_a_late_result_cannot_undo_it(svc):

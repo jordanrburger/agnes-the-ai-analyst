@@ -458,7 +458,12 @@ export function RunDetail({
   const ownerCanRerun = isOwner && show.active_version != null && isSettled(run)
   const sameActivation = show.active_activation_id === run.activation_id
   const canRerun = ownerCanRerun && sameActivation
-  const canReplay = isOwner && show.active_version != null && show.active_activation_id != null
+  const canReplay =
+    isOwner &&
+    show.active_version != null &&
+    show.active_activation_id != null &&
+    run.parent_run_id == null &&
+    run.id === runId
   const usedVersion = detail.console?.definition_version
   const replayNote = canReplay
     ? `Runs the active version (v${show.active_version}) over this run's input; writes are only simulated.${

@@ -78263,6 +78263,17 @@
             "title": "Owner User Id",
             "type": "string"
           },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
           "replay_context": {
             "anyOf": [
               {
@@ -78649,6 +78660,17 @@
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
           },
           "replay_context": {
             "anyOf": [
