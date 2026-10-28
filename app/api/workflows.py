@@ -148,6 +148,7 @@ class WorkflowShow(BaseModel):
     active_activation_id: str | None = None
     needs_reactivation: bool = False
     deputy_view: bool = False
+    can_manage: bool = False
     versions: list[WorkflowVersionOut]
     versions_next_before: int | None = None
     version: WorkflowVersionOut | None = None
@@ -279,6 +280,7 @@ def show_workflow(
         "active_authority_epoch": active_epoch,
         "active_activation_id": active["id"] if active else None,
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
+        "can_manage": level is not None and pub_access.at_least(level, "manage"),
     }
     if level is None:
         out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)

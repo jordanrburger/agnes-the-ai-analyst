@@ -12,6 +12,7 @@ from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import reconcile as reconcile_rules
+from src.workflows.engine import console
 from src.workflows.engine import runs as engine_runs
 from src.workflows.engine.runs import RunRefused
 
@@ -60,8 +61,51 @@ class RunOut(BaseModel):
     created: bool | None = None
 
 
-class RunListOut(BaseModel):
-    data: list[RunOut]
+class RunBudgetOut(BaseModel):
+    accounted_usd: str
+    settled_usd: str
+    reserved_usd: str
+    includes_reserved: bool
+
+
+class RunConsoleOut(RunOut):
+    initiator_name: str | None = None
+    budget: RunBudgetOut | None = None
+
+
+class RunNextScheduleOut(BaseModel):
+    status: Literal["scheduled", "due", "paused", "inactive", "previous_open"]
+    next_at: datetime | None = None
+
+
+class RunListConsoleOut(BaseModel):
+    data: list[RunConsoleOut]
+    next_schedule: RunNextScheduleOut | None = None
+
+
+class ActivityOut(BaseModel):
+    at: datetime
+    kind: str
+    run_id: str
+    step_path: str | None = None
+    state: str | None = None
+    attempts: int | None = None
+
+
+class ProgressOut(BaseModel):
+    finished: int
+    counts: dict[str, int]
+    current: list[str]
+
+
+class RunConsoleDetailOut(BaseModel):
+    initiator_name: str | None = None
+    progress: ProgressOut
+    activity: list[ActivityOut]
+    activity_truncated: bool = False
+    budget: RunBudgetOut
+    definition_version: int | None = None
+    definition: dict[str, Any] | None = None
 
 
 class RunDetailOut(BaseModel):
@@ -74,6 +118,10 @@ class RunDetailOut(BaseModel):
         default=False,
         description="True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
     )
+
+
+class RunDetailConsoleOut(RunDetailOut):
+    console: RunConsoleDetailOut | None = None
 
 
 class ReconcileBody(BaseModel):
@@ -162,7 +210,7 @@ def start_test_run(
     return run
 
 
-@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListOut)
+@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListConsoleOut)
 def list_runs(
     limit: int = Query(default=50, ge=1, le=200),
     before: str | None = Query(default=None, max_length=100, description="A run id: only runs older than it."),
@@ -170,10 +218,13 @@ def list_runs(
 ) -> dict:
     """The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off."""
     _user, pub, _level = ctx
-    return {"data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before)}
+    return {
+        "data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before),
+        "next_schedule": console.next_schedule(pub["id"]),
+    }
 
 
-@router.get("/api/workflow-runs/{run_id}", response_model=RunDetailOut)
+@router.get("/api/workflow-runs/{run_id}", response_model=RunDetailConsoleOut)
 def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised."""
     try:

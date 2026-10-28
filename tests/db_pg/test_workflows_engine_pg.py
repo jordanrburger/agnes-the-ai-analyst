@@ -1394,3 +1394,124 @@ def test_a_former_owner_of_a_scheduled_run_is_not_the_initiator(svc, monkeypatch
     monkeypatch.setattr(engine_runs, "_level", lambda user, artifact_id: "read")
     with pytest.raises(engine_runs.RunRefused):
         engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=run["id"])
+
+
+def test_the_run_console_records_milestones_and_accounts_the_budget_once(svc):
+    from decimal import Decimal
+
+    from src.repositories import workflow_budget_repo
+    from src.workflows.engine import runs as engine_runs
+
+    saved, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted(steps={"assess": [StepFailed("model error", retryable=True)]})
+    assert _drive(root, scripted).state == "succeeded"
+    budget = workflow_budget_repo()
+    ids = [
+        budget.reserve(root_run_id=root, run_id=root, invocation_id=None, kind="step", bound_usd=Decimal(bound))
+        for bound in ("1", "2", "3", "4")
+    ]
+    assert budget.settle(ids[0], Decimal("0.5"))
+    assert budget.mark_unknown(ids[1])
+    assert budget.release(ids[3])
+    from src.repositories import workflow_runs_repo
+
+    parent = workflow_runs_repo().get(root)
+    child, _ = workflow_runs_repo().create_child_run(
+        parent_run_id=root, parent_invocation_key="c1", activation_id=parent["activation_id"]
+    )
+    child_row = budget.reserve(
+        root_run_id=root, run_id=child["id"], invocation_id=None, kind="child", bound_usd=Decimal(1)
+    )
+    assert budget.settle(child_row, Decimal(1))
+    detail = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)
+    console = detail["console"]
+    assert console["budget"] == {
+        "accounted_usd": "6.5",
+        "settled_usd": "1.5",
+        "reserved_usd": "5",
+        "includes_reserved": True,
+    }
+    activity = console["activity"]
+    assess_started = [a for a in activity if a["kind"] == "step_started" and a["step_path"] == "assess"]
+    assess_finished = [a for a in activity if a["kind"] == "step_finished" and a["step_path"] == "assess"]
+    assert len(assess_started) == 1 and len(assess_finished) == 1 and assess_finished[0]["attempts"] == 2
+    assert {"run_created", "run_started", "run_finished"} <= {a["kind"] for a in activity}
+    assert console["activity_truncated"] is False
+    assert console["progress"]["finished"] >= 1 and console["progress"]["current"] == []
+    listed = engine_runs.list_runs(artifact_id=saved["artifact_id"])
+    assert len(listed) == 1 and listed[0]["budget"]["accounted_usd"] == "6.5"
+
+
+def test_the_run_console_draws_the_pinned_version_and_adds_nothing_for_a_stranger(svc):
+    from src.workflows.engine import runs as engine_runs
+
+    saved, activation = _save(svc, BASIC)
+    root = _root(activation)
+    changed = BASIC.replace("Every problem reaches the channel once", "A different goal")
+    workflows.add_version(
+        actor={"id": OWNER, "level": "manage"},
+        artifact_id=saved["artifact_id"],
+        raw=parse_definition_text(changed),
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+    _activate(saved, version=2, expect_current=activation["id"])
+    console = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)["console"]
+    assert console["definition_version"] == 1
+    assert console["definition"]["goal"] == "Every problem reaches the channel once"
+    with pytest.raises(engine_runs.RunRefused):
+        engine_runs.inspect_run(user={"id": OTHER}, caller_user_id=OTHER, run_id=root)
+
+
+def test_the_next_scheduled_opportunity_follows_the_activation_and_says_why_it_waits(svc):
+    from src.repositories import workflows_repo
+    from src.workflows.engine import console, jobs
+
+    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'every 1h'}")
+    saved, activation = _save(svc, definition)
+    start = activation["activated_at"]
+    assert console.next_schedule(saved["artifact_id"], start + timedelta(minutes=30)) == {
+        "status": "scheduled",
+        "next_at": start + timedelta(hours=1),
+    }
+    assert jobs.next_slot("every 1h", start, start + timedelta(hours=1, minutes=1)) == start + timedelta(hours=2)
+    assert console.next_schedule(saved["artifact_id"], start + timedelta(hours=1, minutes=1)) == {
+        "status": "due",
+        "next_at": start + timedelta(hours=1),
+    }
+    assert jobs.start_due_schedules(start + timedelta(hours=1, minutes=1)) == 1
+    assert console.next_schedule(saved["artifact_id"], start + timedelta(hours=1, minutes=2))["status"] == (
+        "previous_open"
+    )
+    leap = jobs.next_slot("cron 0 0 29 2 *", datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 3, 2, tzinfo=UTC))
+    assert leap == datetime(2028, 2, 29, tzinfo=UTC)
+    workflows_repo().pause(saved["artifact_id"], "owner_request")
+    assert console.next_schedule(saved["artifact_id"]) == {"status": "paused", "next_at": None}
+
+
+def test_approval_activity_reports_the_decision_and_not_the_later_state(svc):
+    from src.workflows.engine.console import _activity
+
+    at = datetime(2026, 10, 28, 10, 0, tzinfo=UTC)
+    approval = {
+        "run_id": "r",
+        "step_run_id": "s",
+        "state": "consumed",
+        "created_at": at,
+        "decided_at": at + timedelta(minutes=1),
+    }
+    step = {
+        "id": "s",
+        "run_id": "r",
+        "step_path": "notify",
+        "state": "succeeded",
+        "attempts": 1,
+        "started_at": None,
+        "finished_at": None,
+    }
+    refused = {**approval, "state": "denied", "decided_at": at + timedelta(minutes=2)}
+    events, truncated = _activity([], [step], [], [approval, refused], [])
+    decided = [e for e in events if e["kind"] == "approval_decided"]
+    assert [e["state"] for e in decided] == ["approved", "rejected"] and truncated is False

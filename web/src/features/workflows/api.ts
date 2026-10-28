@@ -13,6 +13,7 @@ import type {
   WorkflowTaskAnswered,
   WorkflowListItem,
   WorkflowPause,
+  NextSchedule,
   WorkflowRun,
   WorkflowRunCancel,
   WorkflowRunDetail,
@@ -25,6 +26,11 @@ import type {
 export interface WorkflowList {
   rows: WorkflowListItem[]
   truncated: boolean
+}
+
+export interface RunsPage {
+  rows: WorkflowRun[]
+  schedule: NextSchedule | null
 }
 
 export interface PersonMatch {
@@ -149,6 +155,24 @@ export function workflowsApi(api: ApiClient) {
           }),
         )
       ).data,
+    runsPage: async (id: string): Promise<RunsPage> => {
+      const page = await unwrap(
+        api.GET('/api/workflows/{artifact_id}/runs', {
+          params: {
+            path: { artifact_id: id } as never,
+            query: { limit: RUNS_PAGE },
+          },
+        }),
+      )
+      return { rows: page.data, schedule: page.next_schedule ?? null }
+    },
+    startRun: (id: string, idempotencyKey: string): Promise<WorkflowRun> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/runs', {
+          params: { path: { artifact_id: id } as never },
+          body: { idempotency_key: idempotencyKey },
+        }),
+      ),
     run: (runId: string): Promise<WorkflowRunDetail> =>
       unwrap(api.GET('/api/workflow-runs/{run_id}', { params: { path: { run_id: runId } } })),
     cancelRun: (runId: string): Promise<WorkflowRunCancel> =>
