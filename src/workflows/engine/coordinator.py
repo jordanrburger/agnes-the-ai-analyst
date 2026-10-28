@@ -316,6 +316,8 @@ class Coordinator:
         if run["parent_run_id"] is not None:
             marker = self.engine.ensure_step(run["root_run_id"], run["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
             info.input_value = marker["output"]
+        elif run["trigger_kind"] == "webhook":
+            info.input_value = self.engine.root_input(run["id"])
         return info
 
     def tick(self, root_run_id: str) -> TickResult:

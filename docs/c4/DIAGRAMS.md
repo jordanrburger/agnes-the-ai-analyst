@@ -1606,6 +1606,7 @@ flowchart LR
   e_replyMailbox["Reply mailbox<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
+  e_clientApp["Client application<br/>[Software System]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
   e_spaWorkflows["Workflow pages<br/>[Component in Web SPA: React]"]
   e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
@@ -1657,6 +1658,7 @@ flowchart LR
       end
     end
   end
+  e_clientApp -->|"Signed webhook deliveries that start a live workflow run [HTTPS + HMAC]"| e_apiWorkflows
   e_apiCollectionsApi -->|"Publishes a Library .html or .md file as an artifact [in-process]"| e_apiArtifactsService
   e_apiArtifacts -->|"Editor assistant turn on the configured provider [in-process]"| e_wkLlmClient
   e_apiArtifacts -->|"Publishes, versions, comments, decisions, watches and settings [in-process]"| e_apiArtifactsService
@@ -1749,7 +1751,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcpSources,e_apiMcpConnector,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
-  class e_gcp,e_objectStore,e_smtpRelay,e_replyMailbox,e_webhookReceivers,e_otlpCollector external
+  class e_gcp,e_objectStore,e_smtpRelay,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp external
   class e_coordination infra
 ```
 

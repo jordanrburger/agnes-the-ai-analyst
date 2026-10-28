@@ -47,7 +47,7 @@ RUN_STATES: tuple[str, ...] = (
 )
 RUN_TERMINAL_STATES: tuple[str, ...] = ("rejected", "failed", "cancelled", "succeeded")
 RUN_MODES: tuple[str, ...] = ("live", "test")
-TRIGGER_KINDS: tuple[str, ...] = ("manual", "schedule", "nested", "rerun")
+TRIGGER_KINDS: tuple[str, ...] = ("manual", "schedule", "nested", "rerun", "webhook")
 STEP_STATES: tuple[str, ...] = (
     "pending",
     "running",
@@ -746,3 +746,69 @@ class WorkflowRunEventSequence(Base):
         String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), primary_key=True
     )
     last_sequence: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+
+
+class WorkflowTrigger(Base):
+    __tablename__ = "workflow_triggers"
+
+    workflow_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), primary_key=True
+    )
+    secret_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    provider: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'agnes'"))
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    armed_by: Mapped[str] = mapped_column(String, nullable=False)
+    armed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    rate_limit_per_hour: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("60"))
+    max_concurrent_runs: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("3"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("provider IN ('agnes', 'github', 'linear')", name="ck_workflow_triggers_provider"),
+        CheckConstraint("rate_limit_per_hour BETWEEN 1 AND 10000", name="ck_workflow_triggers_rate"),
+        CheckConstraint("max_concurrent_runs BETWEEN 1 AND 50", name="ck_workflow_triggers_concurrency"),
+    )
+
+
+class WorkflowTriggerDelivery(Base):
+    __tablename__ = "workflow_trigger_deliveries"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    workflow_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("workflows.artifact_id", ondelete="CASCADE"), nullable=False
+    )
+    dedupe_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    outcome: Mapped[str] = mapped_column(String, nullable=False)
+    run_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IN ('accepted', 'ignored', 'duplicate', 'rate_limited', 'rejected')",
+            name="ck_workflow_trigger_deliveries_outcome",
+        ),
+        UniqueConstraint("workflow_artifact_id", "dedupe_key", name="uq_workflow_trigger_deliveries_key"),
+        Index("ix_workflow_trigger_deliveries_window", "workflow_artifact_id", "received_at"),
+    )
+
+
+class WorkflowRunInput(Base):
+    __tablename__ = "workflow_run_inputs"
+
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), primary_key=True)
+    input: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )

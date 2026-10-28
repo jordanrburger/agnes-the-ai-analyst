@@ -88,6 +88,8 @@ export function triggerLabel(kind: string): string {
       return 'Started by another workflow'
     case 'rerun':
       return 'Run again from a step'
+    case 'webhook':
+      return 'Started by a webhook'
     default:
       return kind
   }
@@ -180,6 +182,8 @@ export function startedBy(
       return 'Another workflow'
     case 'rerun':
       return 'Run again'
+    case 'webhook':
+      return 'Webhook'
     default:
       return (
         run.initiator_name ?? (run.initiator_user_id ? 'A person' : triggerLabel(run.trigger_kind))
