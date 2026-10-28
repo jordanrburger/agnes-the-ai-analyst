@@ -147,16 +147,17 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     assert response.status_code == 200, response.text
     assert response.json()["enabled_by_provision"] is True
 
-    first_day_before = (datetime.now(UTC).date() - timedelta(days=6)).isoformat()
+    today_before = datetime.now(UTC).date()
     result = _run_ops_export({"force": True, "trigger": "provision"})
     assert result["status"] == "ok"
-    first_day_after = (datetime.now(UTC).date() - timedelta(days=6)).isoformat()
+    today_after = datetime.now(UTC).date()
 
     assert env.storage.order("actions_daily") == ["describe", "delete", "import"]
     delete = env.storage.of("delete", "actions_daily")[0]
     assert delete["whereFilters[0][column]"] == "instance" and delete["whereFilters[0][values][]"] == "test-instance"
     assert delete["whereFilters[1][column]"] == "day" and delete["whereFilters[1][operator]"] == "ge"
-    assert delete["whereFilters[1][values][]"] in {first_day_before, first_day_after}
+    first_days = {(day - timedelta(days=6)).isoformat() for day in (today_before, today_after)}
+    assert delete["whereFilters[1][values][]"] in first_days
     header, *data = env.storage.of("import", "actions_daily")[0]["csv"]
     assert header == TABLES["actions_daily"]["columns"]
     row = dict(zip(header, data[0], strict=True))
@@ -164,7 +165,7 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
 
     assert env.storage.order("users_summary") == ["describe", "import"]
     summary_header, summary = env.storage.of("import", "users_summary")[0]["csv"]
-    assert dict(zip(summary_header, summary, strict=True))["as_of"] == datetime.now(UTC).date().isoformat()
+    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {today_before.isoformat(), today_after.isoformat()}
     assert env.storage.of("import", "users_summary")[0]["host"] == "import.stack.keboola.com"
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
