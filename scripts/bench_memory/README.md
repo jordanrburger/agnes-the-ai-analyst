@@ -112,12 +112,24 @@ For each conversation (one LoCoMo item):
      nothing.
    - Every turn is checked against the personal pass's own `typed_text` before it is sent; a turn whose owner line
      would be dropped stops the run.
-3. **Let capture run.** After the last conversation has been quiet for the export's settle window (5 minutes), the
-   harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its facets and a complete
-   capture row. That job is the session-facets and signals pass, the personal routing and the M9b check that applies a
-   note under Auto. Drains are serialised across the pool.
+3. **Let capture run.** `--b2-capture` picks how, and both modes run the same capture code: the session-facets and
+   signals pass, the personal routing and the M9b check that applies a note under Auto. Captures are serialised across
+   the pool.
+   - **`inprocess` (the default).** As soon as a session is relayed, its chat is backdated to the LoCoMo session's date:
+     every message keeps its spacing and the first lands on that date. The harness then reads each conversation back as
+     the job does (`_chat_records`, `record_from_conversation`) and calls the job's own functions in this process:
+     `extract_facets`, the facet row's upsert, and `capture_memory_signals`. It passes "arrived at" as now, the moment
+     the harness hands the conversation over. Capture still reads only conversations that arrived in the last 14 days,
+     so a 2023 conversation is read only this way; the personal pass resolves "ten years ago" or "last Friday" against
+     the session's 2023 date, as it would for a conversation held then. The capture cost comes from the LLM ledger, by a
+     per-item label.
+   - **`jobs`.** Conversations keep today's date. After the last one has been quiet for the export's settle window
+     (5 minutes), the harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its
+     facets and a complete capture row. This keeps the job runner in a measured path; relative dates then resolve
+     against the day of the run, so temporal questions about LoCoMo's 2023 events stay near 0 in this mode.
 4. **Backdate and read.**
-   - Each new note is backdated to the date of the conversation that wrote it, found through its source session.
+   - Each new note is backdated to the date of the conversation that wrote it, found through its source session. In
+     `inprocess` mode the conversation already carries that date; the note's own saved date still needs this step.
    - Notes captured from any other conversation, such as an abandoned earlier attempt, are erased.
    - The notebook is then read exactly as B1's is.
 
