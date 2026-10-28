@@ -46762,6 +46762,13 @@ export interface components {
             /** Width */
             width: number;
         };
+        /** DeclaredJiraEvent */
+        DeclaredJiraEvent: {
+            /** Project */
+            project: string;
+            /** Site */
+            site: string;
+        };
         /** DeclinedShareOut */
         DeclinedShareOut: {
             /** Decided At */
@@ -70937,6 +70944,11 @@ export interface components {
              */
             accepted_24h: number;
             /**
+             * Active Start
+             * @description The kind of start the active version declares.
+             */
+            active_start?: ("webhook" | "jira") | null;
+            /**
              * Armed
              * @description False when this workflow has no webhook trigger; the other fields are empty.
              */
@@ -70945,10 +70957,12 @@ export interface components {
             armed_at?: string | null;
             /**
              * Declared
-             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @description True when the latest version declares `trigger: {webhook: true}` or an event trigger.
              * @default false
              */
             declared: boolean;
+            /** @description The Jira site and project the active version starts on; the latest version's when nothing is active. */
+            declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
             /**
@@ -70958,8 +70972,15 @@ export interface components {
             ignored_24h: number;
             /** Last Delivery At */
             last_delivery_at?: string | null;
+            /**
+             * Latest Start
+             * @description The kind of start the latest saved version declares.
+             */
+            latest_start?: ("webhook" | "jira") | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
+            /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
+            pending_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Provider */
             provider?: string | null;
             /** Rate Limit Per Hour */
@@ -70984,11 +71005,11 @@ export interface components {
             max_concurrent_runs: number;
             /**
              * Provider
-             * @description How deliveries are signed: agnes, github or linear.
+             * @description How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.
              * @default agnes
              * @enum {string}
              */
-            provider: "agnes" | "github" | "linear";
+            provider: "agnes" | "github" | "linear" | "jira";
             /**
              * Rate Limit Per Hour
              * @default 60
@@ -70996,7 +71017,7 @@ export interface components {
             rate_limit_per_hour: number;
             /**
              * Secret
-             * @description The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.
+             * @description The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.
              */
             secret?: string | null;
         };
@@ -71013,6 +71034,11 @@ export interface components {
              */
             accepted_24h: number;
             /**
+             * Active Start
+             * @description The kind of start the active version declares.
+             */
+            active_start?: ("webhook" | "jira") | null;
+            /**
              * Armed
              * @description False when this workflow has no webhook trigger; the other fields are empty.
              */
@@ -71021,10 +71047,12 @@ export interface components {
             armed_at?: string | null;
             /**
              * Declared
-             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @description True when the latest version declares `trigger: {webhook: true}` or an event trigger.
              * @default false
              */
             declared: boolean;
+            /** @description The Jira site and project the active version starts on; the latest version's when nothing is active. */
+            declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
             /**
@@ -71034,8 +71062,15 @@ export interface components {
             ignored_24h: number;
             /** Last Delivery At */
             last_delivery_at?: string | null;
+            /**
+             * Latest Start
+             * @description The kind of start the latest saved version declares.
+             */
+            latest_start?: ("webhook" | "jira") | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
+            /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
+            pending_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Provider */
             provider?: string | null;
             /** Rate Limit Per Hour */
