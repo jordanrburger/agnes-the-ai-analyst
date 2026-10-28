@@ -207,12 +207,59 @@ prioritised). The model returns strict JSON:
 ```
 
 Pass condition: `risk_level IN (safe, low)` **and** no individual finding
-has severity `high|critical`. Medium findings under a safe verdict pass
-through (the "noise but no exploit" band you opt into when picking
-Haiku). Operators who want a stricter floor pin Sonnet or Opus.
+has severity `high|critical` **and** `content_quality.verdict == pass`.
+Medium findings under a safe verdict pass through (the "noise but no
+exploit" band you opt into when picking Haiku). Operators who want a
+stricter floor pin Sonnet or Opus.
 
-Cost: scales with the chosen tier. At Haiku rates a typical 20 KB plugin
-costs ~$0.001 per review. At Opus rates ~$0.075. Re-uploads (PUT with a
+#### Which gate blocked
+
+A `blocked_llm` verdict records the gates that stopped it in
+`llm_findings.blocked_by`, and the verdict records what of the bundle the
+review read in `llm_findings.coverage` (`total_bytes`, `reviewed_bytes`,
+`clipped_files`, `omitted_files`; a file over 256 KB is never read and
+counts as omitted). `GET /api/store/entities/{id}/status`,
+`agnes store status`, the MCP `store_status` tool and the item page show
+the gates and a hint for each:
+
+| Gate | When | What the submitter does |
+|---|---|---|
+| `security` | a `high`/`critical` finding, or a risk above `low` that is not only about clipped content | fixes the findings, or asks an admin to override |
+| `size` | the pipeline clipped or omitted content, the model rated the bundle `medium`, and every finding at `medium` or above is only about content it was not shown (`unseen_content: true`) | nothing to fix: the submission waits in the admin queue like any `blocked_llm`; an admin reviews it and overrides |
+| `content_quality` | the model judged a component description weak | rewrites it (the suggested rewrite works) and submits an update |
+
+A bundle whose only problem is its size is never shown as a security
+block, and a bundle with a real `high` finding still blocks on `security`
+however much was clipped. `size` never approves anything: a clipped
+bundle the model rates `medium` waits for an admin either way.
+
+#### Rollout switch `store_review_gates`
+
+Off by default (`features.store_review_gates`). On:
+
+- the review reads up to 256 KB of a bundle (64 KB per file) instead of
+  50 KB (8 KB per file);
+- the omitted-files marker no longer tells the model to answer `medium`,
+  the system prompt says content it was not shown never raises the risk,
+  and each finding carries `unseen_content`;
+- a content-quality issue whose description already follows a rewrite an
+  earlier review of the same item suggested for that file (the hint, or a
+  quoted sentence in it, after case, spacing and quotes are ignored, at a
+  similarity of 0.9 or more) is passed and moved to
+  `content_quality.accepted`. Each flagged description so needs at most one
+  round of pasting the reviewer's rewrite. The gate stays a gate for any
+  description the submitter has not rewritten.
+
+Off, the review is byte-for-byte the previous one. The switch changes what
+an instance approves, which is why it is a rollout switch; the `blocked_by`
+gates and their hints are shown either way.
+
+Cost: scales with the chosen tier and the bundle. A 200 KB bundle is
+about 14k input tokens at the 50 KB budget and about 55k with
+`store_review_gates` on; with ~2k output tokens that is roughly $0.024 →
+$0.065 per review on Haiku 4.5, $0.07 → $0.20 on Sonnet 4.6 and
+$0.12 → $0.33 on Opus 4.7 (estimated at 4 characters per token). Bundles
+under 50 KB cost the same either way. Re-uploads (PUT with a
 new bundle) re-run the review; description-only edits do not.
 
 The system prompt explicitly tells the model to ignore Jinja-style

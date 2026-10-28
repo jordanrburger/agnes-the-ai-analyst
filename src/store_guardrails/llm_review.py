@@ -15,7 +15,10 @@ bounds wall-clock cost.
 from __future__ import annotations
 
 import logging
+import re
+from difflib import SequenceMatcher
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any
 
 from connectors.llm.anthropic_provider import AnthropicExtractor
@@ -25,10 +28,11 @@ from connectors.llm.exceptions import (
 from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
 from src.observability import llm_context
 
+from .content_check import component_descriptions
 from .prompts import (
-    REVIEW_JSON_SCHEMA,
-    SYSTEM_PROMPT,
-    build_review_prompt,
+    build_review_payload,
+    review_json_schema,
+    review_system_prompt,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,6 +45,19 @@ logger = logging.getLogger(__name__)
 # Haiku/Sonnet — output cost is negligible compared to the cost of a
 # truncated verdict pinning the submission in `review_error`.
 MAX_RESPONSE_TOKENS = 6000
+
+GATE_SECURITY = "security"
+GATE_SIZE = "size"
+GATE_CONTENT_QUALITY = "content_quality"
+
+_HINT_MATCH_RATIO = 0.9
+_QUOTED = re.compile(r"[\"'`\u201c\u2018]([^\"'`\u201d\u2019]{20,})[\"'`\u201d\u2019]")
+
+
+def review_gates_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("store_review_gates"))
 
 
 def review_bundle(
@@ -64,12 +81,14 @@ def review_bundle(
     in the admin UI. On success ``error`` is None and the schema fields
     are populated by the model.
     """
-    user_payload = build_review_prompt(
+    large = review_gates_enabled()
+    user_payload, coverage = build_review_payload(
         plugin_dir,
         type_=type_,
         name=name,
         version=version,
         description=description,
+        large=large,
     )
 
     try:
@@ -91,9 +110,9 @@ def review_bundle(
         with llm_context(workload="store_guardrails", purpose="llm_review"):
             result = extractor.extract_json(
                 prompt=user_payload,
-                system=SYSTEM_PROMPT,
+                system=review_system_prompt(large),
                 max_tokens=MAX_RESPONSE_TOKENS,
-                json_schema=REVIEW_JSON_SCHEMA,
+                json_schema=review_json_schema(large),
                 schema_name="store_guardrails_review",
             )
     except LLMError as e:
@@ -156,15 +175,18 @@ def review_bundle(
             "reviewed_by_model": model,
             "error": "missing_risk_level",
         }
-    return {
+    verdict = {
         "risk_level": risk_level,
         "summary": result.get("summary") or "",
         "findings": result.get("findings") or [],
         "template_placeholders_found": int(result.get("template_placeholders_found") or 0),
         "content_quality": content_quality,
+        "coverage": coverage,
         "reviewed_by_model": model,
         "error": None,
     }
+    verdict["blocked_by"] = blocking_gates(verdict)
+    return verdict
 
 
 def _normalize_content_quality(value: Any) -> dict[str, Any]:
@@ -230,14 +252,81 @@ def is_safe(verdict: dict[str, Any]) -> bool:
     """
     if verdict.get("error"):
         return False
+    return not blocking_gates(verdict)
+
+
+def blocking_gates(verdict: dict[str, Any]) -> list[str]:
+    gates: list[str] = []
+    findings = [f for f in verdict.get("findings") or [] if isinstance(f, dict)]
+    severities = [(f.get("severity") or "").lower() for f in findings]
     risk = (verdict.get("risk_level") or "").lower()
-    if risk not in {"safe", "low"}:
-        return False
-    for finding in verdict.get("findings") or []:
-        sev = (finding.get("severity") or "").lower()
-        if sev in {"high", "critical"}:
-            return False
+    if any(sev in {"high", "critical"} for sev in severities):
+        gates.append(GATE_SECURITY)
+    elif risk not in {"safe", "low"}:
+        seen_concerns = [f for f, sev in zip(findings, severities) if sev == "medium" and not f.get("unseen_content")]
+        gates.append(GATE_SIZE if risk == "medium" and _clipped(verdict) and not seen_concerns else GATE_SECURITY)
     content_quality = verdict.get("content_quality") or {}
     if (content_quality.get("verdict") or "pass").lower() == "fail":
+        gates.append(GATE_CONTENT_QUALITY)
+    return gates
+
+
+def _clipped(verdict: dict[str, Any]) -> bool:
+    coverage = verdict.get("coverage")
+    if not isinstance(coverage, dict):
         return False
-    return True
+    return bool(coverage.get("clipped_files") or coverage.get("omitted_files"))
+
+
+def accept_followed_hints(
+    verdict: dict[str, Any],
+    plugin_dir: Path,
+    earlier_verdicts: Iterable[dict[str, Any]],
+) -> dict[str, Any]:
+    content_quality = verdict.get("content_quality") or {}
+    issues = content_quality.get("issues") or []
+    if not issues:
+        return verdict
+    earlier_hints: dict[str, list[str]] = {}
+    for earlier in earlier_verdicts:
+        for issue in ((earlier or {}).get("content_quality") or {}).get("issues") or []:
+            if isinstance(issue, dict) and issue.get("hint"):
+                earlier_hints.setdefault(_bundle_path(issue.get("file")), []).append(str(issue["hint"]))
+    if not earlier_hints:
+        return verdict
+    descriptions = component_descriptions(plugin_dir)
+    kept: list[dict[str, Any]] = []
+    accepted: list[dict[str, Any]] = []
+    for issue in issues:
+        path = _bundle_path(issue.get("file"))
+        current = descriptions.get(path)
+        if current and any(_follows_hint(current, hint) for hint in earlier_hints.get(path, [])):
+            accepted.append(issue)
+        else:
+            kept.append(issue)
+    if not accepted:
+        return verdict
+    verdict = {
+        **verdict,
+        "content_quality": {
+            "verdict": "fail" if kept else "pass",
+            "issues": kept,
+            "accepted": accepted,
+        },
+    }
+    verdict["blocked_by"] = blocking_gates(verdict)
+    return verdict
+
+
+def _bundle_path(value: Any) -> str:
+    return str(value or "").strip().removeprefix("./")
+
+
+def _normalized(text: str) -> str:
+    return " ".join(text.casefold().split()).strip(" \"'`.\u201c\u201d\u2018\u2019")
+
+
+def _follows_hint(description: str, hint: str) -> bool:
+    current = _normalized(description)
+    candidates = [hint, *_QUOTED.findall(hint)]
+    return any(SequenceMatcher(None, current, _normalized(c)).ratio() >= _HINT_MATCH_RATIO for c in candidates)

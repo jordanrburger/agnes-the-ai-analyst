@@ -7277,6 +7277,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is rescaled to 0 to 1. Takes effect on the next search."
             ),
         },
+        "store_review_gates": {
+            "kind": "bool",
+            "default": _flag_default("features", "store_review_gates", False),
+            "hint": (
+                "The Store's AI review reads up to 256 KB of a bundle, content it was not shown never raises "
+                "the risk, and a description that follows an earlier review's rewrite passes. OFF by default: "
+                "the review reads 50 KB and judges every description afresh. Takes effect on the next review."
+            ),
+        },
         "memory_decision_effects": {
             "kind": "bool",
             "default": _flag_default("features", "memory_decision_effects", False),

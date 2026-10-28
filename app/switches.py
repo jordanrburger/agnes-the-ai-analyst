@@ -281,6 +281,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="store_review_gates",
+        purpose="rollout",
+        issue=1,
+        introduced="2026-10-28",
+        config_keys=("features", "store_review_gates"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Store's AI review reads up to 256 KB of a bundle (64 KB per file) instead of 50 KB (8 KB per "
+            "file), is told that content it was not shown never raises the risk, and marks findings that are "
+            "only about unseen content; a description that follows a rewrite an earlier review of the same item "
+            "suggested passes the content-quality check. Off: the review reads 50 KB, an over-budget bundle is "
+            "told to come back medium risk, and every review judges descriptions afresh. Which gate blocked "
+            "(security, size, content quality) is shown either way."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,

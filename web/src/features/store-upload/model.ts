@@ -184,13 +184,29 @@ export function lintFindings(run: DryRun): LintFinding[] | null {
 export function reviewRejection(run: DryRun): string | null {
   if (run.llm_safe !== false || run.llm_error) return null
   const verdict = bag(run.llm_findings)
+  const gates = list(verdict.blocked_by).map(text)
+  if (gates.length > 0 && gates.every((gate) => gate === 'size')) return null
+  const blocks = (gate: string) => gates.length === 0 || gates.includes(gate)
   const findings = list(verdict.findings)
-  if (findings.length > 0)
-    return `AI review failed: ${findings
-      .map((f) => [text(bag(f).explanation), text(bag(f).fix_hint)].filter(Boolean).join(' — '))
-      .join(' ')}`
   const issues = list(bag(verdict.content_quality).issues)
-  if (issues.length > 0) return `AI review failed: ${issues.map(String).join(' ')}`
+  const parts: string[] = []
+  if (blocks('security') && findings.length > 0)
+    parts.push(
+      `Security check failed: ${findings
+        .map((f) => [text(bag(f).explanation), text(bag(f).fix_hint)].filter(Boolean).join(' — '))
+        .join(' ')}`,
+    )
+  if (blocks('content_quality') && issues.length > 0)
+    parts.push(
+      `Content-quality check failed: ${issues
+        .map((i) =>
+          typeof i === 'string'
+            ? i
+            : [text(bag(i).issue), text(bag(i).hint)].filter(Boolean).join(' — '),
+        )
+        .join(' ')}`,
+    )
+  if (parts.length > 0) return parts.join(' ')
   if (verdict.summary) return `AI review failed: ${text(verdict.summary)}`
   return 'AI review did not pass.'
 }

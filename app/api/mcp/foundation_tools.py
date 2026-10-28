@@ -5817,9 +5817,11 @@ def register_foundation_tools(
 
         Returns the ``GET /api/store/entities/{id}/status`` payload:
         ``{entity_id, name, type, visibility_status, version_no, submission,
-        hint}``. A blocked ``submission`` carries ``findings`` (severity, file,
-        message, fix_hint) and ``content_quality`` (verdict plus issues with a
-        rewrite hint) — what to fix before submitting an update.
+        hint}``. A blocked ``submission`` carries ``blocked_by`` (the gates that
+        stopped it: ``security``, ``size`` or ``content_quality``), ``findings``
+        (severity, file, message, fix_hint) and ``content_quality`` (verdict plus
+        issues with a rewrite hint), and ``hint`` says what to do for each gate. A
+        bundle blocked only by ``size`` has nothing to fix: it waits for an admin.
         """
         async with _self_call_client() as c:
             r = await c.get(

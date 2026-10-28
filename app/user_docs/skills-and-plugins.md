@@ -136,8 +136,18 @@ Publishing widely goes through review: usually an automated check that takes
 under a minute, and on some instances an admin's approval. Your skill is added
 for you as soon as it is approved; if you take it out later, a new version does
 not add it back. If the review
-does not pass, you are told why — fix the draft and save again. Worked
-examples of good submissions are at [Submission examples](/store/examples).
+does not pass, you are told which check stopped it and what to do:
+
+- **Security check**: the review found a risk. Fix the findings and save
+  again, or ask an admin to override.
+- **Content-quality check**: a description is too vague. Rewrite it (the
+  suggested rewrite works) and save again.
+- **Too large to review in full**: the review could not read the whole
+  bundle and found nothing in what it read. There is nothing to fix; an admin
+  reviews it. Smaller bundles avoid the wait.
+
+Worked examples of good submissions are at
+[Submission examples](/store/examples).
 
 Changed your mind while an upload is still waiting for review? Open its page
 in Plugins and choose **Delete** from the page's menu. That withdraws the

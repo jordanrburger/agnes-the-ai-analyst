@@ -65,15 +65,29 @@ describe('reviewRejection', () => {
           llm_findings: { findings: [{ explanation: 'Leaks a key', fix_hint: 'Remove it' }] },
         }),
       ),
-    ).toBe('AI review failed: Leaks a key — Remove it')
+    ).toBe('Security check failed: Leaks a key — Remove it')
     expect(
       reviewRejection(
         run({ llm_safe: false, llm_findings: { content_quality: { issues: ['Vague'] } } }),
       ),
-    ).toBe('AI review failed: Vague')
+    ).toBe('Content-quality check failed: Vague')
     expect(reviewRejection(run({ llm_safe: false, llm_findings: { summary: 'Unsafe' } }))).toBe(
       'AI review failed: Unsafe',
     )
     expect(reviewRejection(run({ llm_safe: false }))).toBe('AI review did not pass.')
+  })
+
+  it('lets a bundle held only for its size go to the admin queue', () => {
+    expect(
+      reviewRejection(
+        run({
+          llm_safe: false,
+          llm_findings: {
+            blocked_by: ['size'],
+            findings: [{ explanation: 'Could not see the tail' }],
+          },
+        }),
+      ),
+    ).toBeNull()
   })
 })

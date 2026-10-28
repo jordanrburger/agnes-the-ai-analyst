@@ -46,6 +46,7 @@ from . import (
 logger = logging.getLogger(__name__)
 
 _AWAITING_VERDICT = "pending_llm"
+_HINT_HISTORY = 20
 
 
 def _skip_reason(subs_repo: Any, submission_id: str, review_token: str | None = None) -> str:
@@ -65,6 +66,17 @@ def _verdict_allowed(submission_id: str, review_token: str | None) -> bool:
     except CoordinationUnavailable:
         logger.warning("store review %s: coordination unavailable, verdict written on the row's own CAS", submission_id)
         return True
+
+
+def _earlier_verdicts(subs_repo: Any, entity_id: str, submission_id: str) -> list[dict[str, Any]]:
+    verdicts: list[dict[str, Any]] = []
+    for row in subs_repo.list_for_entity(entity_id)[:_HINT_HISTORY]:
+        if row.get("id") == submission_id:
+            continue
+        findings = (subs_repo.get(row["id"]) or {}).get("llm_findings")
+        if isinstance(findings, dict):
+            verdicts.append(findings)
+    return verdicts
 
 
 @dataclass
@@ -349,6 +361,11 @@ def run_llm_review(
             )
             return LlmResult(verdict=verdict, reviewed_by_model=model, error=verdict["error"])
 
+        if entity_id and llm_review.review_gates_enabled():
+            verdict = llm_review.accept_followed_hints(
+                verdict, plugin_dir, _earlier_verdicts(subs_repo, entity_id, submission_id)
+            )
+        verdict = {**verdict, "blocked_by": llm_review.blocking_gates(verdict)}
         passed = llm_review.is_safe(verdict)
         if passed:
             written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(

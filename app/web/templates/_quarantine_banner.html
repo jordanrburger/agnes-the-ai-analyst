@@ -137,11 +137,27 @@
 
   {% elif st == 'blocked_llm' %}
     {% set _is_edit_review = entity.visibility_status == 'approved' %}
-    {% if _is_edit_review %}
+    {% set _gates = (sub.llm_findings.blocked_by if sub and sub.llm_findings and sub.llm_findings.blocked_by else []) %}
+    {% set _sec = 'security' in _gates %}
+    {% set _cq = 'content_quality' in _gates %}
+    {% set _flagged = 'security risk and weak component descriptions' if _sec and _cq
+                      else 'security risk' if _sec
+                      else 'weak component descriptions' if _cq
+                      else 'security risk and/or weak component descriptions' %}
+    {% if 'size' in _gates %}
+    <h3>{{ ico.icon('warning', 18) }} Too large to review in full</h3>
+    <div>
+      The automated review could not read the whole bundle, and nothing it
+      read was flagged. There is nothing to fix for that: an admin reviews
+      it from the admin queue.
+      {% if _is_edit_review %}The previously approved version
+      (v{{ entity.version_no }}) keeps serving to existing installers.{% endif %}
+      {% if _gates | length > 1 %}The reviewer also flagged {{ _flagged }}; see below.{% endif %}
+    </div>
+    {% elif _is_edit_review %}
     <h3>{{ ico.icon('warning', 18) }} Latest edit failed review</h3>
     <div>
-      The reviewer flagged your latest edit for security risk and/or
-      weak component descriptions. The previously approved version
+      The reviewer flagged your latest edit for {{ _flagged }}. The previously approved version
       (v{{ entity.version_no }}) keeps serving to existing installers.
       Address the findings below and re-upload, or wait for an admin
       to resolve the quarantine.
@@ -149,8 +165,7 @@
     {% else %}
     <h3>{{ ico.icon('warning', 18) }} Quarantined — review flagged issues</h3>
     <div>
-      The reviewer flagged this submission for security risk and/or
-      weak component descriptions. It is hidden from the public Store
+      The reviewer flagged this submission for {{ _flagged }}. It is hidden from the public Store
       and from every other user; nobody can install it. Address the
       findings below and re-upload, or wait for an admin to resolve
       the quarantine.
@@ -161,7 +176,7 @@
       <div style="margin-top: 6px;"><em>{{ sub.llm_findings.summary }}</em></div>
       {% endif %}
       {% if sub.llm_findings.findings %}
-      <div style="margin-top: 8px; font-weight: var(--fw-600, 600);">Security findings</div>
+      <div style="margin-top: 8px; font-weight: var(--fw-600, 600);">{{ 'Reviewer notes' if 'size' in _gates and 'security' not in _gates else 'Security findings' }}</div>
       <ul>
         {% for f in sub.llm_findings.findings[:6] %}
         <li>[{{ f.severity }}] <code>{{ f.file }}</code> — {{ f.explanation }}</li>
