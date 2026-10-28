@@ -1,7 +1,7 @@
 """Replay of an earlier workflow run as a test run
 
-Revision ID: 0423_workflow_replay
-Revises: 0422_mcp_source_instructions
+Revision ID: 0429_workflow_replay
+Revises: 0428_usage_turn_prompts
 Create Date: 2026-10-28
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0423_workflow_replay"
-down_revision: str | Sequence[str] | None = "0422_mcp_source_instructions"
+revision: str = "0429_workflow_replay"
+down_revision: str | Sequence[str] | None = "0428_usage_turn_prompts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -40,7 +40,7 @@ def upgrade() -> None:
     op.create_check_constraint(
         "ck_workflow_runs_trigger_kind",
         "workflow_runs",
-        "trigger_kind IN ('manual', 'schedule', 'nested', 'rerun', 'webhook', 'replay')",
+        "trigger_kind IN ('manual', 'schedule', 'nested', 'rerun', 'webhook', 'form', 'replay')",
     )
 
 
@@ -50,7 +50,7 @@ def downgrade() -> None:
     op.create_check_constraint(
         "ck_workflow_runs_trigger_kind",
         "workflow_runs",
-        "trigger_kind IN ('manual', 'schedule', 'nested', 'rerun', 'webhook')",
+        "trigger_kind IN ('manual', 'schedule', 'nested', 'rerun', 'webhook', 'form')",
     )
     op.drop_constraint("ck_workflow_runs_replay_context_test", "workflow_runs", type_="check")
     op.drop_constraint("ck_workflow_runs_replayed_test", "workflow_runs", type_="check")
