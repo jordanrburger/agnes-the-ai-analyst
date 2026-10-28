@@ -415,6 +415,10 @@ _Avoid_: Submission (a Store Item is submitted for review), survey result, vote
 What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Artifact Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
 _Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations
 
+**Knowledge bundle**:
+Everything one caller may see about one Artifact, in one read for an agent: its details, the outline of the current version, the Artifact Decisions in force, open and recent comments, its Knowledge map links, the latest versions and its live data queries, cut to a size budget that names what it left out. Read with `agnes artifact knowledge` or the `artifact_knowledge` tool. It is assembled on each read and stored nowhere.
+_Avoid_: Context (the Knowledge map graph route), briefing, digest, summary (an Artifact version's own summary)
+
 **People filter**:
 The control on an Artifact's review page that narrows the comments to those the chosen people wrote or replied to; a mention alone does not count. It combines with the status filter and works only over the comments the viewer may already see.
 _Avoid_: Author filter (a person who only replied also matches), user filter

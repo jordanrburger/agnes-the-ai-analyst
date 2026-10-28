@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 
+from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
@@ -45,7 +46,7 @@ from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import STATUS_EVALUATING
-from src.repositories.memory_checks_pg import REMATERIALISED_MISMATCH, SANDBOX_FULL
+from src.repositories.memory_checks_pg import CONCURRENCY_CAP, REMATERIALISED_MISMATCH, SANDBOX_FULL
 from src.repository_errors import RequiresPostgresBackend
 from src.tool_call_capture import MalformedTranscript, extract_tool_calls, extract_tool_results
 
@@ -492,6 +493,16 @@ def _run_attempt(
         raise
     if lost:
         return _LOST
+    if outcome.session_id is None and outcome.error == CONCURRENCY_CAP:
+        logger.warning(
+            "memory checks: the session cap refused a turn for %s before a session existed "
+            "(check %s, %s arm, position %d); waiting for room",
+            MEMORY_CHECK_RUNNER_USER_EMAIL,
+            check["id"],
+            arm,
+            ordinal,
+        )
+        return _NO_SANDBOX
     attempt = repo.attempt_for_session(outcome.session_id, reader=MemoryReader.organisation()) if outcome.session_id else None
     if attempt is None:
         return _UNRECORDED

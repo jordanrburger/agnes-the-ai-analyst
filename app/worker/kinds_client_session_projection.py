@@ -64,6 +64,12 @@ def enqueue_projections_counted(session_ids: Iterable[str], *, paced: bool = Fal
     return queued, failed
 
 
+def requeue_all_projections(*, paced: bool = False) -> tuple[int, int]:
+    from src.repositories import client_sessions_repo
+
+    return enqueue_projections_counted(client_sessions_repo().forget_projections(), paced=paced)
+
+
 def enqueue_projections(session_ids: Iterable[str], *, paced: bool = False) -> int:
     return enqueue_projections_counted(session_ids, paced=paced)[0]
 
