@@ -6502,6 +6502,48 @@ Audited as `certification_request.file`, `.vote` and `.resolve`. The CLI is
 `certification_request_suggest` and `certification_request_file` (an agent files, a human
 resolves) and an admin reads the queue with `certification_request_list`.
 
+### `/api/cant-answer-reports` — Can't-Answer Reports and Data Requests
+
+- /api/cant-answer-reports
+- /api/admin/data-requests
+- /api/admin/data-requests/{request_id}
+- /api/admin/data-requests/{request_id}/resolve
+
+A Can't-Answer Report is what an agent files when it cannot answer because data or a definition is
+missing: the question, what is missing and where it looked, never an answer. Missing data becomes a
+**Data Request**, one open request per missing thing; a missing definition becomes a semantic-layer
+report with no metric, for admins. Behind the `cant_answer_reports` switch (off: `404
+cant_answer_reports_disabled`). Postgres app-state only: on the DuckDB backend every route answers a
+typed `501 requires_postgres_backend`.
+
+- `POST /api/cant-answer-reports` (any signed-in caller acting for a person; `403 needs_person`
+  otherwise) takes `question` (at most 500 characters), `missing` (`data` or `definition`), `what` (a
+  short name for the missing thing, at most 120 characters), an optional `detail`, and for missing data
+  optional `table_ids` (at most 10) and `connector`. Each table must be one the calling credential can
+  read; an unknown or unreadable one answers `422 source_not_readable` either way. A laptop session
+  passes `client` (`claude_code` or `codex`) and `client_session_id`; a chat session is taken from the
+  token. Reports with the same normalised `what` join one open Data Request. The answer is always
+  `201 {outcome: "recorded", report_id, message}`, whether the report started a request or joined one,
+  and never says whether anyone else asked. Asking the same question twice in one session records it
+  once. More than 20 reports an hour, or 3 in one conversation, answer `429 cant_answer_rate_limited`:
+  nothing was logged.
+- `GET /api/admin/data-requests?state=open|closed|all&q=&limit=&offset=` (admin)
+  returns `{items, has_more}`, open first, then by how many people asked; `q` keeps the requests
+  whose `what` holds every word, ignoring case and accents. Each item carries `what`,
+  `state` (`open`, `added`, `duplicate`, `declined`), `people` and `reports`.
+- `GET /api/admin/data-requests/{request_id}` (admin) adds `request_reports`: each
+  report's reporter, surface, question, detail and tables.
+- `POST /api/admin/data-requests/{request_id}/resolve` (admin) takes
+  `resolution`: `added` with optional registered `table_ids` (`422 table_not_registered`), `duplicate`
+  with `duplicate_of`, another open request that its reports move to (`409 duplicate_target_not_open`),
+  or `declined` with a required `note` (`400 note_required`). `409 data_request_closed` when it was
+  resolved already. The admins' Inbox item closes as handled.
+
+Audited as `cant_answer_report.file`, `data_request.list`, `data_request.read` and
+`data_request.resolve`. The CLI is `agnes report cant-answer` and `agnes admin data-request
+list|show|resolve`; agents file with the MCP tool `report_cant_answer` and an admin works the queue with
+`data_request_list`, `data_request_get` and `data_request_resolve`.
+
 ### `/api/chat` — Chat sessions
 
 `GET /api/chat/suggestions` (spec §5.4) returns `{"items": [{"id", "label",

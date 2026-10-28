@@ -20,6 +20,7 @@ process per test, with equivalent observable behavior.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import os
 import re
 import shutil
@@ -315,6 +316,11 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
 # runs from the root conftest's `pytest_sessionstart` for EVERY invocation of
 # the suite (see `_sweep_leaked_scratch` there) — the leak this guards against
 # is created by this package but suffered by every later run on the machine.
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _app_modules_bind_the_real_repository_factories() -> None:
+    importlib.import_module("app.main")
 
 
 @pytest.fixture(scope="session")
