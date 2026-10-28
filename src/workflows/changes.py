@@ -91,3 +91,11 @@ def step_changes(old_def: dict[str, Any] | None, new_def: dict[str, Any]) -> dic
     if _names(old_def.get("do") or []) != _names(new_def.get("do") or []):
         other = sorted([*other, "do"])
     return {"steps": steps, "other": other}
+
+
+def step_bodies(definition: dict[str, Any] | None) -> dict[str, Any]:
+    return _steps(definition)
+
+
+def top_level_names(definition: dict[str, Any] | None) -> list[str]:
+    return _names((definition or {}).get("do") or [])

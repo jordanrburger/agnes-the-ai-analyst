@@ -24,6 +24,16 @@ MAX_SHORTHAND_DEPTH = 6
 MAX_SHORTHAND_PROPERTIES = 50
 MIN_SCHEDULE_MINUTES = 15
 
+INTERPOLATION_NOTE = (
+    "References: a string input may mix text and references, such as "
+    "'Customer count: $count.output.rows.0.n'. Each reference is replaced by its value when the step runs; "
+    "a number or object becomes text, and a reference to something missing or empty becomes empty text "
+    "('Customer count: ' is still sent). A field that is not text (a list, a number, an object) takes a "
+    "reference only as its whole value, such as '$read.output.rows'. Check every output path against the "
+    "action's output_schema in the contracts. Destinations are never taken from a step's output: use a fixed "
+    "value or $bindings.<name>."
+)
+
 NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 WORKFLOW_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 JIRA_PROJECT_PATTERN = r"^[A-Za-z0-9-]{1,64}/[A-Z][A-Z0-9_]{1,19}/[A-Za-z0-9][A-Za-z0-9 _.()-]{0,59}$"
@@ -205,6 +215,7 @@ def workflow_json_schema() -> dict[str, Any]:
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": SCHEMA_ID,
         "title": "Agnes workflow definition, DSL version 1",
+        "description": INTERPOLATION_NOTE,
         "type": "object",
         "required": ["workflow", "goal", "do"],
         "additionalProperties": False,

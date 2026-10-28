@@ -14310,7 +14310,8 @@ def register_foundation_tools(
         A workflow is a process written as data: a goal, a trigger, bindings, and steps (agent, call, human,
         nested workflow) joined by do, switch, fork and for. A `call` step may use only an action contract
         listed here; each names its effect (read or write), the fields that choose its destination (these
-        are always bound, never taken from a step's output) and how it may be retried.
+        are always bound, never taken from a step's output) and how it may be retried. How references work in
+        text (``"Customer count: $count.output.rows.0.n"``) is in ``json_schema.description``.
 
         Returns ``{"dsl_version", "json_schema", "contracts": [{"name", "effect", "retry", "destinations",
         "inputs", "fingerprint", ...}]}``. Mirrors ``GET /api/workflows/dsl`` and ``agnes workflow dsl``.
@@ -14675,35 +14676,55 @@ def register_foundation_tools(
         )
 
     @tool(read_only=True, title="Check A Workflow Is Ready")
-    async def workflow_readiness(
-        artifact_id: str,
-        version: int | None = None,
-        probe: bool = True,
-        acknowledged: list[str] | None = None,
-    ) -> dict:
-        """Check whether a workflow can be activated: local checks plus bounded live checks of its connections.
+    async def workflow_readiness(artifact_id: str, version: int) -> dict:
+        """Check whether one saved version of a workflow can be activated. Local checks only; nothing is probed live.
 
-        Owner and active deputies. Costs no model tokens. Every red or unknown check blocks activation.
+        Owner and active deputies. Costs no model tokens and changes nothing. Every red or unknown check blocks
+        activation. Pass the ``version_number`` that ``workflow_update`` returned and say which version you
+        checked: without a version the check would run against the active one, not your draft.
+
+        Local checks do not call the connections: say "local checks; connections not checked live" and let the
+        person check them from the workflow page. An Editor who is not the owner gets
+        ``{"checked": false, "reason": "owner_only", "message": ...}``: pass the message on, it names the owner.
 
         Args:
             artifact_id:  The workflow's artifact id, share id, or reader link.
-            version:      The version to check; the active one, else the latest.
-            probe:        Also check the connections live (default true).
-            acknowledged: pair_id of each disclosure the owner acknowledges, as listed in ``disclosure``.
+            version:      The version to check (the ``version_number`` you saved).
 
         Returns ``{"ready", "version_number", "digest", "authority_epoch", "current_activation_id",
         "changes": {"against_version", "against_activation_id", "steps": [{"name", "change"}], "other"},
         "checks": [{"code", "status", "kind", "message", "path", "subject"}], "disclosure", "duration_ms",
-        "probed_connections"}``. ``changes`` lists the steps added, removed or changed against the active
-        version (every step is "added" on a first activation). Mirrors ``GET /api/workflows/{id}/readiness``
-        and ``agnes workflow readiness``.
+        "probed_connections", "probe_scope"}``. ``changes`` lists the steps added, removed or changed against the
+        active version (every step is "added" on a first activation). Mirrors
+        ``GET /api/workflows/{id}/readiness?probe=false`` and ``agnes workflow readiness --no-probe``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        query: list[tuple[str, str]] = [("probe", "true" if probe else "false")]
-        if version is not None:
-            query.append(("version", str(int(version))))
-        query.extend(("acknowledged", item) for item in acknowledged or [])
-        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/readiness?{urlencode(query)}")
+        query = urlencode([("probe", "false"), ("version", str(int(version)))])
+        try:
+            report = await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/readiness?{query}")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 403:
+                raise
+            owner_name = None
+            try:
+                shown = await _artifact_call(
+                    "get", f"/api/workflows/{_path_segment(artifact_id)}?version={int(version)}"
+                )
+                owner_name = shown.get("owner_name")
+            except httpx.HTTPStatusError:
+                owner_name = None
+            who = f"the owner {owner_name}" if owner_name else "the owner"
+            return {
+                "checked": False,
+                "reason": "owner_only",
+                "version_number": int(version),
+                "message": (
+                    f"Only {who} can check and activate this workflow; "
+                    f"tell them version {int(version)} is ready for review."
+                ),
+            }
+        report.setdefault("probe_scope", "local")
+        return report
 
     @tool(read_only=False, title="Activate A Workflow")
     async def workflow_activate(

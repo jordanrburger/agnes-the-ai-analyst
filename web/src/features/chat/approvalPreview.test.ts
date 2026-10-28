@@ -72,4 +72,42 @@ describe('describePreview', () => {
     })
     expect(describePreview({ kind: 'bogus' }, 'Agnes')).toBeNull()
   })
+
+  it('words a workflow draft save with its change list, stale refusal and notes', () => {
+    const out = describePreview(
+      {
+        kind: 'action',
+        tool: 'mcp__agnes__workflow_update',
+        headline: 'Save a new draft of Weekly report, based on version 2',
+        sentence: [
+          { text: 'save a new draft', strong: true },
+          { text: ' of ' },
+          { text: 'Weekly report', em: true },
+          { text: ', based on version 2' },
+          { text: '.' },
+        ],
+        notes: ['Saves a draft. Does not activate or run it.'],
+        refusals: ['Version 2 is no longer the latest (latest is 3); this save will be refused'],
+        warnings: ['Could not compare with version 2; showing the proposed definition.'],
+        facts: [
+          { label: "Agent's explanation", value: 'Adds a Linear comment.' },
+          { label: 'Step added', value: 'notify: writes: Linear: comment on an issue' },
+        ],
+      },
+      'Agnes',
+    )
+    expect(out).toMatchObject({
+      question: 'Save a new draft of Weekly report, based on version 2?',
+      allowLabel: 'Save draft',
+      denyLabel: "Don't save",
+      danger: false,
+      notes: ['Saves a draft. Does not activate or run it.'],
+      warnings: ['Could not compare with version 2; showing the proposed definition.'],
+      facts: [
+        { label: "Agent's explanation", value: 'Adds a Linear comment.' },
+        { label: 'Step added', value: 'notify: writes: Linear: comment on an issue' },
+      ],
+    })
+    expect(out?.refusal).toContain('Version 2 is no longer the latest (latest is 3)')
+  })
 })

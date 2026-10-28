@@ -40,7 +40,30 @@ _FAMILIES = (
     "content_system_",
     "personal_agent_",
     "decision_request_",
+    "workflow_update",
 )
+
+
+class _FakeWorkflows:
+    def __init__(self, versions: dict[int, dict], *, missing_base: bool = False):
+        self.versions = versions
+        self.missing_base = missing_base
+        self.reads: list[str] = []
+
+    def get(self, artifact_id):
+        self.reads.append("get")
+        return {"artifact_id": artifact_id, "owner_user_id": "u-owner"} if self.versions else None
+
+    def latest_version(self, artifact_id):
+        self.reads.append("latest")
+        n = max(self.versions)
+        return {"version_number": n, "definition": self.versions[n]}
+
+    def get_version(self, artifact_id, number):
+        self.reads.append(f"version {number}")
+        if self.missing_base or number not in self.versions:
+            return None
+        return {"version_number": number, "definition": self.versions[number]}
 
 
 @pytest.fixture
@@ -49,6 +72,7 @@ def readable(monkeypatch):
     monkeypatch.setattr(access, "effective_level", lambda user, artifact: "manage")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
     monkeypatch.setattr(ap, "_engine_name_is_ambiguous", lambda name: False)
+    monkeypatch.setattr("src.repositories.workflows_repo", lambda: _FakeWorkflows({}))
 
 
 @pytest.fixture
@@ -560,3 +584,123 @@ def test_a_password_in_an_unexpected_or_nested_field_is_hidden_everywhere(readab
     row = {"type": "tool_call", "tool": "mcp__agnes__artifact_password", "args": dict(args)}
     aa.mask_secret_arguments(row, "artifact_password")
     assert "hunter2" not in json.dumps(row) and row["args"]["artifact_id"] == "x"
+
+
+_NO_DISCLOSURE = {"acknowledgements_required": [], "blocked": []}
+
+
+def _wf_definition(**changes) -> dict:
+    base = {
+        "workflow": "weekly",
+        "goal": "Report the weekly count",
+        "trigger": {"manual": True},
+        "bindings": {"channel": {"slack_channel": "#a"}},
+        "do": [
+            {"count": {"call": "agnes.query", "input": {"sql": "select count(*) n from t"}}},
+            {
+                "post": {
+                    "call": "slack.post_message",
+                    "input": {"channel": "$bindings.channel", "text": "Customer count: $count.output.rows.0.n"},
+                    "approval": "none",
+                }
+            },
+        ],
+    }
+    base.update(changes)
+    return base
+
+
+@pytest.fixture
+def workflow_world(readable, monkeypatch):
+    from app.chat import workflow_update_preview as wup
+    from src.workflows.validator import ValidationResult
+
+    monkeypatch.setattr(
+        wup,
+        "_validate",
+        lambda raw, owner, artifact_id, actor: ValidationResult(
+            normalized=raw, digest="sha256:x", disclosure=_NO_DISCLOSURE
+        ),
+    )
+
+    def install(versions: dict[int, dict], **kwargs) -> _FakeWorkflows:
+        repo = _FakeWorkflows(versions, **kwargs)
+        monkeypatch.setattr("src.repositories.workflows_repo", lambda: repo)
+        return repo
+
+    return install
+
+
+def _update(definition: dict, base: int = 1, **extra) -> dict:
+    args = {"artifact_id": ARTIFACT["id"], "base_version": base, "definition": definition, **extra}
+    return _preview("workflow_update", args)
+
+
+def test_a_draft_save_says_it_saves_a_draft_and_keeps_the_agents_words_apart(workflow_world):
+    workflow_world({1: _wf_definition()})
+    p = _update(_wf_definition(goal="Report the count every week"), note="Reworded the goal")
+    assert _sentence(p) == "save a new draft of Q3 board deck, based on version 1."
+    assert p["headline"] == "Save a new draft of Q3 board deck, based on version 1"
+    assert p["notes"][0] == "Saves a draft. Does not activate or run it."
+    facts = _facts(p)
+    assert facts["Agent's explanation"] == "Reworded the goal"
+    assert facts["Goal changed"] == "Report the weekly count -> Report the count every week"
+    assert p["refusals"] == [] and p["warnings"] == []
+    assert not [f for f in p["facts"] if f["label"].startswith("Also sets")]
+
+
+def test_a_session_that_cannot_edit_the_workflow_never_sees_its_definition(workflow_world, monkeypatch):
+    repo = workflow_world({1: _wf_definition()})
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
+    p = _update(_wf_definition(goal="Secret plan"))
+    assert repo.reads == []
+    assert p["readable"] is False and p["refusals"] == ["it names a workflow you cannot open"]
+    assert "weekly" not in json.dumps(p) and "Secret plan" not in json.dumps(p)
+
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
+    p = _update(_wf_definition(goal="Secret plan"))
+    assert repo.reads == []
+    assert p["refusals"] == ["you cannot edit this workflow"]
+    assert not [f for f in p["facts"] if f["label"] in ("Step", "Step added", "Goal changed")]
+    assert not any(w.startswith("Could not compare") for w in p["warnings"])
+
+
+def test_a_stale_base_says_the_save_will_be_refused(workflow_world):
+    workflow_world({1: _wf_definition(), 2: _wf_definition(goal="Newer")})
+    p = _update(_wf_definition(), base=1)
+    assert "Version 1 is no longer the latest (latest is 2); this save will be refused" in p["refusals"]
+
+
+def test_reordering_steps_and_changing_a_binding_are_listed(workflow_world):
+    workflow_world({1: _wf_definition()})
+    base = _wf_definition()
+    reordered = _wf_definition(bindings={"channel": {"slack_channel": "#other"}}, do=list(reversed(base["do"])))
+    facts = _facts(_update(reordered))
+    assert facts["Step order changed"] == "was count, post; now post, count"
+    assert facts["Binding changed"] == "channel: slack_channel #a -> slack_channel #other"
+
+
+def test_an_outgoing_input_change_shows_old_and_new_text(workflow_world):
+    workflow_world({1: _wf_definition()})
+    changed = _wf_definition()
+    changed["do"][1]["post"]["input"]["text"] = "$emails.output.rows"
+    p = _update(changed)
+    rows = [f["value"] for f in p["facts"] if f["label"] == "Step changed"]
+    assert rows == ["post: input text: Customer count: $count.output.rows.0.n -> $emails.output.rows"]
+
+
+def test_an_unreadable_base_is_a_fallback_that_says_so_and_differs_from_a_refusal(workflow_world):
+    workflow_world({1: _wf_definition()}, missing_base=True)
+    p = _update(_wf_definition())
+    assert "Could not compare with version 1; showing the proposed definition." in p["warnings"]
+    steps = [f["value"] for f in p["facts"] if f["label"] == "Step"]
+    assert [v.split(":")[0] for v in steps] == ["count", "post"]
+    assert p["refusals"] == []
+
+
+def test_the_change_list_is_bounded_with_a_count_of_the_rest(workflow_world):
+    workflow_world({1: _wf_definition()})
+    many = _wf_definition(do=[{f"s{i}": {"call": "agnes.query", "input": {"sql": "select 1"}}} for i in range(60)])
+    p = _update(many)
+    assert len(p["facts"]) <= 41
+    assert _facts(p)["More changes"].startswith("and ")
