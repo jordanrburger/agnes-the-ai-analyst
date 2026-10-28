@@ -790,11 +790,11 @@ person's own memory (`OWNER_ONLY_ACTIONS` in `src/audit_events.py`:
 `memory.personal_capture` and `standing_instruction.capture`) are listed only to
 that person. `agnes_audit`, the Activity timeline with its facets and KPI cards,
 and the per-person activity page leave out another person's rows, and the
-"active users today" pulse does not count them. The rows carry the note id and
-its status, never the signal, the turns or the conversation;
+"active users today" pulse does not count them, nor does the usage summary's slow-actions list, whose
+rolling count would otherwise show when one happened. The rows carry the note
+id and its status, never the signal, the turns or the conversation;
 migration `0423_audit_capture_opaque` removes those ids from rows written
-before. Instance-wide aggregates (the slow-actions list) still count them,
-since they never break down by person.
+before.
 
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501

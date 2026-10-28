@@ -2767,9 +2767,12 @@ def _merge_frequency(raw_rows: list, identity_keys: dict[str, str]) -> list[dict
 
 def _slow_actions_from_raw(raw_rows: list, limit: int) -> list[dict]:
     """Compute p50/p95/p99/max per action from (action, duration_ms) rows."""
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
     action_durations: dict[str, list[float]] = {}
     for action, duration_ms in raw_rows:
-        action_durations.setdefault(action, []).append(float(duration_ms))
+        if action not in OWNER_ONLY_ACTIONS:
+            action_durations.setdefault(action, []).append(float(duration_ms))
     out = []
     for action, vals in action_durations.items():
         if len(vals) < 5:
