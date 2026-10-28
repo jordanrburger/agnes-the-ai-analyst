@@ -375,7 +375,11 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
           path,
           kind,
           text,
-          line: cases ? `Chooses the first matching case: ${cases.join('; ')}` : clip(text, 160),
+          line: cases
+            ? `Chooses the first matching case: ${cases.join('; ')}`
+            : kind === 'agent'
+              ? clip(text, 160)
+              : text,
           exact,
           details: found,
         })
