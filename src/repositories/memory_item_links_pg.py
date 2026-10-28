@@ -98,7 +98,12 @@ class MemoryItemLinksPgRepository:
         if not self._still_curates(conn, item, permit.actor_user_id):
             raise ScopeMoveRefused(409, "memory_not_shareable")
         refuse_leaving(
-            {"scope": scope, "source_kind": item.source_kind, "private_source_at": item.private_source_at},
+            {
+                "scope": scope,
+                "source_kind": item.source_kind,
+                "source_ref": item.source_ref,
+                "private_source_at": item.private_source_at,
+            },
             permit.target,
         )
 

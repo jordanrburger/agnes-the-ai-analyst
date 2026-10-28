@@ -183,7 +183,7 @@ def withdraw(note: Mapping[str, Any], *, reader: MemoryReader) -> None:
         raise
 
 
-def retract_for_erase(note_ids: Sequence[str], conn: Any) -> None:
+def retract_undecided(note_ids: Sequence[str], conn: Any) -> None:
     from src.repositories import memory_item_links_repo
 
     links = memory_item_links_repo()

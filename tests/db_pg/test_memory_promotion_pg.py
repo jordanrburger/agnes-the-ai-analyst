@@ -72,7 +72,7 @@ def test_a_link_is_withdrawn_with_its_signal_by_any_path(world):
     from src.repositories import memory_notes_repo, memory_signals_repo
     from src.repositories.memory_item_links_pg import PROMOTION_SOURCE, promotion_thread
 
-    for note_id in ("deleted", "withdrawn", "applied"):
+    for note_id in ("deleted", "withdrawn", "applied", "pinned"):
         _note(note_id, "user:u1", written_by="u1")
 
     deleted = _promote("deleted", "u1", U1)
@@ -91,6 +91,11 @@ def test_a_link_is_withdrawn_with_its_signal_by_any_path(world):
     memory_signals_repo().delete_threads([(PROMOTION_SOURCE, promotion_thread(applied["id"]))])
     assert _status("applied", U1) == "applied"
     _refused("promotion_settled", withdraw, "applied", reader=U1)
+
+    _promote("pinned", "u1", U1)
+    assert memory_notes_repo().pin_private("pinned", reader=U1) is True
+    assert _status("pinned", U1) == "withdrawn"
+    _refused("private_source_note", promote, "pinned", STATEMENT, actor_user_id="u1", writes_per_hour=20, reader=U1)
 
     _promote("deleted", "u1", U1)
     assert _status("deleted", U1) == "submitted"
