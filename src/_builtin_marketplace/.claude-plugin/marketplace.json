@@ -28,8 +28,8 @@
     },
     {
       "name": "workflow-designer",
-      "description": "Design an Agnes workflow from a conversation: interview the user about a repeating or multi-step process, write the definition, check it with the validator until it is clean, show a plain description and diagram, and save it as a draft the owner reviews and activates. Ships a Linear-watch example with placeholder bindings. Only listed while agentic workflows are on.",
-      "version": "1.0.0",
+      "description": "Design an Agnes workflow from a conversation: interview the user about a repeating or multi-step process, write the definition, check it with the validator until it is clean, show a plain description and diagram, and save it as a version the owner reviews and activates. Ships a Linear-watch example with placeholder bindings. Only listed while agentic workflows are on.",
+      "version": "1.0.1",
       "source": "./plugins/workflow-designer"
     },
     {
