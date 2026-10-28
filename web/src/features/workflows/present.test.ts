@@ -29,7 +29,10 @@ describe('a long agent task', () => {
 
   it('leaves the step list line of other steps whole', () => {
     const branches = Object.fromEntries(
-      Array.from({ length: 8 }, (_, i) => [`branch_with_a_long_name_${i}`, [{ note: { call: 'slack.post_message' } }]]),
+      Array.from({ length: 8 }, (_, i) => [
+        `branch_with_a_long_name_${i}`,
+        [{ note: { call: 'slack.post_message' } }],
+      ]),
     )
     const [fork] = summarizeSteps({ do: [{ split: { fork: branches } }] } as never)
     expect(fork!.line).toBe(fork!.text)
