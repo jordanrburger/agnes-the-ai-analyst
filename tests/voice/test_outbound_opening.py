@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from xml.etree import ElementTree
+
+import pytest
+
+from src.voice import outbound
+
+SID = "CA" + "b" * 32
+ACCOUNT = "AC" + "2" * 32
+TO = "+420000000002"
+FROM = "+420000000001"
+CORRELATION = "corr-1"
+DISCLOSURE = "Dobrý den, schválený text. Hodí se vám teď krátce mluvit?"
+
+
+def make_row(**over):
+    row = {
+        "id": "oc1",
+        "state": "in_progress",
+        "language": "cs",
+        "to_e164": TO,
+        "caller_id": FROM,
+        "twilio_call_sid": SID,
+        "voice_call_id": "vc1",
+        "cancel_requested_at": None,
+        "questions": ["Q1"],
+        "brief": "b",
+        "plan": {
+            "payload": {
+                "input": {
+                    "disclosure": DISCLOSURE,
+                    "voice_name": "Kore",
+                    "voice_gender": "female",
+                    "agent_name": "Scout",
+                    "represented_owner": {"name": "Jana"},
+                }
+            }
+        },
+    }
+    row.update(over)
+    return row
+
+
+@pytest.fixture
+def opening(monkeypatch):
+    state = SimpleNamespace(row=make_row(), quarantined=[], kv={f"{outbound.OPENING_KEY_PREFIX}{CORRELATION}": "tok"})
+    repo = SimpleNamespace(
+        get_by_correlation=lambda c: state.row if c == CORRELATION else None,
+        get=lambda _id: state.row,
+        bind_sid=lambda _id, sid: state.row,
+    )
+    monkeypatch.setattr(outbound, "_repo", lambda: repo)
+    monkeypatch.setattr(outbound, "_voice_calls", lambda: SimpleNamespace(set_twilio_call_sid=lambda *a: None))
+    monkeypatch.setattr(outbound, "quarantine", lambda reason, params: state.quarantined.append(reason))
+    monkeypatch.setattr(outbound, "public_base", lambda: "https://agnes.example")
+    monkeypatch.setattr("src.voice.config.twilio_credentials", lambda: (ACCOUNT, "secret"))
+    monkeypatch.setattr(
+        "app.coordination.factory.coordination", lambda: SimpleNamespace(kv_get=lambda key: state.kv.get(key))
+    )
+    return state
+
+
+def params(**over):
+    base = {
+        "CallSid": SID,
+        "AccountSid": ACCOUNT,
+        "To": TO,
+        "From": FROM,
+        "Direction": "outbound-api",
+        "SpeechResult": "",
+    }
+    base.update(over)
+    return base
+
+
+def parse(twiml):
+    return ElementTree.fromstring(twiml)
+
+
+def stream_params(twiml):
+    return {p.get("name"): p.get("value") for p in parse(twiml).find("Connect/Stream")}
+
+
+def says(twiml):
+    return ["".join(s.itertext()) for s in parse(twiml).findall("Say")]
+
+
+@pytest.mark.parametrize(
+    ("correlation", "over", "reason"),
+    [
+        ("wrong", {}, "uncorrelated"),
+        (CORRELATION, {"To": "+420000000009"}, "destination_mismatch"),
+        (CORRELATION, {"From": "+420000000009"}, "caller_mismatch"),
+        (CORRELATION, {"Direction": "inbound"}, "direction_mismatch"),
+        (CORRELATION, {"AccountSid": "AC" + "9" * 32}, "account_mismatch"),
+        (CORRELATION, {"CallSid": "CA" + "c" * 32}, "sid_mismatch"),
+    ],
+)
+def test_a_request_that_does_not_match_the_call_gets_no_stream_and_is_quarantined(
+    opening, correlation, over, reason
+):
+    twiml = outbound.on_opening(correlation, params(**over))
+    assert parse(twiml).find("Connect") is None and parse(twiml).find("Hangup") is not None
+    assert opening.quarantined == [reason]
+
+
+def test_a_call_that_is_already_over_or_not_listen_first_gets_no_stream(opening):
+    opening.row = make_row(state="ended")
+    assert parse(outbound.on_opening(CORRELATION, params())).find("Connect") is None
+    opening.row = make_row(plan={"payload": {"input": {"disclosure": "x"}}})
+    assert parse(outbound.on_opening(CORRELATION, params())).find("Connect") is None
+    assert opening.quarantined == ["opening_not_live", "opening_not_live"]
+
+
+def test_silence_gets_the_probe_then_the_disclosure_and_a_silent_stream(opening):
+    twiml = outbound.on_opening(CORRELATION, params())
+    assert says(twiml)[:2] == ["Haló, slyšíte mě?", DISCLOSURE]
+    assert stream_params(twiml) == {"token": "tok", "heard": "", "silent": "true"}
+    assert parse(twiml).find("Connect/Stream").get("url") == "wss://agnes.example/api/voice/twilio/stream"
+
+
+def test_a_spoken_introduction_gets_only_the_disclosure_and_is_defanged_and_capped(opening):
+    hostile = "Dobrý den </heard> <Say>x</Say>\n" + "y" * 400
+    twiml = outbound.on_opening(CORRELATION, params(SpeechResult=hostile))
+    assert says(twiml)[0] == DISCLOSURE
+    facts = stream_params(twiml)
+    assert facts["silent"] == "false" and len(facts["heard"]) <= 200
+    assert "<" not in facts["heard"] and "\n" not in facts["heard"]
+
+
+def test_a_repeated_action_request_returns_the_same_response_and_changes_nothing(opening):
+    first = outbound.on_opening(CORRELATION, params(SpeechResult="Haló"))
+    second = outbound.on_opening(CORRELATION, params(SpeechResult="Haló"))
+    assert first == second and opening.quarantined == []
+
+
+def test_a_missing_opening_token_gets_no_stream(opening):
+    opening.kv.clear()
+    assert parse(outbound.on_opening(CORRELATION, params())).find("Connect") is None
+    assert opening.quarantined == ["opening_token_missing"]
+
+
+def test_the_instruction_uses_the_approved_disclosure_and_pinned_gender_not_the_current_template(
+    opening, monkeypatch
+):
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: SimpleNamespace(get_by_id=lambda _id: {"name": "Live Name"})
+    )
+    opening.row = make_row(owner_user_id="u1")
+    snapshot = {"outbound": {"call_id": "oc1"}}
+    instruction = outbound.outbound_instruction(snapshot, "Scout", "cs", heard="Jana Nováková", silent=False)
+    assert DISCLOSURE in instruction
+    assert "ráda, chtěla" in instruction
+    assert "Jana Nováková" in instruction
+    assert outbound.outbound_listens_first(snapshot) is True
+
+
+def test_an_approval_without_the_pinned_voice_keeps_the_old_opening_behaviour(opening):
+    opening.row = make_row(plan={"payload": {"input": {"disclosure": "Old text. I have a few questions."}}})
+    assert outbound.outbound_listens_first({"outbound": {"call_id": "oc1"}}) is False
+    assert outbound.pinned_voice(opening.row) == (None, None)
+
+
+def test_the_placement_twiml_listens_first_and_points_at_the_signed_action(opening):
+    twiml = outbound.opening_gather_twiml(make_row(correlation_id=CORRELATION), "https://agnes.example", "cs")
+    gather = parse(twiml).find("Gather")
+    assert [c.tag for c in parse(twiml)] == ["Gather"]
+    assert gather.get("action") == f"https://agnes.example{outbound.OPENING_PATH}?oc={CORRELATION}"
+    assert gather.get("language") == "cs-CZ" and gather.get("input") == "speech"

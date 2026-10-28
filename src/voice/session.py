@@ -19,6 +19,7 @@ from src.voice.lifecycle import (
     renew_lease,
     take_stop_request,
 )
+from src.voice.outbound_prompt import silence_goodbye_turn, silence_repeat_turn
 from src.voice.prompt import (
     apology_text,
     compose_voice_instruction,
@@ -157,9 +158,22 @@ class VoiceSession:
     PLAYBACK_DRAIN_S = 5.0
     TICK_S = 0.5
     RESUME_MIN_INTERVAL_S = 60.0
+    SILENCE_REPEAT_S = 6.0
+    SILENCE_GOODBYE_S = 8.0
 
-    def __init__(self, call: dict, transport: Transport, provider: VoiceProvider, *, process_id: str) -> None:
+    def __init__(
+        self,
+        call: dict,
+        transport: Transport,
+        provider: VoiceProvider,
+        *,
+        process_id: str,
+        heard: str = "",
+        silent: bool = False,
+    ) -> None:
         self.call = call
+        self._heard = heard
+        self._silent = silent
         self.call_id = str(call["id"])
         self.transport = transport
         self.provider = provider
@@ -191,6 +205,8 @@ class VoiceSession:
         self._connected_at: float | None = None
         self._ended = False
         self._saying_goodbye = False
+        self._listens_first = False
+        self._caller_heard = False
         self._hanging_up = False
         self._writes: set[asyncio.Future[None]] = set()
 
@@ -255,11 +271,13 @@ class VoiceSession:
         await asyncio.to_thread(self._mark_outbound_connected)
         self._connected_at = call_clock()
         await self.transport.send_state("connected")
-        await self._session.send_text_turn(await asyncio.to_thread(self._opening_turn))
-        tasks.extend(
-            asyncio.create_task(self._guard(step))
-            for step in (self._send_uplink, self._pump_events, self._keep_lease, self._watch_clock)
-        )
+        self._listens_first = await asyncio.to_thread(self._outbound_listens_first)
+        if not self._listens_first:
+            await self._session.send_text_turn(await asyncio.to_thread(self._opening_turn))
+        steps = [self._send_uplink, self._pump_events, self._keep_lease, self._watch_clock]
+        if self._listens_first:
+            steps.append(self._watch_silence)
+        tasks.extend(asyncio.create_task(self._guard(step)) for step in steps)
         await self._done.wait()
         return self._outcome or ("failed", "gateway_error")
 
@@ -308,10 +326,19 @@ class VoiceSession:
             return None
         from src.voice.outbound import outbound_instruction
 
-        instruction = outbound_instruction(self._snapshot, agent_name, self.language)
+        instruction = outbound_instruction(
+            self._snapshot, agent_name, self.language, heard=self._heard, silent=self._silent
+        )
         if instruction is None:
             raise RuntimeError("the outbound call record is missing")
         return instruction
+
+    def _outbound_listens_first(self) -> bool:
+        if not self._snapshot.get("outbound"):
+            return False
+        from src.voice.outbound import outbound_listens_first
+
+        return outbound_listens_first(self._snapshot)
 
     def _opening_turn(self) -> str:
         if self._snapshot.get("outbound"):
@@ -424,6 +451,8 @@ class VoiceSession:
             self._pending_marks.add(mark)
             await self.transport.play(event.pcm24k, mark)
         elif isinstance(event, InputTranscript):
+            if event.text.strip():
+                self._caller_heard = True
             self._turn.add("caller", event.text)
         elif isinstance(event, OutputTranscript):
             self._turn.add("agent", event.text)
@@ -575,6 +604,28 @@ class VoiceSession:
                 minutes_left = max(1, math.ceil((self.allowance_s - elapsed) / 60))
                 await self._text_turn(warning_turn(self.language, minutes_left))
             await asyncio.sleep(self.TICK_S)
+
+    async def _watch_silence(self) -> None:
+        started = call_clock()
+        repeated = False
+        while not self._caller_heard and not self._done.is_set():
+            elapsed = call_clock() - started
+            if not repeated and elapsed >= self.SILENCE_REPEAT_S:
+                repeated = True
+                started = call_clock()
+                await self._text_turn(silence_repeat_turn(self.language))
+            elif repeated and elapsed >= self.SILENCE_GOODBYE_S:
+                await self._silence_goodbye()
+                return
+            await asyncio.sleep(self.TICK_S)
+
+    async def _silence_goodbye(self) -> None:
+        self._turn_completed.clear()
+        await self._text_turn(silence_goodbye_turn(self.language))
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._turn_completed.wait(), timeout=self.GOODBYE_TIMEOUT_S)
+        await self._wait_played(self.PLAYBACK_DRAIN_S)
+        self.stop("ended", "silence")
 
     async def _text_turn(self, text: str) -> None:
         session = self._session

@@ -58,6 +58,8 @@ STREAM_KEY_PREFIX = "voice-stream:"
 STREAM_TOKEN_TTL_SECONDS = 60
 STREAM_START_TIMEOUT_S = 10.0
 STREAM_PATH = "/api/voice/twilio/stream"
+OPENING_PATH = "/api/voice/twilio/outbound/opening"
+OPENING_HEARD_MAX_CHARS = 200
 EXTENSION_PATH = "/api/voice/twilio/extension"
 PIN_PATH = "/api/voice/twilio/pin"
 MAX_GATHERS = 20
@@ -745,6 +747,28 @@ async def twilio_status(request: Request) -> Response:
     return Response(status_code=204)
 
 
+def _handle_opening(correlation: str | None, params: dict[str, str]) -> str:
+    from src.voice.outbound import on_opening
+
+    return on_opening(correlation or "", params)
+
+
+@router.post(
+    OPENING_PATH,
+    response_class=TwiMLResponse,
+    responses=_TWIML_RESPONSES,
+)
+async def twilio_outbound_opening(request: Request) -> Response:
+    """Twilio Gather callback of a workflow phone call: answers with the opening and the stream."""
+    voice_calls_repo()
+    signed = await _signed_params(request)
+    if isinstance(signed, JSONResponse):
+        return signed
+    params, _ = signed
+    twiml = await asyncio.to_thread(_handle_opening, request.query_params.get("oc"), params)
+    return TwiMLResponse(content=twiml)
+
+
 def _handshake_signed(ws: WebSocket, auth_token: str) -> bool:
     signature = ws.headers.get("x-twilio-signature", "")
     return any(
@@ -810,6 +834,14 @@ def _ringing_phone_call(call_id: str, call_sid: str) -> dict | None:
     return call
 
 
+def _opening_facts(message: dict) -> tuple[str, bool]:
+    raw_start = message.get("start")
+    start: dict[str, Any] = raw_start if isinstance(raw_start, dict) else {}
+    raw_custom = start.get("customParameters")
+    custom: dict[str, Any] = raw_custom if isinstance(raw_custom, dict) else {}
+    return str(custom.get("heard") or "")[:OPENING_HEARD_MAX_CHARS], str(custom.get("silent") or "") == "true"
+
+
 def _start_fields(message: dict) -> tuple[str, str, str, str]:
     raw_start = message.get("start")
     start: dict[str, Any] = raw_start if isinstance(raw_start, dict) else {}
@@ -873,5 +905,6 @@ async def twilio_media_stream(ws: WebSocket) -> None:
         await ws.close(code=4403, reason=refusal)
         return
     transport = TwilioTransport(ws, stream_sid, call_id=str(call["id"]), call_sid=call_sid)
-    session = VoiceSession(call, transport, make_provider(), process_id=lease_owner())
+    heard, silent = _opening_facts(start) if not claims["call_sid"] else ("", False)
+    session = VoiceSession(call, transport, make_provider(), process_id=lease_owner(), heard=heard, silent=silent)
     await session.run()
