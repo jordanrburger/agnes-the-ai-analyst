@@ -1169,8 +1169,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   other people's conversations.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
-  Tokens and cost are the ones each person sees on their own Activity page;
-  sessions, hours and prompts count sessions that started in the window.
+  Tokens, cost and prompts are the ones each person sees on their own
+  Activity page, counted on the day they happened (on an instance that keeps
+  its state in DuckDB, on the day the session started); sessions and hours
+  count sessions that started in the window. The trend charts count prompts
+  the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no

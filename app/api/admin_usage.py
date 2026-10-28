@@ -384,14 +384,13 @@ def ask_usage(
 
 
 def _requeue_projections() -> dict[str, int]:
-    from app.worker.kinds_client_session_projection import enqueue_projections_counted
-    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+    from app.worker.kinds_client_session_projection import requeue_all_projections
+    from src.repositories import RequiresPostgresBackend
 
     try:
-        sessions = client_sessions_repo().forget_projections()
+        queued, failed = requeue_all_projections()
     except RequiresPostgresBackend:
         return {"projections_requeued": 0, "projections_failed": 0}
-    queued, failed = enqueue_projections_counted(sessions)
     return {"projections_requeued": queued, "projections_failed": failed}
 
 
