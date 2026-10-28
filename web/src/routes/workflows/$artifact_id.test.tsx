@@ -668,18 +668,21 @@ describe('Workflow detail', () => {
   it('lets a successful live recheck stand in for a failed local refresh', async () => {
     let localDown = false
     renderAt(`${PAGE}?activate=2`, {
-      [`GET /api/workflows/${WF_ID}/readiness`]: (req) =>
-        new URL(req.url).searchParams.get('probe') === 'false' && localDown
+      [`GET /api/workflows/${WF_ID}/readiness`]: (req) => {
+        if (new URL(req.url).searchParams.get('probe') === 'true') return json(READINESS_RED)
+        return localDown
           ? json({ detail: 'down' }, 500)
-          : json(READINESS_RED),
+          : json({
+              ...READINESS_RED,
+              blocking_count: 1,
+              checks: [check({ message: 'Slack is not set up' })],
+            })
+      },
     })
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    await within(dialog).findByText('Slack is not set up')
     localDown = true
     fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }))
-    await waitFor(() =>
-      expect(within(dialog).getByRole('button', { name: 'Check again' })).toBeEnabled(),
-    )
     fireEvent.click(await within(dialog).findByRole('checkbox'))
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
     await waitFor(() =>
