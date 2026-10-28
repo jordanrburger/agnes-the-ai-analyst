@@ -24,6 +24,12 @@ const PROVIDERS: { value: WebhookProvider; label: string }[] = [
   { value: 'linear', label: 'Linear webhook (your Linear secret)' },
 ]
 
+const DEFAULT_RATE_LIMIT_PER_HOUR = 60
+const DEFAULT_MAX_OPEN_RUNS = 3
+
+const plural = (count: number | null | undefined, one: string, many: string) =>
+  `${count ?? 0} ${count === 1 ? one : many}`
+
 const PROVIDER_WORDS: Record<string, string> = {
   agnes: 'Standard signature',
   github: 'GitHub',
@@ -55,32 +61,45 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   const refresh = () => queryClient.invalidateQueries({ queryKey: WEBHOOK_TRIGGER_KEY(id) })
   const reset = () => {
     setSenderSecret('')
+    setProvider('agnes')
     setProblem(undefined)
   }
-  const fail = (error: unknown) => setProblem(workflowError(error))
-  const shown = (result: { secret?: string | null; fire_url?: string | null }) => {
+  const fail = (error: unknown) => {
+    setSenderSecret('')
+    setProblem(workflowError(error))
+  }
+  const shown = (result: { secret?: string | null; fire_url?: string | null }, done: string) => {
     setFireUrl(result.fire_url ?? null)
     if (result.secret) setSecret(result.secret)
-    else toast.success('Webhook trigger saved')
+    else toast.success(done)
   }
 
   const arm = useMutation({
+    gcTime: 0,
     mutationFn: () =>
-      client.armWebhookTrigger(id, provider, provider === 'agnes' ? null : senderSecret.trim()),
+      client.armWebhookTrigger(id, {
+        provider,
+        secret: provider === 'agnes' ? null : senderSecret.trim(),
+        rate_limit_per_hour: data?.rate_limit_per_hour ?? DEFAULT_RATE_LIMIT_PER_HOUR,
+        max_concurrent_runs: data?.max_concurrent_runs ?? DEFAULT_MAX_OPEN_RUNS,
+      }),
     onSuccess: (result) => {
       setArming(false)
       reset()
-      shown(result)
+      shown(result, 'Turned on')
+      arm.reset()
       return refresh()
     },
     onError: fail,
   })
   const rotate = useMutation({
+    gcTime: 0,
     mutationFn: () => client.rotateWebhookTriggerSecret(id, ownSecret ? senderSecret.trim() : null),
     onSuccess: (result) => {
       setRotating(false)
       reset()
-      shown(result)
+      shown(result, 'Secret replaced')
+      rotate.reset()
       return refresh()
     },
     onError: fail,
@@ -90,7 +109,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
     onSuccess: () => {
       setDisarming(false)
       reset()
-      toast.success('Webhook trigger turned off')
+      toast.success('Turned off')
       return refresh()
     },
     onError: fail,
@@ -105,7 +124,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           { label: 'Signed by', value: PROVIDER_WORDS[data.provider ?? ''] ?? data.provider ?? '' },
           {
             label: 'Limits',
-            value: `${data.rate_limit_per_hour} calls an hour, ${data.max_concurrent_runs} open runs`,
+            value: `${plural(data.rate_limit_per_hour, 'call', 'calls')} an hour, ${plural(data.max_concurrent_runs, 'open run', 'open runs')}`,
           },
           { label: 'Turned on', value: <Timestamp value={data.armed_at} empty="Unknown" /> },
           {
@@ -114,7 +133,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           },
           {
             label: 'Last 24 hours',
-            value: `${data.accepted_24h} started, ${data.ignored_24h} ignored, ${data.rate_limited_24h} over the limit, ${data.rejected_24h} refused`,
+            value: `Started ${data.accepted_24h} · Ignored ${data.ignored_24h} · Over the limit ${data.rate_limited_24h} · Refused ${data.rejected_24h}`,
           },
         ]
       : []
@@ -188,12 +207,12 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         <StateView
           state="empty"
           size="inline"
-          message="The workflow declares a webhook start, but it is off. Turn it on to get its address and secret."
+          message="This workflow can be started from another system, but it is off. Turn it on to get its address and secret."
         />
       )}
       <ConfirmAction
         open={arming}
-        title="Turn on the webhook start?"
+        title="Turn on starting from another system?"
         body="You get the address to call and, for a standard signature, a signing secret shown once."
         confirmLabel="Turn on"
         busyLabel="Turning on…"
@@ -201,6 +220,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         confirmDisabled={provider !== 'agnes' && senderSecret.trim() === ''}
         tone="primary"
         error={problem}
+        initialFocusId="workflow-webhook-trigger-provider"
         onCancel={() => {
           setArming(false)
           reset()
@@ -242,7 +262,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       </ConfirmAction>
       <ConfirmAction
         open={disarming}
-        title="Turn off the webhook start?"
+        title="Turn off starting from another system?"
         body="Calls are refused from now on. Runs already started continue. Turning it on again makes a new secret."
         confirmLabel="Turn off"
         busyLabel="Turning off…"

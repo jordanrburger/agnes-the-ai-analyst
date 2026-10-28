@@ -4,8 +4,8 @@ import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
 import type {
   EventWebhook,
   EventWebhookSecret,
-  WebhookProvider,
   WebhookTrigger,
+  WebhookTriggerArm,
   WebhookTriggerSecret,
   WorkflowActivation,
   WorkflowConsent,
@@ -179,18 +179,17 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id } },
         }),
       ),
-    armWebhookTrigger: (
-      id: string,
-      provider: WebhookProvider,
-      secret: string | null,
-    ): Promise<WebhookTriggerSecret> =>
+    armWebhookTrigger: (id: string, arm: WebhookTriggerArm): Promise<WebhookTriggerSecret> =>
       unwrap(
         api.PUT('/api/workflows/{artifact_id}/webhook-trigger', {
           params: { path: { artifact_id: id } },
-          body: { provider, secret },
+          body: arm,
         }),
       ),
-    rotateWebhookTriggerSecret: (id: string, secret: string | null): Promise<WebhookTriggerSecret> =>
+    rotateWebhookTriggerSecret: (
+      id: string,
+      secret: string | null,
+    ): Promise<WebhookTriggerSecret> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/webhook-trigger/rotate-secret', {
           params: { path: { artifact_id: id } },
