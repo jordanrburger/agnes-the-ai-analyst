@@ -1175,6 +1175,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "workflow-sweep",
         "idempotency_key": "workflow-sweep",
     },
+    "workflow-event-deliveries": {
+        "kind": "workflow-event-deliveries",
+        "idempotency_key": "workflow-event-deliveries",
+    },
     "certified-queries-check": {
         "kind": "certified-queries-check",
         "idempotency_key": "certified-queries-check",
@@ -1858,6 +1862,16 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["workflow-sweep"],
+            )
+        )
+        jobs.append(
+            (
+                "workflow-event-deliveries",
+                workflow_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["workflow-event-deliveries"],
             )
         )
 

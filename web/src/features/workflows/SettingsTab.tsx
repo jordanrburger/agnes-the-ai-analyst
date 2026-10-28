@@ -3,6 +3,7 @@ import { FactList, StatusMark, type Fact } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { ConsentsSection } from './ConsentsSection'
 import { DeputiesSection } from './DeputiesSection'
+import { EventWebhookSection } from './EventWebhookSection'
 import { HandoverSection } from './HandoverSection'
 import { personLabel, type WorkflowState } from './present'
 import type { Role } from './useControls'
@@ -53,6 +54,7 @@ export function SettingsTab({
       </SectionCard>
       <ConsentsSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
       <DeputiesSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
+      {isOwner && <EventWebhookSection api={api} show={show} />}
       {isOwner && <HandoverSection api={api} show={show} />}
     </div>
   )
