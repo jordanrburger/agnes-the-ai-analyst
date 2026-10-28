@@ -317,6 +317,10 @@ def library_show(
             marker = "changes data" if tool.get("mutating") else "read-only"
             if not tool.get("allowed", True):
                 marker += ", not allowed for your groups"
+            elif tool.get("agents_refusal") == "mutating_not_allowed":
+                marker += ", writes not allowed for your groups: agents you create cannot call it"
+            elif not tool.get("agents_allowed", True):
+                marker += ", not granted to your groups: agents you create cannot call it"
             typer.echo(f"  {tool['name']}  ({marker})  {tool.get('description') or ''}".rstrip())
         connection = row.get("connection") or {}
         if connection.get("state") in ("sign_in_needed", "expired") and connection.get("connect_path"):
