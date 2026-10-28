@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   ActivityList,
@@ -111,19 +111,20 @@ export function RunsTab({
     null,
   )
   const [loadedFor, setLoadedFor] = useState(queryId)
+  const generation = useRef(0)
   if (loadedFor !== queryId) {
     setLoadedFor(queryId)
     setLoaded(null)
+    generation.current += 1
   }
-  const currentFilter = useRef(queryId)
-  useEffect(() => {
-    currentFilter.current = queryId
-  }, [queryId])
   const older = loaded && loaded.key === newestKey ? loaded : null
   const loadOlder = useMutation({
-    mutationFn: ({ before }: { before: string; key: string }) => client.runs(id, before, query),
-    onSuccess: (page, { key }) => {
-      if (!key.startsWith(`${currentFilter.current}|`)) return
+    mutationFn: async ({ before }: { before: string; key: string }) => {
+      const token = generation.current
+      return { page: await client.runs(id, before, query), token }
+    },
+    onSuccess: ({ page, token }, { key }) => {
+      if (token !== generation.current) return
       setLoaded((current) => ({
         key,
         rows: [...(current && current.key === key ? current.rows : []), ...page],

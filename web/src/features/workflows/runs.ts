@@ -229,20 +229,29 @@ export function money(value: string): string {
   return `$${Number(value).toFixed(Number(value) < 1 ? 4 : 2)}`
 }
 
+const RESERVED_NOTE = 'includes money set aside'
+
 export function summaryFacts(summary: RunsSummary): StripFact[] {
   return [
     { label: 'Runs', value: String(summary.runs) },
     { label: 'Steps run', value: String(summary.steps_executed) },
     {
       label: 'Total cost',
-      value: money(summary.total_usd),
+      value: summary.includes_reserved
+        ? `${money(summary.total_usd)} · ${RESERVED_NOTE}`
+        : money(summary.total_usd),
       hint: summary.includes_reserved
-        ? 'The cost of the runs started in this period. Includes money set aside for steps still running.'
+        ? 'The cost of the runs started in this period. Includes money set aside for steps that are still running or whose outcome is not known yet.'
         : 'The cost of the runs started in this period.',
     },
     {
       label: 'Average per run',
-      value: summary.average_usd == null ? '—' : money(summary.average_usd),
+      value:
+        summary.average_usd == null
+          ? '—'
+          : summary.includes_reserved
+            ? `${money(summary.average_usd)} · ${RESERVED_NOTE}`
+            : money(summary.average_usd),
     },
   ]
 }

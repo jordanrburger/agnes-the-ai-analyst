@@ -79422,6 +79422,37 @@
         "title": "RunsSummaryOut",
         "type": "object"
       },
+      "RunsSummaryTimeoutDetail": {
+        "properties": {
+          "error": {
+            "const": "summary_timeout",
+            "title": "Error",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "RunsSummaryTimeoutDetail",
+        "type": "object"
+      },
+      "RunsSummaryTimeoutOut": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/RunsSummaryTimeoutDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RunsSummaryTimeoutOut",
+        "type": "object"
+      },
       "SampleInteraction": {
         "description": "Example dialog shown in the \"Sample interaction\" section.\n\n``assistant`` is markdown \u2014 the API pre-renders to safe HTML in\n``assistant_html`` so the template can inject without a client-side\nmarkdown lib. ``assistant`` stays as the source for copy-paste / future\nre-rendering needs.",
         "properties": {
@@ -211923,7 +211954,14 @@
             "description": "Insufficient permissions"
           },
           "422": {
-            "description": "The filter is not valid: `{error: invalid_filter, message}`."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`."
           }
         },
         "summary": "List Runs",
@@ -212140,10 +212178,24 @@
             "description": "Insufficient permissions"
           },
           "422": {
-            "description": "The filter is not valid: `{error: invalid_filter, message}`."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`."
           },
           "503": {
-            "description": "The period is too large to add up in time: `{error: summary_timeout, message}`."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsSummaryTimeoutOut"
+                }
+              }
+            },
+            "description": "The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`."
           }
         },
         "summary": "Runs Summary",

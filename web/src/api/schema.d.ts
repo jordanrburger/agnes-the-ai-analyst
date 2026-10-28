@@ -62141,6 +62141,20 @@ export interface components {
              */
             until: string;
         };
+        /** RunsSummaryTimeoutDetail */
+        RunsSummaryTimeoutDetail: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "summary_timeout";
+            /** Message */
+            message: string;
+        };
+        /** RunsSummaryTimeoutOut */
+        RunsSummaryTimeoutOut: {
+            detail: components["schemas"]["RunsSummaryTimeoutDetail"];
+        };
         /**
          * SampleInteraction
          * @description Example dialog shown in the "Sample interaction" section.
@@ -141311,12 +141325,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The filter is not valid: `{error: invalid_filter, message}`. */
+            /** @description Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
@@ -141414,19 +141430,23 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The filter is not valid: `{error: invalid_filter, message}`. */
+            /** @description Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
-            /** @description The period is too large to add up in time: `{error: summary_timeout, message}`. */
+            /** @description The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["RunsSummaryTimeoutOut"];
+                };
             };
         };
     };

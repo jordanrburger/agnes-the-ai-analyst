@@ -269,8 +269,25 @@ def _bad_filter(message: str) -> HTTPException:
     return HTTPException(status_code=422, detail={"error": "invalid_filter", "message": message})
 
 
+class RunsSummaryTimeoutDetail(BaseModel):
+    error: Literal["summary_timeout"]
+    message: str
+
+
+class RunsSummaryTimeoutOut(BaseModel):
+    detail: RunsSummaryTimeoutDetail
+
+
 _FILTER_ERRORS: dict[int | str, dict[str, Any]] = {
-    422: {"description": "The filter is not valid: `{error: invalid_filter, message}`."},
+    422: {
+        "description": (
+            "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or "
+            "too long date range answers `{detail: {error: invalid_filter, message}}`."
+        ),
+        "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}},
+        },
+    },
 }
 
 
@@ -308,7 +325,10 @@ def list_runs(
     response_model=RunsSummaryOut,
     responses={
         **_FILTER_ERRORS,
-        503: {"description": "The period is too large to add up in time: `{error: summary_timeout, message}`."},
+        503: {
+            "model": RunsSummaryTimeoutOut,
+            "description": "The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`.",
+        },
     },
 )
 def runs_summary(artifact_id: str, flt: RunFilter = Depends(), ctx: Any = Depends(_require_manage)) -> dict:

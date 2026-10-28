@@ -285,6 +285,36 @@ describe('Workflow runs', () => {
     expect(screen.queryByRole('button', { name: 'Load older runs' })).toBeNull()
   })
 
+  it('ignores an older page that arrives after the filter went away and came back', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { router } = renderAt(RUNS, {
+      [`GET ${RUNS_PATH}`]: async (req) => {
+        if (!new URL(req.url).searchParams.get('before')) return json({ data: manyRuns(0, 50) })
+        await gate
+        return json({ data: manyRuns(50, 3) })
+      },
+    })
+    await runList()
+    fireEvent.click(await screen.findByRole('button', { name: 'Load older runs' }))
+    await waitFor(() => expect(requestsTo('GET', RUNS_PATH).length).toBeGreaterThan(1))
+    await act(() => router.navigate({ href: `${RUNS}&mode=test` }))
+    await waitFor(() => expect(requestsTo('GET', RUNS_PATH).length).toBeGreaterThan(2))
+    await act(() => router.navigate({ href: RUNS }))
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('list', { name: 'Runs' })).getAllByRole('listitem'),
+      ).toHaveLength(50),
+    )
+    await act(async () => {
+      release?.()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(within(await runList()).getAllByRole('listitem')).toHaveLength(50)
+  })
+
   it('drops loaded older pages when the newest page changes, so no run goes missing', async () => {
     let newest = manyRuns(100, 50).reverse()
     renderAt(RUNS, {
