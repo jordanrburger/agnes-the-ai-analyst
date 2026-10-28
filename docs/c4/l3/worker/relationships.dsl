@@ -13,6 +13,7 @@ wkRuntime -> wkArtifactsJobs "artifacts blob delete, reconcile, summarize, code-
 wkRuntime -> wkKnowledgeRepositoryIndex "knowledge-repository-index" "in-process"
 wkKnowledgeRepositoryIndex -> stateDisk "Reads each person's bare repository at HEAD" "git"
 wkKnowledgeRepositoryIndex -> appState "knowledge_repository_files, _chunks and _links rows and indexed_sha" "SQL"
+wkKnowledgeRepositoryIndex -> wkMemoryCapture "Repository-derived personal notes through the capture dispatcher (personal_repo, personal_note only)" "in-process"
 wkRuntime -> apiArtifactsLiveData "artifacts-refresh under a per-artifact lease" "in-process"
 wkRuntime -> gwAgentRuns "Closes agent_runs rows at the terminal seam" "in-process"
 wkRuntime -> gwChatManager "agent_response runs a turn on the live ChatManager" "in-process"

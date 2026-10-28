@@ -323,6 +323,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Session analysis wrote a note it captured from a person's conversation into their notebook.",
     ),
+    "memory.repository_capture": AuditEvent(
+        "memory.repository_capture",
+        "mutation",
+        "A note drawn from a person's Personal Knowledge Repository was written into their own notebook.",
+    ),
+    "memory.repository_withdrawn": AuditEvent(
+        "memory.repository_withdrawn",
+        "mutation",
+        "A note drawn from a person's Personal Knowledge Repository was retired because the page it cites was "
+        "deleted, moved out of the repository or no longer says it.",
+    ),
     "memory.agent_capture": AuditEvent(
         "memory.agent_capture",
         "mutation",
@@ -2506,6 +2517,11 @@ CATALOG: dict[str, AuditEvent] = {
         "knowledge_repository.lease_renewed",
         "mutation",
         "A person extended the writer lease they hold on their own repository; params carry the generation.",
+    ),
+    "knowledge_repository.capture_backfill_started": AuditEvent(
+        "knowledge_repository.capture_backfill_started",
+        "mutation",
+        "A person started reading the unread pages of their own Personal Knowledge Repository into their personal notes.",
     ),
     "knowledge_repository.lease_released": AuditEvent(
         "knowledge_repository.lease_released",

@@ -1,0 +1,12 @@
+### Added
+- **A person's Personal Knowledge Repository now feeds their own personal notes.** Behind the
+  `knowledge_repository_capture` switch, after each push Agnes reads the person's changed entity,
+  topic, project and source pages (never the daily action-item files) into their own Memory Notes,
+  at most `knowledge_repository.capture_max_per_run` (default 5) per push, each citing its page and
+  commit. A model check refuses a statement about someone else, and the person's Save automatically
+  or Ask before saving setting decides whether a note is saved or waits. `agnes knowledge-repo capture
+  backfill` (`POST /api/me/knowledge-repository/capture/backfill`) reads the remaining pages ten at a
+  time, and `agnes knowledge-repo capture status` shows the progress. A note whose page is deleted,
+  moves under a Local-Only Path or no longer says it is retired; erasing the repository erases them.
+  Migration `0423_knowledge_repo_capture` adds `knowledge_repositories.capture_sha` and
+  `knowledge_repository_files.captured_blob_sha`.

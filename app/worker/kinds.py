@@ -1497,6 +1497,12 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
+def _run_knowledge_repository_capture(payload: dict) -> dict:
+    from src.knowledge_repository.capture import run
+
+    return run(payload)
+
+
 def _run_knowledge_repository_index(payload: dict) -> dict:
     from src.knowledge_repository.indexer import run
 
@@ -2843,6 +2849,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=120,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-repository-capture",
+            handler=_run_knowledge_repository_capture,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=600,
         )
     )
     register_kind(

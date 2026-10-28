@@ -78,6 +78,25 @@ In a Slack direct message with your own agent, it can read your repository too, 
 
 Anywhere else, for example in a conversation on someone else's agent, in a shared conversation or in a channel, your agent is told it cannot read your repository there, and nothing changes. Ask in a conversation of your own.
 
+## Notes from your repository
+
+When your organization turns this on, {{ brand }} also reads your repository into your own notes, the same notes your agent keeps about you in chat. After each push it reads the pages you changed among your people, personal, topic, project and source pages, and writes down what an assistant working for you should know about you and your own work, for example "The user owns the Q3 pricing review". It never reads your daily action items.
+
+- **At most five notes per push** (your organization may set another number), so one push never floods your notes. Each note says which page it came from.
+- **Only about you.** A statement about someone else, such as "Jana is on leave in November", is left out; "The user covers Jana's accounts in November" is about you and is kept.
+- **Your setting decides.** Under **Save automatically** a note is saved when a check finds a fact about you that is not sensitive, and you see "Remembered" with Undo; anything else, and every note under **Ask before saving**, waits for you on your notes page. With memory about you turned off, nothing is read.
+- **They follow your pages.** When you delete a page, move it into a Local-Only Path, or change it so it no longer says what a note says, that note is retired. A page you mark private keeps its notes, which stay yours alone.
+- **They stay with you.** These notes reach only your own conversations that are yours alone, on your default agent or an agent you own, which makes such a conversation private the way a repository read does. A Slack direct message, a shared conversation and someone else's agent never receive them, they are never suggested as knowledge for everyone, and they cannot be shared with an agent.
+
+To read the pages you have not changed since, start the first import yourself:
+
+```bash
+agnes knowledge-repo capture backfill
+agnes knowledge-repo capture status
+```
+
+`backfill` reads ten pages at a time until none is left; `status` shows how many pages are read and how many notes are saved or waiting. If you write many notes at once, the usual hourly limit on new notes pauses it for an hour.
+
 ## One writer at a time
 
 Scout may run on your laptop, and later in {{ brand }} too. Only one of them may write your repository at a time. Whichever writes takes the **writer lease** first, holds it while it works, and gives it back when it is done. Scout does this for you once it supports the lease; you can also do it by hand:

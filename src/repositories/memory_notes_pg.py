@@ -443,6 +443,18 @@ class MemoryNotesPgRepository:
                 conn.execute(sa.update(_items).where(_items.c.id == id).values(private_source_at=now, updated_at=now))
         return True
 
+    def restamp_source(self, id: str, source_ref: dict[str, Any], *, reader: MemoryReader) -> bool:
+        with self._engine.begin() as conn:
+            item = self._target(conn, id, reader, for_update=True)
+            if item is None or item.source_kind is None:
+                return False
+            conn.execute(
+                sa.update(_items)
+                .where(_items.c.id == id)
+                .values(source_ref=source_ref, updated_at=datetime.now(UTC))
+            )
+        return True
+
     def erase(self, id: str, *, reader: MemoryReader) -> bool:
         with self._engine.begin() as conn:
             if self._target(conn, id, reader) is None:

@@ -8822,7 +8822,33 @@ accepts lease-free pushes. Pushes, lease changes, the erase and Local-Only
 Path edits are serialised on one lock per repository, held across replicas, so
 an unleased push lands wholly before the first lease or not at all.
 
+**Notes from the repository.** Behind the `knowledge_repository_capture`
+switch (both routes answer `404 knowledge_repository_capture_disabled` while
+it is off), Agnes reads the person's entity, topic, project and source pages
+(`knowledge-base/people|personal|organizations|orgs|companies|entities|topics|projects|sources/`,
+or a page whose frontmatter `type` is one of those; never the daily
+`action-items` files) into personal Memory Notes in their own notebook, with
+`source_kind: personal_repo` and `source_ref` `{path, commit_sha, blob_sha,
+visibility_at_capture}`. After each push it reads the changed pages, at most
+`knowledge_repository.capture_max_per_run` (default 5) new notes per push; a
+note about someone other than the person is refused by a model check, and each
+note is saved or waits by the person's own memory setting. A note whose page is
+deleted, moves under a Local-Only Path or no longer says it is retired; a page
+that turns private pins its notes to the person. Such notes reach only the
+person's own Private Sessions (see the `knowledge_repository_capture` switch).
+
+- `GET /api/me/knowledge-repository/capture` — `eligible_files`,
+  `captured_files`, `remaining_files`, `active_notes`, `waiting_notes`,
+  `enabled` (false while memory about the person is off).
+- `POST /api/me/knowledge-repository/capture/backfill` — `202` with the same
+  counts and `queued`: reads every page not read yet, ten per job, until none
+  is left; a job held back by the memory write limits or an unanswered model
+  check waits an hour. `409 personal_memory_off` while memory about the person
+  is off; `503 capture_backfill_not_queued` when the job could not be queued.
+
 - /api/me/knowledge-repository
+- /api/me/knowledge-repository/capture
+- /api/me/knowledge-repository/capture/backfill
 - /api/me/knowledge-repository/local-only-paths
 - /api/me/knowledge-repository/search
 - /api/me/knowledge-repository/files/{path}

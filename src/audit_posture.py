@@ -694,6 +694,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/knowledge-repository/lease": "knowledge_repository.lease_acquired",
     "POST /api/me/knowledge-repository/lease/renew": "knowledge_repository.lease_renewed",
     "DELETE /api/me/knowledge-repository/lease": "knowledge_repository.lease_released",
+    "POST /api/me/knowledge-repository/capture/backfill": "knowledge_repository.capture_backfill_started",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -1929,6 +1930,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/knowledge-repository/links": "knowledge_repository.links_read",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
     "GET /api/me/knowledge-repository/lease": "exempt:self",
+    "GET /api/me/knowledge-repository/capture": "exempt:self",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2952,6 +2954,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-summarize": "job.run",
     "artifacts-index": "job.run",
     "knowledge-repository-index": "job.run",
+    "knowledge-repository-capture": "job.run",
     "artifact-event-sequence": "job.run",
     "artifact-follow-backfill": "job.run",
     "artifact-follow-maintenance": "job.run",

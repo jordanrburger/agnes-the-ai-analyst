@@ -99,6 +99,7 @@ WRITES = {
     "move_authored_checks",
     "requeue_orphaned_evaluations",
     "rescope",
+    "restamp_source",
     "restore",
     "restore_evidence",
     "retire",

@@ -24,7 +24,7 @@ __all__ = ["world"]
 
 CANARY = "zebracorn7q2x"
 NOT_EVEN_A_PERSON = {"channel principal", "co-session"}
-INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock"}
+INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock", "mark_captured"}
 VAULT = {
     "knowledge-base/people/sam.md": (
         f"---\nname: Sam\ntype: person\nvisibility: private\n---\n# Sam\n\n## Deals\n\nSam agreed the {CANARY} discount.\n"

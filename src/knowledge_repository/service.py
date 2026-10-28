@@ -60,6 +60,7 @@ def create(user_id: str) -> dict[str, Any]:
 
 
 def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
+    from src.knowledge_repository import capture
     from src.repositories import RequiresPostgresBackend
 
     lock = writer_lock(user_id)
@@ -69,8 +70,10 @@ def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
         size = storage.size_bytes(user_id) if storage.exists(user_id) else 0
         staged = storage.stage_erase(user_id)
         try:
+            capture.erase_notes(user_id)
             row_deleted = _repo().delete(user_id)
             _index_repo().clear(user_id)
+            capture.erase_notes(user_id)
         except RequiresPostgresBackend:
             row_deleted = False
         except Exception:

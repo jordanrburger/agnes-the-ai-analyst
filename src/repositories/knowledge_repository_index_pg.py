@@ -16,6 +16,7 @@ _FTS_CONFIG = "simple"
 _MAX_TERMS = 8
 _CANDIDATE_CAP = 2000
 _EMBED_DIM = 384
+DAILY_ACTION_ITEMS_PATTERN = r"(^|/)action-items(/|-[0-9]{4}-[0-9]{2}-[0-9]{2}[^/]*$)"
 
 
 def _terms(query: str) -> list[str]:
@@ -270,6 +271,33 @@ class KnowledgeRepositoryIndexPgRepository:
                 {"u": user_id},
             ).all()
         return [row.path for row in rows]
+
+    def capture_files(self, *, reader: RepositoryReader) -> list[dict[str, Any]]:
+        user_id = reader.require_capture()
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT path, blob_sha, commit_sha, kind, type, title, visibility, captured_blob_sha "
+                        "FROM knowledge_repository_files WHERE user_id = :u "
+                        "AND path !~ :daily ORDER BY path"
+                    ),
+                    {"u": user_id, "daily": DAILY_ACTION_ITEMS_PATTERN},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def mark_captured(self, user_id: str, path: str, blob_sha: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE knowledge_repository_files SET captured_blob_sha = :b "
+                    "WHERE user_id = :u AND path = :p AND blob_sha = :b"
+                ),
+                {"u": user_id, "p": path, "b": blob_sha},
+            )
 
     def relabel(self, user_id: str, labels: dict[str, dict[str, Any]], commit_sha: str) -> None:
         if not labels:

@@ -4829,6 +4829,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "past it can be taken by another place. Read on every acquire and renew."
             ),
         },
+        "capture_max_per_run": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Most personal notes one push may add from a person's repository, when notes from Personal "
+                "Knowledge Repositories are on (knowledge_repository_capture switch). Pages left over are read "
+                "after the next push or by the person's own backfill. Read on every capture run."
+            ),
+        },
     },
     "personal_agent": {
         "model": {

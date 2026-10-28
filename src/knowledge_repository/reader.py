@@ -5,6 +5,7 @@ from dataclasses import dataclass
 OWNER = "owner"
 SESSION = "session"
 INDEXER = "indexer"
+CAPTURE = "capture"
 METADATA = "metadata"
 
 
@@ -36,6 +37,12 @@ class RepositoryReader:
         return cls(kind=INDEXER, user_id=str(user_id))
 
     @classmethod
+    def capture(cls, user_id: str) -> RepositoryReader:
+        if not user_id:
+            raise ValueError("capture reads one owner's repository into that owner's memory")
+        return cls(kind=CAPTURE, user_id=str(user_id))
+
+    @classmethod
     def metadata(cls) -> RepositoryReader:
         return cls(kind=METADATA)
 
@@ -52,6 +59,11 @@ class RepositoryReader:
     def require_indexer(self) -> str:
         if self.kind != INDEXER or not self.user_id:
             raise ValueError("this repository read serves the index job only")
+        return self.user_id
+
+    def require_capture(self) -> str:
+        if self.kind != CAPTURE or not self.user_id:
+            raise ValueError("this repository read serves capture into its owner's personal memory only")
         return self.user_id
 
     def require_metadata(self) -> None:
