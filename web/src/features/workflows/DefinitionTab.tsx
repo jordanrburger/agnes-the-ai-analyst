@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   CodeBlock,
@@ -60,19 +60,20 @@ export function DefinitionTab({
   const [compare, setCompare] = useState<number | null>(null)
   const [extra, setExtra] = useState<WorkflowVersion[]>([])
   const [next, setNext] = useState<number | null | undefined>(undefined)
+  const generation = useRef(0)
   useEffect(() => {
+    generation.current += 1
     setExtra([])
     setNext(undefined)
   }, [show.active_activation_id])
   const nextBefore = next === undefined ? (show.versions_next_before ?? null) : next
-  const generation = show.active_activation_id ?? null
   const more = useMutation({
-    mutationFn: async (requestedFor: string | null) => ({
-      page: await client.show(show.artifact_id, null, nextBefore),
-      requestedFor,
-    }),
+    mutationFn: async () => {
+      const requestedFor = generation.current
+      return { page: await client.show(show.artifact_id, null, nextBefore), requestedFor }
+    },
     onSuccess: ({ page, requestedFor }) => {
-      if (requestedFor !== generation) return
+      if (requestedFor !== generation.current) return
       setExtra((current) => [...current, ...page.versions])
       setNext(page.versions_next_before ?? null)
     },
@@ -80,8 +81,8 @@ export function DefinitionTab({
   const [term, setTerm] = useState('')
   useEffect(() => {
     if (term !== '' && nextBefore !== null && !more.isPending && !more.isError)
-      more.mutate(generation)
-  }, [term, nextBefore, more, generation])
+      more.mutate()
+  }, [term, nextBefore, more])
   const versions = useMemo(() => {
     const seen = new Set<number>()
     return [...show.versions, ...extra].filter((v) => {
@@ -218,7 +219,7 @@ export function DefinitionTab({
                 variant="secondary"
                 size="small"
                 disabled={more.isPending}
-                onClick={() => more.mutate(generation)}
+                onClick={() => more.mutate()}
               >
                 {more.isPending ? 'Loading…' : 'Show older versions'}
               </Button>
