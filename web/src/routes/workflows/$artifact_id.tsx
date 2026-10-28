@@ -9,7 +9,7 @@ import {
   withDesigner,
 } from '../../features/workflows/designer'
 import { useDesignerShell } from '../../features/workflows/useDesignerShell'
-import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
+import { DEPUTIES_KEY, FORM_KEY, SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
 import { useRuns } from '../../features/workflows/useRuns'
 import { useRunNow } from '../../features/workflows/useRunNow'
@@ -114,9 +114,29 @@ function WorkflowRoute() {
   const controls = useWorkflowControls(api, show, state, role)
   const runNowAvailable =
     !query.isError && role === 'owner' && show?.active_version != null && state.kind === 'active'
+  const startsFromForm =
+    useQuery({
+      queryKey: FORM_KEY(id),
+      queryFn: () => client.form(id),
+      enabled: runNowAvailable,
+      retry: false,
+    }).data !== undefined
   const schedule = runsPage.data?.schedule
   const scheduleFact = schedule ? scheduleFactOf(schedule) : null
-  const runNowButton = (
+  const runNowButton = startsFromForm ? (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      <IconButton
+        variant={controls.canActivate ? 'secondary' : 'primary'}
+        label="Fill in the form"
+        onClick={() => void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form` })}
+      >
+        Start…
+      </IconButton>
+      <InfoTip label="About Start">
+        This workflow starts from a form. Fill it in to start a run with your rights.
+      </InfoTip>
+    </span>
+  ) : (
     <span className="tw:inline-flex tw:items-center tw:gap-1">
       <IconButton
         variant={controls.canActivate ? 'secondary' : 'primary'}

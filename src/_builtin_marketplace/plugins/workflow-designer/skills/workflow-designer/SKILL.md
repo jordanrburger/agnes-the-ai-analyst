@@ -78,7 +78,10 @@ validate it and continue as below.
 YAML or JSON. Keep it small.
 
 - `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
-  cron, `{webhook: true}` or `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
+  cron, `{webhook: true}`, `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`,
+  or `{form: {fields: {title: string, "level?": [low, high]}, by: [$bindings.person]}}`
+  to start from a form: flat shorthand fields only, and nobody in `by` may also be a
+  `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
