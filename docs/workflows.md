@@ -648,7 +648,7 @@ settlement do not read the switch, and a step whose call is in flight still obse
   number, never a literal and never taken from a step), `agent` (a `$bindings.<name>` of kind `agent`: who speaks, its
   voice and caller ID; its instructions are not used, only the brief), `questions` (1 to 5 texts of at most 300
   characters), `brief` (at most 2000 characters) and `language` (`cs` or `en`). The output: `call_id`, `outcome`
-  (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `failed`, `unknown`), `provider_status`, `summary`,
+  (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `declined`, `failed`, `unknown`), `reason` (only with `declined`: `not_now` or `refused`), `provider_status`, `summary`,
   `quotes` (each `speaker: callee`, `text`, `chunk_id`, `start`, `end`, `label: transcript quote`), `transcript_url`
   (nullable), `duration_s`, `processing_failed` and `placement_uncertain`. The provider status is kept apart from the
   conversational outcome. Everything in the output is untrusted content downstream, like any step output.
@@ -688,12 +688,28 @@ settlement do not read the switch, and a step whose call is in flight still obse
   workflow budget affords, enforced locally and with Twilio `TimeLimit`; the result has two minutes after the call
   ends, then a degraded result (`processing_failed: true`) is published. The `voice-call-sweep` job covers a missing
   SID, queued, ringing, active, hang-up pending and result pending calls.
-- Opening and scope: the opening is fixed and played by the telephone system itself (a TwiML `<Say>` in the call's
-  language, before the media stream starts), so no brief and no model can skip it; the model is told it was already
-  played. It says the caller is an AI assistant calling on behalf of the workflow owner and that a written transcript
-  is kept (no audio is recorded). The approved payload holds that exact text; the owner and agent names in it, and
-  the duration and cost limits, are pinned at the first plan of the step so a rename or a config change while the
-  approval is pending does not change the approved payload.
+- Opening and scope: the callee speaks first. The TwiML submitted with the call is a speech `<Gather>` (3 seconds,
+  `actionOnEmptyResult`) whose absolute https action is `/api/voice/twilio/outbound/opening?oc=<correlation>`. Twilio
+  signs that request like the status callback; the handler also checks the correlation, the dialled and caller
+  numbers, the direction and the account, and quarantines anything else with a hang-up answer. The answer is TwiML
+  played by the telephone system itself, so no brief and no model can skip it: "Haló, slyšíte mě?" / "Hello, can you
+  hear me?" only when `SpeechResult` is empty, then the approved disclosure, then `<Connect><Stream>` with the stream
+  token (stored under the correlation at placement; a repeated request returns the same answer and changes nothing)
+  and the parameters `heard` (the words, control characters removed, angle brackets escaped, 200 characters at most)
+  and `silent`. The disclosure says the caller is an AI assistant calling on behalf of the workflow owner, that a
+  written transcript is kept (no audio is recorded), and ends with the check question "Is now a good time for a short
+  call?". The approved payload holds that exact text, the effective voice (agent override, else `voice.default_voice`)
+  and its grammatical gender; the model instruction receives the stored text, never a re-rendering. Czech wording
+  follows the gender in `src/voice/gender.py` (female "asistentka", male "asistent", any other voice "systém"); the
+  `<Say>` voice stays `Google.cs-CZ-Wavenet-B` because Twilio has no male Czech voice. The owner and agent names, the
+  voice, and the duration and cost limits are pinned at the first plan of the step so a rename or a config change
+  while the approval is pending does not change the approved payload. The model gets no generation-triggering opening
+  turn: it listens. If nobody answers the check question, the session says one short repeat after about 6 seconds
+  and a goodbye after about 8 more, then ends the call (`ended` / `silence`). A payload without a pinned voice (an
+  approval made before this behaviour) keeps the earlier flow: the disclosure ends with "I have a few questions for
+  you" and the model starts with the first question.
+  A person who says it is not a good time or refuses gets the outcome `declined` (reason `not_now` or `refused`),
+  a completed attempt: no redial, no invented answers. Silence or a hang-up alone is never `declined`.
   The system instruction forbids payments, codes, PINs, transaction authorisation, binding commitments and
   substantive voicemail messages. The brief and questions are delimited data.
 - A call that finished but left no callee speech in the transcript is `unknown` with `processing_failed`, never

@@ -293,6 +293,7 @@ class TestTwilioWebhooksSmoke:
                 "/api/voice/twilio/status",
                 "/api/voice/twilio/extension",
                 "/api/voice/twilio/pin",
+                "/api/voice/twilio/outbound/opening",
             )
         ]
         if seeded_app_both["backend"] == "duckdb":
