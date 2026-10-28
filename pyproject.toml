@@ -33,7 +33,7 @@ dependencies = [
     # app/api/cowork_bundle.py imports it directly to ship cacert.pem inside the
     # Cowork ZIP so the pure-stdlib mcp_server.py/agnes.py verify TLS on Macs
     # whose Python lacks a usable system CA store (CERTIFICATE_VERIFY_FAILED).
-    "certifi>=2024.2.2",
+    "certifi>=2026.10.18",
     # CLI
     "typer>=0.12.0",
     "rich>=13.0.0",
@@ -93,7 +93,7 @@ dependencies = [
     # (resize + WebP encode). The serving code lives in `app/web/cover_files.py`
     # and `src/images/`. Pillow was marked test-only when the vision ingest
     # path never imported PIL; it now generates production assets.
-    "pillow>=10.0.0",
+    "pillow>=13.0.0",
     # PEP 440 comparison for `agnes self-upgrade`. The CLI compares the
     # server's wheel version against its own, and CI stamps a LOCAL segment
     # onto every published wheel — so this is core, not optional: without it
@@ -163,7 +163,7 @@ server = [
     # Data processing — pandas (admin exports, profiling) and pypdf (Collections
     # document ingestion). pyarrow/numpy are core — see [project].dependencies.
     "pandas>=2.0.0",
-    "pypdf>=6.15.0",
+    "pypdf>=6.21.2",
     # SQL parsing — server-side WHERE validator for /api/v2/scan (app/api/where_validator.py)
     # Minimum 30.x — older versions had walk() yielding (node, parent, key)
     # tuples instead of expression nodes, which would silently bypass the
@@ -298,7 +298,7 @@ docling = [
     # imported lazily (guarded). Without it, .docx/.pptx go through
     # markitdown from the `extraction` extra below; a build with neither
     # rejects them with a reason naming both.
-    "docling>=2.0",
+    "docling>=2.132.0",
     "torchvision>=0.21",
 ]
 slack-socket = [
@@ -311,7 +311,7 @@ slack-socket = [
     # services/slack_bot/socket_mode_client.py) needs aiohttp at runtime;
     # slack_sdk does NOT pull it in, so Socket Mode fail-closed with
     # `ModuleNotFoundError: No module named 'aiohttp'` until it is declared here.
-    "aiohttp>=3.14.3",
+    "aiohttp>=3.14.4",
 ]
 telegram = [
     # services/telegram_bot/test_report.py::generate_test_report — imported at
@@ -398,7 +398,7 @@ dev = [
     # above (mirrored here so `.[dev]` — what CI installs — pulls it in
     # too; see the matching entry in `[tool.uv] dev-dependencies` below).
     "boto3>=1.34",
-    "aiohttp>=3.14.3",
+    "aiohttp>=3.14.4",
     # mypy — required, not optional tooling: tests/test_exhaustiveness_gate.py
     # runs it over the typed core (scripts/typecheck-core.sh) so that
     # `typing.assert_never` blocks a dropped dispatch arm in CI instead of
@@ -506,7 +506,7 @@ dev-dependencies = [
     "pixeltable-pgserver>=0.5.1",
     "fakeredis>=2.20",
     "boto3>=1.34",
-    "aiohttp>=3.14.3",
+    "aiohttp>=3.14.4",
     # Mirrors the dev extra above for the same reason: a `uv sync` venv must
     # also carry the ruff the post-edit hook expects (#2295).
     "ruff==0.16.8",
