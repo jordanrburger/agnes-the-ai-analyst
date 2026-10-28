@@ -646,6 +646,7 @@ def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_
         artifacts_service=svc,
     )
     _activate(saved, version=2, expect_current=activation["id"])
+    real_active = engine_runs._active
     monkeypatch.setattr(engine_runs, "_active", lambda artifact_id: activation)
     with pytest.raises(engine_runs.RunRefused) as raced:
         start(replay_run_id=source["id"], expected_activation_id=activation["id"])
@@ -654,7 +655,7 @@ def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_
         start(replay_run_id=source["id"])
     assert unguarded.value.code == "activation_inactive"
 
-    monkeypatch.undo()
+    monkeypatch.setattr(engine_runs, "_active", real_active)
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE workflow_activations SET authority_epoch = authority_epoch + 7 WHERE id = :id"),
