@@ -1,0 +1,275 @@
+import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import {
+  ConfirmAction,
+  CopyValue,
+  FactList,
+  ResultDialog,
+  StateView,
+  Timestamp,
+  type Fact,
+} from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
+import { toast } from '../../patterns/toast'
+import { workflowsApi } from './api'
+import { workflowError } from './errors'
+import { WEBHOOK_TRIGGER_KEY } from './keys'
+import type { WebhookProvider, WebhookTrigger, WorkflowShow } from './types'
+
+const PROVIDERS: { value: WebhookProvider; label: string }[] = [
+  { value: 'agnes', label: 'Standard signature (a secret is made for you)' },
+  { value: 'github', label: 'GitHub webhook (your GitHub secret)' },
+  { value: 'linear', label: 'Linear webhook (your Linear secret)' },
+]
+
+const PROVIDER_WORDS: Record<string, string> = {
+  agnes: 'Standard signature',
+  github: 'GitHub',
+  linear: 'Linear',
+}
+
+export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: WorkflowShow }) {
+  const client = useMemo(() => workflowsApi(api), [api])
+  const queryClient = useQueryClient()
+  const id = show.artifact_id
+  const trigger = useQuery({
+    queryKey: WEBHOOK_TRIGGER_KEY(id),
+    queryFn: () => client.webhookTrigger(id),
+    retry: false,
+  })
+  const [arming, setArming] = useState(false)
+  const [rotating, setRotating] = useState(false)
+  const [disarming, setDisarming] = useState(false)
+  const [provider, setProvider] = useState<WebhookProvider>('agnes')
+  const [senderSecret, setSenderSecret] = useState('')
+  const [secret, setSecret] = useState<string | null>(null)
+  const [fireUrl, setFireUrl] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | undefined>()
+
+  const data: WebhookTrigger | undefined = trigger.data
+  const armed = data?.armed === true
+  const ownSecret = (armed ? data?.provider : provider) !== 'agnes'
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: WEBHOOK_TRIGGER_KEY(id) })
+  const reset = () => {
+    setSenderSecret('')
+    setProblem(undefined)
+  }
+  const fail = (error: unknown) => setProblem(workflowError(error))
+  const shown = (result: { secret?: string | null; fire_url?: string | null }) => {
+    setFireUrl(result.fire_url ?? null)
+    if (result.secret) setSecret(result.secret)
+    else toast.success('Webhook trigger saved')
+  }
+
+  const arm = useMutation({
+    mutationFn: () =>
+      client.armWebhookTrigger(id, provider, provider === 'agnes' ? null : senderSecret.trim()),
+    onSuccess: (result) => {
+      setArming(false)
+      reset()
+      shown(result)
+      return refresh()
+    },
+    onError: fail,
+  })
+  const rotate = useMutation({
+    mutationFn: () => client.rotateWebhookTriggerSecret(id, ownSecret ? senderSecret.trim() : null),
+    onSuccess: (result) => {
+      setRotating(false)
+      reset()
+      shown(result)
+      return refresh()
+    },
+    onError: fail,
+  })
+  const disarm = useMutation({
+    mutationFn: () => client.disarmWebhookTrigger(id),
+    onSuccess: () => {
+      setDisarming(false)
+      reset()
+      toast.success('Webhook trigger turned off')
+      return refresh()
+    },
+    onError: fail,
+  })
+
+  if (!trigger.isPending && !trigger.isError && !armed && data?.declared !== true) return null
+
+  const facts: Fact[] =
+    data && armed
+      ? [
+          { label: 'Address', value: data.fire_url ?? '' },
+          { label: 'Signed by', value: PROVIDER_WORDS[data.provider ?? ''] ?? data.provider ?? '' },
+          {
+            label: 'Limits',
+            value: `${data.rate_limit_per_hour} calls an hour, ${data.max_concurrent_runs} open runs`,
+          },
+          { label: 'Turned on', value: <Timestamp value={data.armed_at} empty="Unknown" /> },
+          {
+            label: 'Last call',
+            value: <Timestamp value={data.last_delivery_at} empty="None yet" />,
+          },
+          {
+            label: 'Last 24 hours',
+            value: `${data.accepted_24h} started, ${data.ignored_24h} ignored, ${data.rate_limited_24h} over the limit, ${data.rejected_24h} refused`,
+          },
+        ]
+      : []
+
+  const secretField = (
+    <FormGroup>
+      <Label htmlFor="workflow-webhook-trigger-secret">Your sender's signing secret</Label>
+      <TextInput
+        id="workflow-webhook-trigger-secret"
+        type="password"
+        autoComplete="off"
+        value={senderSecret}
+        onValueChange={setSenderSecret}
+      />
+    </FormGroup>
+  )
+
+  return (
+    <SectionCard
+      id="workflow-webhook-trigger"
+      title="Start from another system"
+      description="A signed HTTP call starts a live run with your rights. The call's body becomes the run's input, handed to agents as content, never as instructions."
+      actions={
+        armed ? (
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => {
+                reset()
+                setRotating(true)
+              }}
+            >
+              New secret…
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => {
+                reset()
+                setDisarming(true)
+              }}
+            >
+              Turn off…
+            </Button>
+          </>
+        ) : data?.declared ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            onClick={() => {
+              reset()
+              setArming(true)
+            }}
+          >
+            Turn on…
+          </Button>
+        ) : undefined
+      }
+    >
+      {trigger.isPending ? (
+        <StateView state="loading" size="inline" message="Loading…" />
+      ) : trigger.isError ? (
+        <StateView state="failed" size="inline" message={workflowError(trigger.error)} />
+      ) : armed ? (
+        <FactList facts={facts} layout="properties" label="Start from another system" />
+      ) : (
+        <StateView
+          state="empty"
+          size="inline"
+          message="The workflow declares a webhook start, but it is off. Turn it on to get its address and secret."
+        />
+      )}
+      <ConfirmAction
+        open={arming}
+        title="Turn on the webhook start?"
+        body="You get the address to call and, for a standard signature, a signing secret shown once."
+        confirmLabel="Turn on"
+        busyLabel="Turning on…"
+        busy={arm.isPending}
+        confirmDisabled={provider !== 'agnes' && senderSecret.trim() === ''}
+        tone="primary"
+        error={problem}
+        onCancel={() => {
+          setArming(false)
+          reset()
+        }}
+        onConfirm={() => arm.mutate()}
+      >
+        <FormGroup>
+          <Label htmlFor="workflow-webhook-trigger-provider">Who signs the calls</Label>
+          <Select
+            id="workflow-webhook-trigger-provider"
+            items={PROVIDERS}
+            value={provider}
+            onValueChange={(value) => setProvider(value as WebhookProvider)}
+          />
+        </FormGroup>
+        {provider !== 'agnes' && secretField}
+      </ConfirmAction>
+      <ConfirmAction
+        open={rotating}
+        title="Replace the secret?"
+        body={
+          ownSecret
+            ? 'Enter the new secret your sender uses. The old one stops working at once.'
+            : 'The old secret stops working at once. Update the sender with the new one.'
+        }
+        confirmLabel="Replace secret"
+        busyLabel="Working…"
+        busy={rotate.isPending}
+        confirmDisabled={ownSecret && senderSecret.trim() === ''}
+        tone="danger"
+        error={problem}
+        onCancel={() => {
+          setRotating(false)
+          reset()
+        }}
+        onConfirm={() => rotate.mutate()}
+      >
+        {ownSecret && secretField}
+      </ConfirmAction>
+      <ConfirmAction
+        open={disarming}
+        title="Turn off the webhook start?"
+        body="Calls are refused from now on. Runs already started continue. Turning it on again makes a new secret."
+        confirmLabel="Turn off"
+        busyLabel="Turning off…"
+        busy={disarm.isPending}
+        tone="danger"
+        error={problem}
+        onCancel={() => {
+          setDisarming(false)
+          reset()
+        }}
+        onConfirm={() => disarm.mutate()}
+      />
+      {secret !== null && (
+        <ResultDialog
+          title="Your signing secret"
+          onClose={() => {
+            setSecret(null)
+            setFireUrl(null)
+          }}
+        >
+          <p className="tw:m-0 tw:text-sm">
+            Copy it now. It is shown only once. Sign each call with it as the user guide shows.
+          </p>
+          {fireUrl && <CopyValue label="Address" value={fireUrl} />}
+          <CopyValue label="Signing secret" value={secret} secret />
+        </ResultDialog>
+      )}
+    </SectionCard>
+  )
+}

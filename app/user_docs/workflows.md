@@ -150,7 +150,7 @@ Delivery is at least once: a failed delivery is tried again up to eight times wi
 
 ## Start a workflow from another system
 
-A workflow that says `trigger: {webhook: true}` can be started by a signed HTTP call from another system. Only the owner turns it on, from a signed-in session: `agnes workflow webhook-trigger arm WORKFLOW` (or `PUT /api/workflows/ID/webhook-trigger`). You get the URL and a signing secret once; copy it then. `rotate` makes a new secret, `disarm` stops accepting calls, and `show` tells what arrived in the last 24 hours. Activating the workflow never turns it on, and handing the workflow over turns it off: the new owner arms it again.
+A workflow that says `trigger: {webhook: true}` can be started by a signed HTTP call from another system. Only the owner turns it on, in the workflow's **Settings** tab under **Start from another system** → **Turn on…**. You get the address and a signing secret once; copy them then. **New secret…** replaces the secret, **Turn off…** stops accepting calls, and the section shows what arrived in the last 24 hours. Turning it on or off and making a new secret need a signed-in browser session, so `agnes workflow webhook-trigger arm`, `rotate` and `disarm` are refused with a personal access token; `agnes workflow webhook-trigger show` works from the CLI. Activating the workflow never turns it on, and handing the workflow over turns it off: the new owner arms it again.
 
 Sign the call the {{ brand }} way: compute `HMAC-SHA256` over the timestamp, a dot and the raw body, and send it as `sha256=` plus the hex digest.
 
@@ -162,7 +162,7 @@ curl -X POST "$URL" -H "x-agnes-timestamp: $TS" -H "x-agnes-signature: sha256=$S
   -H "content-type: application/json" --data "$BODY"
 ```
 
-`arm --provider github` or `--provider linear` accepts those senders' own signatures instead, with the sender's secret read from stdin by `--secret-stdin`.
+Under **Who signs the calls**, choose GitHub or Linear to accept those senders' own signatures instead, and paste the secret the sender already uses.
 
 The body must be a JSON object of at most 256 KB and 20 levels deep. It becomes the run's input, `$run.input`, and is handed to agent steps as content to work on, never as instructions. The call answers `202` with `{"status": "accepted", "run_id": ...}`. The run starts live with the owner's rights, and nobody is its initiator.
 

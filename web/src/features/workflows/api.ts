@@ -4,6 +4,9 @@ import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
 import type {
   EventWebhook,
   EventWebhookSecret,
+  WebhookProvider,
+  WebhookTrigger,
+  WebhookTriggerSecret,
   WorkflowActivation,
   WorkflowConsent,
   WorkflowDeputies,
@@ -167,6 +170,36 @@ export function workflowsApi(api: ApiClient) {
     reenableEventWebhook: (id: string): Promise<EventWebhook> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/event-webhook/reenable', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
+    webhookTrigger: (id: string): Promise<WebhookTrigger> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/webhook-trigger', {
+          params: { path: { artifact_id: id } },
+        }),
+      ),
+    armWebhookTrigger: (
+      id: string,
+      provider: WebhookProvider,
+      secret: string | null,
+    ): Promise<WebhookTriggerSecret> =>
+      unwrap(
+        api.PUT('/api/workflows/{artifact_id}/webhook-trigger', {
+          params: { path: { artifact_id: id } },
+          body: { provider, secret },
+        }),
+      ),
+    rotateWebhookTriggerSecret: (id: string, secret: string | null): Promise<WebhookTriggerSecret> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/webhook-trigger/rotate-secret', {
+          params: { path: { artifact_id: id } },
+          body: { secret },
+        }),
+      ),
+    disarmWebhookTrigger: (id: string) =>
+      unwrap(
+        api.DELETE('/api/workflows/{artifact_id}/webhook-trigger', {
           params: { path: { artifact_id: id } },
         }),
       ),
