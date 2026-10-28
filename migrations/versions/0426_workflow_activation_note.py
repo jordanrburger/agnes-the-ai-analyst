@@ -1,7 +1,7 @@
 """A note recorded with every workflow activation
 
-Revision ID: 0425_workflow_activation_note
-Revises: 0424_workflow_jira_trigger
+Revision ID: 0426_workflow_activation_note
+Revises: 0425_cant_answer_reports
 Create Date: 2026-10-28
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0425_workflow_activation_note"
-down_revision: str | Sequence[str] | None = "0424_workflow_jira_trigger"
+revision: str = "0426_workflow_activation_note"
+down_revision: str | Sequence[str] | None = "0425_cant_answer_reports"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
