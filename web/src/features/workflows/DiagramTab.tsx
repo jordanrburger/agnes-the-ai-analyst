@@ -81,6 +81,7 @@ export function DiagramTab({
   >
   const fromUrl = typeof search.run === 'string' && search.run !== ''
   const [selected, setSelected] = useState<string | null>(null)
+  const [chosenRun, setChosenRun] = useState<string | null>(null)
   const open = useCallback(
     (stepId: string) => {
       const path = model?.info.get(stepId)?.path
@@ -95,6 +96,7 @@ export function DiagramTab({
       setPick({ version: next, basis })
       setSelected(null)
       if (!dropRun) return
+      setChosenRun(null)
       const { pathname, searchStr } = router.state.location
       const params = new URLSearchParams(searchStr)
       if (!params.has('run')) return
@@ -202,6 +204,8 @@ export function DiagramTab({
               plainSelected={selected}
               onPlainOpen={open}
               onShowVersion={(next) => choose(next, false)}
+              chosen={chosenRun}
+              onChoose={setChosenRun}
             />
           ) : (
             <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>

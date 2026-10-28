@@ -1,6 +1,6 @@
 import { Button, Checkbox, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -83,8 +83,11 @@ export function useWorkflowControls(
   const [target, setTarget] = useState<number | null>(null)
   const [note, setNote] = useState('')
   const [refused, setRefused] = useState<WorkflowCheck[]>([])
-  const [refusedAt, setRefusedAt] = useState(0)
-  const [probing, setProbing] = useState(false)
+  const [needsRecheck, setNeedsRecheck] = useState(false)
+  const [probeReport, setProbeReport] = useState<WorkflowReadiness | null>(null)
+  const [rechecking, setRechecking] = useState(false)
+  const [recheckError, setRecheckError] = useState<string | undefined>()
+  const generation = useRef(0)
   const [baselineChanged, setBaselineChanged] = useState(false)
   const [seenBaseline, setSeenBaseline] = useState<string | null | undefined>(undefined)
   const latest = show?.versions[0]?.version_number ?? show?.version?.version_number ?? null
@@ -99,18 +102,6 @@ export function useWorkflowControls(
     queryFn: () => client.readiness(id, false, target),
     enabled: activating && id !== '' && target !== null,
   })
-  const dialogProbe = useQuery({
-    queryKey: READINESS_KEY(id, true, target),
-    queryFn: () => client.readiness(id, true, target),
-    enabled: activating && probing && id !== '' && target !== null,
-    retry: false,
-  })
-  const freshAt = Math.max(dialogReadiness.dataUpdatedAt, probing ? dialogProbe.dataUpdatedAt : 0)
-  useEffect(() => {
-    if (refused.length === 0 || freshAt <= refusedAt) return
-    setRefused([])
-    setProblem(undefined)
-  }, [freshAt, refused, refusedAt])
   const baseline = dialogReadiness.data
     ? (dialogReadiness.data.current_activation_id ?? null)
     : undefined
@@ -125,7 +116,7 @@ export function useWorkflowControls(
   }, [baseline, seenBaseline])
   const required = disclosuresOf(dialogReadiness.data)
   const changes = dialogReadiness.data?.changes
-  const judged = probing && dialogProbe.data ? dialogProbe.data : dialogReadiness.data
+  const judged = probeReport ?? dialogReadiness.data
   const dialogBlocking = (judged?.checks ?? []).filter(isBlocking)
   const shownBlockers = refused.length > 0 ? refused : dialogBlocking
   const blockingCount = readiness.data?.blocking_count ?? 0
@@ -164,8 +155,7 @@ export function useWorkflowControls(
       setNote('')
       setSeenBaseline(undefined)
       setProblem(undefined)
-      setRefused([])
-      setProbing(false)
+      resetRecovery()
       setBaselineChanged(false)
       toast.success(`Version ${result.version_number} is active`)
       return refresh()
@@ -173,7 +163,7 @@ export function useWorkflowControls(
     onError: (error: unknown, request) => {
       const blockers = notReadyBlockers(error)
       setRefused(blockers)
-      setRefusedAt(Date.now())
+      if (isNotReady(error)) setNeedsRecheck(true)
       setProblem(
         blockers.length > 0
           ? `Activation was refused: ${checksNeedAttention(blockers.length)}.`
@@ -238,32 +228,55 @@ export function useWorkflowControls(
         ? 'already active'
         : undefined
 
+  const resetRecovery = () => {
+    generation.current += 1
+    setRefused([])
+    setNeedsRecheck(false)
+    setProbeReport(null)
+    setRechecking(false)
+    setRecheckError(undefined)
+  }
+
   const open = (version?: number) => {
     setTarget(version ?? latest)
     setSeenBaseline(undefined)
     setNote('')
     setAcknowledged(new Set())
     setProblem(undefined)
-    setRefused([])
-    setProbing(false)
+    resetRecovery()
     setBaselineChanged(false)
     setActivating(true)
   }
   const close = () => {
     setActivating(false)
     setProblem(undefined)
-    setRefused([])
-    setProbing(false)
+    resetRecovery()
     setBaselineChanged(false)
     setAcknowledged(new Set())
     setNote('')
     setSeenBaseline(undefined)
   }
   const checkAgain = () => {
-    setRefused([])
-    setProblem(undefined)
-    setProbing(true)
-    void queryClient.invalidateQueries({ queryKey: READINESS_ALL(id) })
+    generation.current += 1
+    const mine = generation.current
+    setRechecking(true)
+    setRecheckError(undefined)
+    void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false, target) })
+    void client
+      .readiness(id, true, target)
+      .then((report) => {
+        if (generation.current !== mine) return
+        setProbeReport(report)
+        setRefused([])
+        setProblem(undefined)
+        setNeedsRecheck(false)
+        setRechecking(false)
+      })
+      .catch((error: unknown) => {
+        if (generation.current !== mine) return
+        setRecheckError(workflowError(error))
+        setRechecking(false)
+      })
   }
   const noteId = `workflow-activation-note-${id}`
   const dialogs = (
@@ -282,15 +295,16 @@ export function useWorkflowControls(
         confirmDisabled={
           !dialogReadiness.isSuccess ||
           dialogReadiness.isFetching ||
-          dialogProbe.isFetching ||
+          rechecking ||
+          needsRecheck ||
           shownBlockers.length > 0 ||
           !allAcknowledged ||
           !noteValid
         }
         tone="primary"
         error={
+          recheckError ??
           problem ??
-          (dialogProbe.isError ? workflowError(dialogProbe.error) : undefined) ??
           (dialogReadiness.isError ? workflowError(dialogReadiness.error) : undefined)
         }
         onCancel={close}
@@ -309,10 +323,16 @@ export function useWorkflowControls(
             cleared; read the changes below and confirm again.
           </Note>
         )}
-        {(shownBlockers.length > 0 || problem !== undefined) && (
+        {(shownBlockers.length > 0 || problem !== undefined || needsRecheck) && (
           <div>
-            <Button type="button" variant="secondary" size="small" onClick={checkAgain}>
-              Check again
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={rechecking}
+              onClick={checkAgain}
+            >
+              {rechecking ? 'Checking…' : 'Check again'}
             </Button>
           </div>
         )}

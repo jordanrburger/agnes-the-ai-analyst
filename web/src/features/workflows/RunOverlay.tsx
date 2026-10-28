@@ -159,6 +159,8 @@ export function RunOverlayDiagram({
   plainSelected,
   onPlainOpen,
   onShowVersion,
+  chosen,
+  onChoose,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -167,6 +169,8 @@ export function RunOverlayDiagram({
   plainSelected: string | null
   onPlainOpen: (id: string) => void
   onShowVersion: (version: number) => void
+  chosen: string | null
+  onChoose: (run: string | null) => void
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
@@ -177,7 +181,6 @@ export function RunOverlayDiagram({
     unknown
   >
   const fromUrl = typeof search.run === 'string' && search.run !== '' ? search.run : null
-  const [chosen, setChosen] = useState<string | null>(null)
   const [forbidden, setForbidden] = useState<ReadonlySet<string>>(() => new Set())
   const [opened, setOpened] = useState<string | null>(null)
   const runs = useRuns(client, id, show.can_manage === true)
@@ -265,7 +268,7 @@ export function RunOverlayDiagram({
             ]}
             value={runId ?? NO_RUN}
             onValueChange={(value) => {
-              setChosen(value)
+              onChoose(value)
               setOpened(null)
             }}
           />

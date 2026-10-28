@@ -217,6 +217,17 @@ def test_the_runs_summary_is_for_editors_validates_its_window_and_is_gone_with_t
 
 
 @pytest.mark.pg_only
+def test_the_runs_list_bounds_the_version_filter(state_backend, seeded_app_both, switch):
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()
+    path = f"/api/workflows/{wf['artifact_id']}/runs"
+    for bad in ("0", "2147483648"):
+        assert c.get(f"{path}?definition_version={bad}", headers=owner).status_code == 422, bad
+    ok = c.get(f"{path}?definition_version=2147483647", headers=owner)
+    assert ok.status_code == 200 and ok.json()["data"] == []
+
+
+@pytest.mark.pg_only
 def test_a_summary_that_hits_the_statement_timeout_is_a_503_and_other_errors_are_not(
     state_backend, seeded_app_both, switch, monkeypatch
 ):

@@ -334,7 +334,7 @@ def list_runs(
         description="A run id: only runs older than it. An id that is not this workflow's returns no runs.",
     ),
     definition_version: int | None = Query(
-        default=None, ge=1, description="Only runs whose activation ran this saved version."
+        default=None, ge=1, le=2147483647, description="Only runs whose activation ran this saved version."
     ),
     flt: RunFilter = Depends(),
     ctx: Any = Depends(_require_manage),
