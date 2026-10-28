@@ -20,21 +20,28 @@ describe('formStart', () => {
       ['title', 'multiline'],
       ['level', 'select'],
       ['count', 'number'],
-      ['urgent', 'toggle'],
+      ['urgent', 'select'],
     ])
-    expect(formValues(SCHEMA)).toEqual({ title: '', level: '', count: null, urgent: false })
+    expect(formValues(SCHEMA)).toEqual({ title: '', level: '', count: null, urgent: '' })
   })
 
   it('sends only what was answered and refuses what the form would refuse', () => {
-    expect(formAnswers(SCHEMA, { title: 'Laptop', level: '', count: 2, urgent: true })).toEqual({
+    expect(formAnswers(SCHEMA, { title: 'Laptop', level: '', count: 2, urgent: 'yes' })).toEqual({
       title: 'Laptop',
       count: 2,
       urgent: true,
     })
-    expect(() =>
-      formAnswers(SCHEMA, { title: ' ', level: '', count: null, urgent: false }),
-    ).toThrow('needs an answer')
-    expect(() => formAnswers(SCHEMA, { title: 'x', level: '', count: 1.5, urgent: false })).toThrow(
+    expect(formAnswers(SCHEMA, { title: 'Laptop', level: '', count: null, urgent: 'no' })).toEqual({
+      title: 'Laptop',
+      urgent: false,
+    })
+    expect(formAnswers(SCHEMA, { title: 'Laptop', level: '', count: null, urgent: '' })).toEqual({
+      title: 'Laptop',
+    })
+    expect(() => formAnswers(SCHEMA, { title: ' ', level: '', count: null, urgent: '' })).toThrow(
+      'needs an answer',
+    )
+    expect(() => formAnswers(SCHEMA, { title: 'x', level: '', count: 1.5, urgent: '' })).toThrow(
       'whole number',
     )
   })

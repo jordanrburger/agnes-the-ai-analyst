@@ -133,3 +133,22 @@ def test_only_approvals_of_real_steps_name_an_approver():
         ],
     }
     assert form_rules.approver_bindings(definition) == {"bob", "carol", "dave"}
+
+
+def test_a_choice_that_could_never_be_submitted_is_refused_in_the_definition():
+    for word in ("bad\x00word", "line\nbreak", "lone\ud800"):
+        definition = copy.deepcopy(BASE)
+        definition["trigger"]["form"]["fields"] = {"choice": ["fine", word]}
+        assert "invalid_trigger" in _codes(definition), word
+
+
+def test_a_service_account_or_system_identity_cannot_use_a_form():
+    from fastapi import HTTPException
+
+    from app.api.workflow_forms import _person
+
+    assert _person({"id": "u1", "kind": "human"}) == "u1"
+    for kind in ("service", "system"):
+        with pytest.raises(HTTPException) as refused:
+            _person({"id": "u2", "kind": kind})
+        assert refused.value.status_code == 403

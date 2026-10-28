@@ -87,6 +87,12 @@ def _looks_like_json_schema(fields: dict[str, Any]) -> bool:
     return fields.get("type") in ("object", "array") or isinstance(fields.get("properties"), dict) or "$ref" in fields
 
 
+def _unsubmittable(text: str) -> bool:
+    from app.api.workflow_triggers import payload_problem
+
+    return payload_problem(text) is not None or any(ord(c) < 32 or ord(c) == 127 for c in text)
+
+
 def compile_fields(fields: Any) -> tuple[dict[str, Any] | None, list[tuple[str, str]]]:
     if not isinstance(fields, dict) or not fields:
         return None, [("trigger.form.fields", "a form has fields: a map of field name to type")]
@@ -124,6 +130,9 @@ def compile_fields(fields: Any) -> tuple[dict[str, Any] | None, list[tuple[str, 
             continue
         if "enum" in compiled and any(len(option) > MAX_STRING_CHARS for option in compiled["enum"]):
             problems.append((path, f"a list of allowed words has words of at most {MAX_STRING_CHARS} characters"))
+            continue
+        if "enum" in compiled and any(_unsubmittable(option) for option in compiled["enum"]):
+            problems.append((path, "a list of allowed words has a word with a control character or invalid text"))
             continue
         if compiled["type"] == "string" and "enum" not in compiled:
             compiled["maxLength"] = MAX_STRING_CHARS

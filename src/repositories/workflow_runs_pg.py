@@ -243,9 +243,16 @@ class WorkflowRunsPgRepository:
             pinned = (active["pins"] or {}).get("form") or {}
             if pinned.get("schema_digest") != schema_digest:
                 raise FormChanged("the form changed; reload it and submit again")
-            submitting = conn.execute(sa.text("SELECT active FROM users WHERE id = :id"), {"id": user_id}).scalar()
-            if submitting is not True or (
-                user_id != active["owner_user_id"] and user_id not in (pinned.get("submitter_user_ids") or [])
+            submitting = (
+                conn.execute(sa.text("SELECT active, kind FROM users WHERE id = :id"), {"id": user_id})
+                .mappings()
+                .first()
+            )
+            if (
+                submitting is None
+                or submitting["active"] is not True
+                or submitting["kind"] != "human"
+                or (user_id != active["owner_user_id"] and user_id not in (pinned.get("submitter_user_ids") or []))
             ):
                 raise FormNotAvailable("no such form")
             earlier = (

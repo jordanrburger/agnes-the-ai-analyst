@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any, Literal
 
+from src.service_accounts import is_person
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
 from src.workflows import form as form_rules
@@ -418,7 +419,7 @@ def _form_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any],
     for name in form_rules.submitter_bindings(spec):
         email = (bindings.get(name) or {}).get("person")
         person = rights.user_by_email(email) if isinstance(email, str) else None
-        if person is None or not rights.user_is_active(person["id"]):
+        if person is None or not rights.user_is_active(person["id"]) or not is_person(person):
             run.red(
                 "form_submitter", f"{email} may submit the form but is not an active person", path="trigger.form.by"
             )

@@ -32,7 +32,22 @@ export function formFields(schema: Record<string, unknown>): FormField[] {
         options: isRequired ? options : [{ value: '', label: 'Not answered' }, ...options],
       }
     }
-    if (spec.type === 'boolean') return { kind: 'toggle', name, label: humanise(name) }
+    if (spec.type === 'boolean' && isRequired) {
+      return { kind: 'toggle', name, label: humanise(name) }
+    }
+    if (spec.type === 'boolean') {
+      return {
+        kind: 'select',
+        name,
+        label,
+        required: false,
+        options: [
+          { value: '', label: 'Not answered' },
+          { value: 'yes', label: 'Yes' },
+          { value: 'no', label: 'No' },
+        ],
+      }
+    }
     if (spec.type === 'integer' || spec.type === 'number') {
       return { kind: 'number', name, label, required: isRequired }
     }
@@ -51,7 +66,9 @@ export function formValues(schema: Record<string, unknown>): FormValues {
   const typed = schema as FormSchema
   return Object.fromEntries(
     Object.entries(typed.properties ?? {}).map(([name, spec]): [string, FormValue] => {
-      if (spec.type === 'boolean' && !Array.isArray(spec.enum)) return [name, false]
+      if (spec.type === 'boolean' && !Array.isArray(spec.enum)) {
+        return [name, (typed.required ?? []).includes(name) ? false : '']
+      }
       if ((spec.type === 'integer' || spec.type === 'number') && !Array.isArray(spec.enum)) {
         return [name, null]
       }
@@ -71,7 +88,11 @@ export function formAnswers(
     const raw = values[name]
     const label = humanise(name)
     if (spec.type === 'boolean' && !Array.isArray(spec.enum)) {
-      answers[name] = raw === true
+      if (required.has(name)) {
+        answers[name] = raw === true
+      } else if (raw === 'yes' || raw === 'no') {
+        answers[name] = raw === 'yes'
+      }
     } else if ((spec.type === 'integer' || spec.type === 'number') && !Array.isArray(spec.enum)) {
       if (raw === null || raw === undefined || raw === '') {
         if (required.has(name)) throw new Error(`${label} needs an answer.`)
