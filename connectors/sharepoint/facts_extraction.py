@@ -135,6 +135,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
+from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
 
 logger = logging.getLogger(__name__)
 
@@ -2009,57 +2010,6 @@ def _ontology_models() -> List[Dict[str, Any]]:
     return out
 
 
-def render_ontology(models: Sequence[Dict[str, Any]]) -> str:
-    """The ontology as the prompt sees it: entity types with their
-    attributes, relationship types with their endpoints, and any guidance
-    the translation folded into ``ai_context``.
-
-    Deliberately a rendering of the STORED document rather than a copy of
-    the producer's ``ontology.yaml``: the document is the owner (see
-    CLAUDE.md, "Semantic layer"), so an ontology edited in the builder
-    changes the next extraction pass without a code change.
-    """
-    lines: List[str] = []
-    for entry in models:
-        model = entry["model"]
-        lines.append(f"# ontology: {model.get('name') or entry.get('name') or 'ontology'}")
-        lines.append("")
-        lines.append("entity types:")
-        for dataset in model.get("datasets") or []:
-            if not isinstance(dataset, dict):
-                continue
-            if not str(dataset.get("source") or "").startswith("ontology_node_type:"):
-                continue
-            name = dataset.get("name")
-            description = (dataset.get("description") or "").strip()
-            lines.append(f"  - {name}" + (f": {description}" if description else ""))
-            attrs = [f.get("name") for f in (dataset.get("fields") or []) if isinstance(f, dict) and f.get("name")]
-            if attrs:
-                lines.append(f"      attrs: {', '.join(str(a) for a in attrs)}")
-        relationships = model.get("relationships") or []
-        if relationships:
-            lines.append("")
-            lines.append("relationship types:")
-            for rel in relationships:
-                if not isinstance(rel, dict):
-                    continue
-                line = f"  - {rel.get('name')}: {rel.get('from', '?')} -> {rel.get('to', '?')}"
-                note = (rel.get("ai_context") or "").strip()
-                if note:
-                    line += f" — {note}"
-                lines.append(line)
-        instructions = ((model.get("ai_context") or {}) if isinstance(model.get("ai_context"), dict) else {}).get(
-            "instructions"
-        )
-        if instructions:
-            lines.append("")
-            lines.append("conventions and rules:")
-            for raw_line in str(instructions).splitlines():
-                lines.append(f"  {raw_line}")
-        lines.append("")
-    return "\n".join(lines).strip()
-
-
 # --------------------------------------------------------------------------
 # Prompt assembly
 # --------------------------------------------------------------------------
@@ -3115,7 +3065,7 @@ class _Report:
     facts is counted under exactly one reason — the same "nothing goes
     un-indexed invisibly" rule the crawl report follows."""
 
-    def __init__(self) -> None:
+    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None) -> None:
         self.started = time.monotonic()
         self.started_at = _now_iso()
         self.docs_seen = 0
@@ -3132,6 +3082,8 @@ class _Report:
         self.docs_skipped_no_text = 0
         self.docs_skipped_not_indexed = 0
         self.docs_skipped_excluded = 0
+        self.facts_dropped_off_ontology = 0
+        self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
         #: A document skipped OUTRIGHT — never sent to the model at all —
         #: because :func:`_looks_garbled` classified its text as binary/
         #: decode-garbage (an xlsx-conversion "symbol soup", the live
@@ -3335,6 +3287,7 @@ class _Report:
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
+            "facts_dropped_off_ontology": self.facts_dropped_off_ontology,
             "facts_quotes_repaired": self.facts_quotes_repaired,
             "facts_retries": self.facts_retries,
             "facts_cache_hits": self.facts_cache_hits,
@@ -3701,6 +3654,7 @@ def _fold_accepted_result(
     # here rather than at each parse site is what stops a third transport
     # from reintroducing it.
     report.facts_evidence_doc_id_rewritten += _normalize_evidence_doc_ids(result.nodes, result.edges, work.doc_id)
+    report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary_for(report, _ontology_models))
     fold_quote_lengths([*result.nodes, *result.edges], report.facts_quote_chars)
     # Folded HERE, not at `_plan_documents`, for the same reason the
     # citation above is: a batch left in flight when a pass's deadline
@@ -5024,7 +4978,7 @@ def run_facts_extraction(
 
     llm_cache = _resolve_llm_cache()
 
-    report = _Report()
+    report = _Report(ontology_models)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
     anonymize_marked = anonymize_marked_collection_ids(connection)
     shipper = _BatchShipper(
@@ -5353,7 +5307,7 @@ def _run_batch_pass(
     """
     from src.repositories import corpus_file_sources_repo, corpus_files_repo
 
-    report = _Report()
+    report = _Report(ontology_models)
     state = load_state(connection_id)
     docs_state: Dict[str, Any] = state["docs"]
     batch_attempts: Dict[str, int] = state.setdefault("batch_attempts", {})
