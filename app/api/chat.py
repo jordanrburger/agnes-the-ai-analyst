@@ -94,7 +94,7 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
@@ -553,6 +553,11 @@ async def create_session(
                 "kind": "profile_retired",
                 "hint": "use profile artifact-discuss with profile_context {artifact_id, ask: true}",
             },
+        )
+    if body.profile == WORKFLOW_DESIGNER_SLUG and not body.profile_context:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_invalid", "hint": "the workflow designer needs {artifact_id}"},
         )
     context_text: str | None = None
     bound = None
@@ -1544,6 +1549,13 @@ def list_sessions(
         # a page showing v3 never found v3's conversation once a v4 one
         # existed. Ignored for any other profile (nothing is bound there).
         bound = version if profile == ARTIFACT_COMPANION_SLUG else None
+        if profile == WORKFLOW_DESIGNER_SLUG:
+            from app.chat.workflow_designer import require_designer_access
+
+            try:
+                require_designer_access(subject, user)
+            except CompanionRefused as refused:
+                raise refused.http() from refused
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision
             # 3: adopt the newest), matched by the internal id AND the

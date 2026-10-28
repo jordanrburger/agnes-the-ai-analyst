@@ -91,7 +91,7 @@ from app.chat.message_parts import (
 )
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
-from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, ChatProfile
+from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
@@ -110,6 +110,9 @@ from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labe
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
+from app.chat.workflow_designer import check_session as check_designer_session
+from app.chat.workflow_designer import resolve_session as resolve_designer_session
+from app.chat.workflow_designer import is_designer_session
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
@@ -4074,7 +4077,7 @@ class ChatManager:
         self._refuse_if_shutting_down("attach to a session")
 
         live = self._live.get(chat_id)
-        if live is not None and _artifact_bound(live) and live.state != SessionState.DEAD:
+        if live is not None and _turn_gated(live) and live.state != SessionState.DEAD:
             # A reconnect to a live companion re-checks the binding (B6):
             # revoked access, a moved pin or a flipped switch must not be
             # bridged by a socket that simply reattaches.
@@ -4293,6 +4296,13 @@ class ChatManager:
         ``None`` for any other session. Raises :class:`CompanionRefused`
         (audited): a reconnect/resume of a companion whose binding no longer
         holds is refused rather than handed a runner (B6)."""
+        if is_designer_session(session):
+            try:
+                await asyncio.to_thread(check_designer_session, session)
+            except CompanionRefused as refused:
+                self._audit_companion_denied(session, refused.reason, stage=stage)
+                raise
+            return None
         if not is_artifact_bound(session):
             return None
         try:
@@ -4350,6 +4360,17 @@ class ChatManager:
             session_dir = await asyncio.to_thread(self._prepare_action_session_dir, session)
             live.session_dir = session_dir
             return session_dir
+        if is_designer_session(session):
+            try:
+                designer_prof = await asyncio.to_thread(resolve_designer_session, session)
+            except CompanionRefused as refused:
+                self._audit_companion_denied(session, refused.reason, stage=stage)
+                raise
+            session_dir = self._workdir_mgr.prepare_session_dir(
+                session.user_email, live.chat_id, profile=designer_prof
+            )
+            live.session_dir = session_dir
+            return session_dir
         if not is_artifact_bound(session):
             return None
         prof, resolution = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage=stage)
@@ -4371,9 +4392,11 @@ class ChatManager:
         spawned, the runner is replaced first — same artifact, same version,
         same pin id, fresh persona — and THIS turn reaches the new one.
         """
-        if not _artifact_bound(live):
+        if not _turn_gated(live):
             return
         resolution = await self._companion_gate(live.chat_id, sender or live.user_email, live, stage="delivery")
+        if resolution is None:
+            return
         if live.companion_fingerprint is None:
             live.companion_fingerprint = resolution.pin_fingerprint
             return
@@ -5522,6 +5545,12 @@ class ChatManager:
         agent_row = None
         if is_artifact_bound(session):
             companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
+        elif is_designer_session(session):
+            try:
+                companion_prof = await asyncio.to_thread(resolve_designer_session, session)
+            except CompanionRefused as refused:
+                self._audit_companion_denied(session, refused.reason, stage="resume")
+                raise
         elif (
             not session.is_co_session
             and not is_action_mode_session(session)
@@ -8737,7 +8766,7 @@ class ChatManager:
     async def _companion_continuation_allowed(self, live: LiveSession, sender_email: str | None) -> bool:
         """Whether an affirmative approval / question answer may continue a
         companion turn (B5c) — always True for any other session."""
-        if not _artifact_bound(live):
+        if not _turn_gated(live):
             return True
         try:
             await self._companion_gate(live.chat_id, sender_email or live.user_email, live, stage="continuation")
@@ -8833,6 +8862,8 @@ class ChatManager:
         """
         if not live.agent_id or frame.get("plan") or is_action_mode_session(live):
             return False
+        if is_designer_session(live) and not await self._designer_still_allowed(live):
+            return False
         if is_artifact_profile(live.profile):
             # B4: a companion's writes always show a card — and so do an
             # artifact Discuss conversation's, bound or not (#2983, PM
@@ -8872,6 +8903,19 @@ class ChatManager:
             },
         )
         await self._deliver_local_approval(live, request_id, "allow")
+        return True
+
+    async def _designer_still_allowed(self, live: LiveSession) -> bool:
+        try:
+            session = self._repo.get_session(live.chat_id)
+            if session is None:
+                return False
+            await asyncio.to_thread(check_designer_session, session)
+        except CompanionRefused:
+            return False
+        except Exception:
+            logger.warning("designer approval gate failed for %s; not auto-allowing", live.chat_id, exc_info=True)
+            return False
         return True
 
     async def _artifact_states(self, live: LiveSession) -> list[tuple[str, str, str]]:
@@ -10281,7 +10325,7 @@ class ChatManager:
         # conversation cap" — see _enforce_concurrency_cap_on_resume).
         try:
             await self._require_current_session_plugins(live)
-            if _artifact_bound(live):
+            if _turn_gated(live):
                 # B5a: a companion turn is refused BEFORE it is persisted when
                 # the reader may no longer hold it (access, switch, chat_enabled,
                 # pin, version) or the sender is not the session's owner.
@@ -12032,6 +12076,9 @@ _COMPANION_REFUSAL_COPY = {
         "The instructions for this artifact's chat changed — start a new conversation to continue."
     ),
     "companion_sender_mismatch": "Only the reader who opened this conversation can continue it.",
+    "feature_disabled": "Workflows are turned off on this instance, so this conversation is closed.",
+    "workflow_trashed": "This workflow is in the trash, so this conversation is closed.",
+    "workflow_editor_required": "You no longer have edit access to this workflow, so this conversation is closed.",
 }
 
 
@@ -12046,6 +12093,10 @@ def companion_refusal_frame(reason: str) -> dict[str, str]:
         "reason": reason,
         "message": companion_refusal_message(reason),
     }
+
+
+def _turn_gated(live: Any) -> bool:
+    return _artifact_bound(live) or getattr(live, "profile", None) == WORKFLOW_DESIGNER_SLUG
 
 
 def _artifact_bound(live: Any) -> bool:
@@ -12096,9 +12147,15 @@ async def enforce_profile_access(
     # `produce_inbound_user_message` reads it two lines before calling here.
     # Only the validation (artifact, version, agent reads) goes off-loop.
     session = repo.get_session(chat_id)
-    if not is_artifact_bound(session):
+    if is_designer_session(session):
+        try:
+            await asyncio.to_thread(check_designer_session, session, sender)
+            return None
+        except CompanionRefused as refused:
+            reason = refused.reason
+    elif not is_artifact_bound(session):
         return None
-    if sender != session.user_email:
+    elif sender != session.user_email:
         reason = "companion_sender_mismatch"
     else:
         try:

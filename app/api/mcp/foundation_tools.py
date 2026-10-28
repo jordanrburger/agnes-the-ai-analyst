@@ -1384,6 +1384,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_cancel_run",
     "workflow_reconcile",
     "workflow_runs",
+    "workflow_runs_summary",
     "workflow_run_show",
     "workflow_readiness",
     "workflow_activate",
@@ -1743,6 +1744,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_deputy_set",
         "workflow_deputy_remove",
         "workflow_handover",
+        "workflow_runs_summary",
     }
 )
 
@@ -1906,6 +1908,13 @@ def is_reserved_tool_name(name: str) -> bool:
     from src.wallet.access_adapters import adapter_tool
 
     return name in _RESERVED_TOOL_NAMES or adapter_tool(name) is not None
+
+
+def _run_filter_pairs(
+    before: str | None, since: str | None, until: str | None, status: list[str] | None, mode: str | None
+) -> list[tuple[str, str]]:
+    pairs = [("before", before), ("since", since), ("until", until), ("mode", mode)]
+    return [(k, v) for k, v in pairs if v] + [("status", g) for g in (status or [])]
 
 
 _RUNS_EXIST_CACHE: dict[str, float] = {}
@@ -14279,19 +14288,59 @@ def register_foundation_tools(
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/test-runs", json=payload)
 
     @tool(read_only=True, title="List Workflow Runs")
-    async def workflow_runs(artifact_id: str, limit: int = 50, before: str | None = None) -> dict:
+    async def workflow_runs(
+        artifact_id: str,
+        limit: int = 50,
+        before: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        status: list[str] | None = None,
+        mode: str | None = None,
+    ) -> dict:
         """List a workflow's runs, newest first (Editors).
 
         Args:
             artifact_id: The workflow's artifact id, share id, or reader link.
             limit:       At most this many (1 to 200).
             before:      A run id: only runs older than it.
+            since:       Only runs created at or after this timezone-aware ISO instant.
+            until:       Only runs created before this timezone-aware ISO instant.
+            status:      Only runs in these groups: ``running`` (queued, running, stopping), ``needs_you``, ``failed``, ``stopped``, ``finished``.
+            mode:        ``live`` or ``test``; omitted: both.
 
         Mirrors ``GET /api/workflows/{id}/runs`` and ``agnes workflow runs``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        query = {"limit": int(limit), **({"before": before} if before else {})}
-        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/runs?{urlencode(query)}")
+        query = [("limit", int(limit)), *_run_filter_pairs(before, since, until, status, mode)]
+        return await _artifact_call(
+            "get", f"/api/workflows/{_path_segment(artifact_id)}/runs?{urlencode(query, doseq=True)}"
+        )
+
+    @tool(read_only=True, title="Show A Workflow Runs Summary")
+    async def workflow_runs_summary(
+        artifact_id: str,
+        since: str | None = None,
+        until: str | None = None,
+        status: list[str] | None = None,
+        mode: str | None = None,
+    ) -> dict:
+        """Count a workflow's runs and their executed steps and add up their cost for a period (Editors).
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            since:       Only runs created at or after this timezone-aware ISO instant (default: 30 days before ``until``).
+            until:       Only runs created before this timezone-aware ISO instant (default: now). At most 366 days from ``since``.
+            status:      Only runs in these groups: ``running``, ``needs_you``, ``failed``, ``stopped``, ``finished``.
+            mode:        ``live`` or ``test``; omitted: both.
+
+        Returns ``runs``, ``steps_executed``, ``total_usd``, ``average_usd`` (null without runs), ``includes_reserved`` and ``has_runs``.
+        Mirrors ``GET /api/workflows/{id}/runs/summary`` and ``agnes workflow runs-summary``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        query = _run_filter_pairs(None, since, until, status, mode)
+        return await _artifact_call(
+            "get", f"/api/workflows/{_path_segment(artifact_id)}/runs/summary?{urlencode(query, doseq=True)}"
+        )
 
     @tool(read_only=True, title="Show A Workflow Run")
     async def workflow_run_show(run_id: str) -> dict:

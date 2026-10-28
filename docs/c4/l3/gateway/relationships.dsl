@@ -13,6 +13,7 @@ gwChatApi -> gwGrounding "Sources verdict, document links and suggested starters
 gwChatApi -> gwProvider "Lists, previews and downloads session files from the engine sandbox" "in-process"
 gwChatApi -> apiCollectionsIngest "Saves a session file or chat upload to the Library" "in-process"
 gwChatApi -> apiProductEvents "Records product events" "in-process"
+gwChatApi -> apiWorkflows "Checks the workflow designer chat's workflow and the person's Editor level when a session is created, resumed or continued" "in-process"
 
 gwAgentSessions -> gwChatManager "create_session, turns, cancel and handle_delegation" "in-process"
 gwChatManager -> apiStandingInstructions "Mints the capture context at turn admission, writes the instructions into the sandbox rules at spawn, prefixes a change to the next turn and records /remember and /forget" "in-process"
