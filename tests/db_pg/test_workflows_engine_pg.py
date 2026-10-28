@@ -1522,3 +1522,16 @@ def test_approval_activity_reports_the_decision_and_not_the_later_state(svc):
     events, truncated = _activity([], [step], [], [approval, refused], [])
     decided = [e for e in events if e["kind"] == "approval_decided"]
     assert [e["state"] for e in decided] == ["approved", "rejected"] and truncated is False
+
+
+def test_the_run_console_lists_a_steps_start_before_its_end_at_the_same_moment():
+    from src.workflows.engine import console
+
+    at = "2026-10-28T06:59:15.930222+00:00"
+    tree = [{"id": "r1", "created_at": at, "started_at": at, "cancel_requested_at": None, "finished_at": at, "state": "succeeded"}]
+    steps = [
+        {"id": "s1", "run_id": "r1", "step_path": "both", "branch": "", "started_at": at, "finished_at": at,
+         "state": "succeeded", "attempts": 1, "decision": None}
+    ]
+    events, _ = console._activity(tree, steps, [], [], [])
+    assert [e["kind"] for e in events] == ["run_created", "run_started", "step_started", "step_finished", "run_finished"]

@@ -104,6 +104,28 @@ def _progress(root_id: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+_KIND_ORDER = {
+    kind: rank
+    for rank, kind in enumerate(
+        (
+            "run_created",
+            "run_started",
+            "step_started",
+            "task_opened",
+            "approval_requested",
+            "task_answered",
+            "approval_escalated",
+            "approval_decided",
+            "action_sent",
+            "receipt_event",
+            "cancel_requested",
+            "step_finished",
+            "run_finished",
+        )
+    )
+}
+
+
 def _activity(
     tree: list[dict[str, Any]],
     steps: list[dict[str, Any]],
@@ -167,7 +189,7 @@ def _activity(
                     invocation["step_run_id"],
                     state=event["to_state"],
                 )
-    events.sort(key=lambda e: (e["at"], e["kind"]))
+    events.sort(key=lambda e: (e["at"], _KIND_ORDER.get(e["kind"], len(_KIND_ORDER)), e["kind"]))
     return events[-ACTIVITY_CAP:], len(events) > ACTIVITY_CAP
 
 
