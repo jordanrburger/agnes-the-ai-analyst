@@ -287,7 +287,12 @@ function details(
     } else if (call === 'agnes.search_collection') {
       const collection = resolve(definition, input.collection)
       const query = describeReferences(str(input.query), loops)
-      if (collection) out.push({ label: 'Collection', text: collection, collection })
+      if (collection)
+        out.push(
+          collection.startsWith('$')
+            ? { label: 'Collection', text: describeReferences(collection, loops) }
+            : { label: 'Collection', text: collection, collection },
+        )
       if (query) out.push({ label: 'Search for', text: query })
       if (typeof input.top_k === 'number')
         out.push({ label: 'Results', text: `The top ${input.top_k} matches` })

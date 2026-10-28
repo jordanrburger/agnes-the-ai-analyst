@@ -8,6 +8,7 @@ import {
   CodeBlock,
   dateTime,
   FactList,
+  ResourceChip,
   SidePanel,
   StateView,
   StatusMark,
@@ -84,7 +85,18 @@ function CollectionName({ api, id }: { api: ApiClient; id: string }) {
     retry: false,
     staleTime: 60_000,
   })
-  return <span title={id}>{named.data ?? id}</span>
+  if (named.isPending) return <ResourceChip kind="collection" name="Collection" size="sm" />
+  if (named.isError || !named.data)
+    return (
+      <ResourceChip
+        kind="collection"
+        name="A collection you can't open"
+        size="sm"
+        state="pending"
+        title={id}
+      />
+    )
+  return <ResourceChip kind="collection" name={named.data} size="sm" title={id} />
 }
 
 export function stepFacts(
