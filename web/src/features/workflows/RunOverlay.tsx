@@ -35,6 +35,7 @@ const FlowDiagram = lazy(() =>
 const POLL_MS = 4000
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 const PICKER_RUNS = 6
+const NO_RUN = '__no_run__'
 
 export function overlayStatuses(
   model: DiagramModel,
@@ -152,12 +153,14 @@ function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
 export function RunOverlayDiagram({
   api,
   show,
+  version,
   plain,
   plainSelected,
   onPlainOpen,
 }: {
   api: ApiClient
   show: WorkflowShow
+  version: number
   plain: DiagramModel
   plainSelected: string | null
   onPlainOpen: (id: string) => void
@@ -178,10 +181,12 @@ export function RunOverlayDiagram({
   const loaded = runs.data?.rows
   const rows = useMemo(() => (runs.isError ? [] : (loaded ?? [])), [runs.isError, loaded])
   const runId =
-    chosen ??
-    (fromUrl !== null && !forbidden.has(fromUrl) ? fromUrl : null) ??
-    rows.find((row) => !forbidden.has(row.id))?.id ??
-    null
+    chosen === NO_RUN
+      ? null
+      : (chosen ??
+        (fromUrl !== null && !forbidden.has(fromUrl) ? fromUrl : null) ??
+        rows.find((row) => !forbidden.has(row.id) && row.definition_version === version)?.id ??
+        null)
   const detail = useQuery({
     queryKey: runId ? RUN_KEY(id, runId) : ['workflows', id, 'run', 'none'],
     queryFn: () => client.run(runId as string),
@@ -241,11 +246,14 @@ export function RunOverlayDiagram({
           <Label htmlFor={selectId}>Run shown</Label>
           <Select
             id={selectId}
-            items={pickerRows.map((run) => ({
-              value: run.id,
-              label: `${modeLabel(run)} · ${dateTime(run.started_at ?? run.created_at, now)} · ${runMark(run).label}`,
-            }))}
-            value={runId ?? ''}
+            items={[
+              { value: NO_RUN, label: 'No run' },
+              ...pickerRows.map((run) => ({
+                value: run.id,
+                label: `${modeLabel(run)} · ${dateTime(run.started_at ?? run.created_at, now)} · ${runMark(run).label}`,
+              })),
+            ]}
+            value={runId ?? NO_RUN}
             onValueChange={(value) => {
               setChosen(value)
               setOpened(null)
@@ -258,7 +266,10 @@ export function RunOverlayDiagram({
               facts={[
                 {
                   label: 'Drawn from',
-                  value: `Version ${pinned.definition_version}, the version this run used`,
+                  value:
+                    pinned.definition_version === version
+                      ? `Version ${pinned.definition_version}, the version this run used`
+                      : `Version ${pinned.definition_version}, the version this run used, not the selected version ${version}`,
                 },
               ]}
             />

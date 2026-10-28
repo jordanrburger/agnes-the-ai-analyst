@@ -116,7 +116,9 @@ def workflow_runs(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     for run in body["data"]:
-        typer.echo(f"{run['id']}  {run['mode']}  {run['state']}  {run['trigger_kind']}  {run['created_at']}")
+        version = run.get("definition_version")
+        shown = f"  version {version}" if version is not None else ""
+        typer.echo(f"{run['id']}  {run['mode']}  {run['state']}  {run['trigger_kind']}  {run['created_at']}{shown}")
     if not body["data"]:
         typer.echo("No runs yet.")
 

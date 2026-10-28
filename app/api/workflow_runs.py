@@ -76,6 +76,9 @@ class RunBudgetOut(BaseModel):
 
 class RunConsoleOut(RunOut):
     initiator_name: str | None = None
+    definition_version: int | None = Field(
+        default=None, description="The saved version of the workflow this run's activation ran."
+    )
     budget: RunBudgetOut | None = None
 
 

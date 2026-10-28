@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import {
   canDesign,
@@ -8,6 +8,8 @@ import {
   designerRequested,
   withDesigner,
 } from '../../features/workflows/designer'
+import { ActivateReason } from '../../features/workflows/ActivateReason'
+import { positiveInteger, readinessHref } from '../../features/workflows/readiness'
 import { useDesignerShell } from '../../features/workflows/useDesignerShell'
 import { DEPUTIES_KEY, FORM_KEY, SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
@@ -79,6 +81,11 @@ function WorkflowRoute() {
   const router = useRouter()
   const searchStr = useRouterState({ select: (state) => state.location.searchStr })
   const wantsDesigner = designerRequested(searchStr)
+  const params = useMemo(() => new URLSearchParams(searchStr), [searchStr])
+  const activateRaw = wantsDesigner ? null : params.get('activate')
+  const readinessVersion = positiveInteger(params.get('version'))
+  const [activateProblem, setActivateProblem] = useState<string | null>(null)
+  const consumed = useRef<string | null>(null)
   const query = useQuery({
     queryKey: SHOW_KEY(id),
     queryFn: () => client.show(id),
@@ -172,6 +179,46 @@ function WorkflowRoute() {
     onDone: closeDesigner,
   })
 
+  const showFetching = query.isFetching
+  const { activate: openActivation, versionBlockedReason } = controls
+  useEffect(() => {
+    if (activateRaw === null) {
+      consumed.current = null
+      return
+    }
+    if (!show || showFetching) return
+    const key = `${id}:${activateRaw}`
+    if (consumed.current === key) return
+    consumed.current = key
+    const { pathname, searchStr: current } = router.state.location
+    const rest = new URLSearchParams(current)
+    rest.delete('activate')
+    const tail = rest.toString()
+    void router.navigate({ href: tail ? `${pathname}?${tail}` : pathname, replace: true })
+    const wanted = positiveInteger(activateRaw)
+    const numbers = show.versions.map((entry) => entry.version_number)
+    const newest = numbers[0] ?? null
+    const oldest = numbers[numbers.length - 1] ?? null
+    if (wanted === null) {
+      setActivateProblem('The link names no valid version, so nothing was opened.')
+    } else if (role !== 'owner') {
+      setActivateProblem('Only the owner can activate a version of this workflow.')
+    } else if (
+      newest === null ||
+      wanted > newest ||
+      (oldest !== null && wanted >= oldest && !numbers.includes(wanted))
+    ) {
+      setActivateProblem(`Version ${wanted} does not exist, so nothing was opened.`)
+    } else {
+      const blocked = versionBlockedReason(wanted)
+      if (blocked) setActivateProblem(`Version ${wanted} cannot be activated: ${blocked}.`)
+      else {
+        setActivateProblem(null)
+        openActivation(wanted)
+      }
+    }
+  }, [activateRaw, show, showFetching, id, role, router, openActivation, versionBlockedReason])
+
   if (designer) return <BuilderShell {...designer} />
 
   const canOpenDesigner = canDesign(show)
@@ -208,14 +255,23 @@ function WorkflowRoute() {
         ],
         secondaryAction: runNowAvailable && controls.canActivate ? runNowButton : undefined,
         primaryAction: controls.canActivate ? (
-          <IconButton
-            variant="primary"
-            label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
-            disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
-            onClick={() => controls.activate()}
-          >
-            {controls.activateLabel}
-          </IconButton>
+          <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-3">
+            <IconButton
+              variant="primary"
+              label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
+              disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
+              onClick={() => controls.activate()}
+            >
+              {controls.activateLabel}
+            </IconButton>
+            <ActivateReason
+              checking={controls.activateChecking}
+              failed={controls.readinessFailed}
+              reason={controls.activateBlockedReason}
+              href={readinessHref(id, latest)}
+              onRecheck={controls.recheck}
+            />
+          </span>
         ) : runNowAvailable ? (
           runNowButton
         ) : undefined,
@@ -244,9 +300,13 @@ function WorkflowRoute() {
                 {text}
               </Note>
             )}
-            {controls.canActivate && controls.activateBlockedReason && (
-              <Note tone="warn" heading="Not ready to activate">
-                {controls.activateBlockedReason}
+            {activateProblem && (
+              <Note
+                tone="warn"
+                heading="The activation was not opened"
+                onDismiss={() => setActivateProblem(null)}
+              >
+                {activateProblem}
               </Note>
             )}
             {workflow.needs_reactivation && !text && (
@@ -273,7 +333,7 @@ function WorkflowRoute() {
           label="Workflow"
           source={{ param: 'tab' }}
           defaultTab="diagram"
-          resetParams={['run']}
+          resetParams={['run', 'version']}
           tabs={
             show.deputy_view
               ? [
@@ -298,7 +358,9 @@ function WorkflowRoute() {
                   {
                     id: 'readiness',
                     title: 'Readiness',
-                    content: <ReadinessTab api={api} show={show} />,
+                    content: (
+                      <ReadinessTab api={api} show={show} versionOverride={readinessVersion} />
+                    ),
                   },
                   {
                     id: 'runs',

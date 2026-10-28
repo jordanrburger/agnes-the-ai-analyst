@@ -136,6 +136,13 @@ def test_a_switch_that_is_off_is_an_admin_matter_with_no_link_for_others():
     assert other["fix_link"] is None and other["fix_text"] == "Ask an admin to turn on sending email from workflows"
 
 
+def test_a_missing_consent_names_the_person_who_must_give_it():
+    fix = fixes.default_fix("consent_missing", "wf-1", "Lena Lender")
+    assert fix is not None and fix.actor == "person:Lena Lender" and fix.link == "/workflows/wf-1?tab=settings"
+    assert "Lena Lender" in fix.text
+    assert fixes.default_fix("consent_missing", "wf-1").actor == "owner"
+
+
 def test_a_person_who_cannot_open_the_workflow_gets_no_link_they_cannot_use():
     for code in (
         "consent_missing",

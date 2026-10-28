@@ -180,6 +180,15 @@ def _scripted(problem: bool = True, **kwargs) -> Scripted:
     return Scripted(outputs={"read": READ_OUT, "assess": {"problem": problem}}, **kwargs)
 
 
+def test_the_run_list_names_the_version_each_run_ran(svc):
+    from src.workflows.engine import runs as engine_runs
+
+    saved, activation = _save(svc, BASIC)
+    root = _root(activation)
+    listed = engine_runs.list_runs(artifact_id=saved["artifact_id"])
+    assert [(r["id"], r["definition_version"]) for r in listed] == [(root, activation["version_number"])]
+
+
 def test_a_run_walks_the_definition_and_sends_once(svc):
     _, activation = _save(svc, BASIC)
     root = _root(activation)

@@ -4,7 +4,10 @@ import {
   CONSENT,
   LENDER_ID,
   READINESS_RED,
+  RUN_LIVE,
+  RUN_TEST,
   SHOW,
+  VERSION_1,
   WF_ID,
 } from '../../features/workflows/testing/fixtures'
 import {
@@ -43,11 +46,21 @@ vi.mock('../../patterns/FlowDiagram', () => ({
 stubFetch()
 
 const PAGE = `/workflows/${WF_ID}`
+const HEAD_ACTIVE = () => json({ ...SHOW, active_version: 2, active_activation_id: 'a-2' })
+const check = (over: Record<string, unknown>) => ({
+  code: 'mutating_tool_not_granted',
+  status: 'red',
+  kind: 'local',
+  message: 'Step post may not post a comment',
+  path: '',
+  subject: 'linear.create_comment',
+  ...over,
+})
 const FORBIDDEN = () => json({ detail: { error: 'insufficient_level', message: 'no' } }, 403)
 
 describe('Workflow detail', () => {
   it('hands the saved definition to the diagram and lists every step', async () => {
-    renderAt(PAGE)
+    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE })
     expect(await screen.findByRole('heading', { name: 'Support watch' })).toBeInTheDocument()
     const source = (await screen.findByTestId('diagram')).textContent ?? ''
     for (const step of ['Read', 'Decide?', 'Ask', 'Notify']) expect(source).toContain(step)
@@ -66,7 +79,7 @@ describe('Workflow detail', () => {
         removeEventListener: vi.fn(),
       }),
     )
-    renderAt(PAGE)
+    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE })
     fireEvent.click(await screen.findByRole('button', { name: 'Diagram step Ask' }))
     const row = document.getElementById('workflow-step-Decide_20_E2_80_BA_20Ask')!
     expect(row).toHaveFocus()
@@ -284,11 +297,217 @@ describe('Workflow detail', () => {
               subject: 'slack',
             },
           ],
+          blocking_count: 1,
         }),
     })
     const button = await screen.findByRole('button', { name: 'Activate version 2' })
     await waitFor(() => expect(button).toBeDisabled())
-    expect(await screen.findByText(/no connection named slack is set up/)).toBeInTheDocument()
+    const reason = await screen.findByRole('link', { name: '1 check needs attention' })
+    expect(reason).toHaveAttribute('href', `/workflows/${WF_ID}?tab=readiness&version=2`)
+  })
+
+  it('says the readiness check failed and offers to check again', async () => {
+    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}/readiness`]: () => json({ detail: 'x' }, 500) })
+    expect(await screen.findByText('Could not check readiness - try again')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument()
+  })
+
+  it('does not call a confirmation-only report blocked', async () => {
+    renderAt(`${PAGE}?tab=readiness`)
+    expect(
+      await screen.findByText('All checks passed. Confirm 1 disclosure when activating.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Confirm when activating')).toBeInTheDocument()
+    expect(screen.queryByText(/did not pass/)).not.toBeInTheDocument()
+  })
+
+  it('counts the checks that need attention when something blocks', async () => {
+    renderAt(`${PAGE}?tab=readiness`, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({ ...READINESS_RED, blocking_count: 2, to_confirm_count: 0 }),
+    })
+    expect(await screen.findByText(/2 checks need attention for version 2/)).toBeInTheDocument()
+  })
+
+  it('shows affected steps and a fix button, and never a button for an outside link', async () => {
+    renderAt(`${PAGE}?tab=readiness&version=2`, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({
+          ...READINESS_RED,
+          blocking_count: 2,
+          checks: [
+            check({
+              steps: [{ id: 'post', label: 'Post to linear' }],
+              fix_text: 'Ask an admin to grant the tool',
+              fix_link: '/admin/mcp-tools/t1/grants',
+            }),
+            check({ code: 'connection_unknown', message: 'Elsewhere', fix_link: '//evil.example' }),
+          ],
+        }),
+    })
+    expect(await screen.findByText('Affects: Post to linear')).toBeInTheDocument()
+    expect(screen.getByText('Ask an admin to grant the tool')).toBeInTheDocument()
+    const fixes = screen.getAllByRole('link', { name: 'Fix this' })
+    expect(fixes).toHaveLength(1)
+    expect(fixes[0]).toHaveAttribute('href', '/admin/mcp-tools/t1/grants')
+    const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
+    expect(asked.every((url) => url.searchParams.get('version') === '2')).toBe(true)
+  })
+
+  it('opens the activation for exactly the linked version once, unchecked, and consumes the link', async () => {
+    const saved = (version: number) => ({
+      version_number: version,
+      digest: `sha256:${version}`,
+      created_by: OWNER.id,
+      created_at: '2026-10-20T09:00:00Z',
+      contract_drift: [],
+    })
+    const rendered = renderAt(`${PAGE}?activate=2`, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({
+          ...SHOW,
+          versions: [saved(3), saved(2), saved(1)],
+          version: { ...SHOW.version, version_number: 3, digest: 'sha256:3' },
+        }),
+    })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Activate version 2?')).toBeInTheDocument()
+    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    expect(within(dialog).getByRole('checkbox')).not.toBeChecked()
+    await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('activate'))
+    const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
+    expect(asked.some((url) => url.searchParams.get('version') === '2')).toBe(true)
+    expect(requestsTo('POST', `/api/workflows/${WF_ID}/activation`)).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('says a linked version does not exist instead of opening another one', async () => {
+    renderAt(`${PAGE}?activate=9`)
+    expect(
+      await screen.findByText('Version 9 does not exist, so nothing was opened.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('lists every blocking check with its fix when activation is refused', async () => {
+    renderAt(PAGE, {
+      [`POST /api/workflows/${WF_ID}/activation`]: () =>
+        json(
+          {
+            detail: {
+              error: 'not_ready',
+              message: 'not ready',
+              readiness: {
+                checks: [
+                  check({ message: 'Slack did not answer', fix_text: 'Connect Slack again' }),
+                  check({
+                    code: 'connection_unknown',
+                    message: 'Mail is not set up',
+                    fix_text: 'Ask an admin to set up Mail',
+                  }),
+                ],
+              },
+            },
+          },
+          409,
+        ),
+    })
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Go' } })
+    const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    for (const text of [
+      'Slack did not answer',
+      'Connect Slack again',
+      'Mail is not set up',
+      'Ask an admin to set up Mail',
+    ])
+      expect(await within(dialog).findByText(text)).toBeInTheDocument()
+  })
+
+  it('draws the selected definition everywhere and hints at a newer version', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: (req) =>
+        new URL(req.url).searchParams.get('version') === '1'
+          ? json({
+              ...SHOW,
+              version: {
+                ...VERSION_1.version,
+                definition: {
+                  workflow: 'support-watch',
+                  goal: 'Old goal',
+                  do: [{ read: { agent: 'a', task: 'Old task' } }],
+                },
+              },
+            })
+          : json(SHOW),
+    })
+    expect(await screen.findByText('Old goal')).toBeInTheDocument()
+    expect(
+      screen.getByText('Version 2 is newer than the active version.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Every real problem raised/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show version 2' }))
+    expect(await screen.findByText(/Every real problem raised/)).toBeInTheDocument()
+    expect(screen.queryByText('Old goal')).not.toBeInTheDocument()
+    expect((await screen.findByTestId('diagram')).textContent).toContain('Notify')
+  })
+
+  it('tells the owner to review again when the active version changes under the open dialog', async () => {
+    let baseline = 'a-1'
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}/readiness`]: () =>
+        json({ ...READINESS_RED, current_activation_id: baseline }),
+    })
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    fireEvent.click(activateButton)
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Support Desk comments reach #support-alerts')
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    expect(within(dialog).queryByText('The active version changed; review again')).toBeNull()
+    baseline = 'a-9'
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(
+      await within(dialog).findByText('The active version changed; review again'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByRole('checkbox')).not.toBeChecked()
+  })
+
+  it('draws the newest run of the shown version by default', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
+      [`GET /api/workflows/${WF_ID}/runs`]: () =>
+        json({
+          data: [
+            { ...RUN_TEST, id: 'run-old', definition_version: 1 },
+            { ...RUN_LIVE, id: 'run-new', definition_version: 2 },
+          ],
+        }),
+    })
+    await screen.findByTestId('diagram')
+    await waitFor(() =>
+      expect(requestsTo('GET', '/api/workflow-runs/run-new').length).toBeGreaterThan(0),
+    )
+    expect(requestsTo('GET', '/api/workflow-runs/run-old')).toHaveLength(0)
+  })
+
+  it('keeps a plain diagram when the runs cannot be loaded', async () => {
+    renderAt(PAGE, {
+      [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
+      [`GET /api/workflows/${WF_ID}/runs`]: () => json({ detail: 'down' }, 500),
+    })
+    expect((await screen.findByTestId('diagram')).textContent).toContain('Notify')
+    expect(screen.queryByText('Run shown')).not.toBeInTheDocument()
   })
 
   it('gives a reader no controls and says why readiness is hidden', async () => {

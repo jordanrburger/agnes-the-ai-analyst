@@ -2,13 +2,15 @@ import { Checkbox, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ConfirmAction } from '../../patterns'
+import { ConfirmAction, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
-import { isActiveChanged, isNotReady, workflowError } from './errors'
-import { ALL_OF, LIST_KEY, READINESS_KEY } from './keys'
+import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
+import { ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
 import { canResume, pauseReasonText, type WorkflowState } from './present'
-import type { Disclosure, WorkflowReadiness, WorkflowShow } from './types'
+import { CheckFix } from './ReadinessFix'
+import { checksNeedAttention, isBlocking } from './readiness'
+import type { Disclosure, WorkflowCheck, WorkflowReadiness, WorkflowShow } from './types'
 
 export type Role = 'owner' | 'deputy' | 'none'
 
@@ -50,6 +52,9 @@ export interface WorkflowControls {
   activateLabel: string
   activateBlockedReason: string | undefined
   activateChecking: boolean
+  blockingCount: number
+  readinessFailed: boolean
+  recheck: () => void
   canDeactivate: boolean
   canPause: boolean
   canResume: boolean
@@ -77,6 +82,8 @@ export function useWorkflowControls(
   const [problem, setProblem] = useState<string | undefined>()
   const [target, setTarget] = useState<number | null>(null)
   const [note, setNote] = useState('')
+  const [refused, setRefused] = useState<WorkflowCheck[]>([])
+  const [baselineChanged, setBaselineChanged] = useState(false)
   const [seenBaseline, setSeenBaseline] = useState<string | null | undefined>(undefined)
   const latest = show?.versions[0]?.version_number ?? show?.version?.version_number ?? null
 
@@ -98,26 +105,28 @@ export function useWorkflowControls(
     if (seenBaseline !== undefined && seenBaseline !== baseline) {
       setAcknowledged(new Set())
       setNote('')
+      setBaselineChanged(true)
     }
     setSeenBaseline(baseline)
   }, [baseline, seenBaseline])
   const required = disclosuresOf(dialogReadiness.data)
   const changes = dialogReadiness.data?.changes
-  const dialogBlocking = (dialogReadiness.data?.checks ?? []).filter(
-    (c) => (c.status === 'red' || c.status === 'unknown') && c.code !== 'disclosure_unacknowledged',
-  )
-  const blocking = readiness.data?.checks.find(
-    (c) => (c.status === 'red' || c.status === 'unknown') && c.code !== 'disclosure_unacknowledged',
-  )
+  const dialogBlocking = (dialogReadiness.data?.checks ?? []).filter(isBlocking)
+  const shownBlockers = refused.length > 0 ? refused : dialogBlocking
+  const blockingCount = readiness.data?.blocking_count ?? 0
   const watching = role === 'owner' && latest !== null
   const activateChecking = watching && readiness.isPending
+  const readinessFailed = watching && readiness.isError
   const activateBlockedReason = !watching
     ? undefined
     : readiness.isError
-      ? 'Readiness could not be checked. Open the Readiness tab to try again.'
-      : blocking
-        ? `Not ready to activate: ${blocking.message}. See the Readiness tab.`
+      ? 'Could not check readiness - try again'
+      : blockingCount > 0
+        ? checksNeedAttention(blockingCount)
         : undefined
+  const recheck = () => {
+    void queryClient.invalidateQueries({ queryKey: READINESS_ALL(id) })
+  }
 
   const refresh = () =>
     Promise.all([
@@ -140,11 +149,19 @@ export function useWorkflowControls(
       setNote('')
       setSeenBaseline(undefined)
       setProblem(undefined)
+      setRefused([])
+      setBaselineChanged(false)
       toast.success(`Version ${result.version_number} is active`)
       return refresh()
     },
     onError: (error: unknown, request) => {
-      setProblem(workflowError(error))
+      const blockers = notReadyBlockers(error)
+      setRefused(blockers)
+      setProblem(
+        blockers.length > 0
+          ? `Activation was refused: ${checksNeedAttention(blockers.length)}.`
+          : workflowError(error),
+      )
       if (isNotReady(error) || isActiveChanged(error))
         void queryClient.invalidateQueries({ queryKey: READINESS_KEY(id, false, request.version) })
     },
@@ -210,11 +227,15 @@ export function useWorkflowControls(
     setNote('')
     setAcknowledged(new Set())
     setProblem(undefined)
+    setRefused([])
+    setBaselineChanged(false)
     setActivating(true)
   }
   const close = () => {
     setActivating(false)
     setProblem(undefined)
+    setRefused([])
+    setBaselineChanged(false)
     setAcknowledged(new Set())
     setNote('')
     setSeenBaseline(undefined)
@@ -236,7 +257,7 @@ export function useWorkflowControls(
         confirmDisabled={
           !dialogReadiness.isSuccess ||
           dialogReadiness.isFetching ||
-          dialogBlocking.length > 0 ||
+          shownBlockers.length > 0 ||
           !allAcknowledged ||
           !noteValid
         }
@@ -254,12 +275,20 @@ export function useWorkflowControls(
           })
         }
       >
-        {dialogBlocking.length > 0 && (
+        {baselineChanged && (
+          <Note tone="warn" heading="The active version changed; review again">
+            Someone activated another version while this was open. Your confirmations and note were
+            cleared; read the changes below and confirm again.
+          </Note>
+        )}
+        {shownBlockers.length > 0 && (
           <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
             <p className="tw:m-0 tw:font-semibold">This version cannot be activated yet</p>
-            <ul className="tw:m-0 tw:pl-5">
-              {dialogBlocking.map((check) => (
-                <li key={`${check.code}-${check.subject ?? ''}-${check.path}`}>{check.message}</li>
+            <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
+              {shownBlockers.map((check) => (
+                <li key={`${check.code}-${check.subject ?? ''}-${check.path}`}>
+                  <CheckFix check={check} />
+                </li>
               ))}
             </ul>
           </div>
@@ -338,6 +367,9 @@ export function useWorkflowControls(
         : `Activate version ${latest}`,
     activateBlockedReason,
     activateChecking,
+    blockingCount,
+    readinessFailed,
+    recheck,
     canDeactivate,
     canPause,
     canResume: canResumeNow,
