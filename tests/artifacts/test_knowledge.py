@@ -13,6 +13,15 @@ def test_outline_counts_indented_underlined_and_hash_ending_headings_but_not_a_t
     assert doc[headings[1]["offset"] :].startswith("Costs")
 
 
+def test_underlined_headings_keep_inline_markup_and_continuation_lines():
+    doc = "*Revenue*\n---------\n\nRevenue\nby region\n=========\n\n#hashtag\n---\n\n***\n"
+    assert [(h["level"], h["text"]) for h in knowledge.outline(doc)] == [
+        (2, "*Revenue*"),
+        (1, "Revenue by region"),
+        (2, "#hashtag"),
+    ]
+
+
 def test_the_whole_bundle_stays_within_max_chars_even_with_oversized_metadata(monkeypatch):
     class Repo:
         @staticmethod
@@ -99,7 +108,9 @@ def test_a_retry_pass_does_not_charge_already_kept_items_twice(monkeypatch):
 
     headings = [{"level": 1, "text": "A", "offset": i} for i in range(6_000)]
     monkeypatch.setattr(
-        knowledge, "_outline_block", lambda svc, pub: ({"version": 1, "representation": "markdown", "total_chars": 1}, headings)
+        knowledge,
+        "_outline_block",
+        lambda svc, pub: ({"version": 1, "representation": "markdown", "total_chars": 1}, headings),
     )
     monkeypatch.setattr(knowledge.links_view, "visible_links", lambda repo, user, aid: {})
     monkeypatch.setattr(knowledge.links_view, "public_links", lambda links: {})

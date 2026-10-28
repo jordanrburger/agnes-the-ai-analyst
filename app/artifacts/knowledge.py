@@ -25,7 +25,7 @@ _OMITTED_RESERVE = 3_500
 
 _HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
-_NOT_PARAGRAPH = re.compile(r"^ {0,3}(?:[-*+>|]|\d+[.)]|#|$)")
+_NOT_PARAGRAPH = re.compile(r"^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|\||([-*_])(?:[ \t]*\1){2,}[ \t]*$|[ \t]*$)")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 TITLE_JSON_CHARS = 600
 SUMMARY_JSON_CHARS = 1_500
@@ -98,6 +98,8 @@ def outline(text: str) -> list[dict]:
                 paragraph = None
             elif paragraph is None:
                 paragraph = (stripped.strip(), offset)
+            else:
+                paragraph = (f"{paragraph[0]} {stripped.strip()}", paragraph[1])
         offset += len(line)
     return headings
 
