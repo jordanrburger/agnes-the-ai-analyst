@@ -4,6 +4,8 @@ import { APPROVALS_CAP, RUNS_PAGE, TASKS_CAP } from './keys'
 import type {
   EventWebhook,
   EventWebhookSecret,
+  FormReceipt,
+  FormSubmitted,
   WebhookTrigger,
   WebhookTriggerArm,
   WebhookTriggerSecret,
@@ -11,6 +13,7 @@ import type {
   WorkflowConsent,
   WorkflowDeputies,
   WorkflowDeputy,
+  WorkflowForm,
   WorkflowHandover,
   WorkflowApproval,
   WorkflowApprovalDecision,
@@ -245,6 +248,30 @@ export function workflowsApi(api: ApiClient) {
         api.POST('/api/workflows/{artifact_id}/runs', {
           params: { path: { artifact_id: id } as never },
           body: { idempotency_key: idempotencyKey },
+        }),
+      ),
+    form: (id: string): Promise<WorkflowForm> =>
+      unwrap(
+        api.GET('/api/workflows/{artifact_id}/form', {
+          params: { path: { artifact_id: id } as never },
+        }),
+      ),
+    formRuns: async (id: string): Promise<FormReceipt[]> =>
+      (
+        await unwrap(
+          api.GET('/api/workflows/{artifact_id}/form-runs', {
+            params: { path: { artifact_id: id } as never },
+          }),
+        )
+      ).data,
+    submitForm: (
+      id: string,
+      body: { activation_id: string; input: Record<string, unknown>; idempotency_key: string },
+    ): Promise<FormSubmitted> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/form-runs', {
+          params: { path: { artifact_id: id } as never },
+          body,
         }),
       ),
     run: (runId: string): Promise<WorkflowRunDetail> =>

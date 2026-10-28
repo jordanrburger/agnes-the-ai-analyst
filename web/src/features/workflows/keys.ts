@@ -18,5 +18,7 @@ export const RUNS_KEY = (id: string) => ['workflows', id, 'runs'] as const
 export const RUN_KEY = (id: string, runId: string) => ['workflows', id, 'run', runId] as const
 export const APPROVALS_KEY = (id: string) => ['workflows', id, 'approvals'] as const
 export const TASKS_KEY = (id: string) => ['workflows', id, 'tasks'] as const
+export const FORM_KEY = (id: string) => ['workflows', id, 'form'] as const
+export const FORM_RUNS_KEY = (id: string) => ['workflows', id, 'form-runs'] as const
 export const TASK_KEY = (taskId: string) => ['workflow-tasks', taskId] as const
 export const APPROVAL_KEY = (approvalId: string) => ['workflow-approvals', approvalId] as const

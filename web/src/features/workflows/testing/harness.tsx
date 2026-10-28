@@ -60,6 +60,9 @@ function defaults() {
   )
   handlers.set(`GET /api/workflows/${WF_ID}/consents`, () => json({ data: [CONSENT] }))
   handlers.set(`GET /api/workflows/${WF_ID}/deputies`, () => json(DEPUTIES))
+  handlers.set(`GET /api/workflows/${WF_ID}/form`, () =>
+    json({ detail: { error: 'form_not_available', message: 'no form' } }, 404),
+  )
   handlers.set(`GET /api/workflows/${WF_ID}/runs`, () => json({ data: [RUN_LIVE, RUN_TEST] }))
   handlers.set(`GET /api/workflow-runs/${RUN_LIVE.id}`, () => json(RUN_LIVE_DETAIL))
   handlers.set(`GET /api/workflow-runs/${RUN_TEST.id}`, () => json(RUN_TEST_DETAIL))

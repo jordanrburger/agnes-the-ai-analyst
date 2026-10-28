@@ -213,6 +213,8 @@ export function startedBy(
       return who ? `${who}, run again` : 'Run again'
     case 'manual':
       return who ? `${who}, by hand` : triggerLabel('manual')
+    case 'form':
+      return who ? `${who}, from the form` : 'Form'
     default:
       return who ?? triggerLabel(run.trigger_kind)
   }
