@@ -119,10 +119,6 @@ not yet follow each person's SharePoint permissions in every case:
   documents". A person who can read one document of a collection
   sees its name, description and the full list of SharePoint folders it
   covers, including folders with no document they can read.
-- **Moving, deleting or re-ingesting a single file** — #5243. It needs only access to
-  the collection, not to the document, for a person who knows the file's id.
-  Reindexing a folder is different: it needs a readable file in the folder
-  and access to the folder in SharePoint.
 
 In the `collection` model, Library entity facets and typeahead can show names
 from collections the person cannot read and ignore corrections — #4341

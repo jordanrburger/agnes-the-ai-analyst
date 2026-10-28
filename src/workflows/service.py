@@ -130,6 +130,8 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     elif "event" in trigger:
         event = trigger["event"]
         trigger_line = f"Jira issue created in `{event['project']}` on `{event['site']}`"
+    elif "form" in trigger:
+        trigger_line = "form"
     else:
         trigger_line = "manual"
     outline = [

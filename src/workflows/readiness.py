@@ -12,8 +12,10 @@ from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any, Literal
 
+from src.service_accounts import is_person
 from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
+from src.workflows import form as form_rules
 from src.workflows import rights, shared_agents, web_sources
 from src.workflows.rework import rework_enabled
 
@@ -257,6 +259,7 @@ def _evaluate(
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
+    _form_checks(run, report, definition, owner)
     _data_read_checks(run, report, definition, owner)
     _web_read_checks(run, report, definition)
     agents = _agent_checks(run, report, definition, owner)
@@ -427,6 +430,43 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_web_domain", problem, path=path)
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
+
+
+def _form_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    spec = form_rules.form_spec(definition)
+    if spec is None:
+        return
+    schema = form_rules.schema_for(definition)
+    if schema is None:
+        run.red("form_schema", "the form's fields are not valid", path="trigger.form.fields")
+        return
+    run.ok("form_schema", "the form's fields are valid", path="trigger.form.fields")
+    submitters: set[str] = set()
+    bindings = definition.get("bindings") or {}
+    for name in form_rules.submitter_bindings(spec):
+        email = (bindings.get(name) or {}).get("person")
+        person = rights.user_by_email(email) if isinstance(email, str) else None
+        if person is None or not rights.user_is_active(person["id"]) or not is_person(person):
+            run.red(
+                "form_submitter", f"{email} may submit the form but is not an active person", path="trigger.form.by"
+            )
+        else:
+            submitters.add(person["id"])
+            run.ok("form_submitter", f"{email} may submit the form", path="trigger.form.by")
+    approvers: set[str] = set()
+    for name in form_rules.approver_bindings(definition):
+        email = (bindings.get(name) or {}).get("person")
+        person = rights.user_by_email(email) if isinstance(email, str) else None
+        if person is not None:
+            approvers.add(person["id"])
+    overlap = (submitters & approvers) - {owner}
+    if overlap:
+        run.red(
+            "form_submitter_approves",
+            "a person who may submit the form is also named as an approver: a submitter does not approve their own submission",
+            path="trigger.form.by",
+        )
+    report.pins["form"] = {"schema_digest": form_rules.schema_digest(schema), "submitter_user_ids": sorted(submitters)}
 
 
 def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:

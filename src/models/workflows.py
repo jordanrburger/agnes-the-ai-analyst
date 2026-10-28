@@ -48,7 +48,7 @@ RUN_STATES: tuple[str, ...] = (
 )
 RUN_TERMINAL_STATES: tuple[str, ...] = ("rejected", "failed", "cancelled", "succeeded")
 RUN_MODES: tuple[str, ...] = ("live", "test")
-TRIGGER_KINDS: tuple[str, ...] = ("manual", "schedule", "nested", "rerun", "webhook")
+TRIGGER_KINDS: tuple[str, ...] = ("manual", "schedule", "nested", "rerun", "webhook", "form")
 STEP_STATES: tuple[str, ...] = (
     "pending",
     "running",

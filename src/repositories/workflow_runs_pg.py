@@ -10,10 +10,16 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.workflow_engine_pg import OPEN_RUN_STATES
 from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
+from src.workflows import form as form_rules
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
     ActivationInactive,
+    FormChanged,
+    FormIdempotencyConflict,
+    FormLimited,
+    FormNotAvailable,
     NestingTooDeep,
     RunCancelled,
     SeedNotAllowed,
@@ -91,6 +97,7 @@ class WorkflowRunsPgRepository:
         mode: str = "live",
         budget_cap_usd: Decimal | None = None,
         guard: Callable[[Connection, dict[str, Any]], None] | None = None,
+        input_value: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         return self._create_root_run(
             activation_id=activation_id,
@@ -100,6 +107,7 @@ class WorkflowRunsPgRepository:
             mode=mode,
             budget_cap_usd=budget_cap_usd,
             guard=guard,
+            input_value=input_value,
         )
 
     def create_seeded_test_run(
@@ -187,6 +195,7 @@ class WorkflowRunsPgRepository:
         seed_run_id: str | None = None,
         grant: SeedGrant | None = None,
         guard: Callable[[Connection, dict[str, Any]], None] | None = None,
+        input_value: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         try:
             with self._engine.begin() as conn:
@@ -201,6 +210,7 @@ class WorkflowRunsPgRepository:
                     seed_run_id=seed_run_id,
                     grant=grant,
                     guard=guard,
+                    input_value=input_value,
                 )
         except IntegrityError:
             if trigger_key is None:
@@ -212,6 +222,136 @@ class WorkflowRunsPgRepository:
         created = self.get(run_id)
         assert created is not None
         return created, True
+
+    def create_form_run(
+        self,
+        *,
+        artifact_id: str,
+        activation_id: str,
+        user_id: str,
+        idempotency_key: str,
+        input_value: dict[str, Any],
+        schema_digest: str,
+        budget_cap_usd: Decimal | None,
+    ) -> tuple[str, bool]:
+        trigger_key = f"form:{user_id}:{idempotency_key}"
+        with self._engine.begin() as conn:
+            lock_workflow(conn, artifact_id)
+            active = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, owner_user_id, pins FROM workflow_activations "
+                        "WHERE artifact_id = :a AND state = 'active'"
+                    ),
+                    {"a": artifact_id},
+                )
+                .mappings()
+                .first()
+            )
+            if active is None or active["id"] != activation_id:
+                raise FormChanged("the form changed; reload it and submit again")
+            self._runnable_activation(conn, activation_id)
+            pinned = (active["pins"] or {}).get("form") or {}
+            if pinned.get("schema_digest") != schema_digest:
+                raise FormChanged("the form changed; reload it and submit again")
+            submitting = (
+                conn.execute(sa.text("SELECT active, kind FROM users WHERE id = :id"), {"id": user_id})
+                .mappings()
+                .first()
+            )
+            if (
+                submitting is None
+                or submitting["active"] is not True
+                or submitting["kind"] != "human"
+                or (user_id != active["owner_user_id"] and user_id not in (pinned.get("submitter_user_ids") or []))
+            ):
+                raise FormNotAvailable("no such form")
+            earlier = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id, i.input FROM workflow_runs r "
+                        "LEFT JOIN workflow_run_inputs i ON i.run_id = r.id "
+                        "WHERE r.activation_id = :act AND r.trigger_kind = 'form' AND r.trigger_key = :key "
+                        "AND r.parent_run_id IS NULL"
+                    ),
+                    {"act": activation_id, "key": trigger_key},
+                )
+                .mappings()
+                .first()
+            )
+            if earlier is not None:
+                if not isinstance(earlier["input"], dict) or form_rules.input_digest(
+                    earlier["input"]
+                ) != form_rules.input_digest(input_value):
+                    raise FormIdempotencyConflict("this idempotency key was already used with a different input")
+                return earlier["id"], False
+            counts = (
+                conn.execute(
+                    sa.text(
+                        "SELECT "
+                        "count(*) FILTER (WHERE state = ANY(CAST(:open AS VARCHAR[])) AND initiator_user_id = :u) "
+                        "AS user_open, "
+                        "count(*) FILTER (WHERE state = ANY(CAST(:open AS VARCHAR[]))) AS workflow_open, "
+                        "count(*) FILTER (WHERE created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour' "
+                        "AND initiator_user_id = :u) AS user_hour, "
+                        "count(*) FILTER (WHERE created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour') AS workflow_hour "
+                        "FROM workflow_runs WHERE artifact_id = :a AND trigger_kind = 'form' "
+                        "AND mode = 'live' AND parent_run_id IS NULL"
+                    ),
+                    {"a": artifact_id, "u": user_id, "open": list(OPEN_RUN_STATES)},
+                )
+                .mappings()
+                .one()
+            )
+            retry = form_rules.RETRY_AFTER_SECONDS
+            if counts["user_open"] >= form_rules.USER_OPEN_RUNS:
+                raise FormLimited(
+                    "too_many_open_runs",
+                    f"you already have {form_rules.USER_OPEN_RUNS} submissions running; wait for one to finish",
+                    retry,
+                )
+            if counts["workflow_open"] >= form_rules.WORKFLOW_OPEN_RUNS:
+                raise FormLimited(
+                    "too_many_open_runs",
+                    f"this form already has {form_rules.WORKFLOW_OPEN_RUNS} submissions running; try again shortly",
+                    retry,
+                )
+            if counts["user_hour"] >= form_rules.USER_RUNS_PER_HOUR:
+                raise FormLimited(
+                    "form_rate_limited",
+                    f"you can submit this form {form_rules.USER_RUNS_PER_HOUR} times an hour",
+                    retry,
+                )
+            if counts["workflow_hour"] >= form_rules.WORKFLOW_RUNS_PER_HOUR:
+                raise FormLimited(
+                    "form_rate_limited",
+                    f"this form accepts {form_rules.WORKFLOW_RUNS_PER_HOUR} submissions an hour",
+                    retry,
+                )
+            run_id = self.insert_root_run_in(
+                conn,
+                activation_id=activation_id,
+                initiator_user_id=user_id,
+                trigger_kind="form",
+                trigger_key=trigger_key,
+                mode="live",
+                budget_cap_usd=budget_cap_usd,
+                input_value=input_value,
+            )
+        return run_id, True
+
+    def list_form_runs(self, artifact_id: str, user_id: str | None, limit: int = 50) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, state, created_at, started_at, finished_at FROM workflow_runs "
+                    "WHERE artifact_id = :a AND trigger_kind = 'form' AND mode = 'live' AND parent_run_id IS NULL "
+                    "AND (CAST(:u AS VARCHAR) IS NULL OR initiator_user_id = :u) "
+                    "ORDER BY created_at DESC, id DESC LIMIT :limit"
+                ),
+                {"a": artifact_id, "u": user_id, "limit": limit},
+            ).mappings()
+            return [dict(r) for r in rows]
 
     @staticmethod
     def _check_seed(conn: Connection, seed_run_id: str, activation: dict[str, Any], grant: SeedGrant) -> None:
