@@ -628,8 +628,18 @@ describe('Workflow detail', () => {
     renderAt(PAGE, {
       [`GET /api/workflows/${WF_ID}/runs`]: (req) => {
         const wanted = new URL(req.url).searchParams.get('definition_version')
-        const r2 = { ...RUN_LIVE, id: 'run-r2', definition_version: 2, created_at: '2026-10-28T08:00:00Z' }
-        const r1 = { ...RUN_TEST, id: 'run-r1', definition_version: 2, created_at: '2026-10-27T08:00:00Z' }
+        const r2 = {
+          ...RUN_LIVE,
+          id: 'run-r2',
+          definition_version: 2,
+          created_at: '2026-10-28T08:00:00Z',
+        }
+        const r1 = {
+          ...RUN_TEST,
+          id: 'run-r1',
+          definition_version: 2,
+          created_at: '2026-10-27T08:00:00Z',
+        }
         if (wanted === '2') return json({ data: [r2] })
         if (wanted === '1') return json({ data: [] })
         return json({ data: [r2, r1] })
