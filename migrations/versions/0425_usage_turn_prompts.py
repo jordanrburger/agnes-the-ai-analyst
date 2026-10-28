@@ -1,7 +1,7 @@
 """usage_turns.prompts and usage_turn_days.prompts: count prompts on the day of the turn that answers them.
 
-Revision ID: 0424_usage_turn_prompts
-Revises: 0423_workflow_restored_from
+Revision ID: 0425_usage_turn_prompts
+Revises: 0424_workflow_jira_trigger
 Create Date: 2026-10-28
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0424_usage_turn_prompts"
-down_revision: str | Sequence[str] | None = "0423_workflow_restored_from"
+revision: str = "0425_usage_turn_prompts"
+down_revision: str | Sequence[str] | None = "0424_workflow_jira_trigger"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
