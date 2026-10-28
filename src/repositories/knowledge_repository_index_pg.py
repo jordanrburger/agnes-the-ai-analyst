@@ -289,6 +289,14 @@ class KnowledgeRepositoryIndexPgRepository:
             )
         return [dict(row) for row in rows]
 
+    def visibility(self, *, reader: RepositoryReader, path: str) -> str | None:
+        user_id = reader.require_privacy()
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT visibility FROM knowledge_repository_files WHERE user_id = :u AND path = :p"),
+                {"u": user_id, "p": path},
+            ).scalar()
+
     def mark_captured(self, user_id: str, path: str, blob_sha: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

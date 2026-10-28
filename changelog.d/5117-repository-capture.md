@@ -8,5 +8,7 @@
   backfill` (`POST /api/me/knowledge-repository/capture/backfill`) reads the remaining pages ten at a
   time, and `agnes knowledge-repo capture status` shows the progress. A note whose page is deleted,
   moves under a Local-Only Path or no longer says it is retired; erasing the repository erases them.
+  A note from a page labelled normal right now can be suggested for everyone; a note whose page is
+  private, unindexed or can't be checked stays with its owner.
   Migration `0423_knowledge_repo_capture` adds `knowledge_repositories.capture_sha` and
   `knowledge_repository_files.captured_blob_sha`.

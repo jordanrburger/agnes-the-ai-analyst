@@ -7,6 +7,7 @@ SESSION = "session"
 INDEXER = "indexer"
 CAPTURE = "capture"
 METADATA = "metadata"
+PRIVACY = "privacy"
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,12 @@ class RepositoryReader:
     def metadata(cls) -> RepositoryReader:
         return cls(kind=METADATA)
 
+    @classmethod
+    def privacy(cls, user_id: str) -> RepositoryReader:
+        if not user_id:
+            raise ValueError("a privacy check reads one owner's repository labels")
+        return cls(kind=PRIVACY, user_id=str(user_id))
+
     def require_owner(self) -> str:
         if self.kind != OWNER or not self.user_id:
             raise ValueError("this repository read serves the repository's owner only")
@@ -64,6 +71,11 @@ class RepositoryReader:
     def require_capture(self) -> str:
         if self.kind != CAPTURE or not self.user_id:
             raise ValueError("this repository read serves capture into its owner's personal memory only")
+        return self.user_id
+
+    def require_privacy(self) -> str:
+        if self.kind != PRIVACY or not self.user_id:
+            raise ValueError("this repository read serves the privacy check of a repository-derived note only")
         return self.user_id
 
     def require_metadata(self) -> None:

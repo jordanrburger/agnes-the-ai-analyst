@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from src.corporate_memory.scope import KIND_AGENT, KIND_AGENT_USER, MemoryReader, Scope
+from src.corporate_memory.scope import KIND_AGENT, KIND_AGENT_USER, KIND_USER, MemoryReader, Scope
 
 ORGANISATION_REVIEW = "organisation-review"
 ORGANISATION_CAPTURE = "organisation-capture"
@@ -56,8 +56,34 @@ def rescope_target(note: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _repository_owner(note: Mapping[str, Any]) -> str | None:
+    scope = _scope(note.get("scope"))
+    if scope is not None and scope.kind == KIND_USER:
+        return scope.user_id
+    owner = note.get("owner_user_id")
+    return str(owner) if owner else None
+
+
 def live_private(note: Mapping[str, Any]) -> bool:
-    return note.get("source_kind") == PERSONAL_REPO
+    if note.get("source_kind") != PERSONAL_REPO:
+        return False
+    ref = note.get("source_ref")
+    path = ref.get("path") if isinstance(ref, Mapping) else None
+    owner = _repository_owner(note)
+    if not path or not owner:
+        return True
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.knowledge_repository.reader import RepositoryReader
+    from src.repositories import RequiresPostgresBackend, knowledge_repository_index_repo
+
+    try:
+        visibility = knowledge_repository_index_repo().visibility(
+            reader=RepositoryReader.privacy(owner), path=str(path)
+        )
+    except (RequiresPostgresBackend, SQLAlchemyError):
+        return True
+    return visibility != "normal"
 
 
 def refuse_leaving(

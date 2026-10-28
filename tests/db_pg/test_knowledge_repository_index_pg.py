@@ -102,6 +102,27 @@ def test_labels_follow_the_scout_privacy_rules(vault):
     assert widget["visibility"] == "normal"
 
 
+def test_a_repository_note_counts_as_private_unless_its_page_is_normal_now(vault):
+    from src.corporate_memory.scope_moves import live_private
+    from src.repositories import knowledge_repository_index_repo
+
+    def note(path, **extra):
+        return {"scope": "user:analyst1", "source_kind": "personal_repo", "source_ref": {"path": path}, **extra}
+
+    assert live_private(note("knowledge-base/projects/widget/widget.md")) is False
+    assert live_private(note("knowledge-base/people/sam.md")) is True
+    assert live_private(note("knowledge-base/topics/broken.md")) is True
+    assert live_private(note("knowledge-base/projects/gone.md")) is True
+    assert live_private(note("knowledge-base/projects/widget/widget.md", scope="user:analyst2")) is True
+    assert live_private({"scope": "user:analyst1", "source_kind": "personal_repo"}) is True
+    assert live_private(note("knowledge-base/projects/widget/widget.md", scope=None, owner_user_id="analyst1")) is False
+    assert live_private({"scope": "user:analyst1", "source_kind": None}) is False
+    with pytest.raises(ValueError):
+        knowledge_repository_index_repo().visibility(
+            reader=RepositoryReader.owner("analyst1"), path="knowledge-base/projects/widget/widget.md"
+        )
+
+
 def test_the_index_follows_head_after_a_push_and_a_server_commit(vault):
     _git(vault.work, "mv", "knowledge-base/projects/widget/widget.md", "knowledge-base/projects/gadget.md")
     _git(vault.work, "rm", "-q", "knowledge-base/topics/broken.md")
