@@ -141469,6 +141469,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
+                artifact_id: string;
                 version: number;
             };
             cookie?: never;

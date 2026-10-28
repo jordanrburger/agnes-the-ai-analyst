@@ -212077,6 +212077,15 @@
         "parameters": [
           {
             "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
             "name": "version",
             "required": true,
             "schema": {

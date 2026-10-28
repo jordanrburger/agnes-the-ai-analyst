@@ -287,6 +287,7 @@ def restore_version(
     source = workflows_repo().get_version(artifact_id, version_number)
     if source is None:
         raise VersionNotFound(version_number)
+    origin = root_origin(workflows_repo().restored_from_map(artifact_id), version_number)
     saved = add_version(
         actor=actor,
         artifact_id=artifact_id,
@@ -294,9 +295,21 @@ def restore_version(
         base_version=base_version,
         note=f"Restored from version {version_number}",
         artifacts_service=artifacts_service,
-        restored_from=version_number,
+        restored_from=origin,
     )
-    return {**saved, "restored_from": version_number}
+    return {**saved, "restored_from": origin}
+
+
+def root_origin(lineage: dict[int, int | None], number: int) -> int:
+    seen: set[int] = set()
+    current = number
+    while current not in seen:
+        seen.add(current)
+        origin = lineage.get(current)
+        if origin is None or origin >= current:
+            break
+        current = origin
+    return current
 
 
 def undo_target_in(lineage: dict[int, int | None]) -> int | None:

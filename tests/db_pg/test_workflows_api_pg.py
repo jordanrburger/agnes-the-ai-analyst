@@ -217,6 +217,20 @@ def test_restoring_a_version_records_its_lineage_and_the_undo_target_skips_disca
 
     assert undo_target(wf_id) == 1
 
+    other = c.post("/api/workflows", json={"yaml": _yaml()}, headers=tok).json()["artifact_id"]
+    edit = c.post(
+        f"/api/workflows/{other}/versions",
+        json={"yaml": _yaml().replace("within 3 hours", "within 2 hours"), "base_version": 1},
+        headers=tok,
+    )
+    assert edit.status_code == 201, edit.text
+    assert _restore(c, tok, other, 1, 2).json()["restored_from"] == 1
+    chained = _restore(c, tok, other, 3, 3)
+    assert (chained.json()["version_number"], chained.json()["restored_from"]) == (4, 1)
+    assert undo_target(other) is None
+    assert c.delete(f"/api/artifacts/{other}/versions/3", headers=tok).status_code == 204
+    assert undo_target(other) is None
+
 
 @pytest.mark.pg_only
 def test_a_restore_needs_an_editor_the_switch_and_a_live_workflow(state_backend, seeded_app_both, switch):
