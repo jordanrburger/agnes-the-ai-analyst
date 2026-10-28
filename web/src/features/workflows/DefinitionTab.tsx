@@ -80,8 +80,7 @@ export function DefinitionTab({
   })
   const [term, setTerm] = useState('')
   useEffect(() => {
-    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError)
-      more.mutate()
+    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
   }, [term, nextBefore, more])
   const versions = useMemo(() => {
     const seen = new Set<number>()
