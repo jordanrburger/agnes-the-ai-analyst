@@ -94,14 +94,18 @@ class WorkflowTriggersPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT outcome, count(*) AS n, max(received_at) AS last_at FROM workflow_trigger_deliveries "
+                    "SELECT outcome, count(*) AS n FROM workflow_trigger_deliveries "
                     "WHERE workflow_artifact_id = :a AND received_at > CURRENT_TIMESTAMP - INTERVAL '24 hours' "
                     "GROUP BY outcome"
                 ),
                 {"a": artifact_id},
             ).all()
         counts = {r[0]: int(r[1]) for r in rows}
-        last = max((r[2] for r in rows), default=None)
+        with self._engine.connect() as conn:
+            last = conn.execute(
+                sa.text("SELECT max(received_at) FROM workflow_trigger_deliveries WHERE workflow_artifact_id = :a"),
+                {"a": artifact_id},
+            ).scalar()
         return {
             "accepted_24h": counts.get(ACCEPTED, 0),
             "ignored_24h": counts.get(IGNORED, 0),

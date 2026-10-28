@@ -68,6 +68,15 @@ class WebhookTriggerPut(BaseModel):
     max_concurrent_runs: int = Field(default=DEFAULT_MAX_CONCURRENT_RUNS, ge=1, le=MAX_CONCURRENT_RUNS)
 
 
+class WebhookFireOut(BaseModel):
+    status: Literal["accepted", "duplicate", "ignored"] = Field(
+        description="accepted started a run, duplicate repeats an earlier call, ignored was dropped."
+    )
+    run_id: str | None = Field(
+        default=None, description="The run the call started, or the earlier run for a duplicate."
+    )
+
+
 class WebhookTriggerRotate(BaseModel):
     secret: str | None = Field(default=None, max_length=core.MAX_SECRET_LEN)
 
@@ -355,7 +364,7 @@ def _kick(run_id: str) -> None:
         logger.warning("workflow_trigger: could not start run %s; the sweep will pick it up", run_id, exc_info=True)
 
 
-@public_router.post("/{artifact_id}/fire", status_code=202)
+@public_router.post("/{artifact_id}/fire", status_code=202, response_model=WebhookFireOut)
 async def fire_workflow_trigger(artifact_id: str, request: Request):
     """Receive one signed delivery and start a live run of the workflow. The answer is a status and a run id, never the run's output."""
     from app.instance_config import get_agent_workflows_enabled

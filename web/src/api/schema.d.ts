@@ -70498,6 +70498,20 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** WebhookFireOut */
+        WebhookFireOut: {
+            /**
+             * Run Id
+             * @description The run the call started, or the earlier run for a duplicate.
+             */
+            run_id?: string | null;
+            /**
+             * Status
+             * @description accepted started a run, duplicate repeats an earlier call, ignored was dropped.
+             * @enum {string}
+             */
+            status: "accepted" | "duplicate" | "ignored";
+        };
         /** WebhookSecretStatus */
         WebhookSecretStatus: {
             /** Has Secret */
@@ -138522,7 +138536,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["WebhookFireOut"];
                 };
             };
             /** @description Validation Error */

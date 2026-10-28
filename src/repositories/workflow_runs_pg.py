@@ -149,6 +149,14 @@ class WorkflowRunsPgRepository:
                 "seeded": seed_run_id,
             },
         )
+        if seed_run_id is not None:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO workflow_run_inputs (run_id, input) "
+                    "SELECT :id, input FROM workflow_run_inputs WHERE run_id = :seed"
+                ),
+                {"id": run_id, "seed": seed_run_id},
+            )
         if input_value is not None:
             conn.execute(
                 sa.text("INSERT INTO workflow_run_inputs (run_id, input) VALUES (:id, CAST(:input AS jsonb))"),

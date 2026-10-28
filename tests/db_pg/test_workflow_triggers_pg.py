@@ -146,6 +146,21 @@ def test_the_payload_is_the_runs_input_and_is_content_never_instruction(svc, swi
     info = Coordinator(switch=lambda: True).load_info(run)
     assert info.input_value == payload
 
+    from src.repositories import workflow_runs_repo
+
+    with workflow_runs_repo().engine.begin() as conn:
+        seeded = workflow_runs_repo().insert_root_run_in(
+            conn,
+            activation_id=run["activation_id"],
+            initiator_user_id=OWNER,
+            trigger_kind="rerun",
+            trigger_key="r1",
+            mode="test",
+            budget_cap_usd=None,
+            seed_run_id=run["id"],
+        )
+    assert workflow_engine_repo().root_input(seeded) == payload
+
     scope = Scope(bindings={"topic": "pricing"}, run={"id": run["id"], "input": info.input_value})
     task, values = resolve_untrusted(
         "About $bindings.topic in $run.id: $run.input.message ($run.input.order.id)", scope

@@ -1,10 +1,3 @@
-"""workflow_triggers, workflow_trigger_deliveries and workflow_run_inputs: a signed inbound webhook that starts a live workflow run.
-
-Revision ID: 0420_workflow_webhook_trigger
-Revises: 0419_workflow_event_webhooks
-Create Date: 2026-10-28
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

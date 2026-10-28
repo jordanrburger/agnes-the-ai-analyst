@@ -105722,6 +105722,37 @@
         "title": "WebhookCreate",
         "type": "object"
       },
+      "WebhookFireOut": {
+        "properties": {
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run the call started, or the earlier run for a duplicate.",
+            "title": "Run Id"
+          },
+          "status": {
+            "description": "accepted started a run, duplicate repeats an earlier call, ignored was dropped.",
+            "enum": [
+              "accepted",
+              "duplicate",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "WebhookFireOut",
+        "type": "object"
+      },
       "WebhookSecretStatus": {
         "properties": {
           "has_secret": {
@@ -207862,7 +207893,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookFireOut"
+                }
               }
             },
             "description": "Successful Response"
