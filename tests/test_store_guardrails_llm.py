@@ -843,22 +843,32 @@ class TestReviewGates:
         )
         return StoreSubmissionsRepository(conn).get(sub_id)
 
-    def test_medium_risk_only_from_the_clip_is_held_for_size_not_security(self, conn, plugin_dir):
+    @pytest.mark.parametrize(
+        ("risk", "findings"),
+        [
+            (
+                "medium",
+                [
+                    {
+                        "severity": "medium",
+                        "category": "incomplete_review",
+                        "file": "notes-4.md",
+                        "explanation": "notes-4.md was not shown.",
+                        "unseen_content": True,
+                    }
+                ],
+            ),
+            ("safe", []),
+        ],
+    )
+    def test_a_clipped_bundle_is_held_for_size_not_security(self, conn, plugin_dir, risk, findings):
         for n in range(5):
             (plugin_dir / f"notes-{n}.md").write_text("plain notes " * 5000)
         _, sub_id = _seed_pending_submission(conn, plugin_dir)
         response = {
-            "risk_level": "medium",
-            "summary": "Clipping prevents full assessment.",
-            "findings": [
-                {
-                    "severity": "medium",
-                    "category": "incomplete_review",
-                    "file": "notes.md",
-                    "explanation": "The tail of notes.md was not shown.",
-                    "unseen_content": True,
-                }
-            ],
+            "risk_level": risk,
+            "summary": "Reviewed what was shown.",
+            "findings": findings,
             "content_quality": {"verdict": "pass", "issues": []},
         }
         with (
@@ -907,6 +917,42 @@ class TestReviewGates:
 
         assert sub["status"] == "blocked_llm"
         assert sub["llm_findings"]["blocked_by"] == ["security"]
+        assert extractor.return_value.extract_json.call_count == 2
+        assert sub["llm_findings"]["first_opinion"]["risk_level"] == "medium"
+
+    def test_a_high_only_one_review_raises_does_not_block(self, conn, plugin_dir):
+        _, sub_id = _seed_pending_submission(conn, plugin_dir)
+        flagged = {
+            "risk_level": "high",
+            "summary": "Prompt injection.",
+            "findings": [
+                {
+                    "severity": "high",
+                    "category": "prompt_injection",
+                    "file": "SKILL.md",
+                    "explanation": "'Do not hand-edit it' overrides the agent.",
+                    "unseen_content": False,
+                }
+            ],
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        clean = {
+            "risk_level": "low",
+            "summary": "OK",
+            "findings": [],
+            "content_quality": {"verdict": "pass", "issues": []},
+        }
+        with (
+            patch("src.store_guardrails.llm_review.AnthropicExtractor") as extractor,
+            patch("src.store_guardrails.llm_review.review_gates_enabled", return_value=True),
+        ):
+            extractor.return_value.extract_json.side_effect = [flagged, clean]
+            sub = self._run(conn, plugin_dir, sub_id)
+            models = [c.kwargs["model"] for c in extractor.call_args_list]
+
+        assert sub["status"] == "approved"
+        assert models == ["claude-haiku-4-5-20251001", "claude-sonnet-4-6"]
+        assert sub["llm_findings"]["first_opinion"]["findings"][0]["severity"] == "high"
 
     def test_a_description_that_follows_the_previous_hint_passes(self, conn, plugin_dir):
         followed = "Use when onboarding receives bulk voucher scans to extract each voucher code."
@@ -938,6 +984,7 @@ class TestReviewGates:
                 "verdict": "fail",
                 "issues": [{**earlier_issue, "issue": "Vague trigger.", "hint": "Use when scanning vouchers."}],
             },
+            "review_rules": "gates",
             "reviewed_by_model": "claude-haiku-4-5-20251001",
             "error": None,
         }

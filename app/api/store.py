@@ -2203,8 +2203,8 @@ _GATE_HINTS: dict[str, str] = {
     ),
     "size": (
         "Held for an admin: the bundle is too large for the automated review to read in full ({reviewed} KB "
-        "of {total} KB), and nothing it read was flagged. There is nothing to fix; an admin reviews it from "
-        "the admin queue. Smaller bundles avoid the wait."
+        "of {total} KB), so an admin reviews it from the admin queue. The size itself needs no fix; smaller "
+        "bundles avoid the wait."
     ),
     "content_quality": (
         "Blocked by the content-quality check: some descriptions are too vague. Rewrite each one (the "
@@ -2245,11 +2245,7 @@ def _status_blocked_by(status: str, findings: Any) -> list[str]:
     if status != "blocked_llm" or not isinstance(findings, dict):
         return []
     stored = findings.get("blocked_by")
-    if isinstance(stored, list):
-        return [gate for gate in stored if gate in _GATE_HINTS]
-    from src.store_guardrails import llm_review
-
-    return llm_review.blocking_gates(findings)
+    return [gate for gate in stored if gate in _GATE_HINTS] if isinstance(stored, list) else []
 
 
 def _blocked_hint(gates: list[str], findings: dict) -> str:

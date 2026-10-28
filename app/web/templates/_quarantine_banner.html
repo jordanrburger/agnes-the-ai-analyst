@@ -147,12 +147,11 @@
     {% if 'size' in _gates %}
     <h3>{{ ico.icon('warning', 18) }} Too large to review in full</h3>
     <div>
-      The automated review could not read the whole bundle, and nothing it
-      read was flagged. There is nothing to fix for that: an admin reviews
-      it from the admin queue.
+      The automated review could not read the whole bundle, so an admin
+      reviews it from the admin queue. The size itself needs no fix.
       {% if _is_edit_review %}The previously approved version
       (v{{ entity.version_no }}) keeps serving to existing installers.{% endif %}
-      {% if _gates | length > 1 %}The reviewer also flagged {{ _flagged }}; see below.{% endif %}
+      {% if _gates | length > 1 %}The reviewer also flagged {{ _flagged }}: fix that below and re-upload.{% endif %}
     </div>
     {% elif _is_edit_review %}
     <h3>{{ ico.icon('warning', 18) }} Latest edit failed review</h3>

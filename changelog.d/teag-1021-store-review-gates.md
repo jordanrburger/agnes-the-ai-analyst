@@ -1,12 +1,10 @@
 ### Fixed
-- **A Store submission says which check blocked it and what to do.** A `blocked_llm` verdict records
-  `blocked_by` (`security`, `size`, `content_quality`) and what of the bundle the review read; the status
-  endpoint, `agnes store status`, the MCP `store_status` tool and the item page show the gate with a hint
-  for each. A bundle blocked only because it is too large to read in full is shown as waiting for an admin,
-  never as a security block, and the upload wizard lets it through to the admin queue. A real `high`
-  finding still blocks on security. See `docs/STORE_GUARDRAILS.md`.
-- **A large plugin can pass the Store review, and description hints converge**, behind the rollout switch
-  `store_review_gates` (off by default). On, the review reads up to 256 KB of a bundle instead of 50 KB, no
-  longer tells the model to rate an over-budget bundle medium, and marks findings that are only about
-  unseen content; a description that follows a rewrite an earlier review of the same item suggested passes
-  the content-quality check.
+- **A large or noisy Store submission no longer fails the AI review for the wrong reason**, behind the
+  rollout switch `store_review_gates` (off by default). On, the review reads up to 256 KB of a bundle
+  instead of 50 KB and is no longer told to rate an over-budget bundle medium; a bundle it could not read in
+  full waits for an admin instead of reading as a security block; a security block from the first model
+  stands only if a second review on the next tier (Haiku to Sonnet to Opus) agrees; a byte-identical
+  resubmission reuses the earlier verdict; and a description that follows a rewrite an earlier review of the
+  same item suggested passes the content-quality check. The submitter sees which gate blocked (security,
+  size, content quality) and what to do in `agnes store status`, the MCP `store_status` tool, the status
+  endpoint and the item page. See `docs/STORE_GUARDRAILS.md`.

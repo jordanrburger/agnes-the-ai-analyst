@@ -306,6 +306,11 @@ def run_llm_review(
         version = sub.get("version") or ""
         submitter_id = sub.get("submitter_id")
         claimed_at = sub.get("updated_at")
+        earlier = (
+            _earlier_verdicts(subs_repo, entity_id, submission_id)
+            if entity_id and llm_review.review_gates_enabled()
+            else []
+        )
 
         if precheck_verdict is not None and not precheck_verdict.get("error"):
             # Reuse the synchronous pre-check verdict — skip the Anthropic call.
@@ -340,7 +345,7 @@ def run_llm_review(
                 )
                 return LlmResult(error=f"config:{e}")
 
-            verdict = llm_review.review_bundle(
+            verdict = llm_review.reused_verdict(plugin_dir, earlier) or llm_review.review_bundle(
                 plugin_dir,
                 type_=type_,
                 name=name,
@@ -361,11 +366,9 @@ def run_llm_review(
             )
             return LlmResult(verdict=verdict, reviewed_by_model=model, error=verdict["error"])
 
-        if entity_id and llm_review.review_gates_enabled():
-            verdict = llm_review.accept_followed_hints(
-                verdict, plugin_dir, _earlier_verdicts(subs_repo, entity_id, submission_id)
-            )
-        verdict = {**verdict, "blocked_by": llm_review.blocking_gates(verdict)}
+        if verdict.get("review_rules") == llm_review.REVIEW_RULES_GATES:
+            verdict = llm_review.accept_followed_hints(verdict, plugin_dir, earlier)
+            verdict = {**verdict, "blocked_by": llm_review.blocking_gates(verdict)}
         passed = llm_review.is_safe(verdict)
         if passed:
             written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(

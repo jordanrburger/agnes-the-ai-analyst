@@ -6,6 +6,7 @@ spelunking through code paths.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -303,7 +304,8 @@ def build_review_payload(
     truncated = False
     files, oversized = _ranked_text_files(plugin_dir)
     coverage: dict[str, Any] = {
-        "total_bytes": sum(len(body) for _, body in files) + sum(size for _, size in oversized),
+        "fingerprint": _fingerprint(files, oversized),
+        "total_bytes": sum(_utf8_size(body) for _, body in files) + sum(size for _, size in oversized),
         "reviewed_bytes": 0,
         "clipped_files": [],
         "omitted_files": [rel for rel, _ in oversized],
@@ -333,7 +335,7 @@ def build_review_payload(
             break
         parts.append(chunk)
         used += len(chunk)
-        coverage["reviewed_bytes"] += min(len(body), head_bytes)
+        coverage["reviewed_bytes"] += _utf8_size(body[:head_bytes])
         if len(body) > head_bytes:
             coverage["clipped_files"].append(rel)
 
@@ -353,6 +355,23 @@ def build_review_payload(
 
     parts.append("\n</bundle>\n")
     return "".join(parts), coverage
+
+
+def bundle_fingerprint(plugin_dir: Path) -> str:
+    return _fingerprint(*_ranked_text_files(plugin_dir))
+
+
+def _fingerprint(files: list[tuple[str, str]], oversized: list[tuple[str, int]]) -> str:
+    digest = hashlib.sha256()
+    for rel, body in files:
+        digest.update(f"{rel}\0{hashlib.sha256(body.encode('utf-8', errors='replace')).hexdigest()}\n".encode())
+    for rel, size in oversized:
+        digest.update(f"{rel}\0{size}\n".encode())
+    return digest.hexdigest()
+
+
+def _utf8_size(text: str) -> int:
+    return len(text.encode("utf-8", errors="replace"))
 
 
 def _escape_sentinels(text: str) -> str:

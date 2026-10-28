@@ -294,11 +294,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Store's AI review reads up to 256 KB of a bundle (64 KB per file) instead of 50 KB (8 KB per "
-            "file), is told that content it was not shown never raises the risk, and marks findings that are "
-            "only about unseen content; a description that follows a rewrite an earlier review of the same item "
-            "suggested passes the content-quality check. Off: the review reads 50 KB, an over-budget bundle is "
-            "told to come back medium risk, and every review judges descriptions afresh. Which gate blocked "
-            "(security, size, content quality) is shown either way."
+            "file) and is told content it was not shown never raises the risk; a bundle it could not read in full "
+            "waits for an admin instead of being approved or read as a security block; a security block from the "
+            "first model needs a second review on the next tier to stand; an unchanged resubmission reuses the "
+            "earlier verdict; a description that follows an earlier review's rewrite passes; and the submitter "
+            "sees which gate blocked (security, size, content quality). Off: the previous single 50 KB review."
         ),
     ),
     Switch(

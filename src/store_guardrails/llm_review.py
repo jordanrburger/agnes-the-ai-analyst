@@ -16,21 +16,23 @@ from __future__ import annotations
 
 import logging
 import re
-from difflib import SequenceMatcher
-from pathlib import Path
 from collections.abc import Iterable
+from difflib import SequenceMatcher
+from functools import partial
+from pathlib import Path
 from typing import Any
 
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMError,
 )
-from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
+from connectors.llm.factory import MODEL_TIERS, create_vertex_extractor, vertex_config_or_none
 from src.observability import llm_context
 
 from .content_check import component_descriptions
 from .prompts import (
     build_review_payload,
+    bundle_fingerprint,
     review_json_schema,
     review_system_prompt,
 )
@@ -49,9 +51,14 @@ MAX_RESPONSE_TOKENS = 6000
 GATE_SECURITY = "security"
 GATE_SIZE = "size"
 GATE_CONTENT_QUALITY = "content_quality"
+REVIEW_RULES_GATES = "gates"
+_PASSING_RISKS = {"safe", "low"}
+_BLOCKING_SEVERITIES = {"high", "critical"}
 
 _HINT_MATCH_RATIO = 0.9
-_QUOTED = re.compile(r"[\"'`\u201c\u2018]([^\"'`\u201d\u2019]{20,})[\"'`\u201d\u2019]")
+_QUOTED = re.compile(
+    r"\"([^\"]{20,})\"|\u201c([^\u201d]{20,})\u201d|`([^`]{20,})`|(?<!\w)['\u2018](.{20,}?)['\u2019](?!\w)"
+)
 
 
 def review_gates_enabled() -> bool:
@@ -90,7 +97,53 @@ def review_bundle(
         description=description,
         large=large,
     )
+    review = partial(
+        _review_once,
+        user_payload,
+        coverage=coverage,
+        large=large,
+        api_key=api_key,
+        label=f"{type_}/{name}@{version}",
+    )
+    verdict = review(model=model, purpose="llm_review")
+    if not large or verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
+        return verdict
+    second_model = second_opinion_model(model)
+    second = review(model=second_model, purpose="llm_review_second_opinion")
+    first_opinion = {key: verdict.get(key) for key in ("reviewed_by_model", "risk_level", "summary", "findings")}
+    if second.get("error"):
+        return {**verdict, "second_opinion": {"model": second_model, "error": second["error"]}}
+    return {**second, "first_opinion": first_opinion}
 
+
+def reused_verdict(plugin_dir: Path, earlier_verdicts: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+    fingerprint = bundle_fingerprint(plugin_dir)
+    for earlier in earlier_verdicts:
+        coverage = earlier.get("coverage") or {}
+        if (
+            earlier.get("review_rules") == REVIEW_RULES_GATES
+            and not earlier.get("error")
+            and coverage.get("fingerprint") == fingerprint
+        ):
+            return {**earlier, "reused_earlier_review": True}
+    return None
+
+
+def second_opinion_model(model: str) -> str:
+    tiers = list(MODEL_TIERS.values())
+    return tiers[tiers.index(model) + 1] if model in tiers[:-1] else model
+
+
+def _review_once(
+    user_payload: str,
+    *,
+    coverage: dict[str, Any],
+    large: bool,
+    api_key: str,
+    model: str,
+    purpose: str,
+    label: str,
+) -> dict[str, Any]:
     try:
         # Constructed inside the error boundary: the SDK import is deferred
         # to first use, so client construction is a failure point too — an
@@ -107,7 +160,7 @@ def review_bundle(
         # the reviewer rules. The user-content payload wraps the bundle
         # files in <bundle>...</bundle> sentinels per the trust-boundary
         # paragraph in SYSTEM_PROMPT.
-        with llm_context(workload="store_guardrails", purpose="llm_review"):
+        with llm_context(workload="store_guardrails", purpose=purpose):
             result = extractor.extract_json(
                 prompt=user_payload,
                 system=review_system_prompt(large),
@@ -120,10 +173,8 @@ def review_bundle(
         # store_submissions.llm_findings — operators see the failure
         # type without having to grep logs.
         logger.warning(
-            "LLM guardrail review failed for %s/%s@%s: %s",
-            type_,
-            name,
-            version,
+            "LLM guardrail review failed for %s: %s",
+            label,
             type(e).__name__,
         )
         return {
@@ -143,10 +194,8 @@ def review_bundle(
         # row stays stuck in 'pending_llm' forever. Convert here so the
         # admin queue surfaces a real review_error with a retry button.
         logger.exception(
-            "LLM guardrail review unexpected error for %s/%s@%s",
-            type_,
-            name,
-            version,
+            "LLM guardrail review unexpected error for %s",
+            label,
         )
         return {
             "risk_level": None,
@@ -185,7 +234,9 @@ def review_bundle(
         "reviewed_by_model": model,
         "error": None,
     }
-    verdict["blocked_by"] = blocking_gates(verdict)
+    if large:
+        verdict["review_rules"] = REVIEW_RULES_GATES
+        verdict["blocked_by"] = blocking_gates(verdict)
     return verdict
 
 
@@ -258,17 +309,24 @@ def is_safe(verdict: dict[str, Any]) -> bool:
 def blocking_gates(verdict: dict[str, Any]) -> list[str]:
     gates: list[str] = []
     findings = [f for f in verdict.get("findings") or [] if isinstance(f, dict)]
-    severities = [(f.get("severity") or "").lower() for f in findings]
     risk = (verdict.get("risk_level") or "").lower()
-    if any(sev in {"high", "critical"} for sev in severities):
+    if verdict.get("review_rules") == REVIEW_RULES_GATES:
+        seen = {_severity(f) for f in findings if not f.get("unseen_content")}
+        clipped = _clipped(verdict)
+        if seen & _BLOCKING_SEVERITIES or (risk not in _PASSING_RISKS and (not clipped or "medium" in seen)):
+            gates.append(GATE_SECURITY)
+        elif clipped:
+            gates.append(GATE_SIZE)
+    elif risk not in _PASSING_RISKS or any(_severity(f) in _BLOCKING_SEVERITIES for f in findings):
         gates.append(GATE_SECURITY)
-    elif risk not in {"safe", "low"}:
-        seen_concerns = [f for f, sev in zip(findings, severities) if sev == "medium" and not f.get("unseen_content")]
-        gates.append(GATE_SIZE if risk == "medium" and _clipped(verdict) and not seen_concerns else GATE_SECURITY)
     content_quality = verdict.get("content_quality") or {}
     if (content_quality.get("verdict") or "pass").lower() == "fail":
         gates.append(GATE_CONTENT_QUALITY)
     return gates
+
+
+def _severity(finding: dict[str, Any]) -> str:
+    return (finding.get("severity") or "").lower()
 
 
 def _clipped(verdict: dict[str, Any]) -> bool:
@@ -299,7 +357,7 @@ def accept_followed_hints(
     accepted: list[dict[str, Any]] = []
     for issue in issues:
         path = _bundle_path(issue.get("file"))
-        current = descriptions.get(path)
+        current = descriptions.get(path) if "description" in str(issue.get("field") or "") else None
         if current and any(_follows_hint(current, hint) for hint in earlier_hints.get(path, [])):
             accepted.append(issue)
         else:
@@ -328,5 +386,6 @@ def _normalized(text: str) -> str:
 
 def _follows_hint(description: str, hint: str) -> bool:
     current = _normalized(description)
-    candidates = [hint, *_QUOTED.findall(hint)]
+    quoted = [part for groups in _QUOTED.findall(hint) for part in groups if part]
+    candidates = [hint, hint.split(":", 1)[-1], *quoted]
     return any(SequenceMatcher(None, current, _normalized(c)).ratio() >= _HINT_MATCH_RATIO for c in candidates)
