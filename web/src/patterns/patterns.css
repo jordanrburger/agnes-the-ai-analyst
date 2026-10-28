@@ -5688,7 +5688,7 @@ button.resource-chip:active {
 
 .builder-shell__chat--framed {
   gap: 0;
-  min-height: 480px;
+  min-height: 0;
   padding: 0;
 }
 
@@ -5706,7 +5706,9 @@ button.resource-chip:active {
 }
 
 .builder-shell--pinned {
-  height: calc(100dvh - var(--app-header-height, 0px));
+  --builder-shell-inset: 16px;
+  height: calc(100dvh - var(--app-header-height, 0px) - var(--builder-shell-inset));
+  min-height: 360px;
 }
 
 .builder-shell--pinned > .builder-shell__body {
