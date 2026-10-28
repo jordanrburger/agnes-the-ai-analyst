@@ -123,6 +123,10 @@ problems. `update` needs the version you started from: if someone saved a newer
 one in the meantime, you are told and nothing is overwritten. `show` prints the
 definition of the latest version, or of the one you ask for with `--version`.
 
+To go back to an older version, `agnes workflow restore <workflow> <version>
+--base-version N` saves that version's definition again as a new version. The
+history is kept and the active version does not change.
+
 The same actions are in the `workflow_*` tools of the MCP server and in the
 `/api/workflows` API.
 

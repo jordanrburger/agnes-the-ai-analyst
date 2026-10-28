@@ -190,7 +190,7 @@ def _in_txn_creating(owner_user_id: str, result: ValidationResult, created_by: s
     return hook
 
 
-def _in_txn_versioning(result: ValidationResult, created_by: str | None):
+def _in_txn_versioning(result: ValidationResult, created_by: str | None, restored_from: int | None = None):
     def hook(conn: Any, artifact_id: str, number: int) -> None:
         from src.repositories import workflows_repo
 
@@ -203,6 +203,7 @@ def _in_txn_versioning(result: ValidationResult, created_by: str | None):
             schema_version=DSL_VERSION,
             contract_fingerprints=result.contracts,
             created_by=created_by,
+            restored_from=restored_from,
         )
 
     return hook
@@ -245,6 +246,7 @@ def add_version(
     base_version: int,
     note: str | None,
     artifacts_service: Any,
+    restored_from: int | None = None,
 ) -> dict[str, Any]:
     from src.artifacts.service import RefChange
     from src.repositories import workflows_repo
@@ -265,7 +267,7 @@ def add_version(
         title=None,
         design_system_ref=RefChange.of(None),
         require_head=True,
-        in_version_txn=_in_txn_versioning(result, str(actor["id"])),
+        in_version_txn=_in_txn_versioning(result, str(actor["id"]), restored_from),
     )
     return {
         "artifact_id": artifact_id,
@@ -275,12 +277,73 @@ def add_version(
     }
 
 
+def restore_version(
+    *, actor: dict[str, Any], artifact_id: str, version_number: int, base_version: int, artifacts_service: Any
+) -> dict[str, Any]:
+    from src.repositories import workflows_repo
+
+    if workflows_repo().get(artifact_id) is None:
+        raise NotAWorkflow(artifact_id)
+    source = workflows_repo().get_version(artifact_id, version_number)
+    if source is None:
+        raise VersionNotFound(version_number)
+    origin = root_origin(workflows_repo().restored_from_map(artifact_id), version_number)
+    saved = add_version(
+        actor=actor,
+        artifact_id=artifact_id,
+        raw=source["definition"],
+        base_version=base_version,
+        note=f"Restored from version {version_number}",
+        artifacts_service=artifacts_service,
+        restored_from=origin,
+    )
+    return {**saved, "restored_from": origin}
+
+
+def root_origin(lineage: dict[int, int | None], number: int) -> int:
+    seen: set[int] = set()
+    current = number
+    while current not in seen:
+        seen.add(current)
+        origin = lineage.get(current)
+        if origin is None or origin >= current:
+            break
+        current = origin
+    return current
+
+
+def undo_target_in(lineage: dict[int, int | None]) -> int | None:
+    if not lineage:
+        return None
+    from bisect import bisect_left
+
+    numbers = sorted(lineage)
+    current = numbers[-1]
+    seen: set[int] = set()
+    while current not in seen:
+        seen.add(current)
+        origin = lineage.get(current)
+        if origin is not None and origin < current:
+            current = origin
+            continue
+        below = bisect_left(numbers, current)
+        return numbers[below - 1] if below else None
+    return None
+
+
+def undo_target(artifact_id: str) -> int | None:
+    from src.repositories import workflows_repo
+
+    return undo_target_in(workflows_repo().restored_from_map(artifact_id))
+
+
 def _version_view(row: dict[str, Any], *, with_definition: bool) -> dict[str, Any]:
     drift = contract_registry.detect_drift(row.get("contract_fingerprints") or {})
     out = {
         "version_number": row["version_number"],
         "digest": row["digest"],
         "created_by": row.get("created_by"),
+        "restored_from": row.get("restored_from"),
         "created_at": row["created_at"],
         "contract_drift": [d.public() for d in drift],
     }
