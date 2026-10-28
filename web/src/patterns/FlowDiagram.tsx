@@ -370,7 +370,9 @@ function toFlow(
   specs: ReadonlyMap<string, FlowNodeSpec>,
   props: Overlay,
 ): { nodes: Node[]; edges: Edge[] } {
-  const ordered = [...layout.nodes].sort(
+  const ordered = layout.nodes
+    .filter((placed) => placed.anchor || specs.has(placed.id))
+    .sort(
     (a, b) => Number(a.parent !== undefined) - Number(b.parent !== undefined),
   )
   const tracked = props.statuses !== undefined
@@ -602,7 +604,13 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
   widthRef.current = width
   const narrow = width > 0 && width < NARROW_PX
   const [vertical, setVertical] = useState(false)
-  const [layout, setLayout] = useState<FlowLayout | null>(null)
+  const [drawn, setDrawn] = useState<{
+    layout: FlowLayout
+    nodes: FlowDiagramProps['nodes']
+    edges: FlowDiagramProps['edges']
+    lanes: FlowDiagramProps['lanes']
+  } | null>(null)
+  const layout = drawn?.layout ?? null
   const [failed, setFailed] = useState(false)
   const row = useRef<RowMemo | null>(null)
   const tooBig = nodes.length > MAX_FLOW_NODES
@@ -627,7 +635,7 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
       .then((next) => {
         if (stale) return
         if (!vertical) row.current = { key, width: next.width }
-        setLayout(next)
+        setDrawn({ layout: next, nodes: current.nodes, edges: current.edges, lanes: current.lanes })
         const wanted = nextVertical(vertical, widthRef.current, rowFor(row.current, key), banded)
         if (wanted !== vertical) setVertical(wanted)
       })
@@ -661,9 +669,9 @@ function Diagram({ label, nodes, edges, lanes, statuses, selectedId, onOpen }: F
         <Canvas
           key={`${layout.vertical}:${layout.width}:${layout.height}:${height}`}
           label={label}
-          nodes={nodes}
-          edges={edges}
-          lanes={lanes}
+          nodes={drawn!.nodes}
+          edges={drawn!.edges}
+          lanes={drawn!.lanes}
           statuses={statuses}
           selectedId={selectedId}
           onOpen={onOpen}
