@@ -53,8 +53,8 @@ Two cases look different:
 The designer checks the saved version and tells you in plain words what blocks
 activation, who fixes each blocker and where. The check is local: it does not
 call your connections, so the designer says that connections were not checked
-live. If you are an editor but not the owner, the designer tells you who the
-owner is and asks you to tell them that the version is ready for review.
+live. If you are an editor but not the owner, the designer cannot run the check and
+tells you to let the owner know that the version is ready for review.
 
 The next step is the owner's: open the workflow and choose **Review and
 activate version N**. See [Workflows](/documentation/workflows) for readiness

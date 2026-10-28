@@ -509,6 +509,8 @@ def test_every_argument_visibly_changes_the_card(tool, readable):
         ("artifact_access_request_decide", "request_id"),
         ("artifact_link_add", "target"),
         ("artifact_link_remove", "target"),
+        ("workflow_update", "definition"),
+        ("workflow_update", "yaml"),
     }
     schema = _engine_tools()[tool].parameters
     props = schema.get("properties", {})

@@ -841,7 +841,7 @@ same switch.
 
 | Surface | What it does |
 |---|---|
-| `GET /api/workflows/{id}/readiness`, `agnes workflow readiness`, `workflow_readiness` | The readiness check (owner, deputies; an agent only inside its intersection and without live probes). The MCP tool takes the version, always sends `probe=false` and reports `probe_scope: "local"`; an editor who is not the owner gets `{checked: false, reason: owner_only, message}` naming the owner |
+| `GET /api/workflows/{id}/readiness`, `agnes workflow readiness`, `workflow_readiness` | The readiness check (owner, deputies; an agent only inside its intersection and without live probes) |
 | `POST .../activation`, `agnes workflow activate`, `workflow_activate` | Activates a version (the owner, as a person with their own session or token; never a chat or agent credential) |
 | `DELETE .../activation`, `POST .../pause`, `POST .../resume` | Retire the activation; pause; resume (owner, or a deputy for pauses the owner or a failure limit set) |
 | `GET`/`POST .../consents`, `DELETE .../consents/{id}` | List, lend your own connection, withdraw |
