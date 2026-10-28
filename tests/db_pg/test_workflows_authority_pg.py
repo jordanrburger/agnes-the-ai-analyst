@@ -691,7 +691,7 @@ def test_activation_note_baseline_precondition_and_return_to_an_earlier_version(
     assert go(1, note="   ").json()["note"] is None
 
     changed = _definition(usd=6)
-    assert c.post(f"{path}/versions", json={"definition": changed}, headers=owner).status_code == 201
+    assert c.post(f"{path}/versions", json={"definition": changed, "base_version": 1}, headers=owner).status_code == 201
     diff = ready(2)["changes"]
     assert diff["against_version"] == 1 and diff["steps"] == [] and diff["other"] == ["budget"]
     assert ready(1)["changes"]["steps"] == [] and ready(1)["changes"]["other"] == []

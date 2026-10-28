@@ -127,7 +127,13 @@ export function useWorkflowControls(
 
   const activate = useMutation({
     mutationFn: (request: ActivationRequest) =>
-      client.activate(id, request.version, request.acknowledged, request.note, request.expectedActive),
+      client.activate(
+        id,
+        request.version,
+        request.acknowledged,
+        request.note,
+        request.expectedActive,
+      ),
     onSuccess: (result) => {
       setActivating(false)
       setAcknowledged(new Set())
@@ -228,10 +234,7 @@ export function useWorkflowControls(
         busyLabel="Activating…"
         busy={activate.isPending}
         confirmDisabled={
-          dialogReadiness.isFetching ||
-          dialogBlocking.length > 0 ||
-          !allAcknowledged ||
-          !noteValid
+          dialogReadiness.isFetching || dialogBlocking.length > 0 || !allAcknowledged || !noteValid
         }
         tone="primary"
         error={problem}
@@ -271,7 +274,9 @@ export function useWorkflowControls(
           </div>
         )}
         <ul className="tw:m-0 tw:pl-5 tw:text-sm">
-          <li>Runs still in progress on the current activation stop; they are refused as replaced.</li>
+          <li>
+            Runs still in progress on the current activation stop; they are refused as replaced.
+          </li>
           <li>What already happened is not undone.</li>
           <li>An armed webhook keeps calling and will now start this version.</li>
           <li>A schedule restarts from now.</li>
