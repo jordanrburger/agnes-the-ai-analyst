@@ -200,14 +200,16 @@ class WorkflowApprovalsPgRepository:
                 return None
             added = [user for user in recipients if inbox.add_on(conn, user_id=user, **notice)]
             target = {"kind": notice["kind"], "tt": notice["target_type"], "tid": approval_id, "keep": recipients}
-            conn.execute(
+            reopened = conn.execute(
                 sa.text(
-                    "UPDATE notifications SET resolved_at = NULL, resolution = NULL, resolved_by = NULL "
-                    "WHERE kind = :kind AND target_type = :tt AND target_id = :tid AND resolved_at IS NOT NULL "
-                    "AND user_id = ANY(CAST(:keep AS text[]))"
+                    "UPDATE notifications SET resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
+                    "read_at = NULL, created_at = now() "
+                    "WHERE user_id = ANY(CAST(:keep AS text[])) AND event_key = :ek AND resolved_at IS NOT NULL "
+                    "AND resolution = CAST(:res AS text) RETURNING user_id"
                 ),
-                target,
-            )
+                {"keep": recipients, "ek": notice["event_key"], "res": departed_resolution},
+            ).scalars()
+            added += [str(user) for user in reopened]
             conn.execute(
                 sa.text(
                     "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "

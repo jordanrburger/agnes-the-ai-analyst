@@ -313,7 +313,9 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
     except Exception:
         logger.warning("the notices of workflow approval %s could not be updated", row["id"], exc_info=True)
         return
-    for user in added or []:
+    if not added or (workflow_approvals_repo().get(str(row["id"])) or {}).get("state") != "pending":
+        return
+    for user in added:
         try:
             coordination().publish(notify_channel(user), json.dumps(payload))
         except Exception:

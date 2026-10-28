@@ -291,8 +291,9 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
     repo = workflow_approvals_repo()
     assert repo.sync_notices(row["id"], [OTHER], notice, A._now(), "gone") == [OTHER]
     assert [user for user, _ in open_notices()] == [OTHER]
-    assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") == []
+    assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") == [THIRD]
     assert [user for user, _ in open_notices()] == [THIRD]
+    assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") == []
     with pytest.raises(PayloadConflict):
         A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash="sha256:other")
     with pytest.raises(NotEligible):
