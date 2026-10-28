@@ -168,9 +168,14 @@ def test_a_reporter_lists_only_their_own_reports(env):
     client, _admin_token, analyst, analyst2 = env
     _report(client, analyst)
     _report(client, analyst2, question="Refunds by market?")
+    _report(client, analyst, missing="definition", what="active customer", question="How many active customers?")
     mine = client.get(FILE, headers=_h(analyst)).json()["items"]
-    assert [r["question"] for r in mine] == ["How many refunds per country last week?"]
-    assert set(mine[0]) >= {"state", "closing_note"} and "people" not in mine[0]
+    assert [r["question"] for r in mine] == ["How many active customers?", "How many refunds per country last week?"]
+    assert [(r["missing"], r["state"], r["closing_note"]) for r in mine] == [
+        ("definition", "open", None),
+        ("data", "open", None),
+    ]
+    assert "people" not in mine[0] and "Refunds by market?" not in str(mine)
 
 
 def test_a_merged_report_shows_the_surviving_request_without_its_words(env):
@@ -189,29 +194,43 @@ def test_a_merged_report_shows_the_surviving_request_without_its_words(env):
     assert client.get(FILE, headers=_h(analyst2)).json()["items"][0]["what"] == "daily refund counts per market"
 
 
-def test_reporters_are_told_once_each_and_in_their_own_words(env, monkeypatch):
-    sent = []
-    monkeypatch.setattr("app.notifications.publish_notification", lambda uid, p: sent.append((uid, p)))
+def test_reporters_are_told_once_each_and_in_their_own_words(env):
+    from src.repositories import notifications_inbox_repo
+
     client, admin_token, analyst, analyst2 = env
     _report(client, analyst)
     _report(client, analyst, question="And per region?")
     _report(client, analyst2, what="Daily refunds, by country!")
+    _report(client, admin_token, what="DAILY refunds by country", question="Refunds per day?")
     [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
     client.post(
         f"{QUEUE}/{request['id']}/resolve", json={"resolution": "declined", "note": "Not ours"}, headers=_h(admin_token)
     )
-    assert sorted(uid for uid, _ in sent) == ["analyst1", "analyst2"]
-    assert {p["body"] for _, p in sent} == {"daily refunds by country · Not ours", "Daily refunds, by country! · Not ours"}
+    told = {
+        user_id: [
+            row
+            for row in notifications_inbox_repo().list_for_user(user_id, limit=100)
+            if row["kind"] == "data_request_resolved"
+        ]
+        for user_id in ("analyst1", "analyst2", "admin1")
+    }
+    assert {user_id: [row["body"] for row in rows] for user_id, rows in told.items()} == {
+        "analyst1": ["daily refunds by country · Not ours"],
+        "analyst2": ["Daily refunds, by country! · Not ours"],
+        "admin1": ["DAILY refunds by country · Not ours"],
+    }
+    assert told["analyst1"][0]["url"] == "/documentation/finding-data#when-a-table-is-missing"
 
 
-def test_a_duplicate_tells_nobody_and_a_notice_failure_does_not_fail_the_resolution(env, monkeypatch):
+def test_a_duplicate_tells_nobody_and_one_failed_notice_stops_no_other(env, monkeypatch):
     sent = []
 
-    def boom(uid, p):
+    def first_fails(uid, p):
         sent.append(uid)
-        raise RuntimeError("down")
+        if len(sent) == 1:
+            raise RuntimeError("down")
 
-    monkeypatch.setattr("app.notifications.publish_notification", boom)
+    monkeypatch.setattr("app.notifications.publish_notification", first_fails)
     client, admin_token, analyst, analyst2 = env
     _report(client, analyst, what="a")
     _report(client, analyst2, what="b")
@@ -221,4 +240,4 @@ def test_a_duplicate_tells_nobody_and_a_notice_failure_does_not_fail_the_resolut
     )
     assert merged.status_code == 200 and sent == []
     added = client.post(f"{QUEUE}/{keep}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
-    assert added.status_code == 200 and sent
+    assert added.status_code == 200 and sorted(sent) == ["analyst1", "analyst2"]

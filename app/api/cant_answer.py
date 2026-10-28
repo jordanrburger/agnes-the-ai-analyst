@@ -290,6 +290,10 @@ def list_my_cant_answer_reports(
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
     """Your own Can't-Answer Reports, newest first, with the state of what each one became."""
+    from app.auth.session_principal import ChannelPrincipal
+
+    if isinstance(user, ChannelPrincipal):
+        raise _refuse(403, "needs_person", "A shared channel cannot list one person's Can't-Answer Reports.")
     user_id, _email = _reporter(user)
     items, has_more = repo.reports_of_user(user_id, limit=limit, offset=offset)
     return {"items": items, "has_more": has_more}
@@ -298,11 +302,16 @@ def list_my_cant_answer_reports(
 def _notify_reporters(repo: Any, row: dict[str, Any], resolution: str) -> None:
     if resolution not in RESOLVED_TITLES:
         return
-    try:
-        from app.notifications import publish_notification
+    from app.notifications import publish_notification
 
-        note = row.get("resolution_note")
-        for reporter in repo.reporters_of(row["id"]):
+    try:
+        reporters = repo.reporters_of(row["id"])
+    except Exception:
+        logger.warning("data request notifications dropped for %s", row.get("id"), exc_info=True)
+        return
+    note = row.get("resolution_note")
+    for reporter in reporters:
+        try:
             publish_notification(
                 reporter["user_id"],
                 {
@@ -315,8 +324,8 @@ def _notify_reporters(repo: Any, row: dict[str, Any], resolution: str) -> None:
                     "target_id": row["id"],
                 },
             )
-    except Exception:
-        logger.warning("data request notification dropped for %s", row.get("id"), exc_info=True)
+        except Exception:
+            logger.warning("data request notification dropped for %s", row.get("id"), exc_info=True)
 
 
 @router.get(

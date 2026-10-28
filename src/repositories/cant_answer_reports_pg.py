@@ -390,7 +390,7 @@ class CantAnswerReportsPgRepository:
         for row in rows[:limit]:
             data = row["destination_kind"] == DESTINATION_DATA_REQUEST
             if data:
-                state = _state(row["request_status"] or "")
+                state = _state(row["request_status"]) if row["request_status"] else "open"
                 resolved_at = row["decided_at"] if state != "open" else None
             else:
                 state = "resolved" if row["feedback_status"] == "resolved" else "open"
