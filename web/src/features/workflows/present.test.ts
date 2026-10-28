@@ -65,7 +65,11 @@ describe('step explanations', () => {
     expect(query.details).toEqual([{ label: 'Query', text: 'select 1 from t', code: true }])
     const search = find('Background')
     expect(search.text).not.toContain('team-notes')
-    expect(search.details[0]).toEqual({ label: 'Collection', text: 'team-notes', collection: 'team-notes' })
+    expect(search.details[0]).toEqual({
+      label: 'Collection',
+      text: 'team-notes',
+      collection: 'team-notes',
+    })
     expect(search.text).toContain('project')
     expect(search.text).toContain('top 3')
   })
