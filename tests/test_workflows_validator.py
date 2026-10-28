@@ -661,3 +661,10 @@ def test_data_read_from_linear_may_reach_a_phone_only_with_the_switches_on(phone
     from src.workflows.validator import supported_disclosure_pairs
 
     assert ("linear_project", "phone") in supported_disclosure_pairs()
+
+
+def test_phone_call_is_refused_inside_a_rework_block(phone_on, monkeypatch):
+    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+    raw = _phone_definition()
+    raw["do"] = [{"round": {"rework": {"max_repeats": 2, "do": [raw["do"][0]]}}}]
+    assert "phone_in_rework" in _codes(raw)

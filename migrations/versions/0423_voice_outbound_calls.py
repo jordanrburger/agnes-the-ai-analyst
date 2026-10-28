@@ -1,5 +1,9 @@
 """Outbound phone calls placed by workflow phone.call steps
 
+The downgrade turns budget reservations of kind phone_call into model_call, the closest older kind:
+a reservation that pays for a Gemini Live conversation. It is not step, whose unknown reservations the agent-run
+reconciler settles.
+
 Revision ID: 0423_voice_outbound_calls
 Revises: 0422_mcp_source_instructions
 Create Date: 2026-10-28
@@ -25,6 +29,7 @@ STATES = (
     "queued",
     "ringing",
     "in_progress",
+    "stop_pending",
     "ended",
     "result_pending",
     "done",
@@ -42,7 +47,7 @@ def upgrade() -> None:
         "voice_outbound_calls",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("correlation_id", sa.String(), nullable=False),
-        sa.Column("root_run_id", sa.String(), nullable=False),
+        sa.Column("root_run_id", sa.String(), nullable=True),
         sa.Column("run_id", sa.String(), nullable=False),
         sa.Column("step_run_id", sa.String(), nullable=False),
         sa.Column("invocation_id", sa.String(), nullable=False),
@@ -91,7 +96,7 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(_in("state", STATES), name="ck_voice_outbound_calls_state"),
         sa.CheckConstraint(_in("language", ("cs", "en")), name="ck_voice_outbound_calls_language"),
-        sa.ForeignKeyConstraint(["root_run_id"], ["workflow_runs.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["root_run_id"], ["workflow_runs.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id", name="pk_voice_outbound_calls"),
         sa.UniqueConstraint("correlation_id", name="uq_voice_outbound_calls_correlation"),
         sa.UniqueConstraint("invocation_id", name="uq_voice_outbound_calls_invocation"),
@@ -116,6 +121,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("UPDATE workflow_budget_reservations SET kind = 'model_call' WHERE kind = 'phone_call'")
     op.drop_constraint("ck_workflow_budget_kind", "workflow_budget_reservations", type_="check")
     op.create_check_constraint(
         "ck_workflow_budget_kind",

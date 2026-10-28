@@ -587,22 +587,37 @@ settlement do not read the switch, and a step whose call is in flight still obse
   stream start binds the call SID. A callback with no correlation, another destination or another SID is refused and
   only its call SID and status reach the audit trail (`voice.outbound.quarantine`). Cancelling during placement is
   stored first and the call is hung up when its SID arrives.
+- A `phone.call` is refused inside a `rework` block (validator code `phone_in_rework`): a retired round cannot take
+  back a call that is in progress.
 - Deadlines: ringing 30 seconds plus a 60 second queue allowance, then the call is hung up and reported as
-  `no_answer`; the conversation is the smallest of `voice.max_call_minutes`, the time left in the workflow and what the
+  `no_answer` (only when nobody answered). A hang-up Twilio does not confirm leaves the call in `stop_pending`; the
+  sweep retries it and "ended" is recorded only once the hang-up is confirmed or Twilio reports the call finished. A
+  row still `submitting` after 60 seconds with no SID becomes `placement_unknown` (never redialled); an `intent` that
+  never reached the submit is closed as `not_placed` after 5 minutes, freeing its slot, and an invocation a lost worker
+  left in `outcome_unknown` is settled from the call record by the sweep. Provider data that arrives after the call was
+  closed locally (status, duration) is merged into the record without moving its state; the conversation is the smallest of `voice.max_call_minutes`, the time left in the workflow and what the
   workflow budget affords, enforced locally and with Twilio `TimeLimit`; the result has two minutes after the call
   ends, then a degraded result (`processing_failed: true`) is published. The `voice-call-sweep` job covers a missing
   SID, queued, ringing, active, hang-up pending and result pending calls.
-- Opening and scope: the opening is fixed server-side and cannot be overridden by the brief. The agent says it is an
-  AI assistant calling on behalf of the workflow owner and that a written transcript is kept (no audio is recorded).
+- Opening and scope: the opening is fixed and played by the telephone system itself (a TwiML `<Say>` in the call's
+  language, before the media stream starts), so no brief and no model can skip it; the model is told it was already
+  played. It says the caller is an AI assistant calling on behalf of the workflow owner and that a written transcript
+  is kept (no audio is recorded). The approved payload holds that exact text; the owner and agent names in it, and
+  the duration and cost limits, are pinned at the first plan of the step so a rename or a config change while the
+  approval is pending does not change the approved payload.
   The system instruction forbids payments, codes, PINs, transaction authorisation, binding commitments and
   substantive voicemail messages. The brief and questions are delimited data.
+- A call that finished but left no callee speech in the transcript is `unknown` with `processing_failed`, never
+  `no_answer`. Status callbacks of an outbound call are accepted only through the correlation id in their URL; one
+  without it, or with another destination or SID, is refused and nothing is finalised.
 - Result: one worker job (`workflow-phone-call-result`) per call reads the transcript, asks the extraction model for
   the outcome, summary and quotes, and keeps a quote only when it is a verbatim substring of one callee chunk
   (chunk id and offsets kept). It publishes once and wakes the run. The call's transcript still becomes a chat session
   of the owner through the normal voice path.
 - Budget: before the dial the step reserves (kind `phone_call`) a telephony allowance
   (`voice.outbound.telephony_usd_per_minute`), a bounded Gemini estimate and a result allowance. After the call the
-  components (Gemini, Twilio with its currency, the result model) are settled once when all are final. A missing
+  components (Gemini, Twilio with its currency, the result model) are settled once when all are final; an unknown
+  result-model cost keeps the reservation unknown like the others. A missing
   Twilio price or Gemini usage leaves the reservation `unknown`, also after a cancel, and it is never released as
   zero; 24 hours after the call ends an estimate is settled.
 - Disclosure: `phone` is a destination kind. A source that can reach a call needs an acknowledged pair, as for email

@@ -19,9 +19,18 @@ PROVIDER_OUTCOMES = {
     "no-answer": "no_answer",
     "failed": "failed",
     "canceled": "failed",
-    "timeout_canceled": "no_answer",
     "refused": "failed",
+    "not_placed": "failed",
 }
+
+
+def provider_outcome(row: dict[str, Any]) -> str | None:
+    provider = row.get("provider_status")
+    if provider == "timeout_canceled":
+        return "no_answer" if row.get("answered_at") is None else "unknown"
+    return PROVIDER_OUTCOMES.get(str(provider))
+
+
 MAX_QUOTES = 5
 MAX_QUOTE_CHARS = 300
 MAX_SUMMARY_CHARS = 600
@@ -72,9 +81,9 @@ class Costs:
     final: bool
 
     def total(self) -> Decimal | None:
-        if self.gemini is None or self.twilio is None or self.currency not in (None, "USD"):
+        if self.gemini is None or self.twilio is None or self.summary is None or self.currency not in (None, "USD"):
             return None
-        return self.gemini + self.twilio + (self.summary or Decimal(0))
+        return self.gemini + self.twilio + self.summary
 
 
 def _repo() -> Any:
@@ -105,8 +114,11 @@ def validated_quotes(raw: Any, chunks: list[dict[str, Any]]) -> list[dict[str, A
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, dict):
             continue
+        raw_chunk = item.get("chunk")
+        if raw_chunk is None or isinstance(raw_chunk, bool):
+            continue
         try:
-            seq = int(item.get("chunk") or -1)
+            seq = int(raw_chunk)
         except (TypeError, ValueError):
             continue
         text = str(item.get("text") or "")
@@ -195,11 +207,12 @@ def build_result(row: dict[str, Any], voice: dict[str, Any] | None, chunks: list
     }
     callee = _callee_chunks(chunks)
     if not callee:
-        if provider in PROVIDER_OUTCOMES:
-            return {**base, "outcome": PROVIDER_OUTCOMES[str(provider)]}
-        if provider == "completed" or provider == "time_limit":
-            return {**base, "outcome": "no_answer"}
-        return {**base, "processing_failed": False, "placement_uncertain": provider is None}
+        decided = provider_outcome(row)
+        if decided is not None:
+            return {**base, "outcome": decided}
+        if provider in ("completed", "time_limit", "timeout_canceled"):
+            return {**base, "processing_failed": True}
+        return {**base, "placement_uncertain": provider is None}
     verdict = classify(row, chunks)
     if verdict is None:
         return {**base, "processing_failed": True}
@@ -237,7 +250,17 @@ def summary_cost(row: dict[str, Any]) -> Decimal | None:
     return Decimal(str(value))
 
 
-def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None) -> Costs:
+def summary_component(row: dict[str, Any], llm_called: bool | None) -> Decimal | None:
+    stored = row.get("summary_cost_usd")
+    if stored is not None:
+        return Decimal(str(stored))
+    if llm_called is False or (llm_called is None and row.get("result") is None):
+        return Decimal(0)
+    value = summary_cost(row)
+    return value if value is not None and value > 0 else None
+
+
+def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None, llm_called: bool | None = None) -> Costs:
     from src.voice.outbound import _client
 
     never_connected = voice is None or voice.get("connected_at") is None
@@ -268,7 +291,8 @@ def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None) -> Costs:
                 twilio, currency, twilio_final = price, str(info.get("PriceUnit") or "USD").upper(), True
     elif row["state"] in ("failed", "cancelled") and not row.get("submitted_at"):
         twilio, currency, twilio_final = Decimal(0), "USD", True
-    return Costs(gemini, twilio, currency, summary_cost(row), gemini_final and twilio_final)
+    summary = summary_component(row, llm_called)
+    return Costs(gemini, twilio, currency, summary, gemini_final and twilio_final and summary is not None)
 
 
 def estimate_total(row: dict[str, Any], costs: Costs) -> Decimal:
@@ -283,10 +307,10 @@ def estimate_total(row: dict[str, Any], costs: Costs) -> Decimal:
     return min(reserved, gemini + twilio + (costs.summary or Decimal(0))) if reserved else gemini + twilio
 
 
-def settle(row: dict[str, Any], voice: dict[str, Any] | None, *, now: datetime) -> Costs:
+def settle(row: dict[str, Any], voice: dict[str, Any] | None, *, now: datetime, costs: Costs | None = None) -> Costs:
     from src.voice.outbound import settle_reservation
 
-    costs = compute_costs(row, voice)
+    costs = costs or compute_costs(row, voice)
     _repo().update_costs(
         str(row["id"]),
         gemini_cost_usd=costs.gemini,
@@ -313,12 +337,12 @@ def _bound_after() -> Any:
     return COST_BOUND_AFTER
 
 
-def publish(row: dict[str, Any], result: dict[str, Any]) -> dict[str, Any] | None:
+def publish(row: dict[str, Any], result: dict[str, Any], llm_called: bool = False) -> dict[str, Any] | None:
     from src.repositories import voice_calls_repo
 
     now = _now()
     voice = voice_calls_repo().get(str(row["voice_call_id"])) if row.get("voice_call_id") else None
-    costs = compute_costs(row, voice)
+    costs = compute_costs(row, voice, llm_called)
     published = _repo().publish_result(
         str(row["id"]),
         result,
@@ -334,7 +358,7 @@ def publish(row: dict[str, Any], result: dict[str, Any]) -> dict[str, Any] | Non
         return None
     if voice is not None and voice.get("chat_session_id") and result.get("transcript_url"):
         _repo().set_transcript_session(str(row["id"]), str(voice["chat_session_id"]))
-    settle(published, voice, now=now)
+    settle(published, voice, now=now, costs=costs)
     log_safe(
         user_id=str(row["owner_user_id"]),
         action="voice.outbound.outcome",
@@ -362,8 +386,9 @@ def publish_degraded(row: dict[str, Any], reason: str, *, placement_uncertain: b
     chunks = voice_calls_repo().chunks(str(row["voice_call_id"])) if row.get("voice_call_id") else []
     provider = row.get("provider_status")
     outcome = "unknown"
-    if provider in PROVIDER_OUTCOMES:
-        outcome = PROVIDER_OUTCOMES[str(provider)]
+    decided = provider_outcome(row)
+    if decided is not None:
+        outcome = decided
     result: dict[str, Any] = {
         "call_id": str(row["id"]),
         "outcome": outcome,
@@ -376,7 +401,7 @@ def publish_degraded(row: dict[str, Any], reason: str, *, placement_uncertain: b
         "placement_uncertain": placement_uncertain,
     }
     logger.warning("outbound call %s: published a degraded result (%s)", row["id"], reason)
-    return publish(row, result)
+    return publish(row, result, bool(_callee_chunks(chunks)))
 
 
 def run_result_job(call_id: str) -> dict[str, Any]:
@@ -394,7 +419,7 @@ def run_result_job(call_id: str) -> dict[str, Any]:
         if deadline is None or _now() < deadline:
             raise ResultNotReady(call_id)
     chunks = voice_calls_repo().chunks(str(voice["id"])) if voice is not None else []
-    published = publish(row, build_result(row, voice, chunks))
+    published = publish(row, build_result(row, voice, chunks), bool(_callee_chunks(chunks)))
     return {"call_id": call_id, "published": published is not None}
 
 

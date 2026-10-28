@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -99,10 +99,23 @@ def _limits() -> dict[str, Any]:
     return {"max_call_seconds": seconds, "max_cost_usd": str(reservation_bound(config.model, seconds))}
 
 
+def pinned(ctx: StepContext, current: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    from src.repositories import workflow_engine_repo
+
+    repo = workflow_engine_repo()
+    step = repo.get_step(ctx.step_run_id)
+    stored = ((step or {}).get("decision") or {}).get("phone_pins")
+    if isinstance(stored, dict):
+        return stored
+    values = current()
+    repo.merge_step_decision(ctx.root_run_id, ctx.step_run_id, {"phone_pins": values}, fence=ctx.fence)
+    return values
+
+
 def fresh_plan(ctx: StepContext) -> EffectPlan:
-    from src.voice.enrolment import normalize_e164
-    from src.voice.outbound_prompt import disclosure_text
     from src.repositories import users_repo
+    from src.voice.enrolment import normalize_e164
+    from src.voice.outbound_prompt import clean_name, disclosure_text
 
     require_switch()
     require_phone_switch()
@@ -125,8 +138,16 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
     brief = _text(rendered, "brief", MAX_BRIEF_CHARS)
     agent = _agent(ctx)
     owner = users_repo().get_by_id(ctx.owner_user_id)
-    owner_name = str((owner or {}).get("name") or (owner or {}).get("email") or ctx.owner_user_id)
-    agent_name = str(agent.get("name") or agent.get("slug") or "")
+    values = pinned(
+        ctx,
+        lambda: {
+            "owner_name": clean_name(str((owner or {}).get("name") or (owner or {}).get("email") or ctx.owner_user_id)),
+            "agent_name": clean_name(str(agent.get("name") or agent.get("slug") or "")),
+            "limits": _limits(),
+        },
+    )
+    owner_name = str(values["owner_name"])
+    agent_name = str(values["agent_name"])
     disclosure.enforce(ctx, contract, destinations)
     content = {
         "to": number,
@@ -138,7 +159,7 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
         "brief": brief,
         "language": language,
         "disclosure": disclosure_text(str(language), agent_name, owner_name),
-        "limits": _limits(),
+        "limits": values["limits"],
     }
     return build_plan(ctx, contract, content=content, destination={"to": number})
 
@@ -272,6 +293,8 @@ class PhoneCall:
                 plan=plan_snapshot(plan),
                 remaining_workflow_s=remaining_seconds(ctx),
                 affordable_s=affordable_seconds(ctx),
+                max_call_seconds=int(plan.payload["input"]["limits"]["max_call_seconds"]),
+                disclosure=str(plan.payload["input"]["disclosure"]),
             )
         except ActionBlocked:
             raise

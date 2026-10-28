@@ -29,6 +29,7 @@ OUTBOUND_STATES = (
     "queued",
     "ringing",
     "in_progress",
+    "stop_pending",
     "ended",
     "result_pending",
     "done",
@@ -52,7 +53,9 @@ class VoiceOutboundCall(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     correlation_id: Mapped[str] = mapped_column(String, nullable=False)
-    root_run_id: Mapped[str] = mapped_column(String, ForeignKey("workflow_runs.id", ondelete="CASCADE"), nullable=False)
+    root_run_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("workflow_runs.id", ondelete="SET NULL"), nullable=True
+    )
     run_id: Mapped[str] = mapped_column(String, nullable=False)
     step_run_id: Mapped[str] = mapped_column(String, nullable=False)
     invocation_id: Mapped[str] = mapped_column(String, nullable=False)

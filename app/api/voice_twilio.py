@@ -705,13 +705,17 @@ def _apply_status(params: dict[str, str]) -> tuple[str, str, str] | None:
     return live
 
 
-def _apply_outbound_status(correlation: str, params: dict[str, str]) -> None:
-    from src.voice.outbound import on_status
+def _handle_status(correlation: str | None, params: dict[str, str]) -> tuple[str, str, str] | None:
+    from src.voice.outbound import is_outbound_sid, on_status
 
-    try:
-        on_status(correlation, params)
-    except Exception:
-        logger.exception("voice call %s: the outbound call status was not applied", params.get("CallSid"))
+    if correlation or is_outbound_sid(params.get("CallSid", "")):
+        try:
+            if on_status(correlation or "", params) == "quarantined":
+                return None
+        except Exception:
+            logger.exception("voice call %s: the outbound call status was not applied", params.get("CallSid"))
+            return None
+    return _apply_status(params)
 
 
 @router.post(
@@ -730,10 +734,7 @@ async def twilio_status(request: Request) -> Response:
     if isinstance(signed, JSONResponse):
         return signed
     params, _ = signed
-    correlation = request.query_params.get("oc")
-    if correlation:
-        await asyncio.to_thread(_apply_outbound_status, correlation, params)
-    live = await asyncio.to_thread(_apply_status, params)
+    live = await asyncio.to_thread(_handle_status, request.query_params.get("oc"), params)
     if live is not None:
         call_id, state, reason = live
         try:

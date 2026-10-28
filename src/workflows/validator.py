@@ -626,6 +626,12 @@ class _Walk:
         self.check_person_approval(contract, out["approval"], path)
         if contract.name == PHONE_CONTRACT:
             self.check_phone_inputs(input_value, path)
+            if self.rework_stack:
+                self.error(
+                    "phone_in_rework",
+                    f"{path}.call",
+                    "phone.call cannot run inside a rework block: a round that is retired cannot take back a call",
+                )
         if "retry" in body:
             if contract.effect == "write":
                 self.error(

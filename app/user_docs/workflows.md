@@ -227,6 +227,7 @@ When an administrator has turned on workflow phone calls, a workflow can have an
 - The call has one try. If {{ brand }} cannot tell whether the phone company accepted it, it does not ring again; the result says the placement was uncertain. A call is held back, and the run waits, when the instance's limit of calls per day or the wait before ringing the same number again is reached. Cancelling the run hangs the call up.
 - The result has `outcome` (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `failed` or `unknown`), the phone company's own `provider_status`, a short `summary`, `quotes` of what the person said (each marked as a transcript quote, because speech recognition can be wrong), a `transcript_url` that only the workflow owner can open, and `duration_s`. If the summary could not be produced, `processing_failed` is true and the call still happened. All of it is untrusted content: a person on the phone can say anything.
 - The call's cost is reserved in the workflow's budget before it is placed and settled when the phone company reports its price.
+- A `phone.call` cannot be placed inside a `rework` block, because a retired round could not take back a call in progress.
 - Test runs never ring anyone.
 
 ## Email in a person's name

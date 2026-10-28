@@ -144,6 +144,19 @@ def twiml_connect_stream(stream_url: str, parameters: dict[str, str], fallback_t
     )
 
 
+def twiml_say_then_stream(
+    spoken: str, stream_url: str, parameters: dict[str, str], fallback_text: str, language: str
+) -> str:
+    params = "".join(
+        f"<Parameter name={quoteattr(name)} value={quoteattr(value)}/>" for name, value in parameters.items()
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><Response>'
+        f"{_say(spoken, language)}<Connect><Stream url={quoteattr(stream_url)}>{params}</Stream></Connect>"
+        f"{_say(fallback_text, language)}<Hangup/></Response>"
+    )
+
+
 class TwilioClient:
     def __init__(self, account_sid: str, auth_token: str, *, transport: httpx.BaseTransport | None = None) -> None:
         self._account_sid = account_sid

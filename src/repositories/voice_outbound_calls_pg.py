@@ -17,12 +17,14 @@ OPEN_STATES = (
     "queued",
     "ringing",
     "in_progress",
+    "stop_pending",
     "ended",
     "result_pending",
 )
 _RANK_SQL = (
     "CASE {col} WHEN 'intent' THEN 0 WHEN 'submitting' THEN 1 WHEN 'placement_unknown' THEN 2 WHEN 'queued' THEN 3 "
-    "WHEN 'ringing' THEN 4 WHEN 'in_progress' THEN 5 WHEN 'ended' THEN 6 WHEN 'result_pending' THEN 7 ELSE 8 END"
+    "WHEN 'ringing' THEN 4 WHEN 'in_progress' THEN 5 WHEN 'stop_pending' THEN 6 WHEN 'ended' THEN 7 "
+    "WHEN 'result_pending' THEN 8 ELSE 9 END"
 )
 _RANKS = {
     "intent": 0,
@@ -31,9 +33,21 @@ _RANKS = {
     "queued": 3,
     "ringing": 4,
     "in_progress": 5,
-    "ended": 6,
-    "result_pending": 7,
+    "stop_pending": 6,
+    "ended": 7,
+    "result_pending": 8,
 }
+PROVIDER_TERMINAL = (
+    "completed",
+    "busy",
+    "failed",
+    "no-answer",
+    "canceled",
+    "timeout_canceled",
+    "time_limit",
+    "refused",
+    "not_placed",
+)
 _ADMISSION_LOCK = "SELECT pg_advisory_xact_lock(hashtext('voice_outbound_admission'))"
 
 
@@ -49,7 +63,7 @@ def _row(row: Any) -> dict[str, Any] | None:
 
 
 def rank_of(state: str) -> int:
-    return _RANKS.get(state, 8)
+    return _RANKS.get(state, 9)
 
 
 class VoiceOutboundCallsPgRepository:
@@ -259,6 +273,16 @@ class VoiceOutboundCallsPgRepository:
             params["now"] = now
             params["secs"] = call_seconds
         return self._update(call_id, ", ".join(sets), params, f"AND {rank} < {target} AND state <> 'cancelled'")
+
+    def merge_provider(self, call_id: str, provider_status: str | None, call_seconds: int | None) -> None:
+        self._update(
+            call_id,
+            "provider_status = CASE WHEN CAST(:ps AS VARCHAR) IS NULL THEN provider_status "
+            "WHEN provider_status IS NULL OR NOT provider_status = ANY(CAST(:terminal AS VARCHAR[])) THEN :ps "
+            "ELSE provider_status END, call_seconds = COALESCE(call_seconds, CAST(:secs AS INTEGER))",
+            {"ps": provider_status, "secs": call_seconds, "terminal": list(PROVIDER_TERMINAL)},
+            "AND state <> 'cancelled'",
+        )
 
     def note_status(self, call_id: str, provider_status: str) -> None:
         self._update(call_id, "provider_status = :ps", {"ps": provider_status}, "AND state NOT IN ('done', 'failed')")
