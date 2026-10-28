@@ -210,7 +210,7 @@ def test_allowlisted_formats_without_a_reader_are_exactly_the_ones_we_name():
     story: any tier-1 extension that neither the allowlist-independent
     fallbacks nor docling-only set covers would reject with the old generic
     message, i.e. an accepted upload with an unexplained failure."""
-    from src.corpus_allowlist import SWITCHED_TIER1_EXTENSIONS, TIER1_EXTENSIONS
+    from src.corpus_allowlist import TIER1_EXTENSIONS
     from src.ingest.runner import TABULAR_EXTS
     from src.ingest.text_extract import (
         _HTML_EXTS,
@@ -227,7 +227,7 @@ def test_allowlisted_formats_without_a_reader_are_exactly_the_ones_we_name():
         | set(_UNREADABLE_TIER1)
         | {"pdf", "eml", "epub", "vsdx"}
     )
-    unexplained = (set(TIER1_EXTENSIONS) | set(SWITCHED_TIER1_EXTENSIONS)) - covered
+    unexplained = set(TIER1_EXTENSIONS) - covered
     assert unexplained == set(), (
         f"tier-1 uploads with no reader and no named reason: {sorted(unexplained)} — either add a "
         "fallback, add them to _OFFICE_EXTS so the shared converter reads them and the rejection "

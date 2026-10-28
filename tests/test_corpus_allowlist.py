@@ -31,6 +31,12 @@ class TestTier1Extensions:
     def test_xlsx_is_tier1(self):
         assert classify("spreadsheet.xlsx") == "tier1"
 
+    def test_xlsm_is_tier1(self):
+        assert classify("Model.XLSM") == "tier1"
+
+    def test_vsdx_is_tier1(self):
+        assert classify("process.vsdx") == "tier1"
+
     def test_parquet_is_tier1(self):
         assert classify("table.parquet") == "tier1"
 
@@ -155,23 +161,3 @@ class TestConstants:
 
     def test_tiers_do_not_overlap(self):
         assert TIER1_EXTENSIONS.isdisjoint(TIER2_EXTENSIONS)
-
-
-class TestSwitchedFormats:
-    def _switch(self, monkeypatch, on: bool) -> None:
-        from app import switches
-
-        real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: on if name == "library_xlsm_and_visio" else real(name)
-        )
-
-    def test_refused_while_the_switch_is_off(self, monkeypatch):
-        self._switch(monkeypatch, False)
-        assert classify("model.xlsm") is None
-        assert classify("process.vsdx") is None
-
-    def test_tier1_once_the_switch_is_on(self, monkeypatch):
-        self._switch(monkeypatch, True)
-        assert classify("Model.XLSM") == "tier1"
-        assert classify("process.vsdx") == "tier1"

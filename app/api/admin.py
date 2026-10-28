@@ -7164,15 +7164,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "proposals that name two domains. OFF by default."
             ),
         },
-        "library_xlsm_and_visio": {
-            "kind": "bool",
-            "default": _flag_default("features", "library_xlsm_and_visio", False),
-            "hint": (
-                "Let the Library take macro-enabled Excel workbooks (.xlsm), loaded as tables with macros "
-                "never run, and Visio diagrams (.vsdx), indexed as their shape text and connections. "
-                "OFF by default: both are refused at upload."
-            ),
-        },
         "improvement_five_tabs": {
             "kind": "bool",
             "default": _flag_default("features", "improvement_five_tabs", False),
