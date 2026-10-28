@@ -14790,6 +14790,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Knowledge
+         * @description Everything a reader may see about one artifact, in one read, for an agent.
+         *
+         *     The artifact's metadata, the outline of its current version (each heading
+         *     with the character offset ``GET .../content`` starts it at), its current
+         *     decisions, its comments (all open threads and the most recent closed ones,
+         *     as the caller may see them), its links, its latest versions and its live
+         *     data queries. ``max_chars`` bounds the JSON size: sections are filled in
+         *     that order and whatever does not fit, or is capped or truncated, is listed
+         *     in ``omitted`` with the call that reads it. Answers ``404
+         *     artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+         *     switch is off.
+         */
+        get: operations["get_knowledge_api_artifacts__artifact_id__knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/links": {
         parameters: {
             query?: never;
@@ -39067,6 +39097,238 @@ export interface components {
             time_range?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ArtifactKnowledgeArtifact */
+        ArtifactKnowledgeArtifact: {
+            /** Content System Ref */
+            content_system_ref?: string | null;
+            /** Data Mode */
+            data_mode: string;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Head Keywords */
+            head_keywords: string[];
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Summary */
+            head_summary?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Latest Version
+             * @description The newest live version, which differs from head_version while the head is pinned.
+             */
+            latest_version?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
+        };
+        /** ArtifactKnowledgeAsOf */
+        ArtifactKnowledgeAsOf: {
+            /** Generated At */
+            generated_at: string;
+            /** Head Version */
+            head_version?: number | null;
+        };
+        /** ArtifactKnowledgeComment */
+        ArtifactKnowledgeComment: {
+            /** Addressed In Version */
+            addressed_in_version?: number | null;
+            /** Author Name */
+            author_name?: string | null;
+            /** Body */
+            body?: string | null;
+            /** Body Truncated */
+            body_truncated: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind?: string | null;
+            /** Origin */
+            origin?: string | null;
+            /** Quote */
+            quote?: string | null;
+            /** Reply Count */
+            reply_count: number;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactKnowledgeComments */
+        ArtifactKnowledgeComments: {
+            counts?: components["schemas"]["ArtifactCommentCounts"] | null;
+            /** Open */
+            open: components["schemas"]["ArtifactKnowledgeComment"][];
+            /** Recent */
+            recent: components["schemas"]["ArtifactKnowledgeComment"][];
+            /**
+             * Scope
+             * @description all, or own when the caller sees only their own comments.
+             */
+            scope?: string | null;
+        };
+        /** ArtifactKnowledgeDecision */
+        ArtifactKnowledgeDecision: {
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided By Name */
+            decided_by_name?: string | null;
+            /** Id */
+            id: string;
+            /** Outcome */
+            outcome?: string | null;
+            /** Statement */
+            statement?: string | null;
+            /** Statement Truncated */
+            statement_truncated: boolean;
+            /** Title */
+            title?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactKnowledgeDecisions */
+        ArtifactKnowledgeDecisions: {
+            /** Current */
+            current: components["schemas"]["ArtifactKnowledgeDecision"][];
+            /** Superseded Count */
+            superseded_count: number;
+        };
+        /** ArtifactKnowledgeHeading */
+        ArtifactKnowledgeHeading: {
+            /** Level */
+            level: number;
+            /**
+             * Offset
+             * @description Character offset where the heading starts in the text artifact_read returns.
+             */
+            offset: number;
+            /** Text */
+            text: string;
+        };
+        /** ArtifactKnowledgeLiveData */
+        ArtifactKnowledgeLiveData: {
+            /** Error */
+            error?: string | null;
+            /** Mode */
+            mode: string;
+            /** Queries */
+            queries: components["schemas"]["ArtifactKnowledgeQuery"][];
+        };
+        /** ArtifactKnowledgeOmitted */
+        ArtifactKnowledgeOmitted: {
+            /**
+             * Cli
+             * @description The CLI command that reads what was left out.
+             */
+            cli: string;
+            /** Count */
+            count: number;
+            /**
+             * Mcp
+             * @description The MCP call that reads what was left out.
+             */
+            mcp: string;
+            /**
+             * Reason
+             * @description budget, cap, truncated or superseded.
+             */
+            reason: string;
+            /** Section */
+            section: string;
+        };
+        /** ArtifactKnowledgeOutline */
+        ArtifactKnowledgeOutline: {
+            /** Error */
+            error?: string | null;
+            /** Headings */
+            headings: components["schemas"]["ArtifactKnowledgeHeading"][];
+            /** Representation */
+            representation?: string | null;
+            /** Total Chars */
+            total_chars: number;
+            /** Version */
+            version?: number | null;
+        };
+        /** ArtifactKnowledgeQuery */
+        ArtifactKnowledgeQuery: {
+            /** Description */
+            description?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Name */
+            name: string;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+            /**
+             * Sql
+             * @description Editors only.
+             */
+            sql?: string | null;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+        };
+        /** ArtifactKnowledgeResponse */
+        ArtifactKnowledgeResponse: {
+            artifact: components["schemas"]["ArtifactKnowledgeArtifact"];
+            as_of: components["schemas"]["ArtifactKnowledgeAsOf"];
+            comments: components["schemas"]["ArtifactKnowledgeComments"];
+            decisions: components["schemas"]["ArtifactKnowledgeDecisions"];
+            links: components["schemas"]["ArtifactLinksResponse"];
+            live_data?: components["schemas"]["ArtifactKnowledgeLiveData"] | null;
+            /** Max Chars */
+            max_chars: number;
+            /** Omitted */
+            omitted: components["schemas"]["ArtifactKnowledgeOmitted"][];
+            outline: components["schemas"]["ArtifactKnowledgeOutline"];
+            versions: components["schemas"]["ArtifactKnowledgeVersions"];
+        };
+        /** ArtifactKnowledgeVersion */
+        ArtifactKnowledgeVersion: {
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Title */
+            title?: string | null;
+        };
+        /** ArtifactKnowledgeVersions */
+        ArtifactKnowledgeVersions: {
+            /** Data */
+            data: components["schemas"]["ArtifactKnowledgeVersion"][];
+            /** Total */
+            total: number;
         };
         /** ArtifactLinkItem */
         ArtifactLinkItem: {
@@ -102883,6 +103145,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_knowledge_api_artifacts__artifact_id__knowledge_get: {
+        parameters: {
+            query?: {
+                max_chars?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactKnowledgeResponse"];
                 };
             };
             /** @description Not authenticated */

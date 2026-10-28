@@ -12009,6 +12009,911 @@
         "title": "ArtifactFilteredRunRequest",
         "type": "object"
       },
+      "ArtifactKnowledgeArtifact": {
+        "properties": {
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
+          },
+          "data_mode": {
+            "title": "Data Mode",
+            "type": "string"
+          },
+          "design_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System Ref"
+          },
+          "head_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Head Keywords",
+            "type": "array"
+          },
+          "head_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Mode"
+          },
+          "head_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Summary"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest live version, which differs from head_version while the head is pinned.",
+            "title": "Latest Version"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
+          }
+        },
+        "required": [
+          "id",
+          "head_keywords",
+          "data_mode"
+        ],
+        "title": "ArtifactKnowledgeArtifact",
+        "type": "object"
+      },
+      "ArtifactKnowledgeAsOf": {
+        "properties": {
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          }
+        },
+        "required": [
+          "generated_at"
+        ],
+        "title": "ArtifactKnowledgeAsOf",
+        "type": "object"
+      },
+      "ArtifactKnowledgeComment": {
+        "properties": {
+          "addressed_in_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addressed In Version"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Name"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "body_truncated": {
+            "title": "Body Truncated",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "reply_count": {
+            "title": "Reply Count",
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "id",
+          "body_truncated",
+          "reply_count"
+        ],
+        "title": "ArtifactKnowledgeComment",
+        "type": "object"
+      },
+      "ArtifactKnowledgeComments": {
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactCommentCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeComment"
+            },
+            "title": "Open",
+            "type": "array"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeComment"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "all, or own when the caller sees only their own comments.",
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "open",
+          "recent"
+        ],
+        "title": "ArtifactKnowledgeComments",
+        "type": "object"
+      },
+      "ArtifactKnowledgeDecision": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "statement_truncated": {
+            "title": "Statement Truncated",
+            "type": "boolean"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "id",
+          "statement_truncated"
+        ],
+        "title": "ArtifactKnowledgeDecision",
+        "type": "object"
+      },
+      "ArtifactKnowledgeDecisions": {
+        "properties": {
+          "current": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeDecision"
+            },
+            "title": "Current",
+            "type": "array"
+          },
+          "superseded_count": {
+            "title": "Superseded Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "current",
+          "superseded_count"
+        ],
+        "title": "ArtifactKnowledgeDecisions",
+        "type": "object"
+      },
+      "ArtifactKnowledgeHeading": {
+        "properties": {
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Character offset where the heading starts in the text artifact_read returns.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "text",
+          "offset"
+        ],
+        "title": "ArtifactKnowledgeHeading",
+        "type": "object"
+      },
+      "ArtifactKnowledgeLiveData": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "queries": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeQuery"
+            },
+            "title": "Queries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "queries"
+        ],
+        "title": "ArtifactKnowledgeLiveData",
+        "type": "object"
+      },
+      "ArtifactKnowledgeOmitted": {
+        "properties": {
+          "cli": {
+            "description": "The CLI command that reads what was left out.",
+            "title": "Cli",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "mcp": {
+            "description": "The MCP call that reads what was left out.",
+            "title": "Mcp",
+            "type": "string"
+          },
+          "reason": {
+            "description": "budget, cap, truncated or superseded.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "count",
+          "reason",
+          "mcp",
+          "cli"
+        ],
+        "title": "ArtifactKnowledgeOmitted",
+        "type": "object"
+      },
+      "ArtifactKnowledgeOutline": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "headings": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeHeading"
+            },
+            "title": "Headings",
+            "type": "array"
+          },
+          "representation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Representation"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "total_chars",
+          "headings"
+        ],
+        "title": "ArtifactKnowledgeOutline",
+        "type": "object"
+      },
+      "ArtifactKnowledgeQuery": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only.",
+            "title": "Sql"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Seconds"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ArtifactKnowledgeQuery",
+        "type": "object"
+      },
+      "ArtifactKnowledgeResponse": {
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeArtifact"
+          },
+          "as_of": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeAsOf"
+          },
+          "comments": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeComments"
+          },
+          "decisions": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeDecisions"
+          },
+          "links": {
+            "$ref": "#/components/schemas/ArtifactLinksResponse"
+          },
+          "live_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactKnowledgeLiveData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "omitted": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeOmitted"
+            },
+            "title": "Omitted",
+            "type": "array"
+          },
+          "outline": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeOutline"
+          },
+          "versions": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeVersions"
+          }
+        },
+        "required": [
+          "artifact",
+          "outline",
+          "decisions",
+          "comments",
+          "links",
+          "versions",
+          "omitted",
+          "as_of",
+          "max_chars"
+        ],
+        "title": "ArtifactKnowledgeResponse",
+        "type": "object"
+      },
+      "ArtifactKnowledgeVersion": {
+        "properties": {
+          "author_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Agent Id"
+          },
+          "author_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author User Id"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "finalized_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalized At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "ArtifactKnowledgeVersion",
+        "type": "object"
+      },
+      "ArtifactKnowledgeVersions": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeVersion"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "data"
+        ],
+        "title": "ArtifactKnowledgeVersions",
+        "type": "object"
+      },
       "ArtifactLinkItem": {
         "properties": {
           "created_at": {
@@ -155584,6 +156489,74 @@
           }
         },
         "summary": "Set Head",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/knowledge": {
+      "get": {
+        "description": "Everything a reader may see about one artifact, in one read, for an agent.\n\nThe artifact's metadata, the outline of its current version (each heading\nwith the character offset ``GET .../content`` starts it at), its current\ndecisions, its comments (all open threads and the most recent closed ones,\nas the caller may see them), its links, its latest versions and its live\ndata queries. ``max_chars`` bounds the JSON size: sections are filled in\nthat order and whatever does not fit, or is capped or truncated, is listed\nin ``omitted`` with the call that reads it. Answers ``404\nartifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
+        "operationId": "get_knowledge_api_artifacts__artifact_id__knowledge_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "max_chars",
+            "required": false,
+            "schema": {
+              "default": 30000,
+              "maximum": 200000,
+              "minimum": 5000,
+              "title": "Max Chars",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactKnowledgeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Knowledge",
         "tags": [
           "artifacts"
         ]

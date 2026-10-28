@@ -276,6 +276,19 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_knowledge_spaces": SweptFlag(
+        ("features", "artifact_knowledge_spaces"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/artifacts/{slug_prefix}none/knowledge",
+                (404,),
+                (404,),
+                off_code="artifact_knowledge_spaces_disabled",
+            ),
+        ),
+        surface_needs_on=("artifacts",),
+    ),
     "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),

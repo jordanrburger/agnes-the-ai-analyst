@@ -232,8 +232,27 @@ is written (one `usage_turns` row is one call for a Claude Code session; a chat
 turn or a Codex turn can be several calls and is never marked), so the tier
 lands on those calls only and the rest of the row prices at the
 normal rate (see *Pricing invariant*). A row on the summary basis prices at the
-normal rate. Prompts, sessions and hours on the Adoption dashboard, and
-the digest, still count by session start. A session file that has turns but
+normal rate. Each row also counts the prompts its turns answer:
+`usage_turns.prompts` is the number of typed prompts (the rule of the
+summary's `user_messages`) since the session's previous turn, set when an
+uploaded transcript or a telemetry projection writes the turn, so a prompt
+counts on the day of the turn that answers it, seconds later in practice. A
+prompt no turn has answered yet (the last one of a session, or one interrupted
+before any reply) is not counted until a turn answers it; a live projection
+carries it across its checkpoint. Chat turns and turns written before
+`0428_usage_turn_prompts` carry no count (`NULL`), a rollup row with such a
+turn has a `NULL` count, and a session with one counts its summary's
+`user_messages` on its start day when it started in the period, as before.
+The Activity strip, its daily chart and the leaderboard, and the Adoption
+KPIs, user table, drill-down and both 30-day trends take prompts from this
+read; sessions without a `user_id` keep their start-day prompts there.
+Sessions, hours and tokens in the Adoption trends, sessions and hours
+elsewhere on Adoption, the digest and the `/home` status frame still count by
+session start. `USAGE_PROCESSOR_VERSION` 16
+re-reads every uploaded session once after the upgrade and fills the counts
+in; a telemetry session gets them on its next projection, or every one at once
+with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`.
+A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
 the numbers never depend on how far the rollup has been filled. Migrations
 `0393_usage_turn_days`, `0409_usage_turn_days_model` and

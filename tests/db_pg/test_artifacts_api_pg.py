@@ -889,3 +889,84 @@ def test_design_system_ref_is_canonical_inherited_cleared_and_refused_when_gone(
     gone = publish(5)
     assert gone.status_code == 409 and gone.json()["detail"]["error"] == "design_system_unavailable"
     assert publish(5, design_system=None).status_code == 201
+
+
+def _knowledge_on(monkeypatch, on: bool = True) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: on if name == "artifact_knowledge_spaces" else real(name)
+    )
+
+
+def _shared_with_reader(c, owner: dict, markdown: str) -> tuple[dict, dict]:
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="reader1", email="reader1@test.com", name="Reader")
+    pub = c.post("/api/artifacts", json={"markdown": markdown}, headers=owner).json()
+    shared = c.put(
+        f"/api/sharing/artifact/{pub['id']}",
+        json={"users": [{"email": "reader1@test.com", "level": "read"}]},
+        headers=owner,
+    )
+    assert shared.status_code == 200, shared.text
+    return pub, _auth(create_access_token("reader1", "reader1@test.com"))
+
+
+@pytest.mark.pg_only
+def test_knowledge_bundle_is_refused_while_its_switch_is_off(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch, False)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3"}, headers=tok).json()
+
+    r = c.get(f"/api/artifacts/{pub['id']}/knowledge", headers=tok)
+    assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+
+
+@pytest.mark.pg_only
+def test_knowledge_bundle_keeps_hidden_comments_from_a_reader(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub, reader = _shared_with_reader(c, owner, "# Q3\n\nIntro.\n\n## Revenue\n\nUp.\n\n```\n# not a heading\n```\n")
+    aid = pub["id"]
+    assert c.post(f"/api/artifacts/{aid}/comments", json={"body": "owner only note"}, headers=owner).status_code == 201
+    assert c.patch(f"/api/artifacts/{aid}", json={"comments_visible": False}, headers=owner).status_code == 200
+
+    owner_view = c.get(f"/api/artifacts/{aid}/knowledge", headers=owner).json()
+    assert [t["body"] for t in owner_view["comments"]["open"]] == ["owner only note"]
+
+    r = c.get(f"/api/artifacts/{aid}/knowledge", headers=reader)
+    assert r.status_code == 200, r.text
+    bundle = r.json()
+    assert bundle["comments"]["scope"] == "own"
+    assert bundle["comments"]["open"] == [] and bundle["comments"]["recent"] == []
+    assert "owner only note" not in r.text
+    text = c.get(f"/api/artifacts/{aid}/content", headers=reader).json()["content"]
+    headings = bundle["outline"]["headings"]
+    assert [(h["level"], h["text"]) for h in headings] == [(1, "Q3"), (2, "Revenue")]
+    assert all(text[h["offset"] :].startswith("#" * h["level"] + " " + h["text"]) for h in headings)
+    assert bundle["artifact"]["latest_version"] == 1 and bundle["as_of"]["head_version"] == 1
+
+
+@pytest.mark.pg_only
+def test_knowledge_bundle_lists_what_the_budget_cut(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
+    aid = pub["id"]
+    for n in range(4):
+        r = c.post(f"/api/artifacts/{aid}/comments", json={"body": f"point {n} " + "x" * 900}, headers=tok)
+        assert r.status_code == 201, r.text
+
+    bundle = c.get(f"/api/artifacts/{aid}/knowledge", params={"max_chars": 5000}, headers=tok).json()
+    assert len(bundle["comments"]["open"]) < 4
+    cut = {o["section"]: o for o in bundle["omitted"]}
+    assert cut["comments.open"]["reason"] == "budget"
+    assert cut["comments.open"]["count"] == 4 - len(bundle["comments"]["open"])
+    assert cut["comments.open"]["mcp"] == f'artifact_comments(artifact_id="{aid}", status="open")'
+    assert len(c.get(f"/api/artifacts/{aid}/knowledge", headers=tok).json()["comments"]["open"]) == 4

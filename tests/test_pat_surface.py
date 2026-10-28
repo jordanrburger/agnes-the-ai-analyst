@@ -12,6 +12,7 @@ The contract under test (docs/brainstorms/2026-07-28-stack-scoped-admin-surface.
 """
 
 import hashlib
+import importlib
 import tempfile
 
 import pytest
@@ -237,6 +238,8 @@ def _rbac_env(monkeypatch, *, admin: bool, stack_tables: list[str]):
     monkeypatch.setattr(resolver_mod, "StackResolver", _FakeResolver)
 
     import src.repositories as repos_mod
+
+    importlib.import_module("connectors.internal.registry")
 
     class _FakePkgRepo:
         def list_member_table_ids(self, pkg_ids):
