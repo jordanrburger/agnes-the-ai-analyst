@@ -48,15 +48,21 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
   }
 }
 
-export function stepMark(step: Pick<RunStep, 'state'>): Mark {
-  switch (step.state) {
+type StepLike = Pick<RunStep, 'state'> & { decision?: RunStep['decision'] }
+
+export function stepState(step: StepLike): string {
+  return step.state === 'failed' && step.decision?.cancelled === true ? 'cancelled' : step.state
+}
+
+export function stepMark(step: StepLike): Mark {
+  switch (stepState(step)) {
     case 'pending':
     case 'skipped':
       return { tone: 'stopped', label: STATUS_WORDS.stopped }
     case 'succeeded':
       return { tone: 'stopped', label: FINISHED_WORD }
     default:
-      return runMark({ state: step.state, cancel_requested_at: null })
+      return runMark({ state: stepState(step), cancel_requested_at: null })
   }
 }
 

@@ -21,7 +21,7 @@ import { isForbidden } from './errors'
 import { RUN_KEY } from './keys'
 import { summarizeSteps } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
-import type { Definition, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
+import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
 import { useRuns } from './useRuns'
 
@@ -30,16 +30,26 @@ const FlowDiagram = lazy(() =>
 )
 
 const POLL_MS = 4000
+const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 const PICKER_RUNS = 6
 
 export function overlayStatuses(
   model: DiagramModel,
   steps: readonly RunStep[],
   finished: boolean,
+  invocations: readonly RunInvocation[] = [],
 ): Record<string, FlowStatus> {
   const last = new Map<string, RunStep>()
   for (const step of steps) last.set(step.step_path, step)
-  const statuses: Record<string, FlowStatus> = overlayFor(model, [...last.values()])
+  const approved = new Set(
+    invocations
+      .filter((invocation) => PAST_APPROVAL.has(invocation.state))
+      .map((invocation) => invocation.step_run_id),
+  )
+  const statuses: Record<string, FlowStatus> = overlayFor(
+    model,
+    [...last.values()].map((step) => ({ ...step, approved: approved.has(step.id) })),
+  )
   for (const node of model.nodes) {
     const meta = model.info.get(node.id)
     if (!meta?.stepKey || statuses[node.id]) continue
@@ -152,9 +162,13 @@ export function RunOverlayDiagram({
   const rootId = detail.data?.run.id
   const rootSteps = useMemo(() => steps.filter((step) => step.run_id === rootId), [steps, rootId])
   const finished = detail.data ? !isOpen(detail.data.run) : false
+  const invocations = useMemo(
+    () => (detail.isError ? [] : ((detail.data?.invocations ?? []) as unknown as RunInvocation[])),
+    [detail.isError, detail.data?.invocations],
+  )
   const statuses = useMemo(
-    () => (model ? overlayStatuses(model, rootSteps, finished) : undefined),
-    [model, rootSteps, finished],
+    () => (model ? overlayStatuses(model, rootSteps, finished, invocations) : undefined),
+    [model, rootSteps, finished, invocations],
   )
   const nodes = useMemo(() => (model ? annotatedNodes(model, rootSteps) : []), [model, rootSteps])
   const described = useMemo(() => (definition ? summarizeSteps(definition) : []), [definition])

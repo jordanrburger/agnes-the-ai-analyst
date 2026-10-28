@@ -24,14 +24,23 @@ function countMark(state: string) {
     : stepMark({ state })
 }
 
+function countsByWord(counts: Record<string, number>): [string, number][] {
+  const out = new Map<string, number>()
+  for (const [state, count] of Object.entries(counts)) {
+    const label = countMark(state).label
+    out.set(label, (out.get(label) ?? 0) + count)
+  }
+  return [...out]
+}
+
 export function RunConsoleView({ data, run }: { data: RunConsoleData; run: WorkflowRun }) {
   const now = useNow()
   const elapsed = runElapsed(run, now)
   const facts: Fact[] = [
     { label: 'Time', value: elapsed },
     { label: 'Budget', value: budgetText(data.budget) },
-    ...Object.entries(data.progress.counts).map(([state, count]) => ({
-      label: countMark(state).label,
+    ...countsByWord(data.progress.counts).map(([label, count]) => ({
+      label,
       value: String(count),
     })),
   ]

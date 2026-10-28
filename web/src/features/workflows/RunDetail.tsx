@@ -36,6 +36,7 @@ import {
   runNote,
   simulatedReceipt,
   stepMark,
+  stepState,
   stepName,
   stepPathText,
   startedBy,
@@ -134,10 +135,14 @@ function StepDetail({
   const preview = previewOf(step.output)
   const error = typeof step.decision?.error === 'string' ? step.decision.error : null
   const mine = invocationsOf(invocations, step)
+  const stopped = stepState(step) === 'cancelled'
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {error && (
-        <Note tone="danger" heading="This step failed">
+        <Note
+          tone={stopped ? 'neutral' : 'danger'}
+          heading={stopped ? 'This step was stopped' : 'This step failed'}
+        >
           {error}
         </Note>
       )}
@@ -433,7 +438,7 @@ export function RunDetail({
           }
         />
       ),
-      defaultOpen: step.state === 'failed' || step.state === 'blocked',
+      defaultOpen: stepState(step) === 'failed' || step.state === 'blocked',
     }
   })
 
