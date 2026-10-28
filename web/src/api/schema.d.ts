@@ -72178,17 +72178,17 @@ export interface components {
             duration_ms: number;
             /**
              * Probe Scope
-             * @description local: connections were not checked live; live: they were asked.
+             * @description live: at least one connection was asked in this check; recent: connections were judged from recent answers only; local: connections were not checked.
              * @enum {string}
              */
-            probe_scope: "local" | "live";
+            probe_scope: "local" | "recent" | "live";
             /** Probed Connections */
             probed_connections: number;
             /** Ready */
             ready: boolean;
             /**
              * To Confirm Count
-             * @description Disclosures the owner confirms in the activation dialog.
+             * @description Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks.
              */
             to_confirm_count: number;
             /** Version Number */
