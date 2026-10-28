@@ -53,7 +53,7 @@ way, so existence never leaks. Handle both codes.
 | What | Default |
 |---|---|
 | Built HTML per version | 30 MB |
-| Versions kept per artifact | 50 (a publish at the cap is refused) |
+| Versions kept per artifact | 9999 by default, `artifacts.limits.max_live_versions` (a publish at the cap is refused) |
 | Versions published per Editor per artifact per UTC day | 200 |
 | Comments and replies per person per artifact per UTC hour | 100 |
 | Document comment / passage comment or reply / comment title | 200 KB / 10,000 characters / 200 characters |

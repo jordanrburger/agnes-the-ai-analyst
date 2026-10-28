@@ -265,7 +265,10 @@ may carry the complete suggested text) — see `artifact-collaboration`.
 1. Read `artifact_get(id)`: `status` (stop if `final`), `head_version`,
    `head_mode`, `design_system_ref`, and whether it has live data
    (`artifact_data(id)`).
-2. Build the new document from the current head.
+2. Build the new document from the latest version: `head_version` when
+   `head_mode` is `latest`; when it is `pinned`, the newest number in
+   `artifact_versions(id)` (the served head can be older, and an older base
+   is refused with `409 base_not_head`). That number is your `base_version`.
 3. Publish with everything a version does not inherit:
 
 ```python

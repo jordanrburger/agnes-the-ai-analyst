@@ -11344,7 +11344,10 @@ def register_foundation_tools(
         addressed (``artifact_comment_status``).
 
         ALWAYS send ``base_version`` — the version you built this change
-        against (``head_version`` from ``artifact_get``). Send exactly one
+        against: ``head_version`` from ``artifact_get`` when ``head_mode``
+        is ``latest``; when it is ``pinned``, the newest number in
+        ``artifact_versions``, since the served head can be older and an
+        older base is refused by default. Send exactly one
         of ``html`` or ``markdown``; when sending ``html``, also send
         ``markdown_source`` (see ``artifact_create``).
 
