@@ -83,7 +83,10 @@ export function useDesignerShell({
                     ...(role === 'owner'
                       ? [{ label: 'Review and activate', href: `${base}?activate=${barVersion}` }]
                       : []),
-                    { label: 'Check readiness', href: `${base}?tab=readiness&version=${barVersion}` },
+                    {
+                      label: 'Check readiness',
+                      href: `${base}?tab=readiness&version=${barVersion}`,
+                    },
                   ]
                 : undefined
             }
@@ -91,7 +94,8 @@ export function useDesignerShell({
             {bar.newer
               ? `Version ${saved?.version} was saved (not active). Version ${barVersion} is newer.`
               : `Version ${barVersion} saved (not active).`}
-            {role !== 'owner' && role !== 'deputy' &&
+            {role !== 'owner' &&
+              role !== 'deputy' &&
               ` Ask the owner${show.owner_name ? ` ${show.owner_name}` : ''} to review and activate it.`}
           </Note>
         )}
