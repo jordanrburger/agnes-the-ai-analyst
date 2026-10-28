@@ -2889,6 +2889,7 @@ content-managed drive is not crawled: the response names it under
 `skipped_connections` as `{"connection_id": ..., "reason": "content_managed"}`,
 because the content delta already follows those drives. A connection with at
 least one drive that is not content-managed is crawled as before.
+A scope confirmed later on an already managed drive is not backfilled by the sweep, as on the webhook path: run `agnes admin sharepoint extract <connection>` once for it. The crawl schedule's `next_run_at` is `null` for such a connection.
 
 `GET …/changes` (2026-08-30) is the observed-changes feed — "what changed
 between two timestamps" for this connection — derived from the append-only

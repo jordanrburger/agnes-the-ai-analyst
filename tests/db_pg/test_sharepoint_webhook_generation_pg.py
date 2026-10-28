@@ -435,3 +435,9 @@ def test_scheduled_sweep_crawls_a_due_connection_unless_the_delta_manages_every_
     assert body["skipped_connections"] == (
         [] if crawled else [{"connection_id": world["conn_id"], "reason": "content_managed"}]
     )
+    from app.api.admin_extraction import _crawl_schedule_next_run_at
+    from src.repositories import source_connections_repo
+
+    connection = source_connections_repo().get(world["conn_id"])
+    next_run = _crawl_schedule_next_run_at(connection, now=datetime.datetime.now(datetime.UTC))
+    assert (next_run is not None) == crawled
