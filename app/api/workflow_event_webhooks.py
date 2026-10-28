@@ -62,16 +62,14 @@ def _error(status: int, code: str, message: str) -> HTTPException:
 
 
 def _encrypt(value: str) -> bytes:
-    from app.secrets_vault import VaultKeyNotConfiguredError, can_store_secrets, encrypt_secret
+    from app.secrets_vault import VaultKeyState, encrypt_secret, vault_key_state
 
-    if not can_store_secrets():
+    state = vault_key_state()
+    if state is VaultKeyState.ABSENT:
         raise _error(409, "vault_key_not_configured", "set AGNES_VAULT_KEY on the server before storing secrets")
-    try:
-        return encrypt_secret(value)
-    except VaultKeyNotConfiguredError:
-        raise _error(409, "vault_key_not_configured", "set AGNES_VAULT_KEY on the server before storing secrets")
-    except RuntimeError:
+    if state is VaultKeyState.INVALID:
         raise _error(409, "vault_key_invalid", "AGNES_VAULT_KEY is set but is not a valid Fernet key")
+    return encrypt_secret(value)
 
 
 def _not_owner() -> HTTPException:

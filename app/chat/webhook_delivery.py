@@ -92,6 +92,7 @@ _SIXTOFOUR_NET = ipaddress.ip_network("2002::/16")
 
 _DEFAULT_DELIVERY_TIMEOUT_S = 10.0
 _DEFAULT_MAX_FAILURES = 5
+_MAX_POST_TIMEOUT_S = 30.0
 
 #: Cap on how much of a webhook response body we bother reading — enough to
 #: notice a malformed/oversized response, small enough that a slow or
@@ -289,11 +290,18 @@ def post_signed_once(url: str, secret: str, payload: dict, extra_headers: dict[s
     propagate, so the caller can say which of the two happened.
     """
     pinned_ip = validate_and_resolve(url)
-    return _post_status_to_pinned_ip(url, secret, pinned_ip, payload, extra_headers)
+    return _post_status_to_pinned_ip(
+        url, secret, pinned_ip, payload, extra_headers, timeout_s=min(_delivery_timeout_s(), _MAX_POST_TIMEOUT_S)
+    )
 
 
 def _post_status_to_pinned_ip(
-    url: str, secret: str, pinned_ip: str, payload: dict, extra_headers: dict[str, str] | None = None
+    url: str,
+    secret: str,
+    pinned_ip: str,
+    payload: dict,
+    extra_headers: dict[str, str] | None = None,
+    timeout_s: float | None = None,
 ) -> int:
     """Connect to ``pinned_ip`` directly (never the hostname — see the
     module docstring's C10) with the original ``Host`` header and TLS SNI,
@@ -314,7 +322,7 @@ def _post_status_to_pinned_ip(
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     headers = _request_headers(parsed, secret, body, extra_headers)
     target_url = _pinned_url(url, pinned_ip)
-    timeout_s = _delivery_timeout_s()
+    timeout_s = _delivery_timeout_s() if timeout_s is None else timeout_s
     deadline = time.monotonic() + timeout_s
     # `trust_env=False`: by default httpx/httpcore reads proxy config
     # (`HTTPS_PROXY`/`NO_PROXY`/...) from the environment. When a proxy IS

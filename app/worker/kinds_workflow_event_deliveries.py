@@ -12,7 +12,8 @@ from app.worker.kinds_agent_job_deliveries import BATCH_SIZE, MAX_ATTEMPTS, back
 logger = logging.getLogger(__name__)
 
 KIND = "workflow-event-deliveries"
-CLAIM_LEASE_S = 60
+CLAIM_LEASE_S = 120
+UNREADABLE_SECRET_DELAY_S = 300
 WALL_SECONDS = 45
 
 Post = Callable[[str, str, dict], int]
@@ -68,34 +69,33 @@ def run_workflow_event_deliveries(payload: dict, *, repo: Any = None, post: Post
             repo.release(event["id"], token)
             continue
         secret = _secret_of(hook)
+        if secret is None:
+            repo.note_problem(hook["workflow_artifact_id"], hook["generation"], "secret_unreadable")
+            repo.release(event["id"], token, UNREADABLE_SECRET_DELAY_S)
+            continue
         attempt = repo.begin_attempt(event["id"], token)
         if attempt is None:
             continue
         status: int | None = None
         error: str | None = None
-        if secret is None:
-            error = "secret_unreadable"
-        else:
-            try:
-                status = send(hook["url"], secret, event["payload"])
-                if not 200 <= status < 300:
-                    error = f"http_{status}"
-            except ValueError:
-                error = "url_refused"
-            except Exception:
-                logger.warning("workflow-event-deliveries: delivery %s failed", event["id"], exc_info=True)
-                error = "request_failed"
+        try:
+            status = send(hook["url"], secret, event["payload"])
+            if not 200 <= status < 300:
+                error = f"http_{status}"
+        except ValueError:
+            error = "url_refused"
+        except Exception:
+            logger.warning("workflow-event-deliveries: delivery %s failed", event["id"], exc_info=True)
+            error = "request_failed"
+        artifact_id, generation = hook["workflow_artifact_id"], hook["generation"]
         if error is None:
-            if repo.mark_delivered(event["id"], token, status):
+            if repo.mark_delivered(event["id"], token, status, artifact_id, generation):
                 counts["delivered"] += 1
-            repo.record_success(hook["workflow_artifact_id"], hook["generation"], status)
-            continue
-        repo.record_failure(hook["workflow_artifact_id"], hook["generation"], status, error, max_failures)
-        if attempt >= MAX_ATTEMPTS:
-            if repo.mark_dead(event["id"], token, status, error):
+        elif attempt >= MAX_ATTEMPTS:
+            if repo.mark_dead(event["id"], token, status, error, artifact_id, generation, max_failures):
                 counts["dead"] += 1
         else:
             next_attempt = datetime.now(UTC) + timedelta(seconds=backoff_seconds(attempt))
-            if repo.mark_retry(event["id"], token, next_attempt, status, error):
+            if repo.mark_retry(event["id"], token, next_attempt, status, error, artifact_id, generation, max_failures):
                 counts["retry"] += 1
     return {"status": "ok", **counts}

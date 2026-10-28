@@ -21,6 +21,8 @@ import type { EventWebhook, WorkflowShow } from './types'
 
 const FAILURE_WORDS: Record<string, string> = {
   url_refused: 'The address was refused: it must be HTTPS and resolve to a public host.',
+  secret_unreadable:
+    "The signing secret can't be read; check the vault key. Events wait until it works.",
   request_failed: 'The address could not be reached.',
 }
 

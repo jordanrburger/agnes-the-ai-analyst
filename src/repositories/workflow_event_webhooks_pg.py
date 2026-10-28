@@ -156,10 +156,10 @@ class WorkflowEventWebhooksPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "INSERT INTO workflow_event_webhooks (workflow_artifact_id, url, secret_enc) "
-                        "VALUES (:a, :url, :secret) ON CONFLICT (workflow_artifact_id) DO UPDATE SET "
+                        "INSERT INTO workflow_event_webhooks (workflow_artifact_id, url, secret_enc, generation) "
+                        "VALUES (:a, :url, :secret, nextval('workflow_event_webhook_generation_seq')) ON CONFLICT (workflow_artifact_id) DO UPDATE SET "
                         "url = EXCLUDED.url, secret_enc = EXCLUDED.secret_enc, enabled = true, "
-                        "generation = workflow_event_webhooks.generation + 1, consecutive_failures = 0, "
+                        "generation = nextval('workflow_event_webhook_generation_seq'), consecutive_failures = 0, "
                         "disabled_at = NULL, last_attempt_at = NULL, last_success_at = NULL, last_status = NULL, "
                         "last_error = NULL, updated_at = CURRENT_TIMESTAMP RETURNING *"
                     ),
@@ -174,7 +174,8 @@ class WorkflowEventWebhooksPgRepository:
         conn.execute(
             sa.text(
                 "UPDATE workflow_event_outbox SET generation = :g, claim_token = NULL "
-                "WHERE workflow_artifact_id = :a AND state = 'queued'"
+                "WHERE workflow_artifact_id = :a AND state = 'queued' "
+                "AND (claim_token IS NULL OR next_attempt_at <= CURRENT_TIMESTAMP)"
             ),
             {"a": artifact_id, "g": generation},
         )
@@ -184,7 +185,8 @@ class WorkflowEventWebhooksPgRepository:
             assert_owner_in(conn, artifact_id, expected_owner)
             row = conn.execute(
                 sa.text(
-                    "UPDATE workflow_event_webhooks SET secret_enc = :secret, generation = generation + 1, "
+                    "UPDATE workflow_event_webhooks SET secret_enc = :secret, "
+                    "generation = nextval('workflow_event_webhook_generation_seq'), "
                     "updated_at = CURRENT_TIMESTAMP WHERE workflow_artifact_id = :a RETURNING generation"
                 ),
                 {"a": artifact_id, "secret": secret_enc},
@@ -214,7 +216,8 @@ class WorkflowEventWebhooksPgRepository:
             row = conn.execute(
                 sa.text(
                     "UPDATE workflow_event_webhooks SET enabled = true, disabled_at = NULL, "
-                    "consecutive_failures = 0, generation = generation + 1, updated_at = CURRENT_TIMESTAMP "
+                    "consecutive_failures = 0, generation = nextval('workflow_event_webhook_generation_seq'), "
+                    "last_error = NULL, updated_at = CURRENT_TIMESTAMP "
                     "WHERE workflow_artifact_id = :a RETURNING generation"
                 ),
                 {"a": artifact_id},
@@ -280,71 +283,134 @@ class WorkflowEventWebhooksPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE workflow_event_outbox SET claim_token = NULL, "
+                    "generation = COALESCE((SELECT w.generation FROM workflow_event_webhooks w "
+                    "WHERE w.workflow_artifact_id = workflow_event_outbox.workflow_artifact_id), generation), "
                     "next_attempt_at = CURRENT_TIMESTAMP + make_interval(secs => :delay) "
                     "WHERE id = :id AND claim_token = :token AND state = 'queued'"
                 ),
                 {"id": outbox_id, "token": token, "delay": delay_seconds},
             )
 
-    def mark_delivered(self, outbox_id: str, token: str, status: int | None) -> bool:
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE workflow_event_outbox SET state = 'delivered', delivered_at = CURRENT_TIMESTAMP, "
-                    "last_status = :status, last_error = NULL, claim_token = NULL "
-                    "WHERE id = :id AND claim_token = :token AND state = 'queued'"
-                ),
-                {"id": outbox_id, "token": token, "status": status},
-            )
-        return bool(result.rowcount)
-
-    def mark_retry(self, outbox_id: str, token: str, next_attempt_at: datetime, status: int | None, error: str) -> bool:
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE workflow_event_outbox SET next_attempt_at = :next, last_status = :status, "
-                    "last_error = :error, claim_token = NULL "
-                    "WHERE id = :id AND claim_token = :token AND state = 'queued'"
-                ),
-                {"id": outbox_id, "token": token, "next": next_attempt_at, "status": status, "error": error},
-            )
-        return bool(result.rowcount)
-
-    def mark_dead(self, outbox_id: str, token: str, status: int | None, error: str) -> bool:
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE workflow_event_outbox SET state = 'dead', last_status = :status, last_error = :error, "
-                    "claim_token = NULL WHERE id = :id AND claim_token = :token AND state = 'queued'"
-                ),
-                {"id": outbox_id, "token": token, "status": status, "error": error},
-            )
-        return bool(result.rowcount)
-
-    def record_success(self, artifact_id: str, generation: int, status: int | None) -> None:
-        with self._engine.begin() as conn:
+    def _mark_in(
+        self,
+        conn: Connection,
+        sql: str,
+        params: dict[str, Any],
+        artifact_id: str | None,
+        generation: int | None,
+        *,
+        ok: bool,
+        status: int | None,
+        error: str | None,
+        max_failures: int,
+    ) -> bool:
+        settled = bool(conn.execute(sa.text(sql), params).rowcount)
+        if not settled or artifact_id is None or generation is None:
+            return settled
+        if ok:
             conn.execute(
                 sa.text(
-                    "UPDATE workflow_event_webhooks SET consecutive_failures = 0, last_attempt_at = CURRENT_TIMESTAMP, "
-                    "last_success_at = CURRENT_TIMESTAMP, last_status = :status, last_error = NULL "
-                    "WHERE workflow_artifact_id = :a AND generation = :g"
+                    "UPDATE workflow_event_webhooks SET consecutive_failures = 0, "
+                    "last_attempt_at = CURRENT_TIMESTAMP, last_success_at = CURRENT_TIMESTAMP, "
+                    "last_status = :status, last_error = NULL WHERE workflow_artifact_id = :a AND generation = :g"
                 ),
                 {"a": artifact_id, "g": generation, "status": status},
             )
-
-    def record_failure(
-        self, artifact_id: str, generation: int, status: int | None, error: str, max_failures: int
-    ) -> bool:
-        with self._engine.begin() as conn:
-            row = conn.execute(
+        else:
+            conn.execute(
                 sa.text(
                     "UPDATE workflow_event_webhooks SET consecutive_failures = consecutive_failures + 1, "
                     "last_attempt_at = CURRENT_TIMESTAMP, last_status = :status, last_error = :error, "
                     "enabled = CASE WHEN consecutive_failures + 1 >= :max THEN false ELSE enabled END, "
                     "disabled_at = CASE WHEN consecutive_failures + 1 >= :max AND enabled "
                     "THEN CURRENT_TIMESTAMP ELSE disabled_at END "
-                    "WHERE workflow_artifact_id = :a AND generation = :g RETURNING enabled"
+                    "WHERE workflow_artifact_id = :a AND generation = :g"
                 ),
                 {"a": artifact_id, "g": generation, "status": status, "error": error, "max": max_failures},
-            ).first()
-        return row is not None and not row[0]
+            )
+        return True
+
+    def mark_delivered(
+        self,
+        outbox_id: str,
+        token: str,
+        status: int | None,
+        artifact_id: str | None = None,
+        generation: int | None = None,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            return self._mark_in(
+                conn,
+                "UPDATE workflow_event_outbox SET state = 'delivered', delivered_at = CURRENT_TIMESTAMP, "
+                "last_status = :status, last_error = NULL, claim_token = NULL "
+                "WHERE id = :id AND claim_token = :token AND state = 'queued'",
+                {"id": outbox_id, "token": token, "status": status},
+                artifact_id,
+                generation,
+                ok=True,
+                status=status,
+                error=None,
+                max_failures=0,
+            )
+
+    def mark_retry(
+        self,
+        outbox_id: str,
+        token: str,
+        next_attempt_at: datetime,
+        status: int | None,
+        error: str,
+        artifact_id: str | None = None,
+        generation: int | None = None,
+        max_failures: int = 1,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            return self._mark_in(
+                conn,
+                "UPDATE workflow_event_outbox SET next_attempt_at = :next, last_status = :status, "
+                "last_error = :error, claim_token = NULL, "
+                "generation = COALESCE((SELECT w.generation FROM workflow_event_webhooks w "
+                "WHERE w.workflow_artifact_id = workflow_event_outbox.workflow_artifact_id), generation) "
+                "WHERE id = :id AND claim_token = :token AND state = 'queued'",
+                {"id": outbox_id, "token": token, "next": next_attempt_at, "status": status, "error": error},
+                artifact_id,
+                generation,
+                ok=False,
+                status=status,
+                error=error,
+                max_failures=max_failures,
+            )
+
+    def mark_dead(
+        self,
+        outbox_id: str,
+        token: str,
+        status: int | None,
+        error: str,
+        artifact_id: str | None = None,
+        generation: int | None = None,
+        max_failures: int = 1,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            return self._mark_in(
+                conn,
+                "UPDATE workflow_event_outbox SET state = 'dead', last_status = :status, last_error = :error, "
+                "claim_token = NULL WHERE id = :id AND claim_token = :token AND state = 'queued'",
+                {"id": outbox_id, "token": token, "status": status, "error": error},
+                artifact_id,
+                generation,
+                ok=False,
+                status=status,
+                error=error,
+                max_failures=max_failures,
+            )
+
+    def note_problem(self, artifact_id: str, generation: int, error: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_event_webhooks SET last_error = :error, last_attempt_at = CURRENT_TIMESTAMP "
+                    "WHERE workflow_artifact_id = :a AND generation = :g"
+                ),
+                {"a": artifact_id, "g": generation, "error": error},
+            )

@@ -399,3 +399,39 @@ def test_a_handover_removes_the_address_and_the_old_owner_can_no_longer_change_i
         _arm(aid)
     _arm(aid, owner=OTHER)
     assert _hooks().get(aid)["generation"] == 1
+
+
+def test_a_rotation_during_an_attempt_still_lets_it_settle_and_a_recreated_address_gets_a_new_generation(svc, switch):
+    aid, root = _world(svc)
+    _engine().set_run_state(root, root, ("queued",), "running")
+    hooks = _hooks()
+    first = hooks.get(aid)["generation"]
+    event = hooks.claim_next(120, "tok")
+    assert hooks.begin_attempt(event["id"], "tok") == 1
+    from app.secrets_vault import encrypt_secret
+
+    assert hooks.rotate_secret(aid, encrypt_secret("rotated"), OWNER)
+    assert hooks.get(aid)["generation"] > first
+    assert hooks.mark_delivered(event["id"], "tok", 200, aid, first)
+    assert _events(root)[0]["state"] == "delivered"
+    assert hooks.get(aid)["consecutive_failures"] == 0
+
+    current = hooks.get(aid)["generation"]
+    assert hooks.remove(aid, OWNER)
+    assert _arm(aid)["generation"] > current
+
+
+def test_an_unreadable_secret_leaves_the_event_queued_without_using_an_attempt(svc, switch):
+    aid, root = _world(svc)
+    _engine().set_run_state(root, root, ("queued",), "running")
+    with _hooks().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_event_webhooks SET secret_enc = :junk WHERE workflow_artifact_id = :a"),
+            {"junk": b"not a token", "a": aid},
+        )
+    sent: list[str] = []
+    run_workflow_event_deliveries({}, post=lambda url, secret, payload: sent.append(url) or 200)
+    event = _events(root)[0]
+    assert sent == [] and (event["state"], event["attempts"], event["claim_token"]) == ("queued", 0, None)
+    hook = _hooks().get(aid)
+    assert hook["consecutive_failures"] == 0 and hook["last_error"] == "secret_unreadable"

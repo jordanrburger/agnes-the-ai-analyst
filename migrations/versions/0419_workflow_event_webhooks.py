@@ -20,6 +20,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.execute("CREATE SEQUENCE workflow_event_webhook_generation_seq")
     op.create_table(
         "workflow_event_webhooks",
         sa.Column("workflow_artifact_id", sa.String(), nullable=False),
@@ -104,3 +105,4 @@ def downgrade() -> None:
     op.drop_table("workflow_event_outbox")
     op.drop_table("workflow_event_webhooks")
     op.drop_table("workflow_run_event_sequences")
+    op.execute("DROP SEQUENCE workflow_event_webhook_generation_seq")
