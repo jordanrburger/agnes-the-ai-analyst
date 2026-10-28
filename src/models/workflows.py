@@ -87,7 +87,7 @@ APPROVAL_STATES: tuple[str, ...] = (
     "escalated",
 )
 HUMAN_TASK_STATES: tuple[str, ...] = ("open", "answered", "expired", "cancelled")
-RESERVATION_KINDS: tuple[str, ...] = ("model_call", "approver", "child", "step")
+RESERVATION_KINDS: tuple[str, ...] = ("model_call", "approver", "child", "step", "phone_call")
 RESERVATION_STATES: tuple[str, ...] = ("reserved", "settled", "unknown", "released")
 RETRY_CLASSES: tuple[str, ...] = ("safe", "keyed", "once")
 EFFECT_CLASSES: tuple[str, ...] = ("read", "write")

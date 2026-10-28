@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.instance_config import coerce_flag_value, get_value
@@ -119,3 +120,34 @@ def require_voice_ready(*, phone: bool = False) -> tuple[VoiceConfig, VoiceCrede
     if phone and not (credentials.twilio_account_sid and credentials.twilio_auth_token):
         raise VoiceNotConfigured("voice_twilio_credentials_missing")
     return config, credentials
+
+
+@dataclass(frozen=True)
+class OutboundConfig:
+    max_calls_per_day: int
+    cooldown_minutes: int
+    telephony_usd_per_minute: Decimal
+
+
+def outbound_config() -> OutboundConfig:
+    raw_rate: Any = get_value("voice", "outbound", "telephony_usd_per_minute", default="0.15")
+    try:
+        rate = Decimal(str(raw_rate))
+    except (InvalidOperation, ValueError):
+        rate = Decimal("0.15")
+    if rate < 0:
+        rate = Decimal("0.15")
+    return OutboundConfig(
+        max_calls_per_day=_outbound_int("max_calls_per_day", 20),
+        cooldown_minutes=_outbound_int("cooldown_minutes", 10),
+        telephony_usd_per_minute=rate,
+    )
+
+
+def _outbound_int(key: str, default: int) -> int:
+    raw: Any = get_value("voice", "outbound", key, default=default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 0 else default

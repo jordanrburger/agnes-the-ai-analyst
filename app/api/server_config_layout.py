@@ -2111,6 +2111,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
         "fixed by the workflow. Needs agentic workflows. Off by default.",
     },
+    "features.workflow_phone_calls": {
+        "label": "Workflow phone calls",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow have an agent ring a number and ask fixed questions, after a person approves "
+        "the exact call. Needs agentic workflows and voice calls. Off by default.",
+    },
     "features.desktop_app_download": {
         "label": "macOS app download",
         "area": "look",
@@ -3885,6 +3893,31 @@ FIELDS: dict[str, _Field] = {
         "group": "Voice calls",
         "tier": "advanced",
         "help": "The phone number (in international format, e.g. +15551234567) that calls people to verify their number. Empty turns phone verification off.",
+    },
+    "voice.outbound.max_calls_per_day": {
+        "label": "Workflow calls per day",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "calls",
+        "help": "The most calls workflows may start in 24 hours, counting unanswered ones.",
+    },
+    "voice.outbound.cooldown_minutes": {
+        "label": "Wait before ringing a number again",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long a workflow waits before it rings the same number again, counting unanswered calls.",
+    },
+    "voice.outbound.telephony_usd_per_minute": {
+        "label": "Telephony allowance per minute",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "What a workflow call reserves per minute for the phone line before it is placed; the real price "
+        "replaces it once the phone provider reports it.",
     },
     "voice.connect_timeout_s": {
         "label": "Wait for the voice service",

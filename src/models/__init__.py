@@ -277,6 +277,7 @@ from src.models.voice import (
     VoiceDtmfFailure,
 )
 from src.models.vault import SystemSecret
+from src.models.voice_outbound import VoiceOutboundCall
 from src.models.wallet import (
     Merchant,
     SpendingMandate,
@@ -641,4 +642,5 @@ __all__ = [
     "AgentVoiceExtension",
     "UserPhonePin",
     "VoiceDtmfFailure",
+    "VoiceOutboundCall",
 ]

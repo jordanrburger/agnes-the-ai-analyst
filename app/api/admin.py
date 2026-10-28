@@ -6274,6 +6274,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 6000,
             "hint": "Upper bound on the characters of chat history given to the voice agent when a call starts from an open chat.",
         },
+        "outbound": {
+            "kind": "object",
+            "hint": "Calls a workflow places with the phone.call action. Read on every call.",
+            "fields": {
+                "max_calls_per_day": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": "Most calls the instance may start in 24 hours, counting unanswered and uncertain ones.",
+                },
+                "cooldown_minutes": {
+                    "kind": "int",
+                    "default": 10,
+                    "hint": "Minutes before the same number may be rung again, counting unanswered and uncertain calls.",
+                },
+                "telephony_usd_per_minute": {
+                    "kind": "float",
+                    "default": 0.15,
+                    "hint": (
+                        "Telephony allowance in US dollars per minute that a call reserves in the workflow budget "
+                        "before it is placed. The real Twilio price replaces it once Twilio reports it."
+                    ),
+                },
+            },
+        },
     },
     "graph": {
         "enabled": {
@@ -7048,6 +7072,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Workflow Jira action: `jira.create_issue` creates an issue in a Jira project through the "
                 "Atlassian connection, with site, project and issue type fixed by a `jira_project` binding. "
                 "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
+            ),
+        },
+        "workflow_phone_calls": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_phone_calls", False),
+            "hint": (
+                "Workflow phone calls: `phone.call` lets an agent ring a number and ask fixed questions "
+                "after a person approves the exact call. Needs agent_workflows and voice calls. OFF by default. Off: the action does not exist and no new call "
+                "is placed; calls already placed finish. Read on every call."
             ),
         },
         "desktop_app_download": {
