@@ -19809,6 +19809,7 @@ def _rescan_under_claim(
             api_key_loader=default_api_key_loader,
             model_loader=default_model_loader,
             review_token=review_token,
+            reuse_earlier=False,
         )
     else:
         review_marker.clear(submission_id, review_token)
@@ -19920,6 +19921,7 @@ async def admin_retry_store_submission(
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
         review_token=review_token,
+        reuse_earlier=False,
     )
     return {"ok": True, "submission_id": submission_id, "status": "pending_llm"}
 

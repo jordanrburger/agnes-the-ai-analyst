@@ -408,9 +408,12 @@ def _ranked_text_files(plugin_dir: Path) -> tuple[list[tuple[str, str]], list[tu
     for path in plugin_dir.rglob("*"):
         if not path.is_file():
             continue
+        rel = path.relative_to(plugin_dir).as_posix()
+        if path.suffix.lower() in _UNREVIEWABLE_CODE_EXTENSIONS:
+            oversized.append((rel, path.stat().st_size))
+            continue
         if _is_binary_extension(path):
             continue
-        rel = path.relative_to(plugin_dir).as_posix()
         try:
             size = path.stat().st_size
             if size == 0:
@@ -425,6 +428,9 @@ def _ranked_text_files(plugin_dir: Path) -> tuple[list[tuple[str, str]], list[tu
         rows.append((rank, rel, text))
     rows.sort(key=lambda r: (r[0], r[1]))
     return [(rel, text) for _, rel, text in rows], sorted(oversized)
+
+
+_UNREVIEWABLE_CODE_EXTENSIONS = {".zip", ".tar", ".gz", ".7z", ".pyc", ".pyo", ".so", ".dylib", ".dll"}
 
 
 def _is_binary_extension(path: Path) -> bool:

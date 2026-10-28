@@ -221,7 +221,9 @@ above. On:
 - **Budget.** The review reads up to 256 KB of a bundle (64 KB per file).
   The verdict records what it read in `llm_findings.coverage`
   (`total_bytes`, `reviewed_bytes`, `clipped_files`, `omitted_files`; a file
-  over 256 KB is never read and counts as omitted).
+  over 256 KB, and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`,
+  `.pyc`, `.pyo`, `.so`, `.dylib`, `.dll`), is never read and counts as
+  omitted).
 - **Unseen content.** The prompt no longer tells the model to answer
   `medium` when files were omitted; it says content it was not shown never
   raises the risk, and each finding carries `unseen_content`.
@@ -231,7 +233,7 @@ above. On:
 
   | Gate | When | What the submitter does |
   |---|---|---|
-  | `security` | a `high`/`critical` finding about content the model read, or a risk above `low` that is not only about unseen content | fixes the findings, or asks an admin to override |
+  | `security` | a `high`/`critical` finding about content the model read, a `high`/`critical` overall risk, or a `medium` risk that is not only about unseen content | fixes the findings, or asks an admin to override |
   | `size` | the review did not read the whole bundle and nothing above holds | nothing to fix for the size: the submission waits in the admin queue like any `blocked_llm`, and an admin reviews it |
   | `content_quality` | the model judged a component description weak | rewrites it (the suggested rewrite works) and submits an update |
 
@@ -252,9 +254,11 @@ above. On:
   positive no longer blocks an item; a finding both reviews raise does.
 - **Unchanged resubmission.** A resubmission whose baked bundle is
   byte-identical to an earlier review of the same item (same
-  `bundle_sha256`, among its last 20 reviews) reuses
+  `bundle_sha256`, among its last 20 reviews, reviewed with the same
+  configured model) reuses
   that verdict (`reused_earlier_review`) instead of asking the model again,
-  so the same files get the same answer.
+  so the same files get the same answer. An admin's rescan or Retry LLM
+  always asks the model again.
 - **Hints converge.** A content-quality issue whose description already
   follows a rewrite an earlier review of the same item suggested for that
   file (the hint, its text after a colon, or a quoted sentence in it, after

@@ -115,16 +115,19 @@ def review_bundle(
     first_opinion = {key: verdict.get(key) for key in ("reviewed_by_model", "risk_level", "summary", "findings")}
     if second.get("error"):
         return {**verdict, "second_opinion": {"model": second_model, "error": second["error"]}}
-    return {**second, "first_opinion": first_opinion}
+    return {**second, "review_model": model, "first_opinion": first_opinion}
 
 
-def reused_verdict(bundle_sha256: str | None, earlier_reviews: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+def reused_verdict(
+    bundle_sha256: str | None, model: str, earlier_reviews: Iterable[dict[str, Any]]
+) -> dict[str, Any] | None:
     for earlier in earlier_reviews if bundle_sha256 else ():
         findings = earlier.get("llm_findings")
         if (
             earlier.get("bundle_sha256") == bundle_sha256
             and isinstance(findings, dict)
             and uses_gate_rules(findings)
+            and findings.get("review_model") == model
             and not findings.get("error")
             and not (findings.get("second_opinion") or {}).get("error")
         ):
@@ -243,6 +246,7 @@ def _review_once(
     if large:
         verdict["coverage"] = coverage
         verdict["review_rules"] = REVIEW_RULES_GATES
+        verdict["review_model"] = model
         verdict["blocked_by"] = blocking_gates(verdict)
     return verdict
 
@@ -320,7 +324,11 @@ def blocking_gates(verdict: dict[str, Any]) -> list[str]:
     if uses_gate_rules(verdict):
         seen = {_severity(f) for f in findings if not f.get("unseen_content")}
         clipped = _clipped(verdict)
-        if seen & _BLOCKING_SEVERITIES or (risk not in _PASSING_RISKS and (not clipped or "medium" in seen)):
+        if (
+            seen & _BLOCKING_SEVERITIES
+            or risk in _BLOCKING_SEVERITIES
+            or (risk not in _PASSING_RISKS and (not clipped or "medium" in seen))
+        ):
             gates.append(GATE_SECURITY)
         elif clipped:
             gates.append(GATE_SIZE)

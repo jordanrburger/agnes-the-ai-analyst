@@ -190,6 +190,7 @@ def run_llm_review(
     audit: Any = None,
     precheck_verdict: Optional[Dict[str, Any]] = None,
     review_token: str | None = None,
+    reuse_earlier: bool = True,
 ) -> LlmResult:
     """Background-task entry point. Resolves the LLM verdict and persists it.
 
@@ -334,7 +335,8 @@ def run_llm_review(
                 )
                 return LlmResult(error=f"config:{e}")
 
-            verdict = llm_review.reused_verdict(sub.get("bundle_sha256"), earlier) or llm_review.review_bundle(
+            reusable = earlier if reuse_earlier else []
+            verdict = llm_review.reused_verdict(sub.get("bundle_sha256"), model, reusable) or llm_review.review_bundle(
                 plugin_dir,
                 type_=type_,
                 name=name,
@@ -344,6 +346,7 @@ def run_llm_review(
                 model=model,
             )
 
+        model = verdict.get("reviewed_by_model") or model
         if verdict.get("error"):
             _record_review_error(
                 submission_id,
