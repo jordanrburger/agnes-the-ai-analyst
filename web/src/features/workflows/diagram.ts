@@ -64,6 +64,7 @@ function serviceOf(call: string): string {
 const CALL_LABELS: Record<string, string> = {
   'agnes.query': 'Data query',
   'agnes.search_collection': 'Collection search',
+  'web.fetch': 'Web page read',
 }
 
 export function stepAnchor(path: string): string {
@@ -360,7 +361,10 @@ export function diagramModel(definition: Definition): DiagramModel {
       tone: 'trigger',
       glyph: typeof trigger.schedule === 'string' ? 'schedule' : 'start',
       kindLabel: 'Starts',
-      lane: typeof trigger.schedule === 'string' || trigger.webhook === true ? undefined : 'people',
+      lane:
+        typeof trigger.schedule === 'string' || trigger.webhook === true || isObj(trigger.event)
+          ? undefined
+          : 'people',
       title: triggerText(definition),
     },
     '~trigger',

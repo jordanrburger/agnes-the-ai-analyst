@@ -8745,6 +8745,21 @@
             "title": "Id",
             "type": "string"
           },
+          "origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldOriginOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.",
+            "title": "Origins"
+          },
           "owner_routed": {
             "title": "Owner Routed",
             "type": "boolean"
@@ -8915,6 +8930,21 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldOriginOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.",
+            "title": "Origins"
           },
           "owner_routed": {
             "title": "Owner Routed",
@@ -11977,6 +12007,911 @@
           }
         },
         "title": "ArtifactFilteredRunRequest",
+        "type": "object"
+      },
+      "ArtifactKnowledgeArtifact": {
+        "properties": {
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
+          },
+          "data_mode": {
+            "title": "Data Mode",
+            "type": "string"
+          },
+          "design_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System Ref"
+          },
+          "head_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Head Keywords",
+            "type": "array"
+          },
+          "head_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Mode"
+          },
+          "head_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Summary"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest live version, which differs from head_version while the head is pinned.",
+            "title": "Latest Version"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
+          }
+        },
+        "required": [
+          "id",
+          "head_keywords",
+          "data_mode"
+        ],
+        "title": "ArtifactKnowledgeArtifact",
+        "type": "object"
+      },
+      "ArtifactKnowledgeAsOf": {
+        "properties": {
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          }
+        },
+        "required": [
+          "generated_at"
+        ],
+        "title": "ArtifactKnowledgeAsOf",
+        "type": "object"
+      },
+      "ArtifactKnowledgeComment": {
+        "properties": {
+          "addressed_in_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addressed In Version"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Name"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "body_truncated": {
+            "title": "Body Truncated",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "reply_count": {
+            "title": "Reply Count",
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "id",
+          "body_truncated",
+          "reply_count"
+        ],
+        "title": "ArtifactKnowledgeComment",
+        "type": "object"
+      },
+      "ArtifactKnowledgeComments": {
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactCommentCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeComment"
+            },
+            "title": "Open",
+            "type": "array"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeComment"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "all, or own when the caller sees only their own comments.",
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "open",
+          "recent"
+        ],
+        "title": "ArtifactKnowledgeComments",
+        "type": "object"
+      },
+      "ArtifactKnowledgeDecision": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "statement_truncated": {
+            "title": "Statement Truncated",
+            "type": "boolean"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "id",
+          "statement_truncated"
+        ],
+        "title": "ArtifactKnowledgeDecision",
+        "type": "object"
+      },
+      "ArtifactKnowledgeDecisions": {
+        "properties": {
+          "current": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeDecision"
+            },
+            "title": "Current",
+            "type": "array"
+          },
+          "superseded_count": {
+            "title": "Superseded Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "current",
+          "superseded_count"
+        ],
+        "title": "ArtifactKnowledgeDecisions",
+        "type": "object"
+      },
+      "ArtifactKnowledgeHeading": {
+        "properties": {
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Character offset where the heading starts in the text artifact_read returns.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "text",
+          "offset"
+        ],
+        "title": "ArtifactKnowledgeHeading",
+        "type": "object"
+      },
+      "ArtifactKnowledgeLiveData": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "queries": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeQuery"
+            },
+            "title": "Queries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "queries"
+        ],
+        "title": "ArtifactKnowledgeLiveData",
+        "type": "object"
+      },
+      "ArtifactKnowledgeOmitted": {
+        "properties": {
+          "cli": {
+            "description": "The CLI command that reads what was left out.",
+            "title": "Cli",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "mcp": {
+            "description": "The MCP call that reads what was left out.",
+            "title": "Mcp",
+            "type": "string"
+          },
+          "reason": {
+            "description": "budget, cap, truncated or superseded.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "count",
+          "reason",
+          "mcp",
+          "cli"
+        ],
+        "title": "ArtifactKnowledgeOmitted",
+        "type": "object"
+      },
+      "ArtifactKnowledgeOutline": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "headings": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeHeading"
+            },
+            "title": "Headings",
+            "type": "array"
+          },
+          "representation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Representation"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "total_chars",
+          "headings"
+        ],
+        "title": "ArtifactKnowledgeOutline",
+        "type": "object"
+      },
+      "ArtifactKnowledgeQuery": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only.",
+            "title": "Sql"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Seconds"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ArtifactKnowledgeQuery",
+        "type": "object"
+      },
+      "ArtifactKnowledgeResponse": {
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeArtifact"
+          },
+          "as_of": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeAsOf"
+          },
+          "comments": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeComments"
+          },
+          "decisions": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeDecisions"
+          },
+          "links": {
+            "$ref": "#/components/schemas/ArtifactLinksResponse"
+          },
+          "live_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactKnowledgeLiveData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "omitted": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeOmitted"
+            },
+            "title": "Omitted",
+            "type": "array"
+          },
+          "outline": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeOutline"
+          },
+          "versions": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeVersions"
+          }
+        },
+        "required": [
+          "artifact",
+          "outline",
+          "decisions",
+          "comments",
+          "links",
+          "versions",
+          "omitted",
+          "as_of",
+          "max_chars"
+        ],
+        "title": "ArtifactKnowledgeResponse",
+        "type": "object"
+      },
+      "ArtifactKnowledgeVersion": {
+        "properties": {
+          "author_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Agent Id"
+          },
+          "author_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author User Id"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "finalized_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalized At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "ArtifactKnowledgeVersion",
+        "type": "object"
+      },
+      "ArtifactKnowledgeVersions": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeVersion"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "data"
+        ],
+        "title": "ArtifactKnowledgeVersions",
         "type": "object"
       },
       "ArtifactLinkItem": {
@@ -19080,6 +20015,93 @@
           "cancelled"
         ],
         "title": "CancelResponse",
+        "type": "object"
+      },
+      "CantAnswerReportBody": {
+        "properties": {
+          "client": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Client",
+            "type": "string"
+          },
+          "client_session_id": {
+            "default": "",
+            "maxLength": 150,
+            "title": "Client Session Id",
+            "type": "string"
+          },
+          "connector": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Connector",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Detail",
+            "type": "string"
+          },
+          "missing": {
+            "enum": [
+              "data",
+              "definition"
+            ],
+            "title": "Missing",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Table Ids",
+            "type": "array"
+          },
+          "what": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "missing",
+          "what"
+        ],
+        "title": "CantAnswerReportBody",
+        "type": "object"
+      },
+      "CantAnswerReportFiled": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "outcome": {
+            "const": "recorded",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "report_id",
+          "message"
+        ],
+        "title": "CantAnswerReportFiled",
         "type": "object"
       },
       "CaptureBody": {
@@ -34209,6 +35231,364 @@
         "title": "DataPackagesOverview",
         "type": "object"
       },
+      "DataRequest": {
+        "properties": {
+          "added_table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added Table Ids",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Into"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "added",
+              "duplicate",
+              "declined"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "what",
+          "state",
+          "people",
+          "reports",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DataRequest",
+        "type": "object"
+      },
+      "DataRequestDetail": {
+        "properties": {
+          "added_table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added Table Ids",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged Into"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "request_reports": {
+            "items": {
+              "$ref": "#/components/schemas/DataRequestReport"
+            },
+            "title": "Request Reports",
+            "type": "array"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "state": {
+            "enum": [
+              "open",
+              "added",
+              "duplicate",
+              "declined"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "what",
+          "state",
+          "people",
+          "reports",
+          "created_at",
+          "updated_at",
+          "request_reports"
+        ],
+        "title": "DataRequestDetail",
+        "type": "object"
+      },
+      "DataRequestList": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DataRequest"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "DataRequestList",
+        "type": "object"
+      },
+      "DataRequestReport": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "connector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Table Ids",
+            "type": "array"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "what": {
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "surface",
+          "question",
+          "what",
+          "detail",
+          "table_ids",
+          "created_at"
+        ],
+        "title": "DataRequestReport",
+        "type": "object"
+      },
+      "DataRequestResolutionBody": {
+        "properties": {
+          "duplicate_of": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Duplicate Of",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          },
+          "resolution": {
+            "enum": [
+              "added",
+              "duplicate",
+              "declined"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          },
+          "table_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Table Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "resolution"
+        ],
+        "title": "DataRequestResolutionBody",
+        "type": "object"
+      },
       "DataSettingsUpdate": {
         "properties": {
           "data_identity_user_id": {
@@ -36291,6 +37671,24 @@
           "image_url"
         ],
         "title": "DeckSlide",
+        "type": "object"
+      },
+      "DeclaredJiraEvent": {
+        "properties": {
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "site": {
+            "title": "Site",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "project"
+        ],
+        "title": "DeclaredJiraEvent",
         "type": "object"
       },
       "DeclinedShareOut": {
@@ -44099,6 +45497,56 @@
         "title": "FeedbackResolve",
         "type": "object"
       },
+      "FieldOriginOut": {
+        "properties": {
+          "declared": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False for a field the action added itself; absent in the run console.",
+            "title": "Declared"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On an approval, false for a declared field that was left empty and so is not sent.",
+            "title": "Sent"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/OriginSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field",
+          "sources"
+        ],
+        "title": "FieldOriginOut",
+        "type": "object"
+      },
       "FileEntry": {
         "description": "One file in a plugin / skill / agent bundle. Path is relative to the\nbundle root; size is bytes (rendered with ``humanbytes`` on the client).",
         "properties": {
@@ -45580,6 +47028,247 @@
           "name"
         ],
         "title": "ForkRequest",
+        "type": "object"
+      },
+      "FormOut": {
+        "properties": {
+          "activation_id": {
+            "description": "Send this back with the submission; a newer activation refuses it.",
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "can_submit": {
+            "description": "False while the workflow is paused.",
+            "title": "Can Submit",
+            "type": "boolean"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "The form as a JSON Schema object: flat properties of string, number, integer, boolean or enum.",
+            "title": "Fields",
+            "type": "object"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "schema_digest": {
+            "title": "Schema Digest",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "activation_id",
+          "schema_digest",
+          "fields",
+          "can_submit"
+        ],
+        "title": "FormOut",
+        "type": "object"
+      },
+      "FormReceipt": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "FormReceipt",
+        "type": "object"
+      },
+      "FormRunsOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/FormReceipt"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "FormRunsOut",
+        "type": "object"
+      },
+      "FormSubmit": {
+        "properties": {
+          "activation_id": {
+            "description": "The activation_id the form was read with.",
+            "maxLength": 100,
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "Send the same key and input again to get the same run back instead of starting another.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "input": {
+            "additionalProperties": true,
+            "description": "The answers, an object that satisfies the form's fields.",
+            "title": "Input",
+            "type": "object"
+          }
+        },
+        "required": [
+          "activation_id",
+          "input",
+          "idempotency_key"
+        ],
+        "title": "FormSubmit",
+        "type": "object"
+      },
+      "FormSubmitOut": {
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          }
+        },
+        "required": [
+          "run_id",
+          "created"
+        ],
+        "title": "FormSubmitOut",
         "type": "object"
       },
       "FreezeBody": {
@@ -67475,6 +69164,125 @@
         "title": "OpsExportTokenPresence",
         "type": "object"
       },
+      "OriginSourceOut": {
+        "properties": {
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding"
+          },
+          "binding_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Binding Kind"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For an added source: email_sender_binding, connection_binding or agnes.",
+            "title": "By"
+          },
+          "kind": {
+            "description": "fixed, binding, step, run_input, run, loop, rework, unknown or added (a value Agnes set itself).",
+            "title": "Kind",
+            "type": "string"
+          },
+          "loop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a loop source: item or iteration.",
+            "title": "Loop"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "producer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a step source: agent, action, person, workflow or other.",
+            "title": "Producer"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "OriginSourceOut",
+        "type": "object"
+      },
       "OtlpExportStatus": {
         "properties": {
           "content_export": {
@@ -78135,6 +79943,17 @@
             ],
             "title": "Definition Version"
           },
+          "field_origins": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/FieldOriginOut"
+              },
+              "type": "array"
+            },
+            "description": "Per call step of this run's own pinned definition: where the workflow takes each input from.",
+            "title": "Field Origins",
+            "type": "object"
+          },
           "initiator_name": {
             "anyOf": [
               {
@@ -79432,6 +81251,93 @@
           "action"
         ],
         "title": "RunnerEventPayload",
+        "type": "object"
+      },
+      "RunsSummaryOut": {
+        "properties": {
+          "average_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Usd"
+          },
+          "has_runs": {
+            "title": "Has Runs",
+            "type": "boolean"
+          },
+          "includes_reserved": {
+            "title": "Includes Reserved",
+            "type": "boolean"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "steps_executed": {
+            "title": "Steps Executed",
+            "type": "integer"
+          },
+          "total_usd": {
+            "title": "Total Usd",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runs",
+          "steps_executed",
+          "total_usd",
+          "includes_reserved",
+          "has_runs",
+          "since",
+          "until"
+        ],
+        "title": "RunsSummaryOut",
+        "type": "object"
+      },
+      "RunsSummaryTimeoutDetail": {
+        "properties": {
+          "error": {
+            "const": "summary_timeout",
+            "title": "Error",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "RunsSummaryTimeoutDetail",
+        "type": "object"
+      },
+      "RunsSummaryTimeoutOut": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/RunsSummaryTimeoutDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RunsSummaryTimeoutOut",
         "type": "object"
       },
       "SampleInteraction": {
@@ -90533,6 +92439,25 @@
       },
       "SourceToolDTO": {
         "properties": {
+          "agents_allowed": {
+            "title": "Agents Allowed",
+            "type": "boolean"
+          },
+          "agents_refusal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_grant",
+                  "mutating_not_allowed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agents Refusal"
+          },
           "allowed": {
             "title": "Allowed",
             "type": "boolean"
@@ -90554,7 +92479,8 @@
           "name",
           "description",
           "mutating",
-          "allowed"
+          "allowed",
+          "agents_allowed"
         ],
         "title": "SourceToolDTO",
         "type": "object"
@@ -96406,6 +98332,19 @@
             ],
             "description": "Send the same key again to get the same run back instead of starting another.",
             "title": "Idempotency Key"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id or replay_run_id.",
+            "title": "Input"
           },
           "replay_run_id": {
             "anyOf": [
@@ -103614,6 +105553,21 @@
         "title": "VersionCreate",
         "type": "object"
       },
+      "VersionRestore": {
+        "properties": {
+          "base_version": {
+            "description": "The head version you looked at; a newer head refuses the restore.",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base_version"
+        ],
+        "title": "VersionRestore",
+        "type": "object"
+      },
       "VersionSubmit": {
         "properties": {
           "actions": {
@@ -103737,8 +105691,8 @@
             "title": "Queries"
           },
           "require_head": {
-            "default": false,
-            "description": "Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version \u2014 for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.",
+            "default": true,
+            "description": "Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest live version, so a publish that landed meanwhile is never overwritten. On by default; send false to publish on purpose from an older base.",
             "title": "Require Head",
             "type": "boolean"
           },
@@ -106280,6 +108234,22 @@
             "title": "Accepted 24H",
             "type": "integer"
           },
+          "active_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the active version declares.",
+            "title": "Active Start"
+          },
           "armed": {
             "description": "False when this workflow has no webhook trigger; the other fields are empty.",
             "title": "Armed",
@@ -106299,9 +108269,20 @@
           },
           "declared": {
             "default": false,
-            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "description": "True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
             "title": "Declared",
             "type": "boolean"
+          },
+          "declared_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the active version starts on; the latest version's when nothing is active."
           },
           "fire_url": {
             "anyOf": [
@@ -106331,6 +108312,22 @@
             ],
             "title": "Last Delivery At"
           },
+          "latest_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the latest saved version declares.",
+            "title": "Latest Start"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {
@@ -106341,6 +108338,17 @@
               }
             ],
             "title": "Max Concurrent Runs"
+          },
+          "pending_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest saved version starts on, when that differs from the active version's."
           },
           "provider": {
             "anyOf": [
@@ -106392,11 +108400,12 @@
           },
           "provider": {
             "default": "agnes",
-            "description": "How deliveries are signed: agnes, github or linear.",
+            "description": "How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.",
             "enum": [
               "agnes",
               "github",
-              "linear"
+              "linear",
+              "jira"
             ],
             "title": "Provider",
             "type": "string"
@@ -106418,7 +108427,7 @@
                 "type": "null"
               }
             ],
-            "description": "The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.",
+            "description": "The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.",
             "title": "Secret"
           }
         },
@@ -106450,6 +108459,22 @@
             "title": "Accepted 24H",
             "type": "integer"
           },
+          "active_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the active version declares.",
+            "title": "Active Start"
+          },
           "armed": {
             "description": "False when this workflow has no webhook trigger; the other fields are empty.",
             "title": "Armed",
@@ -106469,9 +108494,20 @@
           },
           "declared": {
             "default": false,
-            "description": "True when the latest version declares `trigger: {webhook: true}`.",
+            "description": "True when the latest version declares `trigger: {webhook: true}` or an event trigger.",
             "title": "Declared",
             "type": "boolean"
+          },
+          "declared_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the active version starts on; the latest version's when nothing is active."
           },
           "fire_url": {
             "anyOf": [
@@ -106501,6 +108537,22 @@
             ],
             "title": "Last Delivery At"
           },
+          "latest_start": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "jira"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind of start the latest saved version declares.",
+            "title": "Latest Start"
+          },
           "max_concurrent_runs": {
             "anyOf": [
               {
@@ -106511,6 +108563,17 @@
               }
             ],
             "title": "Max Concurrent Runs"
+          },
+          "pending_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeclaredJiraEvent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Jira site and project the latest saved version starts on, when that differs from the active version's."
           },
           "provider": {
             "anyOf": [
@@ -107610,6 +109673,42 @@
         "title": "WorkflowReadinessOut",
         "type": "object"
       },
+      "WorkflowRestored": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "restored_from": {
+            "title": "Restored From",
+            "type": "integer"
+          },
+          "version_number": {
+            "title": "Version Number",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version_number",
+          "digest",
+          "warnings",
+          "restored_from"
+        ],
+        "title": "WorkflowRestored",
+        "type": "object"
+      },
       "WorkflowSaved": {
         "properties": {
           "artifact_id": {
@@ -107763,6 +109862,18 @@
               }
             ],
             "title": "Title"
+          },
+          "undo_target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the head's \"Back to version\" goes to; null when there is none.",
+            "title": "Undo Target"
           },
           "version": {
             "anyOf": [
@@ -107982,6 +110093,17 @@
           "digest": {
             "title": "Digest",
             "type": "string"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From"
           },
           "version_number": {
             "title": "Version Number",
@@ -117071,6 +119193,252 @@
         "summary": "Remove Tool From Package",
         "tags": [
           "data-packages"
+        ]
+      }
+    },
+    "/api/admin/data-requests": {
+      "get": {
+        "description": "Data Requests: missing data agents reported, one per missing thing, most-asked first (admin only).",
+        "operationId": "list_data_requests_api_admin_data_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "closed",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRequestList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data Requests",
+        "tags": [
+          "cant-answer-reports"
+        ]
+      }
+    },
+    "/api/admin/data-requests/{request_id}": {
+      "get": {
+        "description": "One Data Request with every report in it: who asked, the question and where they looked (admin only).",
+        "operationId": "get_data_request_api_admin_data_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRequestDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Request",
+        "tags": [
+          "cant-answer-reports"
+        ]
+      }
+    },
+    "/api/admin/data-requests/{request_id}/resolve": {
+      "post": {
+        "description": "Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only).",
+        "operationId": "resolve_data_request_api_admin_data_requests__request_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataRequestResolutionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRequestDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Data Request",
+        "tags": [
+          "cant-answer-reports"
         ]
       }
     },
@@ -154220,6 +156588,74 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/knowledge": {
+      "get": {
+        "description": "Everything a reader may see about one artifact, in one read, for an agent.\n\nThe artifact's metadata, the outline of its current version (each heading\nwith the character offset ``GET .../content`` starts it at), its current\ndecisions, its comments (all open threads and the most recent closed ones,\nas the caller may see them), its links, its latest versions and its live\ndata queries. ``max_chars`` bounds the JSON size: sections are filled in\nthat order and whatever does not fit, or is capped or truncated, is listed\nin ``omitted`` with the call that reads it. Answers ``404\nartifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
+        "operationId": "get_knowledge_api_artifacts__artifact_id__knowledge_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "max_chars",
+            "required": false,
+            "schema": {
+              "default": 30000,
+              "maximum": 200000,
+              "minimum": 5000,
+              "title": "Max Chars",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactKnowledgeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Knowledge",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/links": {
       "get": {
         "description": "The artifact's related links, the artifacts it references and those that reference it.\n\nOnly artifacts the caller may read appear; an unreadable one is left out\nentirely, with no title and no count.",
@@ -156554,6 +158990,72 @@
         "summary": "Otlp Proxy",
         "tags": [
           "broker"
+        ]
+      }
+    },
+    "/api/cant-answer-reports": {
+      "post": {
+        "description": "File a Can't-Answer Report: what is missing, never an answer.\n\nMissing data joins the open Data Request for the same missing thing, or opens one; a missing\ndefinition becomes a semantic-layer report with no metric. The answer is the same either way.",
+        "operationId": "file_cant_answer_report_api_cant_answer_reports_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CantAnswerReportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CantAnswerReportFiled"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Cant Answer Report",
+        "tags": [
+          "cant-answer-reports"
         ]
       }
     },
@@ -211472,6 +213974,231 @@
         ]
       }
     },
+    "/api/workflows/{artifact_id}/form": {
+      "get": {
+        "description": "The form that starts this workflow, for its owner or a person named to submit it. Anyone else is told there is no such form.",
+        "operationId": "show_form_api_workflows__artifact_id__form_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show Form",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/form-runs": {
+      "get": {
+        "description": "Your own submissions of this form as receipts: run id, state and times, nothing else. The owner sees everyone's.",
+        "operationId": "list_form_runs_api_workflows__artifact_id__form_runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormRunsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Form Runs",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "post": {
+        "description": "Submit the form and start a live run with the workflow owner's authority. Only a person's own credential may; an agent or shared-session credential is refused.",
+        "operationId": "submit_form_api_workflows__artifact_id__form_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormSubmit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormSubmitOut"
+                }
+              }
+            },
+            "description": "The same submission was already accepted"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormSubmitOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Form",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/workflows/{artifact_id}/handover": {
       "post": {
         "description": "Hand the workflow to another person (owner only). It is paused, authority moves on, pending approvals are void and consents that do not allow succession lapse.",
@@ -211795,9 +214522,18 @@
     },
     "/api/workflows/{artifact_id}/runs": {
       "get": {
-        "description": "The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off.",
+        "description": "The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off.",
         "operationId": "list_runs_api_workflows__artifact_id__runs_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "limit",
@@ -211811,7 +214547,7 @@
             }
           },
           {
-            "description": "A run id: only runs older than it.",
+            "description": "A run id: only runs older than it. An id that is not this workflow's returns no runs.",
             "in": "query",
             "name": "before",
             "required": false,
@@ -211825,8 +214561,96 @@
                   "type": "null"
                 }
               ],
-              "description": "A run id: only runs older than it.",
+              "description": "A run id: only runs older than it. An id that is not this workflow's returns no runs.",
               "title": "Before"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created at or after it.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created at or after it.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created before it. Default: now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created before it. Default: now.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "running",
+                      "needs_you",
+                      "failed",
+                      "stopped",
+                      "finished"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "live or test; omitted: both.",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "live",
+                    "test"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "live or test; omitted: both.",
+              "title": "Mode"
             }
           },
           {
@@ -211867,11 +214691,40 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "properties": {
+                            "error": {
+                              "const": "invalid_filter",
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "title": "InvalidFilterOut",
+                      "type": "object"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`."
           }
         },
         "summary": "List Runs",
@@ -211946,6 +214799,198 @@
           }
         },
         "summary": "Start Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/runs/summary": {
+      "get": {
+        "description": "Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included.",
+        "operationId": "runs_summary_api_workflows__artifact_id__runs_summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created at or after it.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created at or after it.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Timezone-aware instant: only runs created before it. Default: now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Timezone-aware instant: only runs created before it. Default: now.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "running",
+                      "needs_you",
+                      "failed",
+                      "stopped",
+                      "finished"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "live or test; omitted: both.",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "live",
+                    "test"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "live or test; omitted: both.",
+              "title": "Mode"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "properties": {
+                        "detail": {
+                          "properties": {
+                            "error": {
+                              "const": "invalid_filter",
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "error",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "detail"
+                      ],
+                      "title": "InvalidFilterOut",
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunsSummaryTimeoutOut"
+                }
+              }
+            },
+            "description": "The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`."
+          }
+        },
+        "summary": "Runs Summary",
         "tags": [
           "workflows"
         ]
@@ -212085,6 +215130,90 @@
           }
         },
         "summary": "Add Version",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/versions/{version}/restore": {
+      "post": {
+        "description": "Save an older version's definition as a new version. An Editor does it; the active version does not change.",
+        "operationId": "restore_version_api_workflows__artifact_id__versions__version__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRestored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Version",
         "tags": [
           "workflows"
         ]

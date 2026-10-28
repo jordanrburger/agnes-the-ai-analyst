@@ -8,7 +8,7 @@ from typing import Any
 from src.workflows import contracts as contract_registry
 
 REPEATABLE_CONTRACTS = frozenset({"artifact.update"})
-NO_ESCALATION_CONTRACTS = frozenset({"email.send"})
+NO_ESCALATION_CONTRACTS = frozenset({"email.send", "phone.call"})
 BRANCH_MARK = "~"
 MAX_REASON_CHARS = 2000
 MAX_FEEDBACK_PAYLOAD_CHARS = 8000

@@ -2600,7 +2600,10 @@ def run_catalog_query(
         # touches actually carries a policy.
         try:
             policy_rewritten_sql, policy_params, policied_table_ids = rewrite_sql(
-                request.sql, user, dialect=_policy_parse_dialect(request.sql, sql_lower)
+                request.sql,
+                user,
+                dialect=_policy_parse_dialect(request.sql, sql_lower),
+                fallback_dialect="bigquery" if bq_routing.pushes_down else None,
             )
         except PolicyNameCollision as exc:
             raise HTTPException(
@@ -3439,6 +3442,7 @@ def _bq_guardrail_inputs(
     dry_run: list = []
     name_lookups: list = []
     seen_paths: set = set()
+    reads_ungranted_row = False
     accessible_set = set(allowed) if allowed is not None else None
     # Issue #201: mask backtick segments so a registered bare name like
     # `unit_economics` doesn't false-positive on a user-supplied full
@@ -3458,6 +3462,7 @@ def _bq_guardrail_inputs(
         if accessible_set is not None and row_id not in accessible_set:
             # Forbidden-table loop above will have rejected the request
             # before we get here. Defensive skip.
+            reads_ungranted_row = reads_ungranted_row or bigquery_reads(str(name).lower())
             continue
         # Issue #1322: a bare `\bname\b` match also fires on the keyword
         # half of ORDER BY / GROUP BY / PARTITION BY when a registered
@@ -3597,7 +3602,7 @@ def _bq_guardrail_inputs(
                     seen_paths.add(key)
                     dry_run.append((bucket, source_table, 0))
 
-    if dry_run and not is_admin:
+    if (dry_run or reads_ungranted_row) and not is_admin:
         blocked, reached = _bq_physical_reference_block(
             sql,
             repo,
@@ -4254,6 +4259,10 @@ class _BqRouting:
     @property
     def skips_local_gate(self) -> bool:
         return self.databricks or self.error is not None or (self.plan[1] and self.plan[3] is not None)
+
+    @property
+    def pushes_down(self) -> bool:
+        return self.plan[1]
 
     def execution_plan(self) -> tuple[str, bool, str | None, str | None]:
         if self.error is not None:
@@ -5239,14 +5248,16 @@ def _rewrite_bq_table_refs_to_native(
         # found each one) is documented at the definition.
         out = rewrite_bare_names(out, name_to_target, dialect="bigquery")
 
-    # Pass 2: bq."ds"."tbl" / bq.ds.tbl → `<project>.<ds>.<tbl>`.
+    return _rewrite_bq_paths_to_native(out, project)
+
+
+def _rewrite_bq_paths_to_native(sql: str, project: str) -> str:
     def _bq_path_repl(m: re.Match) -> str:
         ds = m.group(1).strip('"')
         tbl = m.group(2).strip('"')
         return f"`{project}.{ds}.{tbl}`"
 
-    out = BQ_PATH.sub(_bq_path_repl, out)
-    return out
+    return BQ_PATH.sub(_bq_path_repl, sql)
 
 
 def _rewrite_user_sql_for_bq_dry_run(
@@ -5555,13 +5566,6 @@ def _bq_policied_execution_sql(
     would have already turned the caller's own reference into an opaque
     backtick path sqlglot no longer recognises as the same table, §7.3).
 
-    Safe to call `rewrite_sql` a second time (the first, `dialect='duckdb'`
-    call already ran in the caller to decide whether to reach this
-    function at all): collision detection and identity resolution are
-    dialect-independent, so the only NEW failure mode here is the
-    BigQuery transpile itself, surfaced as `PolicyError` exactly like
-    every other resolution failure (§16).
-
     `name_lookups` is the SAME bare-name -> (dataset, table, project)
     mapping the non-policied push-down already computed from the
     caller's original SQL (`_bq_guardrail_inputs`) -- it covers every
@@ -5575,12 +5579,13 @@ def _bq_policied_execution_sql(
     `PolicyError` exactly like `rewrite_sql` -- callers map these the
     same way they already map the `dialect='duckdb'` call's exceptions.
     """
+    data_project = bq.projects.data
     spliced_sql, params, policied_table_ids = rewrite_sql(
-        sql,
+        _rewrite_bq_paths_to_native(sql, data_project),
         principal,
         resolve=functools.partial(policied_relation, dialect="bigquery"),
+        dialect="bigquery",
     )
-    data_project = bq.projects.data
     bq_sql = _rewrite_bq_table_refs_to_native(spliced_sql, name_lookups, data_project)
     return bq_sql, params, policied_table_ids
 
@@ -6509,7 +6514,10 @@ def run_remote_select_to_arrow(
         # mirrors it exactly.
         try:
             policy_rewritten_sql, policy_params, policied_table_ids = rewrite_sql(
-                sql, user, dialect=_policy_parse_dialect(sql, sql_lower)
+                sql,
+                user,
+                dialect=_policy_parse_dialect(sql, sql_lower),
+                fallback_dialect="bigquery" if bq_routing.pushes_down else None,
             )
         except PolicyNameCollision as exc:
             raise HTTPException(

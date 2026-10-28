@@ -532,6 +532,16 @@ class StoreSubmissionsRepository:
         ).fetchall()
         return len(rows) > 0
 
+    def recent_reviews(self, entity_id: str, *, exclude_id: str, limit: int) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT id, bundle_sha256, llm_findings FROM store_submissions "
+            "WHERE entity_id = ? AND id <> ? AND llm_findings IS NOT NULL "
+            "ORDER BY created_at DESC LIMIT ?",
+            [entity_id, exclude_id, limit],
+        ).fetchall()
+        columns = [d[0] for d in self.conn.description]
+        return [self._row_to_dict(columns, row) for row in rows]
+
     def list_for_entity(self, entity_id: str) -> List[Dict[str, Any]]:
         """Every submission row linked to ``entity_id``, newest first.
 

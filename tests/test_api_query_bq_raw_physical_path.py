@@ -79,6 +79,8 @@ def _reason(r) -> str | None:
         "SELECT * FROM ue, `hr`.`payroll`",
         "SELECT * FROM ue, `test-data-prj`.`hr`.`payroll`",
         "SELECT * FROM ue, `test-data-prj`.hr.payroll",
+        "SELECT * FROM `test-data-prj`.hr.payroll",
+        "SELECT * FROM `test-data-prj`.`hr`.payroll",
         "SELECT * FROM ue WHERE id IN (SELECT id FROM hr.payroll)",
     ],
 )

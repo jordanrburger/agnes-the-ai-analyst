@@ -207,12 +207,80 @@ prioritised). The model returns strict JSON:
 ```
 
 Pass condition: `risk_level IN (safe, low)` **and** no individual finding
-has severity `high|critical`. Medium findings under a safe verdict pass
-through (the "noise but no exploit" band you opt into when picking
-Haiku). Operators who want a stricter floor pin Sonnet or Opus.
+has severity `high|critical` **and** `content_quality.verdict == pass`.
+Medium findings under a safe verdict pass through (the "noise but no
+exploit" band you opt into when picking Haiku). Operators who want a
+stricter floor pin Sonnet or Opus.
 
-Cost: scales with the chosen tier. At Haiku rates a typical 20 KB plugin
-costs ~$0.001 per review. At Opus rates ~$0.075. Re-uploads (PUT with a
+#### Rollout switch `store_review_gates`
+
+Off by default (`features.store_review_gates`). Off, the review is exactly
+the previous one: 50 KB budget (8 KB per file), one call, and the rule
+above. On:
+
+- **Budget.** The review reads up to 256 KB of a bundle (64 KB per file).
+  The verdict records what it read in `llm_findings.coverage`
+  (`total_bytes`, `reviewed_bytes`, `clipped_files`, `omitted_files`; a file
+  over 256 KB, and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`,
+  `.pyc`, `.pyo`, `.so`, `.dylib`, `.dll`), is never read and counts as
+  omitted).
+- **Unseen content.** The prompt no longer tells the model to answer
+  `medium` when files were omitted; it says content it was not shown never
+  raises the risk, and each finding carries `unseen_content`.
+- **Gates.** The verdict names what blocks it in `llm_findings.blocked_by`,
+  worked out from the verdict and the coverage, not from the model's
+  wording:
+
+  | Gate | When | What the submitter does |
+  |---|---|---|
+  | `security` | a `high`/`critical` finding about content the model read, a `high`/`critical` overall risk, or a `medium` risk that is not only about unseen content | fixes the findings, or asks an admin to override |
+  | `size` | the review did not read the whole bundle and nothing above holds | nothing to fix for the size: the submission waits in the admin queue like any `blocked_llm`, and an admin reviews it |
+  | `content_quality` | the model judged a component description weak | rewrites it (the suggested rewrite works) and submits an update |
+
+  A bundle the review could not read in full is never approved without an
+  admin, whatever the model says, because the model was told to ignore what
+  it did not see. A real `high` finding still blocks on `security`.
+  `GET /api/store/entities/{id}/status`, `agnes store status`, the MCP
+  `store_status` tool and the item page show the gates with a hint for
+  each; the upload wizard and the skill builder let a bundle blocked only
+  on `size` through to the admin queue.
+- **Second opinion.** When the first review would block on `security`, the
+  same prompt goes to the next model tier (Haiku → Sonnet → Opus; Opus,
+  or a model pinned by its `claude-*` ID, reviews again itself), and the bundle blocks on `security` only if that
+  review does too. The final verdict is the second review's, with the first
+  kept under `first_opinion` (or the second review's error under
+  `second_opinion`, in which case the first verdict stands and is never
+  reused for an unchanged resubmission). One run's false
+  positive no longer blocks an item; a finding both reviews raise does.
+- **Unchanged resubmission.** A resubmission whose baked bundle is
+  byte-identical to an earlier review of the same item (same
+  `bundle_sha256`, among its last 20 reviews, reviewed with the same
+  configured model) reuses
+  that verdict (`reused_earlier_review`) instead of asking the model again,
+  so the same files get the same answer. An admin's rescan or Retry LLM
+  always asks the model again.
+- **Hints converge.** A content-quality issue whose description already
+  follows a rewrite an earlier review of the same item suggested for that
+  file (the hint, its text after a colon, or a quoted sentence in it, after
+  case, spacing and quotes are ignored, at a similarity of 0.9 or more) is
+  passed and moved to `content_quality.accepted`, so each flagged
+  description needs at most one round of pasting the rewrite. This applies
+  to updates of an existing item; the pre-check before a first upload has no
+  earlier review to compare against.
+
+The switch changes what an instance approves (fewer false-positive blocks,
+and an incompletely read bundle always waits for an admin), which is why it
+is a rollout switch.
+
+Cost: scales with the chosen tier and the bundle (estimated at 4
+characters per token, ~2k output tokens per call). A 200 KB bundle is about
+14k input tokens at the 50 KB budget and about 55k with
+`store_review_gates` on: roughly $0.024 → $0.065 per review on Haiku 4.5,
+$0.07 → $0.20 on Sonnet 4.6, $0.12 → $0.33 on Opus 4.7. A second opinion
+runs only when the first review would block on security and adds one call
+on the next tier: about $0.20 for that 200 KB bundle on Sonnet after Haiku,
+about $0.05 for a 20 KB one. An unchanged resubmission costs nothing.
+Bundles under 50 KB that pass cost the same either way. Re-uploads (PUT with a
 new bundle) re-run the review; description-only edits do not.
 
 The system prompt explicitly tells the model to ignore Jinja-style

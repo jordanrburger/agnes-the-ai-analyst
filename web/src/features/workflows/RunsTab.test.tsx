@@ -5,6 +5,7 @@ import {
   RUN_LIVE_DETAIL,
   RUN_TEST,
   RUN_TEST_DETAIL,
+  RUNS_SUMMARY,
   SHOW,
   WF_ID,
 } from './testing/fixtures'
@@ -29,13 +30,67 @@ const manyRuns = (from: number, count: number) =>
   Array.from({ length: count }, (_, i) => ({ ...RUN_TEST, id: `run-${from + i}` }))
 
 describe('Workflow runs', () => {
+  it('shows the summary above the list and tags test runs', async () => {
+    renderAt(RUNS)
+    const list = await runList()
+    expect(await screen.findByText('Steps run')).toBeInTheDocument()
+    expect(screen.getByText('$1.50')).toBeInTheDocument()
+    expect(within(list).getAllByText('Test')).toHaveLength(1)
+  })
+
+  it('keeps the filters in the address and asks the server for them', async () => {
+    renderAt(`${RUNS}&mode=test&status=failed,running`)
+    await runList()
+    await waitFor(() => {
+      const filtered = requestsTo('GET', RUNS_PATH)
+        .map((request) => new URL(request.url).searchParams)
+        .find((params) => params.get('mode') === 'test')
+      expect(filtered?.getAll('status')).toEqual(['running', 'failed'])
+      expect(filtered?.get('since')).toBeTruthy()
+    })
+    const summary = requestsTo('GET', `${RUNS_PATH}/summary`).at(-1)!
+    expect(new URL(summary.url).searchParams.getAll('status')).toEqual(['running', 'failed'])
+  })
+
+  it('tells a workflow that never ran from a filter that matches nothing', async () => {
+    renderAt(RUNS, {
+      [`GET ${RUNS_PATH}`]: () => json({ data: [] }),
+      [`GET ${RUNS_PATH}/summary`]: () =>
+        json({ ...RUNS_SUMMARY, runs: 0, has_runs: false, total_usd: '0', average_usd: null }),
+    })
+    expect(await screen.findByText(/has not run yet/)).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Views' })).toBeNull()
+  })
+
+  it('never says a workflow has not run when the summary failed', async () => {
+    renderAt(RUNS, {
+      [`GET ${RUNS_PATH}`]: () => json({ data: [] }),
+      [`GET ${RUNS_PATH}/summary`]: () => json({ detail: 'boom' }, 500),
+    })
+    expect(await screen.findByText('The summary is not available')).toBeInTheDocument()
+    expect(screen.queryByText(/has not run yet/)).toBeNull()
+    expect(screen.getByRole('navigation', { name: 'Views' })).toBeInTheDocument()
+  })
+
+  it('keeps the toolbar and offers to clear the filters when nothing matches', async () => {
+    renderAt(`${RUNS}&mode=live`, {
+      [`GET ${RUNS_PATH}`]: () => json({ data: [] }),
+      [`GET ${RUNS_PATH}/summary`]: () =>
+        json({ ...RUNS_SUMMARY, runs: 0, total_usd: '0', average_usd: null }),
+    })
+    expect(await screen.findByText('No runs match these filters.')).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Views' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(screen.queryByText('No runs match these filters.')).toBeNull())
+  })
+
   it('labels live and test runs and opens one to show how a test run went', async () => {
     renderAt(RUNS)
     const list = await runList()
-    expect(within(list).getAllByRole('button', { name: /^(Live|Test) run/ })).toHaveLength(2)
+    expect(within(list).getAllByRole('button')).toHaveLength(4)
     expect(within(list).getAllByRole('button', { name: /^More for/ })).toHaveLength(2)
-    expect(within(list).getByRole('button', { name: /^Live run/ })).toBeInTheDocument()
-    fireEvent.click(within(list).getByRole('button', { name: /^Test run/ }))
+    expect(within(list).getByRole('button', { name: /^(?!More for).*Schedule/ })).toBeInTheDocument()
+    fireEvent.click(within(list).getByRole('button', { name: /^(?!More for).*Test/ }))
     expect(await screen.findByText('escalate')).toBeInTheDocument()
     expect(requestsTo('GET', `/api/workflow-runs/${RUN_TEST.id}`)).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: /notify/i }))
@@ -50,7 +105,7 @@ describe('Workflow runs', () => {
         return json({ run_id: 'run-live', state: 'cancelling', already_finished: false })
       },
     })
-    await openRun(/Live run/)
+    await openRun(/Schedule/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     expect(await screen.findByText(/1: Accepted/)).toBeInTheDocument()
     expect(screen.getByText(/reference slack-123/)).toBeInTheDocument()
@@ -81,7 +136,7 @@ describe('Workflow runs', () => {
           already_decided: false,
         }),
     })
-    await openRun(/Live run/)
+    await openRun(/Schedule/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     fireEvent.click(await screen.findByRole('button', { name: 'Carry on, it was sent' }))
     const dialog = await screen.findByRole('dialog')
@@ -101,7 +156,7 @@ describe('Workflow runs', () => {
           ],
         }),
     })
-    await openRun(/Live run/)
+    await openRun(/Schedule/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     expect(await screen.findByText(/can settle this/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Carry on, it was sent' })).toBeNull()
@@ -118,7 +173,7 @@ describe('Workflow runs', () => {
 
   it('offers no Cancel for a run that has finished', async () => {
     renderAt(RUNS)
-    await openRun(/Test run/)
+    await openRun(/Test/)
     expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull()
   })
 
@@ -138,7 +193,7 @@ describe('Workflow runs', () => {
     renderAt(RUNS, {
       [`POST /api/workflows/${WF_ID}/test-runs`]: () => json({ ...RUN_TEST, created: true }, 201),
     })
-    await openRun(/Test run/)
+    await openRun(/Test/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     fireEvent.click(await screen.findByRole('button', { name: 'Run from this step' }))
     await waitFor(() =>
@@ -187,7 +242,7 @@ describe('Workflow runs', () => {
     renderAt(RUNS, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, active_activation_id: 'a-2' }),
     })
-    await openRun(/Test run/)
+    await openRun(/Test/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     await screen.findByText(/Nothing was sent for slack.post_message/)
     expect(screen.queryByRole('button', { name: 'Run from this step' })).toBeNull()
@@ -195,7 +250,7 @@ describe('Workflow runs', () => {
 
   it('hides the start buttons from someone who is not the owner', async () => {
     renderAt(RUNS, {}, EDITOR)
-    await openRun(/Test run/)
+    await openRun(/Test/)
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     await screen.findByText(/Nothing was sent for slack.post_message/)
     expect(screen.queryByRole('button', { name: 'Run from this step' })).toBeNull()
@@ -214,7 +269,9 @@ describe('Workflow runs', () => {
       },
       EDITOR,
     )
-    await waitFor(() => expect(requestsTo('GET', RUNS_PATH)).toHaveLength(1))
+    expect(
+      await screen.findByText('Only an Editor of this workflow can see its runs.'),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Runs' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Start test run' })).toBeNull()
   })
@@ -265,6 +322,40 @@ describe('Workflow runs', () => {
     expect(screen.queryByRole('button', { name: 'Load older runs' })).toBeNull()
   })
 
+  it('ignores an older page that arrives after the filter went away and came back', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { router } = renderAt(RUNS, {
+      [`GET ${RUNS_PATH}`]: async (req) => {
+        if (!new URL(req.url).searchParams.get('before')) return json({ data: manyRuns(0, 50) })
+        await gate
+        return json({ data: manyRuns(50, 3) })
+      },
+    })
+    await runList()
+    fireEvent.click(await screen.findByRole('button', { name: 'Load older runs' }))
+    await waitFor(() =>
+      expect(
+        requestsTo('GET', RUNS_PATH).some((r) => new URL(r.url).searchParams.has('before')),
+      ).toBe(true),
+    )
+    await act(() => router.navigate({ href: `${RUNS}&mode=test` }))
+    await waitFor(() => expect(requestsTo('GET', RUNS_PATH).length).toBeGreaterThan(2))
+    await act(() => router.navigate({ href: RUNS }))
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('list', { name: 'Runs' })).getAllByRole('listitem'),
+      ).toHaveLength(50),
+    )
+    await act(async () => {
+      release?.()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(within(await runList()).getAllByRole('listitem')).toHaveLength(50)
+  })
+
   it('drops loaded older pages when the newest page changes, so no run goes missing', async () => {
     let newest = manyRuns(100, 50).reverse()
     renderAt(RUNS, {
@@ -277,7 +368,7 @@ describe('Workflow runs', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Load older runs' }))
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(100))
     newest = [{ ...RUN_TEST, id: 'run-150' }, ...newest.slice(0, 49)]
-    fireEvent.click(within(list).getAllByRole('button', { name: /Test run/ })[0]!)
+    fireEvent.click(within(list).getAllByRole('button', { name: /Test/ })[0]!)
     fireEvent.click(await screen.findByRole('button', { name: 'All runs' }))
     const refreshed = await runList()
     await waitFor(() => expect(within(refreshed).getAllByRole('listitem')).toHaveLength(50))
@@ -348,7 +439,7 @@ describe('Workflow run labels', () => {
           },
         }),
     })
-    await openRun(/Test run/)
+    await openRun(/Test/)
     expect(await screen.findAllByText('Started by')).toHaveLength(1)
     expect(screen.getByText('Petr, by hand')).toBeInTheDocument()
   })

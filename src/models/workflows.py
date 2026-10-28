@@ -48,7 +48,7 @@ RUN_STATES: tuple[str, ...] = (
 )
 RUN_TERMINAL_STATES: tuple[str, ...] = ("rejected", "failed", "cancelled", "succeeded")
 RUN_MODES: tuple[str, ...] = ("live", "test")
-TRIGGER_KINDS: tuple[str, ...] = ("manual", "schedule", "nested", "rerun", "webhook", "replay")
+TRIGGER_KINDS: tuple[str, ...] = ("manual", "schedule", "nested", "rerun", "webhook", "form", "replay")
 STEP_STATES: tuple[str, ...] = (
     "pending",
     "running",
@@ -87,7 +87,7 @@ APPROVAL_STATES: tuple[str, ...] = (
     "escalated",
 )
 HUMAN_TASK_STATES: tuple[str, ...] = ("open", "answered", "expired", "cancelled")
-RESERVATION_KINDS: tuple[str, ...] = ("model_call", "approver", "child", "step")
+RESERVATION_KINDS: tuple[str, ...] = ("model_call", "approver", "child", "step", "phone_call")
 RESERVATION_STATES: tuple[str, ...] = ("reserved", "settled", "unknown", "released")
 RETRY_CLASSES: tuple[str, ...] = ("safe", "keyed", "once")
 EFFECT_CLASSES: tuple[str, ...] = ("read", "write")
@@ -139,6 +139,7 @@ class WorkflowVersion(Base):
     contract_fingerprints: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
+    restored_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
@@ -783,7 +784,7 @@ class WorkflowTrigger(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("provider IN ('agnes', 'github', 'linear')", name="ck_workflow_triggers_provider"),
+        CheckConstraint("provider IN ('agnes', 'github', 'linear', 'jira')", name="ck_workflow_triggers_provider"),
         CheckConstraint("rate_limit_per_hour BETWEEN 1 AND 10000", name="ck_workflow_triggers_rate"),
         CheckConstraint("max_concurrent_runs BETWEEN 1 AND 50", name="ck_workflow_triggers_concurrency"),
     )

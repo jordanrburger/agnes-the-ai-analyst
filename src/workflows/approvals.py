@@ -454,6 +454,8 @@ class WorkflowApprovalGate:
                 assignee = person_user_id(ctx, spec.approver_binding)
                 if assignee is None:
                     raise _Refused(f"the approver binding {spec.approver_binding!r} names nobody Agnes knows")
+                if assignee == ctx.initiator_user_id and assignee != ctx.owner_user_id:
+                    raise _Refused("the person who started this run cannot approve its actions")
             else:
                 owner_routed = True
         else:
@@ -772,7 +774,32 @@ def _agent_id(ctx: StepContext, binding: str) -> str | None:
     return str(agent["id"]) if agent else None
 
 
-def item_view(row: Mapping[str, Any], context: Mapping[str, Any] | None) -> dict[str, Any]:
+def _origins_of(
+    context: Mapping[str, Any] | None, shown: Mapping[str, Any], definitions: dict[str, Any] | None
+) -> list[dict[str, Any]] | None:
+    from src.repositories import workflow_engine_repo
+    from src.workflows.field_origins import approval_origins
+
+    activation_id = (context or {}).get("activation_id")
+    step = (context or {}).get("step_path")
+    if not activation_id or not step:
+        return None
+    cache = definitions if definitions is not None else {}
+    if activation_id not in cache:
+        cache[activation_id] = workflow_engine_repo().definition_for(str(activation_id))
+    pinned = cache[activation_id]
+    if pinned is None or pinned.get("version_digest") != pinned.get("definition_digest"):
+        return None
+    try:
+        return approval_origins(pinned.get("definition") or {}, str(step), (context or {}).get("contract_name"), shown)
+    except (TypeError, AttributeError, KeyError, ValueError):
+        logger.warning("approval origins could not be derived", exc_info=True)
+        return None
+
+
+def item_view(
+    row: Mapping[str, Any], context: Mapping[str, Any] | None, definitions: dict[str, Any] | None = None
+) -> dict[str, Any]:
     detail = ((context or {}).get("decision") or {}).get("detail") or {}
     action = detail.get("action") if isinstance(detail, dict) else None
     verified = isinstance(action, dict) and digest_of(action.get("payload")) == row["payload_hash"]
@@ -799,6 +826,7 @@ def item_view(row: Mapping[str, Any], context: Mapping[str, Any] | None) -> dict
         }
         if shown is not None
         else None,
+        "origins": _origins_of(context, shown, definitions) if shown is not None else None,
     }
 
 
@@ -808,7 +836,8 @@ def list_pending(user_id: str, limit: int = 100, artifact_id: str | None = None)
     repo = workflow_approvals_repo()
     rows = repo.pending_for_user(user_id, _now(), limit, artifact_id)
     contexts = repo.context_for([r["id"] for r in rows])
-    return [item_view(r, contexts.get(r["id"])) for r in rows]
+    definitions: dict[str, Any] = {}
+    return [item_view(r, contexts.get(r["id"]), definitions) for r in rows]
 
 
 def effective_state(row: Mapping[str, Any], now: datetime) -> str:
@@ -850,6 +879,7 @@ def view_approval(approval_id: str, user_id: str) -> dict[str, Any]:
     view = item_view(row, context)
     if state != "pending":
         view["content"] = None
+        view["origins"] = None
     artifact = artifacts_repo().get(str(context["artifact_id"])) if context.get("artifact_id") else None
     return {**view, "state": state, "workflow_title": (artifact or {}).get("title")}
 

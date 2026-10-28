@@ -1,0 +1,15 @@
+{
+  "path": "/workflows/{artifact_id}/form",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Workflow form",
+    "chrome": "app",
+    "guard": "agent_workflows",
+    "admin": false,
+    "entity": "workflow_form"
+  }
+}

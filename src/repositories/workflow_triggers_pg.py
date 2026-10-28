@@ -7,10 +7,11 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.workflow_engine_pg import OPEN_RUN_STATES
+from src.workflows import jira_events
 from src.workflows.errors import ActivationInactive, WorkflowError, WorkflowPaused, new_id
 from src.workflows.locks import lock_workflow
 
-PROVIDERS = ("agnes", "github", "linear")
+PROVIDERS = ("agnes", "github", "linear", "jira")
 DELIVERY_RETENTION_DAYS = 30
 DEFAULT_RATE_LIMIT_PER_HOUR = 60
 DEFAULT_MAX_CONCURRENT_RUNS = 3
@@ -69,6 +70,77 @@ def _record(
             "size": size_bytes,
         },
     )
+
+
+def _load_trigger(
+    conn: Connection, artifact_id: str, generation: int, size_bytes: int, provider: str
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    trigger = (
+        conn.execute(
+            sa.text(
+                "SELECT t.enabled, t.generation, t.armed_by, t.provider, t.rate_limit_per_hour, "
+                "t.max_concurrent_runs, w.owner_user_id, w.paused_at FROM workflow_triggers t "
+                "JOIN workflows w ON w.artifact_id = t.workflow_artifact_id "
+                "WHERE t.workflow_artifact_id = :a"
+            ),
+            {"a": artifact_id},
+        )
+        .mappings()
+        .first()
+    )
+    if trigger is None or not trigger["enabled"] or trigger["armed_by"] != trigger["owner_user_id"]:
+        return {}, {"outcome": UNKNOWN, "run_id": None}
+    if trigger["generation"] != generation or trigger["provider"] != provider:
+        _record(conn, artifact_id, REJECTED, None, size_bytes, None)
+        return {}, {"outcome": UNKNOWN, "run_id": None}
+    conn.execute(
+        sa.text(
+            "DELETE FROM workflow_trigger_deliveries WHERE workflow_artifact_id = :a "
+            "AND received_at < CURRENT_TIMESTAMP - make_interval(days => :days)"
+        ),
+        {"a": artifact_id, "days": DELIVERY_RETENTION_DAYS},
+    )
+    return dict(trigger), None
+
+
+def _over_limits(conn: Connection, artifact_id: str, trigger: dict[str, Any], size_bytes: int) -> dict[str, Any] | None:
+    accepted = conn.execute(
+        sa.text(
+            "SELECT count(*) FROM workflow_trigger_deliveries WHERE workflow_artifact_id = :a "
+            "AND outcome = 'accepted' AND received_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'"
+        ),
+        {"a": artifact_id},
+    ).scalar_one()
+    if accepted >= trigger["rate_limit_per_hour"]:
+        _record(conn, artifact_id, RATE_LIMITED, None, size_bytes, None)
+        return {"outcome": RATE_LIMITED, "run_id": None, "limit": trigger["rate_limit_per_hour"]}
+    open_runs = conn.execute(
+        sa.text(
+            "SELECT count(*) FROM workflow_runs WHERE artifact_id = :a AND mode = 'live' "
+            "AND parent_run_id IS NULL AND state = ANY(CAST(:states AS VARCHAR[]))"
+        ),
+        {"a": artifact_id, "states": list(OPEN_RUN_STATES)},
+    ).scalar_one()
+    if open_runs >= trigger["max_concurrent_runs"]:
+        _record(conn, artifact_id, REJECTED, None, size_bytes, None)
+        return {"outcome": REJECTED, "run_id": None, "limit": trigger["max_concurrent_runs"]}
+    return None
+
+
+def _active_definition(conn: Connection, artifact_id: str) -> dict[str, Any] | None:
+    row = (
+        conn.execute(
+            sa.text(
+                "SELECT a.id, v.definition FROM workflow_activations a "
+                "JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
+                "AND v.version_number = a.version_number WHERE a.artifact_id = :a AND a.state = 'active'"
+            ),
+            {"a": artifact_id},
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row is not None else None
 
 
 class WorkflowTriggersPgRepository:
@@ -132,7 +204,12 @@ class WorkflowTriggersPgRepository:
                 ),
                 {"a": artifact_id},
             ).scalar()
-            if not declares_webhook(definition):
+            if provider == "jira":
+                if jira_events.declared_event(definition) is None:
+                    raise TriggerNotDeclared(
+                        "the latest version does not declare `trigger: {event: {jira: issue_created, ...}}`"
+                    )
+            elif not declares_webhook(definition):
                 raise TriggerNotDeclared("the latest version does not declare `trigger: {webhook: true}`")
             row = (
                 conn.execute(
@@ -183,38 +260,23 @@ class WorkflowTriggersPgRepository:
         return bool(result.rowcount)
 
     def admit(
-        self, artifact_id: str, *, dedupe_key: str, size_bytes: int, payload: dict[str, Any], generation: int
+        self,
+        artifact_id: str,
+        *,
+        dedupe_key: str,
+        size_bytes: int,
+        payload: dict[str, Any],
+        generation: int,
+        provider: str,
     ) -> dict[str, Any]:
         from src.repositories import workflow_runs_repo
 
         runs = workflow_runs_repo()
         with self._engine.begin() as conn:
             lock_workflow(conn, artifact_id)
-            trigger = (
-                conn.execute(
-                    sa.text(
-                        "SELECT t.enabled, t.generation, t.armed_by, t.rate_limit_per_hour, t.max_concurrent_runs, "
-                        "w.owner_user_id, w.paused_at FROM workflow_triggers t "
-                        "JOIN workflows w ON w.artifact_id = t.workflow_artifact_id "
-                        "WHERE t.workflow_artifact_id = :a"
-                    ),
-                    {"a": artifact_id},
-                )
-                .mappings()
-                .first()
-            )
-            if trigger is None or not trigger["enabled"] or trigger["armed_by"] != trigger["owner_user_id"]:
-                return {"outcome": UNKNOWN, "run_id": None}
-            if trigger["generation"] != generation:
-                _record(conn, artifact_id, REJECTED, None, size_bytes, None)
-                return {"outcome": UNKNOWN, "run_id": None}
-            conn.execute(
-                sa.text(
-                    "DELETE FROM workflow_trigger_deliveries WHERE workflow_artifact_id = :a "
-                    "AND received_at < CURRENT_TIMESTAMP - make_interval(days => :days)"
-                ),
-                {"a": artifact_id, "days": DELIVERY_RETENTION_DAYS},
-            )
+            trigger, early = _load_trigger(conn, artifact_id, generation, size_bytes, provider)
+            if early is not None:
+                return early
             seen = conn.execute(
                 sa.text(
                     "SELECT run_id FROM workflow_trigger_deliveries WHERE workflow_artifact_id = :a AND dedupe_key = :k"
@@ -223,40 +285,13 @@ class WorkflowTriggersPgRepository:
             ).first()
             if seen is not None:
                 return {"outcome": DUPLICATE, "run_id": seen[0]}
-            active = (
-                conn.execute(
-                    sa.text(
-                        "SELECT a.id, v.definition FROM workflow_activations a "
-                        "JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
-                        "AND v.version_number = a.version_number WHERE a.artifact_id = :a AND a.state = 'active'"
-                    ),
-                    {"a": artifact_id},
-                )
-                .mappings()
-                .first()
-            )
+            active = _active_definition(conn, artifact_id)
             if active is None or trigger["paused_at"] is not None or not declares_webhook(active["definition"]):
                 _record(conn, artifact_id, IGNORED, dedupe_key, size_bytes, None)
                 return {"outcome": IGNORED, "run_id": None}
-            accepted = conn.execute(
-                sa.text(
-                    "SELECT count(*) FROM workflow_trigger_deliveries WHERE workflow_artifact_id = :a "
-                    "AND outcome = 'accepted' AND received_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'"
-                ),
-                {"a": artifact_id},
-            ).scalar_one()
-            if accepted >= trigger["rate_limit_per_hour"]:
-                _record(conn, artifact_id, RATE_LIMITED, None, size_bytes, None)
-                return {"outcome": RATE_LIMITED, "run_id": None, "limit": trigger["rate_limit_per_hour"]}
-            open_runs = conn.execute(
-                sa.text(
-                    "SELECT count(*) FROM workflow_runs WHERE artifact_id = :a AND state = ANY(CAST(:states AS VARCHAR[]))"
-                ),
-                {"a": artifact_id, "states": list(OPEN_RUN_STATES)},
-            ).scalar_one()
-            if open_runs >= trigger["max_concurrent_runs"]:
-                _record(conn, artifact_id, REJECTED, None, size_bytes, None)
-                return {"outcome": REJECTED, "run_id": None, "limit": trigger["max_concurrent_runs"]}
+            over = _over_limits(conn, artifact_id, trigger, size_bytes)
+            if over is not None:
+                return over
             earlier = conn.execute(
                 sa.text(
                     "SELECT id FROM workflow_runs WHERE activation_id = :act AND trigger_kind = 'webhook' "
@@ -282,4 +317,69 @@ class WorkflowTriggersPgRepository:
                 _record(conn, artifact_id, IGNORED, dedupe_key, size_bytes, None)
                 return {"outcome": IGNORED, "run_id": None}
             _record(conn, artifact_id, ACCEPTED, dedupe_key, size_bytes, run_id)
+        return {"outcome": ACCEPTED, "run_id": run_id}
+
+    def admit_jira(
+        self,
+        artifact_id: str,
+        *,
+        facts: jira_events.IssueFacts,
+        event_input: dict[str, Any],
+        size_bytes: int,
+        generation: int,
+    ) -> dict[str, Any]:
+        provider = "jira"
+        from src.repositories import workflow_runs_repo
+
+        runs = workflow_runs_repo()
+        with self._engine.begin() as conn:
+            lock_workflow(conn, artifact_id)
+            trigger, early = _load_trigger(conn, artifact_id, generation, size_bytes, provider)
+            if early is not None:
+                return early
+            active = _active_definition(conn, artifact_id)
+            declared = jira_events.declared_event(active["definition"]) if active is not None else None
+            if active is None or declared is None or trigger["paused_at"] is not None:
+                _record(conn, artifact_id, IGNORED, None, size_bytes, None)
+                return {"outcome": IGNORED, "run_id": None}
+            if not jira_events.matches(declared, facts):
+                _record(conn, artifact_id, IGNORED, None, size_bytes, None)
+                return {"outcome": IGNORED, "run_id": None}
+            key = jira_events.identity(declared, facts)
+            seen = conn.execute(
+                sa.text(
+                    "SELECT run_id FROM workflow_trigger_deliveries "
+                    "WHERE workflow_artifact_id = :a AND dedupe_key = :k AND outcome = 'accepted'"
+                ),
+                {"a": artifact_id, "k": key},
+            ).first()
+            if seen is None:
+                seen = conn.execute(
+                    sa.text(
+                        "SELECT id FROM workflow_runs WHERE artifact_id = :a AND trigger_kind = 'webhook' "
+                        "AND parent_run_id IS NULL AND trigger_key = :k ORDER BY created_at LIMIT 1"
+                    ),
+                    {"a": artifact_id, "k": key},
+                ).first()
+            if seen is not None:
+                return {"outcome": DUPLICATE, "run_id": seen[0]}
+            over = _over_limits(conn, artifact_id, trigger, size_bytes)
+            if over is not None:
+                return over
+            usd = (active["definition"] or {}).get("budget", {}).get("usd")
+            try:
+                run_id = runs.insert_root_run_in(
+                    conn,
+                    activation_id=active["id"],
+                    initiator_user_id=None,
+                    trigger_kind="webhook",
+                    trigger_key=key,
+                    mode="live",
+                    budget_cap_usd=Decimal(str(usd)) if usd is not None else None,
+                    input_value=event_input,
+                )
+            except (WorkflowPaused, ActivationInactive):
+                _record(conn, artifact_id, IGNORED, None, size_bytes, None)
+                return {"outcome": IGNORED, "run_id": None}
+            _record(conn, artifact_id, ACCEPTED, key, size_bytes, run_id)
         return {"outcome": ACCEPTED, "run_id": run_id}

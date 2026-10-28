@@ -1136,7 +1136,8 @@ reader's document gets a data token for them; an anonymous reader sees the
 stored snapshot (or, where the author allowed it, a public one).
 
 Before publishing a version (Editors): read /meta and /versions, send the
-`base_version` you worked from, always send `markdown_source` alongside HTML,
+`base_version` you worked from (a base that is no longer the latest version
+is refused with 409 base_not_head: re-read, re-apply, publish), always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches), and stop if the artifact's
 status is "final" (its versions are frozen).
@@ -1394,7 +1395,10 @@ def context(request: Request) -> Response:
                     "Editors: always send a one-to-two sentence `summary` and a few `keywords` when "
                     "publishing a version -- they are what the artifacts list shows and searches"
                 ),
-                "Editors: always send the `base_version` you worked from",
+                (
+                    "Editors: always send the `base_version` you worked from; a base that is no longer "
+                    "the latest version is refused with 409 base_not_head"
+                ),
                 "stop once the author closes commenting or says the review is over",
             ],
         },

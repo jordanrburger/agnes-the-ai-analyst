@@ -2103,6 +2103,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
         "result to an agent step. Needs agentic workflows. Off by default.",
     },
+    "features.workflow_web_reads": {
+        "label": "Web pages for workflow agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets workflows read public web pages from domains they bind, and hand the text to an agent "
+        "step. Needs agentic workflows. Off by default.",
+    },
     "features.workflow_jira_actions": {
         "label": "Workflow Jira action",
         "area": "server",
@@ -2110,6 +2118,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
         "fixed by the workflow. Needs agentic workflows. Off by default.",
+    },
+    "features.workflow_phone_calls": {
+        "label": "Workflow phone calls",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow have an agent ring a number and ask fixed questions, after a person approves "
+        "the exact call. Needs agentic workflows and voice calls. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -2493,6 +2509,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
         "database never makes Agnes refuse or lose a batch. Off by default.",
+        "control": "toggle",
+    },
+    "features.cant_answer_reports": {
+        "label": "Can't-Answer Reports and Data Requests",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Lets agents report a question they could not answer because data or a definition is missing. "
+        "Missing data becomes a Data Request that admins see in their Inbox and on the Data requests tab of "
+        "the Improvement page.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {
@@ -3018,6 +3044,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
+    "memory.rules_share_repository": {
+        "label": "Repository part of the personal share",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
+        "to 1. The rest stays for the notes they saved themselves.",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",
@@ -3116,6 +3150,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
     },
+    "features.store_review_gates": {
+        "label": "Fairer AI check of large uploads",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "help": "The AI check reads up to 256 KB of an upload, sends an upload it could not read in full to an "
+        "admin, gets a second opinion before blocking for security, and tells the uploader which check stopped "
+        "it. Off by default.",
+    },
     "guardrails.blocked_quota_per_day": {
         "label": "Blocked uploads per person per day",
         "area": "knowledge",
@@ -3167,6 +3210,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Library takes macro-enabled Excel workbooks (.xlsm), loaded as tables with macros never "
         "run, and Visio diagrams (.vsdx), indexed as their shape text and connections. Off by default.",
+        "control": "toggle",
+    },
+    "features.connection_agent_tool_grants": {
+        "label": "Show which connection tools agents get",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "The Library and a connection's page tell an admin which tools their agents can use: agents run "
+        "under their owner's group grants, so a tool granted to none of the admin's groups is marked as not "
+        "reaching them. Off by default.",
         "control": "toggle",
     },
     "library.rail_bands": {
@@ -3654,6 +3707,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_knowledge_spaces": {
+        "label": "Artifact knowledge for agents",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
+        "queries in one call, limited to what the person it works for may see.",
+        "control": "toggle",
+    },
     "features.usage_visible_to_everyone": {
         "label": "Everyone sees everyone's sessions",
         "area": "access",
@@ -3886,6 +3948,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The phone number (in international format, e.g. +15551234567) that calls people to verify their number. Empty turns phone verification off.",
     },
+    "voice.outbound.max_calls_per_day": {
+        "label": "Workflow calls per day",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "calls",
+        "help": "The most calls workflows may start in 24 hours, counting unanswered ones.",
+    },
+    "voice.outbound.telephony_usd_per_minute": {
+        "label": "Telephony allowance per minute",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "What a workflow call reserves per minute for the phone line before it is placed; the real price "
+        "replaces it once the phone provider reports it.",
+    },
     "voice.connect_timeout_s": {
         "label": "Wait for the voice service",
         "area": "server",
@@ -3937,7 +4016,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "control": "number",
-        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "help": "From 0 to 1. A passage that has every query word once scores 0.5, so keep it below 0.5. "
+        "Lower it if people miss documents they expect; raise it if unrelated results show up. "
         "Only used while Hide weak search results is on.",
     },
     "knowledge.retrieval.min_cosine": {
@@ -4264,6 +4344,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
         "place, a laptop or a run in Agnes, may take it over.",
+    },
+    "features.knowledge_repository_capture": {
+        "label": "Deliver notes drawn from repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Delivers personal notes drawn from a person's repository only to their own private conversations "
+        "on their default agent or an agent they own. Needs repository hosting and chat user memory. Off by default.",
+        "control": "toggle",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
