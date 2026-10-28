@@ -20,6 +20,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
+from collections.abc import Callable
 
 from src.identifier_validation import is_safe_identifier
 
@@ -40,6 +42,7 @@ __all__ = [
     "SYSTEM_COLUMNS",
     "SchemaConflict",
     "SchemaError",
+    "declaration_landed",
     "diff_schema",
     "idempotency_part_tag",
     "parse_data_package_ids",
@@ -51,6 +54,7 @@ __all__ = [
     "validate_schema",
     "validate_table_name",
     "view_name_for",
+    "wait_for_declaration",
 ]
 
 # Table name: no leading `_` by construction (must start with a letter).
@@ -406,3 +410,21 @@ def validate_rows(rows: list, declared: list[dict], *, max_rows: int, max_bytes:
                 raise SchemaError("non_scalar_value", {"row_index": row_index, "column": key})
         out.append(tuple(row.get(name) for name in names))
     return out
+
+
+def declaration_landed(table_row: dict, columns: list) -> bool:
+    stored = {c.get("name") for c in table_row.get("columns") or [] if isinstance(c, dict)}
+    return all(c.get("name") in stored for c in columns if isinstance(c, dict))
+
+
+def wait_for_declaration(
+    fetch: Callable[[], dict | None], columns: list, *, within_s: float, every_s: float
+) -> dict | None:
+    deadline = time.monotonic() + within_s
+    while True:
+        row = fetch()
+        if row is not None and declaration_landed(row, columns):
+            return row
+        if time.monotonic() + every_s > deadline:
+            return None
+        time.sleep(every_s)

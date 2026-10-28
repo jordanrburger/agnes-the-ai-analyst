@@ -1369,6 +1369,54 @@ def test_tables_declare_with_column_flags():
     assert mock_put.call_args.kwargs["json"] == {"columns": [{"name": "q1", "type": "VARCHAR"}]}
 
 
+def _declare_read_timeout():
+    import httpx
+
+    from cli.client import AgnesTransportError
+
+    try:
+        raise httpx.ReadTimeout("timed out")
+    except httpx.ReadTimeout as cause:
+        try:
+            raise AgnesTransportError("Server didn't respond within the read timeout (30s).") from cause
+        except AgnesTransportError as exc:
+            return exc
+
+
+def test_tables_declare_the_server_accepted_is_not_reported_as_failed_after_a_read_timeout(monkeypatch):
+    import cli.commands.data_apps as data_apps_cli
+
+    monkeypatch.setattr(data_apps_cli, "_DECLARE_READ_BACK_EVERY_S", 0.0)
+    landed = _mock_response(
+        200,
+        {"table_name": "answers", "view_name": "app_demo_answers", "columns": [{"name": "q1", "type": "VARCHAR"}]},
+    )
+    with (
+        patch("cli.commands.data_apps.api_put", side_effect=_declare_read_timeout()),
+        patch("cli.commands.data_apps.api_get", side_effect=[_mock_response(404, {}), landed]) as mock_get,
+    ):
+        result = runner.invoke(app, ["app", "tables", "declare", "demo", "answers", "--column", "q1:VARCHAR"])
+    assert result.exit_code == 0, result.output
+    assert "Declared answers (view=app_demo_answers)" in result.stdout
+    assert mock_get.call_args.args[0] == "/api/data-apps/demo/tables/answers"
+
+
+def test_tables_declare_still_fails_when_the_declaration_never_lands(monkeypatch):
+    import cli.commands.data_apps as data_apps_cli
+
+    monkeypatch.setattr(data_apps_cli, "_DECLARE_READ_BACK_S", 0.0)
+    stale = _mock_response(200, {"table_name": "answers", "columns": [{"name": "q1", "type": "VARCHAR"}]})
+    with (
+        patch("cli.commands.data_apps.api_put", side_effect=_declare_read_timeout()),
+        patch("cli.commands.data_apps.api_get", return_value=stale),
+    ):
+        result = runner.invoke(
+            app,
+            ["app", "tables", "declare", "demo", "answers", "--column", "q1:VARCHAR", "--column", "q2:VARCHAR"],
+        )
+    assert result.exit_code != 0
+
+
 def test_tables_declare_evolve_reports_columns_added():
     fake = _mock_response(200, {"created": False, "columns_added": ["score"], "view": "app_demo_answers"})
     with patch("cli.commands.data_apps.api_put", return_value=fake):

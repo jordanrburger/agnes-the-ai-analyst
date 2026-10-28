@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import fcntl
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def _backdate_part(path: Path, hours: int) -> Path:
 
 
 @pytest.fixture
-def env(state_backend, seeded_app_both):
+def env(state_backend, seeded_app_both, data_app_table_rebuilds):
     """``seeded_app_both`` plus data_apps enabled and one seeded app
     (``compactapp``) owned by ``admin1`` — PG-only: the fixture itself skips
     the DuckDB param, so every test that depends on it inherits the skip.
@@ -72,7 +73,7 @@ def env(state_backend, seeded_app_both):
 
     app_id = data_apps_repo().create(slug="compactapp", name="Compact App", owner_user_id="admin1")
 
-    return {**seeded_app_both, "app_id": app_id, "slug": "compactapp"}
+    return {**seeded_app_both, "app_id": app_id, "slug": "compactapp", "run_owed_rebuilds": data_app_table_rebuilds}
 
 
 def _declare(env, table: str) -> dict:
@@ -82,6 +83,7 @@ def _declare(env, table: str) -> dict:
         headers=_auth(env["admin_token"]),
     )
     assert resp.status_code == 201, resp.text
+    _settle_owed_rebuilds(env)
     return resp.json()
 
 
@@ -92,6 +94,17 @@ def _append(env, table: str, value: str) -> None:
         headers=_auth(env["admin_token"]),
     )
     assert resp.status_code == 200, resp.text
+    _settle_owed_rebuilds(env)
+
+
+def _settle_owed_rebuilds(env) -> None:
+    from src.data_apps import tables_service
+
+    env["run_owed_rebuilds"]()
+    deadline = time.monotonic() + 10
+    while tables_service.pending_rebuild_sources() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert tables_service.pending_rebuild_sources() == []
 
 
 def _source_dir_and_view(env, table: str) -> tuple[Path, str]:

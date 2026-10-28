@@ -398,7 +398,8 @@ apiDataApps -> appState "Data app registry and linked apps" "SQL"
 apiDataApps -> apiDataAppTables "App-owned table routes; applies the tables file on deploy" "in-process"
 
 apiDataAppTables -> wkExtractContract "Atomic publish" "in-process"
-apiDataAppTables -> wkOrchestrator "Rebuilds the source after a write" "in-process"
+apiDataAppTables -> wkOrchestrator "Rebuilds the source a write left owed" "in-process"
+apiDataAppTables -> wkRuntime "Queues data-app-tables-rebuild" "job queue"
 apiDataAppTables -> extracts "Parquet parts and the extract.duckdb view" "File"
 apiDataAppTables -> appState "Table declarations and audit rows" "SQL"
 

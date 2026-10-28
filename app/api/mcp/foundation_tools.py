@@ -24,6 +24,7 @@ import hashlib
 import json
 import ssl
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC
 from pathlib import Path
@@ -34,6 +35,7 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
+from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
@@ -201,6 +203,26 @@ def _path_segment(value: object) -> str:
 
 def _app_segment(value: object, label: str) -> str:
     return _path_segment(require_path_segment(value, label))
+
+
+_DECLARE_READ_BACK_S = 120.0
+_DECLARE_READ_BACK_EVERY_S = 5.0
+
+
+async def _await_data_app_table_declared(
+    c: httpx.AsyncClient, url: str, headers_fn: Callable[[], dict], columns: list
+) -> dict | None:
+    deadline = time.monotonic() + _DECLARE_READ_BACK_S
+    while True:
+        try:
+            r = await c.get(url, headers=headers_fn(), timeout=30)
+        except httpx.HTTPError:
+            r = None
+        if r is not None and r.status_code == 200 and data_app_tables.declaration_landed(r.json(), columns):
+            return r.json()
+        if time.monotonic() + _DECLARE_READ_BACK_EVERY_S > deadline:
+            return None
+        await asyncio.sleep(_DECLARE_READ_BACK_EVERY_S)
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -10546,7 +10568,8 @@ def register_foundation_tools(
             primary_key: Optional list of column names.
             description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
-        Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+        Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``;
+        ``"pending"``: appends work now, queries see the table once its view refresh finishes.
         Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
         ``agnes app tables declare``.
         """
@@ -10555,13 +10578,15 @@ def register_foundation_tools(
             payload["primary_key"] = primary_key
         if description:
             payload["description"] = description
+        url = f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}"
         async with _self_call_client() as c:
-            r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}",
-                json=payload,
-                headers=headers_fn(),
-                timeout=30,
-            )
+            try:
+                r = await c.put(url, json=payload, headers=headers_fn(), timeout=30)
+            except httpx.ReadTimeout:
+                landed = await _await_data_app_table_declared(c, url, headers_fn, columns)
+                if landed is None:
+                    raise
+                return landed
             _raise_for_status_with_detail(r)
             return r.json()
 
