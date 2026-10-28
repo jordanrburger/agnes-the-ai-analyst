@@ -49,7 +49,10 @@ const PROVIDER_WORDS: Record<string, string> = {
 function jiraSteps(project: string | undefined): Fact[] {
   return [
     { label: 'Step 1', value: 'In Jira open System, then WebHooks, then Create a WebHook.' },
-    { label: 'Step 2', value: 'Paste the address as the URL and the signing secret as the Secret.' },
+    {
+      label: 'Step 2',
+      value: 'Paste the address as the URL and the signing secret as the Secret.',
+    },
     { label: 'Step 3', value: 'Choose the event Issue created.' },
     { label: 'Step 4', value: `In the filter box enter project = ${project ?? 'KEY'}` },
   ]
