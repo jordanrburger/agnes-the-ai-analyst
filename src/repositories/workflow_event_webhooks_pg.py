@@ -107,7 +107,7 @@ def enqueue_run_event_in(conn: Connection, root_run_id: str, event_type: str) ->
     conn.execute(
         sa.text(
             "INSERT INTO workflow_event_outbox (id, event_id, workflow_artifact_id, root_run_id, sequence, type, "
-            "payload, generation) SELECT :id, :event_id, :artifact, :root, :sequence, :type, "
+            "payload, generation) SELECT :id, :event_id, workflow_artifact_id, :root, :sequence, :type, "
             "CAST(:payload AS jsonb), generation FROM workflow_event_webhooks WHERE workflow_artifact_id = :artifact"
         ),
         {
