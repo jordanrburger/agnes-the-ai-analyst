@@ -280,9 +280,11 @@ def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, r
 
 
 def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
-    from src.repositories import workflow_authority_repo
+    from app.notifications import resolve_target_notifications
+    from src.repositories import notifications_inbox_repo, workflow_authority_repo
     from src.workflows.notify import deliver
 
+    complete = True
     if row.get("assignee_user_id"):
         recipients = [str(row["assignee_user_id"])]
     else:
@@ -293,8 +295,10 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
                 "the deputies of %s could not be read for an approval notice", ctx.artifact_id, exc_info=True
             )
             deputies = []
+            complete = False
         recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
-    for user in dict.fromkeys(recipients):
+    keep = list(dict.fromkeys(recipients))
+    for user in keep:
         if not deliver(
             user,
             {
@@ -308,6 +312,18 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
             },
         ):
             logger.warning("%s could not be told about workflow approval %s", user, row["id"])
+    if not complete:
+        return
+    try:
+        open_rows = notifications_inbox_repo().open_target_rows(APPROVAL_KIND, APPROVAL_TARGET)
+    except Exception:
+        logger.warning("the notices of workflow approval %s could not be read", row["id"], exc_info=True)
+        return
+    for notice in open_rows:
+        if notice["target_id"] == str(row["id"]) and notice["user_id"] not in keep:
+            resolve_target_notifications(
+                APPROVAL_KIND, APPROVAL_TARGET, str(row["id"]), "No longer yours to approve", user_id=notice["user_id"]
+            )
 
 
 def resolve_approval_notices(approval_ids: list[str], resolution: str) -> None:
@@ -403,6 +419,8 @@ class WorkflowApprovalGate:
             if state in ("expired", "cancelled") or (state in ("pending", "approved") and row["expires_at"] <= now):
                 return ApprovalState("expired", detail={"approval_id": row["id"], "stage": stage})
             if state == "pending":
+                if row["policy"] == "person":
+                    notify_approvers(ctx, row)
                 return ApprovalState(
                     "pending",
                     approval_ids=tuple(ids),
@@ -443,7 +461,7 @@ class WorkflowApprovalGate:
                 raise _Refused("an agent approval needs an approver agent: approval: agent($bindings.<name>)")
             agent_id = _approver_agent_id(ctx, spec.approver_binding)
         try:
-            row, created = workflow_approvals_repo().request(
+            row, _ = workflow_approvals_repo().request(
                 root_run_id=ctx.root_run_id,
                 invocation_id=invocation["id"],
                 policy=spec.policy,
@@ -460,8 +478,6 @@ class WorkflowApprovalGate:
             )
         except (PayloadConflict, ApprovalClosed) as exc:
             raise _Refused(exc.message) from exc
-        if created and spec.policy == "person":
-            notify_approvers(ctx, row)
         return row
 
     @staticmethod
