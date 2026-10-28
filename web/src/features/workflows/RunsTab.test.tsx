@@ -37,7 +37,7 @@ describe('Workflow runs', () => {
     fireEvent.click(within(list).getByRole('button', { name: /Test run/ }))
     expect(await screen.findByText('escalate')).toBeInTheDocument()
     expect(requestsTo('GET', `/api/workflow-runs/${RUN_TEST.id}`)).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: /notify/ }))
+    fireEvent.click(screen.getByRole('button', { name: /notify/i }))
     expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()
   })
 
@@ -50,7 +50,7 @@ describe('Workflow runs', () => {
       },
     })
     await openRun(/Live run/)
-    fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     expect(await screen.findByText(/1: Accepted/)).toBeInTheDocument()
     expect(screen.getByText(/reference slack-123/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }))
@@ -81,7 +81,7 @@ describe('Workflow runs', () => {
         }),
     })
     await openRun(/Live run/)
-    fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     fireEvent.click(await screen.findByRole('button', { name: 'Carry on, it was sent' }))
     const dialog = await screen.findByRole('dialog')
     expect(requestsTo('POST', path)).toHaveLength(0)
@@ -101,7 +101,7 @@ describe('Workflow runs', () => {
         }),
     })
     await openRun(/Live run/)
-    fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     expect(await screen.findByText(/can settle this/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Carry on, it was sent' })).toBeNull()
   })
@@ -138,7 +138,7 @@ describe('Workflow runs', () => {
       [`POST /api/workflows/${WF_ID}/test-runs`]: () => json({ ...RUN_TEST, created: true }, 201),
     })
     await openRun(/Test run/)
-    fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     fireEvent.click(await screen.findByRole('button', { name: 'Run from this step' }))
     await waitFor(() =>
       expect(requestsTo('POST', `/api/workflows/${WF_ID}/test-runs`)).toHaveLength(1),
@@ -154,7 +154,7 @@ describe('Workflow runs', () => {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, active_activation_id: 'a-2' }),
     })
     await openRun(/Test run/)
-    fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     await screen.findByText(/Nothing was sent for slack.post_message/)
     expect(screen.queryByRole('button', { name: 'Run from this step' })).toBeNull()
   })
@@ -162,7 +162,7 @@ describe('Workflow runs', () => {
   it('hides the start buttons from someone who is not the owner', async () => {
     renderAt(RUNS, {}, EDITOR)
     await openRun(/Test run/)
-    fireEvent.click(await screen.findByRole('button', { name: /notify/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     await screen.findByText(/Nothing was sent for slack.post_message/)
     expect(screen.queryByRole('button', { name: 'Run from this step' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'All runs' }))
