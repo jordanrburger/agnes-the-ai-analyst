@@ -6879,7 +6879,7 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Read Session Telemetry Ingest Status")
     async def admin_telemetry_ingest_status() -> dict:
-        """Session telemetry ingest status (admin only): last batch, session and batch counts, unassigned and claimed sessions, identities.
+        """Session telemetry ingest status (admin only): last batch, session and batch counts, unassigned and claimed sessions, identities, and the inbox of batches stored but not yet processed (pending rows and bytes, the oldest waiting one, failed rows by reason).
 
         Mirrors ``GET /api/admin/telemetry/ingest`` and ``agnes admin telemetry ingest-status``.
         """

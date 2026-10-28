@@ -84,6 +84,7 @@ from src.models.client_sessions import (
     ClientSession,
     ClientSessionEvent,
     ClientSessionProjection,
+    OtlpInboxRow,
     TelemetryBatch,
 )
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -461,6 +462,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
     "MaterializedResultBases",

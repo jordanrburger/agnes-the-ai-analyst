@@ -32,6 +32,7 @@ LIGHT_LANE = "light"
 #: the other two lane-concurrency constants.
 EXTRACTION_LANE = "extraction"
 AGENT_LANE = "agent"
+INGEST_LANE = "ingest"
 
 _VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
 INTERACTIVE_LANE = "interactive"
