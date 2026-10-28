@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Tuple
 # 50 KB total payload cap. Larger bundles are truncated with a marker so
 # the model knows it didn't see everything.
 MAX_REVIEW_BYTES = 50 * 1024
-PER_FILE_HEAD_BYTES = 8 * 1024
+PER_FILE_HEAD_BYTES = 20 * 1024
 
 # Marker the pipeline inserts wherever it clipped oversized content.
 # The system prompt declares this exact prefix as pipeline-authored and

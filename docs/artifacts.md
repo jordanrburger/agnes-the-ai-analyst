@@ -3902,7 +3902,7 @@ at most one of each, in the separate fields `content_system`, `writing_style`
 and `design_system`; a reference sent in the wrong field is `422` with a hint
 naming the right one, and a published content system can never change kind.
 A document type is a payload
-(`content-system.json`, schema 1, at most 8 KB) with a purpose, when to use
+(`content-system.json`, schema 1, at most 16 KB) with a purpose, when to use
 it, an ordered list of sections (each with an id, a title, the question it
 answers, a presence rule and an optional word budget), a writing method, a
 lead budget, voice rules and banned phrases, visual hints, variants and a
