@@ -125,3 +125,32 @@ def test_a_zero_second_call_with_a_sid_is_priced_from_twilio_and_never_assumed_f
     monkeypatch.setattr(outbound, "_client", lambda: None)
     unknown = compute_costs(row(call_seconds=0, twilio_call_sid="CA" + "a" * 32, result=None), None)
     assert unknown.twilio is None and unknown.final is False
+
+
+def _verdict(monkeypatch, **verdict):
+    monkeypatch.setattr(outbound_result, "classify", lambda r, c: verdict)
+
+
+def test_a_clear_refusal_is_a_declined_result_with_its_reason_and_no_invented_answers(monkeypatch):
+    _verdict(monkeypatch, conversation_outcome="declined", decline_reason="not_now", summary="", quotes=[])
+    result = build_result(row(), None, CHUNKS)
+    assert result["outcome"] == "declined" and result["reason"] == "not_now"
+    assert result["summary"] is None and result["quotes"] == []
+
+
+def test_a_decline_with_an_unknown_reason_keeps_the_outcome_and_drops_the_reason(monkeypatch):
+    _verdict(monkeypatch, conversation_outcome="declined", decline_reason="whatever", summary="", quotes=[])
+    result = build_result(row(), None, CHUNKS)
+    assert result["outcome"] == "declined" and result["reason"] is None
+
+
+def test_silence_or_a_hang_up_with_no_callee_speech_is_never_declined():
+    result = build_result(row(provider_status="completed"), None, [CHUNKS[1]])
+    assert result["outcome"] != "declined" and "reason" not in result
+
+
+def test_declined_is_a_contract_outcome_and_the_classifier_may_return_it():
+    from src.workflows.contracts import PHONE_OUTCOMES
+
+    assert "declined" in PHONE_OUTCOMES and "declined" in outbound_result.CONVERSATION_OUTCOMES
+    assert outbound_result.CLASSIFY_SCHEMA["properties"]["decline_reason"]["enum"] == ["none", "not_now", "refused"]
