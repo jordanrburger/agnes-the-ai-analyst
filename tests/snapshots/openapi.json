@@ -80122,6 +80122,40 @@
             "title": "Owner User Id",
             "type": "string"
           },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replay_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Context"
+          },
+          "replayed_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed From Run Id"
+          },
           "seeded_from_run_id": {
             "anyOf": [
               {
@@ -80485,6 +80519,40 @@
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replay_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Context"
+          },
+          "replayed_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed From Run Id"
           },
           "seeded_from_run_id": {
             "anyOf": [
@@ -98266,6 +98334,19 @@
       },
       "TestRunStart": {
         "properties": {
+          "expected_activation_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With replay_run_id: refuse with version_changed if the active activation is another one.",
+            "title": "Expected Activation Id"
+          },
           "from_step": {
             "anyOf": [
               {
@@ -98302,8 +98383,21 @@
                 "type": "null"
               }
             ],
-            "description": "For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id.",
+            "description": "For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id or replay_run_id.",
             "title": "Input"
+          },
+          "replay_run_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An earlier run of this workflow: the test run takes its input and event context. Not combined with from_step or seed_run_id.",
+            "title": "Replay Run Id"
           },
           "seed_run_id": {
             "anyOf": [
@@ -215110,7 +215204,7 @@
     },
     "/api/workflows/{artifact_id}/test-runs": {
       "post": {
-        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step.",
+        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input.",
         "operationId": "start_test_run_api_workflows__artifact_id__test_runs_post",
         "parameters": [
           {

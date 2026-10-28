@@ -87,9 +87,12 @@ describe('Workflow runs', () => {
   it('labels live and test runs and opens one to show how a test run went', async () => {
     renderAt(RUNS)
     const list = await runList()
-    expect(within(list).getAllByRole('button')).toHaveLength(2)
-    expect(within(list).getByRole('button', { name: /Schedule/ })).toBeInTheDocument()
-    fireEvent.click(within(list).getByRole('button', { name: /Test/ }))
+    expect(within(list).getAllByRole('button')).toHaveLength(4)
+    expect(within(list).getAllByRole('button', { name: /^More for/ })).toHaveLength(2)
+    expect(
+      within(list).getByRole('button', { name: /^(?!More for).*Schedule/ }),
+    ).toBeInTheDocument()
+    fireEvent.click(within(list).getByRole('button', { name: /^(?!More for).*Test/ }))
     expect(await screen.findByText('escalate')).toBeInTheDocument()
     expect(requestsTo('GET', `/api/workflow-runs/${RUN_TEST.id}`)).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: /notify/i }))
@@ -204,6 +207,39 @@ describe('Workflow runs', () => {
     })
   })
 
+  it('replays a run on the active version and sends the activation it was shown', async () => {
+    renderAt(RUNS, {
+      [`POST /api/workflows/${WF_ID}/test-runs`]: () => json({ ...RUN_TEST, created: true }, 201),
+    })
+    await openRun(/Test/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay as test run' }))
+    await waitFor(() =>
+      expect(requestsTo('POST', `/api/workflows/${WF_ID}/test-runs`)).toHaveLength(1),
+    )
+    expect(await bodyOf('POST', `/api/workflows/${WF_ID}/test-runs`)).toEqual({
+      replay_run_id: RUN_TEST.id,
+      expected_activation_id: 'a-1',
+    })
+  })
+
+  it('offers no replay on a run that belongs to another run', async () => {
+    renderAt(RUNS, {
+      [`GET /api/workflow-runs/${RUN_TEST.id}`]: () =>
+        json({ ...RUN_TEST_DETAIL, run: { ...RUN_TEST, parent_run_id: RUN_LIVE.id } }),
+    })
+    await openRun(/Test/)
+    await screen.findByText('escalate')
+    expect(screen.queryByRole('button', { name: 'Replay as test run' })).toBeNull()
+  })
+
+  it('offers no replay when the address names a nested run and the detail shows its root', async () => {
+    renderAt(`${RUNS}&run=run-child`, {
+      'GET /api/workflow-runs/run-child': () => json(RUN_TEST_DETAIL),
+    })
+    await screen.findByText('escalate')
+    expect(screen.queryByRole('button', { name: 'Replay as test run' })).toBeNull()
+  })
+
   it('does not offer to run from a step once another activation is the active one', async () => {
     renderAt(RUNS, {
       [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, active_activation_id: 'a-2' }),
@@ -220,6 +256,7 @@ describe('Workflow runs', () => {
     fireEvent.click(await screen.findByRole('button', { name: /notify/i }))
     await screen.findByText(/Nothing was sent for slack.post_message/)
     expect(screen.queryByRole('button', { name: 'Run from this step' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Replay as test run' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'All runs' }))
     await runList()
     expect(screen.queryByRole('button', { name: 'Start test run' })).toBeNull()

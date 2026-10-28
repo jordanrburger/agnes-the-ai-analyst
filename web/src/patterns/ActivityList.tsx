@@ -28,8 +28,8 @@ export type ActivityItem = ActivityItemBase &
   (
     | {
         onOpen: () => void
-        actions?: never
-        menu?: never
+        actions?: RowAction[]
+        menu?: OverflowMenuItem[]
         panel?: never
         open?: never
         onToggle?: never
@@ -48,7 +48,7 @@ export type ActivityRowItem = ActivityItem & {
   panel?: never
   open?: never
   onToggle?: never
-}
+} & ({ onOpen: () => void; actions?: never; menu?: never } | { onOpen?: never })
 
 type Columns = readonly [name: string, outcome: string, when: string]
 

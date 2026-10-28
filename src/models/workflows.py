@@ -48,7 +48,7 @@ RUN_STATES: tuple[str, ...] = (
 )
 RUN_TERMINAL_STATES: tuple[str, ...] = ("rejected", "failed", "cancelled", "succeeded")
 RUN_MODES: tuple[str, ...] = ("live", "test")
-TRIGGER_KINDS: tuple[str, ...] = ("manual", "schedule", "nested", "rerun", "webhook", "form")
+TRIGGER_KINDS: tuple[str, ...] = ("manual", "schedule", "nested", "rerun", "webhook", "form", "replay")
 STEP_STATES: tuple[str, ...] = (
     "pending",
     "running",
@@ -273,6 +273,8 @@ class WorkflowRun(Base):
     parent_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     parent_invocation_key: Mapped[str | None] = mapped_column(String, nullable=True)
     seeded_from_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    replayed_from_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    replay_context: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     depth: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     artifact_id: Mapped[str] = mapped_column(String, nullable=False)
     activation_id: Mapped[str] = mapped_column(
@@ -305,6 +307,12 @@ class WorkflowRun(Base):
         ForeignKeyConstraint(
             ["seeded_from_run_id"], ["workflow_runs.id"], ondelete="SET NULL", name="fk_workflow_runs_seeded_from"
         ),
+        ForeignKeyConstraint(
+            ["replayed_from_run_id"],
+            ["workflow_runs.id"],
+            ondelete="SET NULL",
+            name="fk_workflow_runs_replayed_from",
+        ),
         Index(
             "uq_workflow_runs_child",
             "parent_run_id",
@@ -322,6 +330,8 @@ class WorkflowRun(Base):
         ),
         CheckConstraint("budget_cap_usd IS NULL OR budget_cap_usd > 0", name="ck_workflow_runs_budget"),
         CheckConstraint("seeded_from_run_id IS NULL OR mode = 'test'", name="ck_workflow_runs_seeded_test"),
+        CheckConstraint("replayed_from_run_id IS NULL OR mode = 'test'", name="ck_workflow_runs_replayed_test"),
+        CheckConstraint("replay_context IS NULL OR mode = 'test'", name="ck_workflow_runs_replay_context_test"),
         Index(
             "uq_workflow_runs_trigger",
             "activation_id",
