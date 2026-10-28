@@ -1,7 +1,7 @@
 """Let a workflow trigger be signed as a Jira webhook.
 
-Revision ID: 0423_workflow_jira_trigger
-Revises: 0422_mcp_source_instructions
+Revision ID: 0424_workflow_jira_trigger
+Revises: 0423_workflow_restored_from
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0423_workflow_jira_trigger"
-down_revision: str | Sequence[str] | None = "0422_mcp_source_instructions"
+revision: str = "0424_workflow_jira_trigger"
+down_revision: str | Sequence[str] | None = "0423_workflow_restored_from"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

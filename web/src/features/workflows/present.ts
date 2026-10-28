@@ -1,7 +1,16 @@
 import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
+import type { Fact } from '../../patterns'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
-import type { Definition, WorkflowCheck, WorkflowConsent, WorkflowStateKind, Viewer } from './types'
+import type {
+  Definition,
+  FieldOrigin,
+  OriginSource,
+  WorkflowCheck,
+  WorkflowConsent,
+  WorkflowStateKind,
+  Viewer,
+} from './types'
 
 export type Obj = Record<string, unknown>
 
@@ -512,4 +521,85 @@ export function canResume(
   if (state.kind !== 'paused') return false
   if (role === 'owner') return true
   return role === 'deputy' && (DEPUTY_RESUMABLE as readonly string[]).includes(reason ?? '')
+}
+
+function pathWords(path: readonly string[] | null | undefined): string {
+  return (path ?? []).map((part) => humanize(part).toLowerCase()).join(' › ')
+}
+
+function inStep(prefix: string, step: string, path: readonly string[] | null | undefined): string {
+  const words = pathWords((path ?? []).slice(1))
+  return `${prefix} ${humanize(step)}${words ? ` (${words})` : ''}`
+}
+
+export const ORIGINS_LABEL = 'Where the values come from'
+export const ORIGINS_UNAVAILABLE = 'Not available. Check what is sent above before approving.'
+
+const ADDED_WORDS = new Map([
+  ['email_sender_binding', "set by Agnes from the workflow's email sender"],
+  ['connection_binding', "set by Agnes from the workflow's connection"],
+  ['agnes', 'added by Agnes when it prepared the action'],
+])
+
+function reworkText(path: readonly string[]): string {
+  const [head, ...rest] = path
+  const more = pathWords(rest)
+  if (head === 'feedback') {
+    const [kind, ...tail] = rest
+    if (kind === 'payload') {
+      const words = pathWords(tail)
+      return words ? `from the rejected draft (${words})` : 'from the rejected draft'
+    }
+    if (kind === 'reason') return "from the reviewer's reason"
+    if (kind === 'step') return 'the rejected step'
+    return 'from the rework feedback'
+  }
+  if (head === 'iteration' || head === 'round')
+    return more ? 'from the rework feedback' : 'the rework round'
+  if (head === 'max_repeats') return more ? 'from the rework feedback' : 'the rework repeat limit'
+  return 'from the rework feedback'
+}
+
+export function originText(source: OriginSource): string {
+  const path = source.path ?? []
+  switch (source.kind) {
+    case 'fixed':
+      return 'fixed in the workflow'
+    case 'binding':
+      return `from the workflow's ${humanize(source.binding ?? '').toLowerCase()} setting`
+    case 'step': {
+      const step = source.step ?? ''
+      if (path[0] !== 'output') return `from the state of step ${humanize(step)}`
+      if (source.producer === 'agent') return inStep('written by the agent in step', step, path)
+      if (source.producer === 'person') return inStep('answered by a person in step', step, path)
+      return inStep('from step', step, path)
+    }
+    case 'run_input':
+      return path.length > 0 ? `from the run input (${pathWords(path)})` : 'from the run input'
+    case 'run':
+      return path.length > 0 ? `from the run (${pathWords(path)})` : 'from the run'
+    case 'loop':
+      if (source.loop === 'iteration') return "the loop's round number"
+      return path.length > 0
+        ? `from the current item of the loop (${pathWords(path)})`
+        : 'from the current item of the loop'
+    case 'rework':
+      return reworkText(path)
+    case 'added':
+      return ADDED_WORDS.get(source.by ?? 'agnes') ?? ADDED_WORDS.get('agnes')!
+    case 'more_fields':
+      return 'More fields are not listed'
+    default:
+      return 'where this comes from is not known'
+  }
+}
+
+export function fieldOriginFacts(entries: readonly FieldOrigin[]): Fact[] {
+  return entries.map((entry) => ({
+    label: entry.field ? humanize(entry.field) : 'More',
+    value:
+      entry.sent === false
+        ? 'Not sent: it was left empty'
+        : `${entry.sources.map(originText).join('; ')}${entry.truncated ? '; and more' : ''}`,
+  }))
 }

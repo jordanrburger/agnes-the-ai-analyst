@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { canResume, consentRequestsFor, countSteps, summarizeSteps, workflowState } from './present'
+import {
+  canResume,
+  consentRequestsFor,
+  countSteps,
+  fieldOriginFacts,
+  originText,
+  summarizeSteps,
+  workflowState,
+} from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
 
 describe('summarizeSteps', () => {
@@ -208,5 +216,70 @@ describe('canResume', () => {
     expect(canResume(paused, 'failure_threshold', 'deputy')).toBe(true)
     expect(canResume(paused, 'owner_request', 'none')).toBe(false)
     expect(canResume(workflowState({ active_version: 1 }), null, 'owner')).toBe(false)
+  })
+})
+
+describe('originText', () => {
+  it('says plainly where a value comes from and never calls a step state agent-written', () => {
+    expect(originText({ kind: 'fixed' })).toBe('fixed in the workflow')
+    expect(originText({ kind: 'binding', binding: 'support_channel' })).toBe(
+      "from the workflow's support channel setting",
+    )
+    expect(
+      originText({ kind: 'step', step: 'assess', path: ['output', 'quotes'], producer: 'agent' }),
+    ).toBe('written by the agent in step Assess (quotes)')
+    expect(originText({ kind: 'step', step: 'assess', path: ['state'], producer: 'agent' })).toBe(
+      'from the state of step Assess',
+    )
+    expect(originText({ kind: 'step', step: 'ask', path: ['output'], producer: 'person' })).toBe(
+      'answered by a person in step Ask',
+    )
+  })
+
+  it('tells the rework paths apart and marks what Agnes added', () => {
+    expect(originText({ kind: 'rework', path: ['feedback', 'reason'] })).toBe(
+      "from the reviewer's reason",
+    )
+    expect(originText({ kind: 'rework', path: ['feedback', 'payload'] })).toBe(
+      'from the rejected draft',
+    )
+    expect(originText({ kind: 'added', by: 'email_sender_binding' })).toBe(
+      "set by Agnes from the workflow's email sender",
+    )
+    expect(originText({ kind: 'unknown', root: 'x' })).toBe('where this comes from is not known')
+  })
+
+  it('matches rework paths by prefix and never reads inherited object keys', () => {
+    expect(originText({ kind: 'rework', path: ['feedback', 'payload', 'text'] })).toBe(
+      'from the rejected draft (text)',
+    )
+    expect(originText({ kind: 'rework', path: ['feedback', 'step'] })).toBe('the rejected step')
+    expect(originText({ kind: 'rework', path: ['iteration'] })).toBe('the rework round')
+    expect(originText({ kind: 'rework', path: ['max_repeats'] })).toBe('the rework repeat limit')
+    expect(originText({ kind: 'rework', path: ['toString'] })).toBe('from the rework feedback')
+    expect(originText({ kind: 'added', by: 'toString' })).toBe(
+      'added by Agnes when it prepared the action',
+    )
+    expect(originText({ kind: 'more_fields' })).toBe('More fields are not listed')
+  })
+
+  it('writes one fact per field', () => {
+    expect(
+      fieldOriginFacts([
+        {
+          field: 'text',
+          truncated: false,
+          sources: [{ kind: 'fixed' }, { kind: 'run_input', path: ['topic'] }],
+        },
+      ]),
+    ).toEqual([{ label: 'Text', value: 'fixed in the workflow; from the run input (topic)' }])
+  })
+
+  it('says a declared field left empty is not sent, without its declared sources', () => {
+    expect(
+      fieldOriginFacts([
+        { field: 'description', sent: false, truncated: false, sources: [{ kind: 'fixed' }] },
+      ]),
+    ).toEqual([{ label: 'Description', value: 'Not sent: it was left empty' }])
   })
 })
