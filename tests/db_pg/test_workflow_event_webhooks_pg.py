@@ -255,17 +255,17 @@ def test_no_event_is_queued_and_none_is_sent_while_the_switch_is_off(svc, switch
     assert result["status"] == "disabled" and sent == []
     assert _events(root)[0]["state"] == "queued"
 
+    with _hooks().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE workflow_event_outbox SET created_at = CURRENT_TIMESTAMP - interval '8 days'"))
+    assert run_workflow_event_deliveries({}, post=lambda *a: 200)["discarded"] == 1
+    assert _events(root)[0]["state"] == "dropped"
+
     switch["on"] = True
     with _hooks().engine.begin() as conn:
         conn.execute(sa.text("UPDATE workflow_runs SET mode = 'test' WHERE id = :r"), {"r": root})
         conn.execute(sa.text("DELETE FROM workflow_event_outbox WHERE root_run_id = :r"), {"r": root})
     engine.set_run_state(root, root, ("succeeded",), "failed")
     assert _events(root) == []
-
-    with _hooks().engine.begin() as conn:
-        conn.execute(sa.text("UPDATE workflow_event_outbox SET created_at = CURRENT_TIMESTAMP - interval '8 days'"))
-    assert run_workflow_event_deliveries({}, post=lambda *a: 200)["discarded"] == 1
-    assert _events(root)[0]["state"] == "dropped"
 
 
 def test_a_failed_delivery_is_retried_then_delivered_and_a_new_address_drops_the_queue(svc, switch):
