@@ -98,9 +98,7 @@ def says(twiml):
         (CORRELATION, {"CallSid": "CA" + "c" * 32}, "sid_mismatch"),
     ],
 )
-def test_a_request_that_does_not_match_the_call_gets_no_stream_and_is_quarantined(
-    opening, correlation, over, reason
-):
+def test_a_request_that_does_not_match_the_call_gets_no_stream_and_is_quarantined(opening, correlation, over, reason):
     twiml = outbound.on_opening(correlation, params(**over))
     assert parse(twiml).find("Connect") is None and parse(twiml).find("Hangup") is not None
     assert opening.quarantined == [reason]
@@ -142,9 +140,7 @@ def test_a_missing_opening_token_gets_no_stream(opening):
     assert opening.quarantined == ["opening_token_missing"]
 
 
-def test_the_instruction_uses_the_approved_disclosure_and_pinned_gender_not_the_current_template(
-    opening, monkeypatch
-):
+def test_the_instruction_uses_the_approved_disclosure_and_pinned_gender_not_the_current_template(opening, monkeypatch):
     monkeypatch.setattr(
         "src.repositories.users_repo", lambda: SimpleNamespace(get_by_id=lambda _id: {"name": "Live Name"})
     )
