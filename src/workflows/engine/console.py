@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 from src.workflows.engine.jobs import latest_slot, next_slot
+from src.workflows.field_origins import console_origins
+
+logger = logging.getLogger(__name__)
 
 ACTIVITY_CAP = 500
 CURRENT_STATES = ("running", "waiting_for_approval", "blocked", "outcome_unknown")
@@ -193,6 +197,18 @@ def _activity(
     return events[-ACTIVITY_CAP:], len(events) > ACTIVITY_CAP
 
 
+def _field_origins(definition: Any) -> dict[str, Any]:
+    from app.instance_config import get_agent_workflows_enabled
+
+    if not definition or not get_agent_workflows_enabled():
+        return {}
+    try:
+        return console_origins(definition)
+    except (TypeError, AttributeError, KeyError, ValueError):
+        logger.warning("field origins could not be derived", exc_info=True)
+        return {}
+
+
 def detail_view(
     snapshot: dict[str, Any], steps: list[dict[str, Any]], invocations: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -216,4 +232,5 @@ def detail_view(
         "budget": budget_view(snapshot.get("budget")),
         "definition_version": definition.get("version_number"),
         "definition": definition.get("definition"),
+        "field_origins": _field_origins(definition.get("definition")),
     }

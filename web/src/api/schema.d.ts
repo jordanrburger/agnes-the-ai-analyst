@@ -32571,6 +32571,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Version
+         * @description Save an older version's definition as a new version. An Editor does it; the active version does not change.
+         */
+        post: operations["restore_version_api_workflows__artifact_id__versions__version__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/webhook-trigger": {
         parameters: {
             query?: never;
@@ -37972,6 +37992,11 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+            /**
+             * Origins
+             * @description Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.
+             */
+            origins?: components["schemas"]["FieldOriginOut"][] | null;
             /** Owner Routed */
             owner_routed: boolean;
             /** Payload Hash */
@@ -38044,6 +38069,11 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+            /**
+             * Origins
+             * @description Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.
+             */
+            origins?: components["schemas"]["FieldOriginOut"][] | null;
             /** Owner Routed */
             owner_routed: boolean;
             /** Payload Hash */
@@ -49428,6 +49458,28 @@ export interface components {
             /** Resolution Note */
             resolution_note?: string | null;
         };
+        /** FieldOriginOut */
+        FieldOriginOut: {
+            /**
+             * Declared
+             * @description False for a field the action added itself; absent in the run console.
+             */
+            declared?: boolean | null;
+            /** Field */
+            field: string;
+            /**
+             * Sent
+             * @description On an approval, false for a declared field that was left empty and so is not sent.
+             */
+            sent?: boolean | null;
+            /** Sources */
+            sources: components["schemas"]["OriginSourceOut"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
         /**
          * FileEntry
          * @description One file in a plugin / skill / agent bundle. Path is relative to the
@@ -52241,22 +52293,6 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
-        };
-        /** LastActivationOut */
-        LastActivationOut: {
-            /**
-             * Activated At
-             * Format: date-time
-             */
-            activated_at: string;
-            /** Activated By */
-            activated_by: string;
-            /** Activation Id */
-            activation_id: string;
-            /** Note */
-            note?: string | null;
-            /** State */
-            state: string;
         };
         /** LastDeposit */
         LastDeposit: {
@@ -57954,6 +57990,41 @@ export interface components {
             /** Has Value */
             has_value: boolean;
         };
+        /** OriginSourceOut */
+        OriginSourceOut: {
+            /** Alias */
+            alias?: string | null;
+            /** Binding */
+            binding?: string | null;
+            /** Binding Kind */
+            binding_kind?: string | null;
+            /**
+             * By
+             * @description For an added source: email_sender_binding, connection_binding or agnes.
+             */
+            by?: string | null;
+            /**
+             * Kind
+             * @description fixed, binding, step, run_input, run, loop, rework, unknown or added (a value Agnes set itself).
+             */
+            kind: string;
+            /**
+             * Loop
+             * @description For a loop source: item or iteration.
+             */
+            loop?: string | null;
+            /** Path */
+            path?: string[] | null;
+            /**
+             * Producer
+             * @description For a step source: agent, action, person, workflow or other.
+             */
+            producer?: string | null;
+            /** Root */
+            root?: string | null;
+            /** Step */
+            step?: string | null;
+        };
         /** OtlpExportStatus */
         OtlpExportStatus: {
             content_export: components["schemas"]["ContentExportSummary"];
@@ -61754,6 +61825,13 @@ export interface components {
             } | null;
             /** Definition Version */
             definition_version?: number | null;
+            /**
+             * Field Origins
+             * @description Per call step of this run's own pinned definition: where the workflow takes each input from.
+             */
+            field_origins?: {
+                [key: string]: components["schemas"]["FieldOriginOut"][];
+            };
             /** Initiator Name */
             initiator_name?: string | null;
             progress: components["schemas"]["ProgressOut"];
@@ -69934,6 +70012,14 @@ export interface components {
              */
             yaml?: string | null;
         };
+        /** VersionRestore */
+        VersionRestore: {
+            /**
+             * Base Version
+             * @description The head version you looked at; a newer head refuses the restore.
+             */
+            base_version: number;
+        };
         /** VersionSubmit */
         VersionSubmit: {
             /**
@@ -70976,16 +71062,6 @@ export interface components {
              */
             acknowledged?: string[];
             /**
-             * Expected Active Activation Id
-             * @description The activation id the readiness check showed as active (null: nothing was active). Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed.
-             */
-            expected_active_activation_id?: string | null;
-            /**
-             * Note
-             * @description Why this version is being activated; at most 500 characters, visible to everyone who can open the workflow.
-             */
-            note?: string | null;
-            /**
              * Version
              * @description The version to activate; the latest when omitted.
              */
@@ -71012,25 +71088,12 @@ export interface components {
             definition_digest: string;
             /** Id */
             id: string;
-            /** Note */
-            note?: string | null;
             /** Owner User Id */
             owner_user_id: string;
             /** State */
             state: string;
             /** Version Number */
             version_number: number;
-        };
-        /** WorkflowChangesOut */
-        WorkflowChangesOut: {
-            /** Against Activation Id */
-            against_activation_id?: string | null;
-            /** Against Version */
-            against_version?: number | null;
-            /** Other */
-            other: string[];
-            /** Steps */
-            steps: components["schemas"]["WorkflowStepChangeOut"][];
         };
         /** WorkflowCheckOut */
         WorkflowCheckOut: {
@@ -71284,11 +71347,8 @@ export interface components {
             artifact_id: string;
             /** Authority Epoch */
             authority_epoch?: number | null;
-            changes?: components["schemas"]["WorkflowChangesOut"] | null;
             /** Checks */
             checks: components["schemas"]["WorkflowCheckOut"][];
-            /** Current Activation Id */
-            current_activation_id?: string | null;
             /** Digest */
             digest?: string | null;
             /** Disclosure */
@@ -71303,6 +71363,19 @@ export interface components {
             ready: boolean;
             /** Version Number */
             version_number?: number | null;
+        };
+        /** WorkflowRestored */
+        WorkflowRestored: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Digest */
+            digest: string;
+            /** Restored From */
+            restored_from: number;
+            /** Version Number */
+            version_number: number;
+            /** Warnings */
+            warnings: components["schemas"]["IssueOut"][];
         };
         /** WorkflowSaved */
         WorkflowSaved: {
@@ -71353,21 +71426,16 @@ export interface components {
             paused?: components["schemas"]["PausedOut"] | null;
             /** Title */
             title?: string | null;
+            /**
+             * Undo Target
+             * @description The version the head's "Back to version" goes to; null when there is none.
+             */
+            undo_target?: number | null;
             version?: components["schemas"]["WorkflowVersionOut"] | null;
             /** Versions */
             versions: components["schemas"]["WorkflowVersionOut"][];
             /** Versions Next Before */
             versions_next_before?: number | null;
-        };
-        /** WorkflowStepChangeOut */
-        WorkflowStepChangeOut: {
-            /**
-             * Change
-             * @enum {string}
-             */
-            change: "added" | "removed" | "changed";
-            /** Name */
-            name: string;
         };
         /** WorkflowTaskAnswerBody */
         WorkflowTaskAnswerBody: {
@@ -71449,7 +71517,8 @@ export interface components {
             } | null;
             /** Digest */
             digest: string;
-            last_activation?: components["schemas"]["LastActivationOut"] | null;
+            /** Restored From */
+            restored_from?: number | null;
             /** Version Number */
             version_number: number;
             /** Yaml */
@@ -141440,6 +141509,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowSaved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_version_api_workflows__artifact_id__versions__version__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRestore"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRestored"];
                 };
             };
             /** @description Not authenticated */
