@@ -3,8 +3,9 @@
 A business-facing view of how the system is actually used (active users,
 time spent, skills, sessions), distinct from the technical telemetry /
 sessions / activity pages. All data is aggregated on the fly from
-``usage_session_summary`` (time / sessions / tokens / prompts) and
-``usage_events`` (distinct-users-per-day, skill events); no new tables.
+``usage_session_summary`` (time / sessions), the turn-day read of
+``app.services.usage_stats`` (tokens, cost, prompts) and ``usage_events``
+(distinct-users-per-day, skill events); no new tables.
 
 KPI cards reflect a selectable window (24h / 7d / 30d); the trend series
 always covers the last 30 days at daily granularity. A per-user
@@ -193,6 +194,15 @@ def _usage(user_ids: list[str] | None, since: datetime) -> dict[str, dict] | Non
         return None
 
 
+def _prompts_by_day(user_id: str | None, start: date) -> dict[date, int] | None:
+    try:
+        days = usage_repo().summary_activity_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
+    except Exception:
+        logger.exception("prompt read failed; the adoption trend falls back to session-start prompts")
+        return None
+    return {date.fromisoformat(row["day"]): row["prompts"] for row in days}
+
+
 def _connector_calls(since: datetime) -> list[dict]:
     groups = audit_repo().mcp_tool_call_groups(since)
     return connector_activity.connector_calls(groups)
@@ -338,6 +348,7 @@ def _build_series(
     events_map: dict,
     start: date,
     connector_map: dict[date, int],
+    prompts_map: dict[date, int] | None,
     *,
     per_user: bool = False,
 ) -> list[dict]:
@@ -353,7 +364,9 @@ def _build_series(
             "active_hours": _hours(s.get("active_seconds", 0)),
             "wall_hours": _hours(s.get("wall_seconds", 0)),
             "sessions": s.get("sessions", 0),
-            "prompts": s.get("prompts", 0),
+            "prompts": s.get("prompts", 0)
+            if prompts_map is None
+            else prompts_map.get(d, 0) + s.get("unattributed_prompts", 0),
             "tokens": s.get("tokens", 0),
             "skill_invocations": e.get("skill_events", 0),
             "connector_calls": connector_map.get(d, 0),
@@ -391,7 +404,8 @@ def adoption_kpis(
     consumed = _attribute_connector_calls(session_rows, by_user)
     connector_only = [uid for uid in by_user if uid not in consumed]
     usage = _usage(None, cutoff)
-    unattributed_tokens = sum(r["tokens"] for r in session_rows if not r.get("user_id"))
+    unattributed = [r for r in session_rows if not r.get("user_id")]
+    unattributed_tokens = sum(r["tokens"] for r in unattributed)
     _audit(user, "adoption.kpis", {"window": window})
     return {
         "window": window,
@@ -404,7 +418,9 @@ def adoption_kpis(
         "active_hours": _hours(k["active_seconds"]),
         "wall_hours": _hours(k["wall_seconds"]),
         "sessions": k["sessions"],
-        "prompts": k["prompts"],
+        "prompts": k["prompts"]
+        if usage is None
+        else sum(u["prompts"] for u in usage.values()) + sum(r["prompts"] for r in unattributed),
         "skill_invocations": k["skill_invocations"],
         "distinct_skills": k["distinct_skills"],
         "tokens": k["tokens"] if usage is None else sum(u["total"] for u in usage.values()) + unattributed_tokens,
@@ -423,6 +439,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
         repo.adoption_events_series(start),
         start,
         _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), UTC))),
+        _prompts_by_day(None, start),
     )
     return {"start_date": start.isoformat(), "days": days}
 
@@ -477,6 +494,7 @@ def adoption_top_users(
         r["active_hours"] = _hours(r["active_seconds"])
         if usage is not None and r.get("user_id"):
             r["tokens"] = usage[r["user_id"]]["total"]
+            r["prompts"] = usage[r["user_id"]]["prompts"]
             r["cost_usd"] = usage_stats.summed_cost([usage[r["user_id"]]])
         else:
             r["cost_usd"] = None
@@ -548,6 +566,7 @@ def adoption_user_kpis(
     # so the card would warn identically about $0.001 and $40 (Devin Review on
     # #2375). The token magnitude comes from the same pair of reads.
     unpriced_tokens = max(0, int(k.get("tokens") or 0) - int(id_only.get("tokens") or 0))
+    unattributed_prompts = max(0, int(k.get("prompts") or 0) - int(id_only.get("prompts") or 0))
     usage = _usage([user_id], cutoff)
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
@@ -562,6 +581,7 @@ def adoption_user_kpis(
         "cost_unpriced_tokens": unpriced_tokens,
         **k,
         "tokens": k["tokens"] if usage is None else usage[user_id]["total"] + unpriced_tokens,
+        "prompts": k["prompts"] if usage is None else usage[user_id]["prompts"] + unattributed_prompts,
         "cost_usd": None if usage is None else usage_stats.summed_cost([usage[user_id]]),
     }
 
@@ -583,6 +603,7 @@ def adoption_user_series(
             _connector_calls(datetime.combine(start, datetime.min.time(), UTC)),
             user_id,
         ),
+        _prompts_by_day(user_id, start),
         per_user=True,
     )
     return {"start_date": start.isoformat(), "days": days}
