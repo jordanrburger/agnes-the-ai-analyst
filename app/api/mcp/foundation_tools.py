@@ -34,6 +34,7 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
+from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
 from src.mcp_tooling import (
@@ -201,6 +202,14 @@ def _path_segment(value: object) -> str:
 
 def _app_segment(value: object, label: str) -> str:
     return _path_segment(require_path_segment(value, label))
+
+
+async def _read_data_app_table(c: httpx.AsyncClient, url: str, headers_fn: Callable[[], dict]) -> dict | None:
+    try:
+        r = await c.get(url, headers=headers_fn(), timeout=30)
+    except httpx.HTTPError:
+        return None
+    return r.json() if r.status_code == 200 else None
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -10561,7 +10570,10 @@ def register_foundation_tools(
             primary_key: Optional list of column names.
             description: Optional table description; pass "" to clear a stored one, omit to keep it.
 
-        Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+        Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``;
+        ``"pending"``: appends work now, queries see the table once its view refresh finishes. When the
+        server is slow to answer, the stored table is read back instead: ``{"view", "table_registry_id",
+        "rebuild", "read_back": true}``.
         Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
         ``agnes app tables declare``.
         """
@@ -10570,13 +10582,17 @@ def register_foundation_tools(
             payload["primary_key"] = primary_key
         if description:
             payload["description"] = description
+        url = f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}"
         async with _self_call_client() as c:
-            r = await c.put(
-                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/tables/{_app_segment(table, 'table')}",
-                json=payload,
-                headers=headers_fn(),
-                timeout=30,
-            )
+            try:
+                r = await c.put(url, json=payload, headers=headers_fn(), timeout=30)
+            except httpx.ReadTimeout:
+                landed = await data_app_tables.await_declaration(
+                    lambda: _read_data_app_table(c, url, headers_fn), payload
+                )
+                if landed is None:
+                    raise
+                return landed
             _raise_for_status_with_detail(r)
             return r.json()
 
