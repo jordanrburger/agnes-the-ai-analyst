@@ -16,7 +16,8 @@ export function FormReceipts({
       </Note>
     )
   }
-  if (receipts === undefined) return <StateView state="loading" message="Loading your submissions…" />
+  if (receipts === undefined)
+    return <StateView state="loading" message="Loading your submissions…" />
   if (receipts.length === 0) {
     return <Note tone="neutral">You have not submitted this form yet.</Note>
   }
