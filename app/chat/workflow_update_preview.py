@@ -38,7 +38,22 @@ _SETTING_LABELS = {
     "tests": "Tests changed",
 }
 _RUNS_AS_KEYS = ("agent", "profile", "sandbox")
-_ADDED_SETTING_KEYS = ("agent", "profile", "sandbox", "tools", "task", "budget", "retry", "dedupe_by", "checks")
+_ADDED_SETTING_KEYS = (
+    "agent",
+    "profile",
+    "sandbox",
+    "tools",
+    "task",
+    "output_schema",
+    "budget",
+    "retry",
+    "dedupe_by",
+    "checks",
+    "digest",
+    "source",
+    "scope",
+    "as",
+)
 _APPROVAL_NONE = "none"
 
 
@@ -436,10 +451,16 @@ def _describe_steps_all(preview: UpdatePreview, definition: dict[str, Any]) -> N
 
 def _describe_settings_all(preview: UpdatePreview, definition: dict[str, Any]) -> None:
     for key, label in _SETTING_LABELS.items():
-        if key in ("workflow", "goal", "description", "tests") or key not in definition:
+        if key == "workflow" or key not in definition:
             continue
         rank = RANK_TRIGGER if key == "trigger" else RANK_OTHER
-        preview.add(label.replace(" changed", ""), _setting_words(key, definition[key]), rank)
+        value = definition[key]
+        if key == "tests" and isinstance(value, list):
+            names = [str(t.get("name")) for t in value if isinstance(t, dict)]
+            words = f"{len(value)} tests: {_names(names)}"
+        else:
+            words = _setting_words(key, value)
+        preview.add(label.replace(" changed", ""), words, rank)
     for name, entry in (definition.get("bindings") or {}).items():
         preview.add("Binding", f"{_snip(name, 60)}: {_ends(_binding_words(entry))}", RANK_BINDING)
 
