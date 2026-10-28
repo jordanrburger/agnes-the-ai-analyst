@@ -420,13 +420,14 @@ _PHONE_QUOTE = {
 }
 
 PHONE_SWITCH = "workflow_phone_calls"
-PHONE_OUTCOMES = ("answered", "no_answer", "busy", "voicemail", "wrong_person", "failed", "unknown")
+PHONE_OUTCOMES = ("answered", "no_answer", "busy", "voicemail", "wrong_person", "declined", "failed", "unknown")
 
 _PHONE_RESULT = {
     "type": "object",
     "properties": {
         "call_id": {"type": "string"},
         "outcome": {"type": "string", "enum": list(PHONE_OUTCOMES)},
+        "reason": {"type": ["string", "null"]},
         "provider_status": {"type": ["string", "null"]},
         "summary": {"type": ["string", "null"]},
         "quotes": {"type": "array", "items": _PHONE_QUOTE},

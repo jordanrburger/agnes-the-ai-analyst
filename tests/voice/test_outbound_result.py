@@ -125,3 +125,94 @@ def test_a_zero_second_call_with_a_sid_is_priced_from_twilio_and_never_assumed_f
     monkeypatch.setattr(outbound, "_client", lambda: None)
     unknown = compute_costs(row(call_seconds=0, twilio_call_sid="CA" + "a" * 32, result=None), None)
     assert unknown.twilio is None and unknown.final is False
+
+
+def _verdict(monkeypatch, **verdict):
+    monkeypatch.setattr(outbound_result, "classify", lambda r, c: verdict)
+
+
+def test_a_clear_refusal_is_a_declined_result_with_its_reason_and_no_invented_answers(monkeypatch):
+    _verdict(monkeypatch, conversation_outcome="declined", decline_reason="not_now", summary="", quotes=[])
+    result = build_result(row(), None, CHUNKS)
+    assert result["outcome"] == "declined" and result["reason"] == "not_now"
+    assert result["summary"] == "The person could not talk now." and result["quotes"] == []
+
+
+def test_a_declined_result_drops_the_models_summary_and_keeps_only_verbatim_callee_quotes(monkeypatch):
+    _verdict(
+        monkeypatch,
+        conversation_outcome="declined",
+        decline_reason="refused",
+        summary="Delivery is Friday.",
+        quotes=[{"chunk": 0, "text": "We open at eight."}, {"chunk": 0, "text": "Delivery is Friday."}],
+    )
+    result = build_result(row(), None, CHUNKS)
+    assert result["summary"] == "The person declined the call."
+    assert [q["text"] for q in result["quotes"]] == ["We open at eight."]
+
+
+def test_words_captured_before_the_stream_are_stored_once_and_make_a_refusal_declined_not_unknown(monkeypatch):
+    import asyncio
+
+    from src.voice import session as session_module
+    from src.voice.session import VoiceSession
+
+    stored = []
+    monkeypatch.setattr(session_module, "append_transcript", lambda *a, **k: stored.append(a))
+    s = VoiceSession.__new__(VoiceSession)
+    s._heard = "Nechci s vámi mluvit."
+    s._answer = ""
+    s.call_id = "c1"
+    s._seq = 0
+    asyncio.run(s._persist_opening_heard())
+    assert len(stored) == 1 and stored[0][1:3] == (0, "caller") and "Nechci s vámi mluvit." in stored[0][3]
+    assert s._seq == 1
+    chunks = [{"seq": a[1], "speaker": a[2], "text": a[3]} for a in stored]
+    _verdict(monkeypatch, conversation_outcome="declined", decline_reason="refused", summary="", quotes=[])
+    result = build_result(row(), None, chunks)
+    assert result["outcome"] == "declined" and result["reason"] == "refused"
+    s._heard = "  "
+    asyncio.run(s._persist_opening_heard())
+    assert len(stored) == 1
+
+
+@pytest.mark.parametrize(
+    ("language", "reason", "expected"),
+    [
+        ("cs", "not_now", "Volaný teď nemohl mluvit."),
+        ("cs", "refused", "Volaný hovor odmítl."),
+        ("en", "not_now", "The person could not talk now."),
+        ("en", "refused", "The person declined the call."),
+    ],
+)
+def test_the_decline_summary_is_a_fixed_line_in_the_language_of_the_call(monkeypatch, language, reason, expected):
+    _verdict(monkeypatch, conversation_outcome="declined", decline_reason=reason, summary="x", quotes=[])
+    result = build_result(row(language=language), None, CHUNKS)
+    assert result["summary"] == expected and result["reason"] == reason
+
+
+def test_a_decline_with_an_unknown_reason_keeps_the_outcome_and_drops_the_reason(monkeypatch):
+    _verdict(monkeypatch, conversation_outcome="declined", decline_reason="whatever", summary="", quotes=[])
+    result = build_result(row(), None, CHUNKS)
+    assert result["outcome"] == "declined" and result["reason"] is None
+
+
+def test_silence_or_a_hang_up_with_no_callee_speech_is_never_declined():
+    result = build_result(row(provider_status="completed"), None, [CHUNKS[1]])
+    assert result["outcome"] != "declined" and "reason" not in result
+
+
+def test_declined_is_a_contract_outcome_and_the_classifier_may_return_it():
+    from src.workflows.contracts import PHONE_OUTCOMES
+
+    assert "declined" in PHONE_OUTCOMES and "declined" in outbound_result.CONVERSATION_OUTCOMES
+    assert outbound_result.CLASSIFY_SCHEMA["properties"]["decline_reason"]["enum"] == ["none", "not_now", "refused"]
+
+
+@pytest.mark.parametrize("where", ["row", "voice"])
+def test_a_callee_who_stayed_silent_until_the_agent_ended_the_call_is_no_answer_not_a_failed_summary(where):
+    over = {"stop_reason": "silence"} if where == "row" else {}
+    voice = {"end_reason": "silence"} if where == "voice" else None
+    result = build_result(row(provider_status="completed", **over), voice, [CHUNKS[1]])
+    assert result["outcome"] == "no_answer" and result["processing_failed"] is False
+    assert build_result(row(provider_status="completed", **over), voice, [])["outcome"] == "no_answer"

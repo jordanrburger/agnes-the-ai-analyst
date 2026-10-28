@@ -211796,6 +211796,37 @@
         ]
       }
     },
+    "/api/voice/twilio/outbound/opening": {
+      "post": {
+        "description": "Twilio Gather callback of a workflow phone call: answers with the opening and the stream.",
+        "operationId": "twilio_outbound_opening_api_voice_twilio_outbound_opening_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TwiML that answers the call"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Outbound Opening",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
     "/api/voice/twilio/pin": {
       "post": {
         "description": "Twilio Gather callback for a PIN-protected agent: checks the caller's personal phone PIN before connecting.",
