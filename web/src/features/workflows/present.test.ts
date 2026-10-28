@@ -18,6 +18,146 @@ describe('summarizeSteps', () => {
   })
 })
 
+describe('step explanations', () => {
+  const definition = {
+    bindings: { reviewer: { person: 'petr@keboola.com' }, notes: { collection: 'team-notes' } },
+    do: [
+      {
+        ask: {
+          human: '$bindings.reviewer',
+          task: 'pick yes or no',
+          output_schema: { 'note?': 'string', verdict: ['yes', 'no'] },
+        },
+      },
+      { both: { call: 'agnes.query', input: { sql: 'select 1 from t' }, approval: 'none' } },
+      {
+        background: {
+          call: 'agnes.search_collection',
+          input: { query: 'project', top_k: 3, collection: '$bindings.notes' },
+          approval: 'none',
+        },
+      },
+      {
+        route: {
+          switch: [
+            { when: '$ask.output.verdict == "yes"', do: [{ both: { call: 'agnes.query' } }] },
+            { default: 'end' },
+          ],
+        },
+      },
+    ],
+  }
+  const steps = summarizeSteps(definition as never)
+  const find = (path: string) => steps.find((s) => s.path === path)!
+
+  it('says what a person step asks, who answers, where and what the answer holds', () => {
+    const ask = find('Ask')
+    expect(ask.details.map((d) => d.label)).toEqual(['Asks', 'Who answers', 'Where', 'Answer'])
+    expect(ask.details[0]!.text).toBe('pick yes or no')
+    expect(ask.details[1]!.text).toContain('petr@keboola.com')
+    expect(ask.details[2]!.text).toContain('Needs you')
+    expect(ask.details[3]!.text).toBe('verdict: yes or no; note (optional)')
+  })
+
+  it('shows the SQL of a data query and the search of a collection search', () => {
+    const query = find('Both')
+    expect(query.text).toContain('read-only')
+    expect(query.details).toEqual([{ label: 'Query', text: 'select 1 from t', code: true }])
+    const search = find('Background')
+    expect(search.text).toContain('team-notes')
+    expect(search.text).toContain('project')
+    expect(search.text).toContain('top 3')
+  })
+
+  it('describes a nested answer shape the way the shorthand compiler reads it', () => {
+    const nested = summarizeSteps({
+      do: [
+        {
+          ask: {
+            human: 'a@b.c',
+            output_schema: {
+              customer: { name: 'string' },
+              items: [{ sku: 'string', 'qty?': 'int' }],
+              tags: ['string'],
+              verdict: ['yes', 'no'],
+              'note?': 'string',
+            },
+          },
+        },
+      ],
+    } as never)[0]!
+    expect(nested.details.find((d) => d.label === 'Answer')!.text).toBe(
+      'customer: {name}; items: list of {sku, qty (optional): whole number}; tags: list of text; verdict: yes or no; note (optional)',
+    )
+  })
+
+  it('reads a one-value list as a type only when the compiler does', () => {
+    const odd = summarizeSteps({
+      do: [
+        {
+          ask: { human: 'a@b.c', output_schema: { choice: [' string '], other: ['constructor'] } },
+        },
+      ],
+    } as never)[0]!
+    expect(odd.details.find((d) => d.label === 'Answer')!.text).toBe(
+      'choice:  string ; other: constructor',
+    )
+  })
+
+  it('names list and object inputs such as email recipients', () => {
+    const mail = summarizeSteps({
+      do: [
+        { send: { call: 'email.send', input: { to: ['ann@x.io', 'bob@x.io'], subject: 'Hi' } } },
+      ],
+    } as never)[0]!
+    const input = mail.details.find((d) => d.label === 'Input')!.text
+    expect(input).toContain('ann@x.io, bob@x.io')
+    expect(input).toContain('Hi')
+  })
+
+  it('keeps every input of a call, clipping each long one', () => {
+    const long = 'x'.repeat(200)
+    const call = summarizeSteps({
+      do: [
+        { send: { call: 'slack.post_message', input: { channel: '#a', text: long, more: long } } },
+      ],
+    } as never)[0]!
+    const input = call.details.find((d) => d.label === 'Input')!.text
+    expect(input).toContain('channel: #a')
+    expect(input).toContain('more:')
+    expect(input.length).toBeLessThan(200)
+  })
+
+  it('gives the step list a one-line summary that carries the cases of a switch', () => {
+    const route = find('Route')
+    expect(route.line).toContain('If Ask: verdict is yes → Both')
+    expect(route.line).toContain('Otherwise → the run ends')
+    expect(find('Ask').line).toBe(find('Ask').text)
+  })
+
+  it('reads a loop item in a switch condition as the current item', () => {
+    const looped = summarizeSteps({
+      do: [
+        {
+          each: {
+            for: {
+              as: 'item',
+              in: '$run.input.rows',
+              do: [{ pick: { switch: [{ when: '$item.active == true', do: [] }] } }],
+            },
+          },
+        },
+      ],
+    } as never).find((s) => s.path === 'Each › Pick')!
+    expect(looped.details[0]!.lines![0]).toContain('Current item')
+  })
+
+  it('lists the cases of a switch with their conditions and where they go', () => {
+    const cases = find('Route').details[0]!
+    expect(cases.lines).toEqual(['If Ask: verdict is yes → Both', 'Otherwise → the run ends'])
+  })
+})
+
 describe('consentRequestsFor', () => {
   it('finds what the definition asks of this viewer, through a binding', () => {
     expect(consentRequestsFor(DEFINITION_V2, { email: 'Lender@Example.com' })).toEqual([

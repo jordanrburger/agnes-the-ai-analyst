@@ -100,7 +100,7 @@ export function DiagramTab({ show, api }: { show: WorkflowShow; api: ApiClient }
       <FactList
         facts={steps.map((step) => ({
           label: step.path,
-          value: step.text,
+          value: step.line,
           id: stepAnchor(step.path),
           title: step.exact || undefined,
         }))}

@@ -29,6 +29,17 @@ describe('diagramModel', () => {
     expect(g.next(gate.id)).toEqual([g.byTitle('Notify').id])
   })
 
+  it('names the Agnes calls by what they do instead of the product name', () => {
+    const g = graphOf({
+      do: [
+        { customers: { call: 'agnes.query', input: { sql: 'select 1' } } },
+        { background: { call: 'agnes.search_collection', input: { query: 'x' } } },
+      ],
+    } as never)
+    expect(g.byTitle('Customers').kindLabel).toBe('Data query')
+    expect(g.byTitle('Background').kindLabel).toBe('Collection search')
+  })
+
   it('labels each branch of a decision in plain words and keeps the exact condition for the tooltip', () => {
     const g = graphOf(DEFINITION_V2)
     const labelled = g.edges.find(

@@ -1,10 +1,11 @@
 import { Label, Select } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
+  CodeBlock,
   dateTime,
   FactList,
   SidePanel,
@@ -19,7 +20,7 @@ import { workflowsApi } from './api'
 import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
 import { isForbidden } from './errors'
 import { RUN_KEY } from './keys'
-import { summarizeSteps } from './present'
+import { summarizeSteps, type StepDetail } from './present'
 import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
 import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
@@ -75,12 +76,34 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
   })
 }
 
+export function stepFacts(does: { text: string; details: StepDetail[] } | undefined): Fact[] {
+  if (!does) return [{ label: 'What it does', value: '—' }]
+  return [
+    { label: 'What it does', value: does.text },
+    ...does.details.map((detail) => ({
+      label: detail.label,
+      value: detail.code ? (
+        <CodeBlock code={detail.text} label={detail.label} wrap />
+      ) : detail.lines ? (
+        detail.lines.map((line, index) => (
+          <Fragment key={line}>
+            {index > 0 && <br />}
+            {line}
+          </Fragment>
+        ))
+      ) : (
+        detail.text
+      ),
+    })),
+  ]
+}
+
 function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
   return steps.map((step) => {
     const started = step.started_at ? new Date(step.started_at).getTime() : null
     const finished = step.finished_at ? new Date(step.finished_at).getTime() : null
     const notes = [
-      `attempt ${step.attempts} of ${step.max_attempts}`,
+      step.attempts > 0 ? `attempt ${step.attempts} of ${step.max_attempts}` : null,
       step.started_at ? `started ${dateTime(step.started_at, now)}` : 'not started',
       started !== null && finished !== null ? `took ${durationText(finished - started)}` : null,
     ].filter(Boolean)
@@ -232,11 +255,7 @@ export function RunOverlayDiagram({
         closeLabel="Close step"
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
-          <FactList
-            layout="properties"
-            label="What this step does"
-            facts={[{ label: 'What it does', value: does?.text ?? '—' }]}
-          />
+          <FactList layout="properties" label="What this step does" facts={stepFacts(does)} />
           {mine.length === 0 ? (
             <StateView
               state="empty"
