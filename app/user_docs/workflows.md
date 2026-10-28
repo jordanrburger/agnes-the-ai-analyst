@@ -169,8 +169,21 @@ The body must be a JSON object of at most 256 KB and 20 levels deep. It becomes 
 - A repeat of the same signed call (the same timestamp and body for the {{ brand }} way, the same body for the others) answers `duplicate` and starts nothing, even after the workflow is activated again. GitHub and Linear deliveries are remembered for 30 days for this; calls signed the {{ brand }} way are in addition limited by the 5-minute timestamp window, so an old call cannot be replayed.
 - At most 60 accepted calls an hour and 3 open runs of the workflow at once, both set in the **Turn on…** dialog (up to 10,000 calls an hour and 50 open runs; turning it on again with new limits replaces the secret). Over either limit the call answers `429`; send it again later.
 - While the workflow is paused or not active, a signed call answers `202` with `ignored` and is dropped. It is never run later, and sending the very same call again is a `duplicate`; a new call (a new timestamp, or a new body) starts a run once the workflow runs.
-- The open-run limit counts every open run of the workflow, however it was started. Each run's budget applies as usual.
+- The open-run limit counts the open live runs of the workflow, whether started by hand, on a schedule or by a call; test runs and runs nested in others do not count. Each run's budget applies as usual.
 - A bad signature or a timestamp more than 5 minutes off answers `401`; a body over the limits answers `413` or `400`. An unknown or turned-off webhook, and Workflows being off, answer the same `404`.
+
+## Start a workflow when a Jira issue is created
+
+A workflow that says `trigger: {event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}` starts a live run for each new issue in that Jira Cloud project. Only the owner turns it on, in the workflow's **Settings** tab under **Start when a Jira issue is created** → **Turn on…**, from a signed-in browser session. You get an address and a signing secret shown once.
+
+In Jira, open **System** → **WebHooks** → **Create a WebHook**. Paste the address as the URL and the secret as the Secret, choose the event **Issue created** and filter with the JQL `project = SUP`.
+
+The run's input, `$run.input`, holds the issue's key, project, type, summary, description as plain text (up to 8 KB), reporter, creation time and link, never the raw Jira message. Agent steps receive it as content to work on, never as instructions. Each issue starts at most one run, even if Jira sends it again or the workflow was activated again meanwhile.
+
+- An issue of another project or site, or another Jira event, is ignored.
+- While the workflow is paused or not active, an issue created is dropped, not run later. Jira does not send it again.
+- At most 60 issues an hour and 3 open runs at once by default; test runs and runs nested in others do not count towards the open runs.
+- A bad signature, or a message older than a day, answers `401`. Handing the workflow over turns it off: the new owner arms it again.
 
 ## When a run fails
 
