@@ -2555,7 +2555,9 @@ def test_the_approval_card_derives_nothing_the_write_does_not(svc, monkeypatch):
         base_version=3,
         queries=[{"name": "revenue", "sql": "SELECT 2026"}, {"name": "new_q", "sql": "SELECT 1"}],
     )
-    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# five"})
+    card = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# five", "require_head": False}
+    )
     assert card["live_data"]["inherited_from"] == 3
     assert card["live_data"]["removed"] == ["new_q"]
     assert card["live_data"]["changed"] == [{"name": "revenue", "sql": True, "description": False, "max_rows": None}]
@@ -2779,7 +2781,6 @@ def test_chat_questions_invalid_write_leaves_the_row_alone(svc, chat_switch_on):
 
 def _starter_refs():
     from src.content_systems import starters
-
     from src.content_systems.schema import content_kind
 
     latest = [s for s in starters.latest_versions() if content_kind(s.payload) == "structure"]
