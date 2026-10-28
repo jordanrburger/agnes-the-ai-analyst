@@ -32516,7 +32516,7 @@ export interface paths {
         };
         /**
          * List Runs
-         * @description The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off.
+         * @description The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off.
          */
         get: operations["list_runs_api_workflows__artifact_id__runs_get"];
         put?: never;
@@ -32525,6 +32525,26 @@ export interface paths {
          * @description Start a run of the workflow's active version with its owner's authority. Only the owner may.
          */
         post: operations["start_run_api_workflows__artifact_id__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/runs/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Runs Summary
+         * @description Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included.
+         */
+        get: operations["runs_summary_api_workflows__artifact_id__runs_summary_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -32565,6 +32585,26 @@ export interface paths {
          * @description Save a new version of a workflow. An Editor writes it; activating a version is a separate, owner-only step.
          */
         post: operations["add_version_api_workflows__artifact_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Version
+         * @description Save an older version's definition as a new version. An Editor does it; the active version does not change.
+         */
+        post: operations["restore_version_api_workflows__artifact_id__versions__version__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -37972,6 +38012,11 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+            /**
+             * Origins
+             * @description Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.
+             */
+            origins?: components["schemas"]["FieldOriginOut"][] | null;
             /** Owner Routed */
             owner_routed: boolean;
             /** Payload Hash */
@@ -38044,6 +38089,11 @@ export interface components {
             expires_at: string;
             /** Id */
             id: string;
+            /**
+             * Origins
+             * @description Where the workflow takes each field of the action from, read on the server from the definition pinned to the approval's own run. Null whenever the content is not shown or the definition does not agree with it.
+             */
+            origins?: components["schemas"]["FieldOriginOut"][] | null;
             /** Owner Routed */
             owner_routed: boolean;
             /** Payload Hash */
@@ -46712,6 +46762,13 @@ export interface components {
             /** Width */
             width: number;
         };
+        /** DeclaredJiraEvent */
+        DeclaredJiraEvent: {
+            /** Project */
+            project: string;
+            /** Site */
+            site: string;
+        };
         /** DeclinedShareOut */
         DeclinedShareOut: {
             /** Decided At */
@@ -49427,6 +49484,28 @@ export interface components {
         FeedbackResolve: {
             /** Resolution Note */
             resolution_note?: string | null;
+        };
+        /** FieldOriginOut */
+        FieldOriginOut: {
+            /**
+             * Declared
+             * @description False for a field the action added itself; absent in the run console.
+             */
+            declared?: boolean | null;
+            /** Field */
+            field: string;
+            /**
+             * Sent
+             * @description On an approval, false for a declared field that was left empty and so is not sent.
+             */
+            sent?: boolean | null;
+            /** Sources */
+            sources: components["schemas"]["OriginSourceOut"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /**
          * FileEntry
@@ -57938,6 +58017,41 @@ export interface components {
             /** Has Value */
             has_value: boolean;
         };
+        /** OriginSourceOut */
+        OriginSourceOut: {
+            /** Alias */
+            alias?: string | null;
+            /** Binding */
+            binding?: string | null;
+            /** Binding Kind */
+            binding_kind?: string | null;
+            /**
+             * By
+             * @description For an added source: email_sender_binding, connection_binding or agnes.
+             */
+            by?: string | null;
+            /**
+             * Kind
+             * @description fixed, binding, step, run_input, run, loop, rework, unknown or added (a value Agnes set itself).
+             */
+            kind: string;
+            /**
+             * Loop
+             * @description For a loop source: item or iteration.
+             */
+            loop?: string | null;
+            /** Path */
+            path?: string[] | null;
+            /**
+             * Producer
+             * @description For a step source: agent, action, person, workflow or other.
+             */
+            producer?: string | null;
+            /** Root */
+            root?: string | null;
+            /** Step */
+            step?: string | null;
+        };
         /** OtlpExportStatus */
         OtlpExportStatus: {
             content_export: components["schemas"]["ContentExportSummary"];
@@ -61738,6 +61852,13 @@ export interface components {
             } | null;
             /** Definition Version */
             definition_version?: number | null;
+            /**
+             * Field Origins
+             * @description Per call step of this run's own pinned definition: where the workflow takes each input from.
+             */
+            field_origins?: {
+                [key: string]: components["schemas"]["FieldOriginOut"][];
+            };
             /** Initiator Name */
             initiator_name?: string | null;
             progress: components["schemas"]["ProgressOut"];
@@ -62095,6 +62216,45 @@ export interface components {
             params: {
                 [key: string]: unknown;
             };
+        };
+        /** RunsSummaryOut */
+        RunsSummaryOut: {
+            /** Average Usd */
+            average_usd?: string | null;
+            /** Has Runs */
+            has_runs: boolean;
+            /** Includes Reserved */
+            includes_reserved: boolean;
+            /** Runs */
+            runs: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Steps Executed */
+            steps_executed: number;
+            /** Total Usd */
+            total_usd: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** RunsSummaryTimeoutDetail */
+        RunsSummaryTimeoutDetail: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "summary_timeout";
+            /** Message */
+            message: string;
+        };
+        /** RunsSummaryTimeoutOut */
+        RunsSummaryTimeoutOut: {
+            detail: components["schemas"]["RunsSummaryTimeoutDetail"];
         };
         /**
          * SampleInteraction
@@ -65799,6 +65959,10 @@ export interface components {
         };
         /** SourceToolDTO */
         SourceToolDTO: {
+            /** Agents Allowed */
+            agents_allowed: boolean;
+            /** Agents Refusal */
+            agents_refusal?: ("no_grant" | "mutating_not_allowed") | null;
             /** Allowed */
             allowed: boolean;
             /** Description */
@@ -69918,6 +70082,14 @@ export interface components {
              */
             yaml?: string | null;
         };
+        /** VersionRestore */
+        VersionRestore: {
+            /**
+             * Base Version
+             * @description The head version you looked at; a newer head refuses the restore.
+             */
+            base_version: number;
+        };
         /** VersionSubmit */
         VersionSubmit: {
             /**
@@ -70772,6 +70944,11 @@ export interface components {
              */
             accepted_24h: number;
             /**
+             * Active Start
+             * @description The kind of start the active version declares.
+             */
+            active_start?: ("webhook" | "jira") | null;
+            /**
              * Armed
              * @description False when this workflow has no webhook trigger; the other fields are empty.
              */
@@ -70780,10 +70957,12 @@ export interface components {
             armed_at?: string | null;
             /**
              * Declared
-             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @description True when the latest version declares `trigger: {webhook: true}` or an event trigger.
              * @default false
              */
             declared: boolean;
+            /** @description The Jira site and project the active version starts on; the latest version's when nothing is active. */
+            declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
             /**
@@ -70793,8 +70972,15 @@ export interface components {
             ignored_24h: number;
             /** Last Delivery At */
             last_delivery_at?: string | null;
+            /**
+             * Latest Start
+             * @description The kind of start the latest saved version declares.
+             */
+            latest_start?: ("webhook" | "jira") | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
+            /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
+            pending_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Provider */
             provider?: string | null;
             /** Rate Limit Per Hour */
@@ -70819,11 +71005,11 @@ export interface components {
             max_concurrent_runs: number;
             /**
              * Provider
-             * @description How deliveries are signed: agnes, github or linear.
+             * @description How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.
              * @default agnes
              * @enum {string}
              */
-            provider: "agnes" | "github" | "linear";
+            provider: "agnes" | "github" | "linear" | "jira";
             /**
              * Rate Limit Per Hour
              * @default 60
@@ -70831,7 +71017,7 @@ export interface components {
             rate_limit_per_hour: number;
             /**
              * Secret
-             * @description The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.
+             * @description The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.
              */
             secret?: string | null;
         };
@@ -70848,6 +71034,11 @@ export interface components {
              */
             accepted_24h: number;
             /**
+             * Active Start
+             * @description The kind of start the active version declares.
+             */
+            active_start?: ("webhook" | "jira") | null;
+            /**
              * Armed
              * @description False when this workflow has no webhook trigger; the other fields are empty.
              */
@@ -70856,10 +71047,12 @@ export interface components {
             armed_at?: string | null;
             /**
              * Declared
-             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @description True when the latest version declares `trigger: {webhook: true}` or an event trigger.
              * @default false
              */
             declared: boolean;
+            /** @description The Jira site and project the active version starts on; the latest version's when nothing is active. */
+            declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
             /**
@@ -70869,8 +71062,15 @@ export interface components {
             ignored_24h: number;
             /** Last Delivery At */
             last_delivery_at?: string | null;
+            /**
+             * Latest Start
+             * @description The kind of start the latest saved version declares.
+             */
+            latest_start?: ("webhook" | "jira") | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
+            /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
+            pending_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Provider */
             provider?: string | null;
             /** Rate Limit Per Hour */
@@ -71262,6 +71462,19 @@ export interface components {
             /** Version Number */
             version_number?: number | null;
         };
+        /** WorkflowRestored */
+        WorkflowRestored: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Digest */
+            digest: string;
+            /** Restored From */
+            restored_from: number;
+            /** Version Number */
+            version_number: number;
+            /** Warnings */
+            warnings: components["schemas"]["IssueOut"][];
+        };
         /** WorkflowSaved */
         WorkflowSaved: {
             /** Artifact Id */
@@ -71311,6 +71524,11 @@ export interface components {
             paused?: components["schemas"]["PausedOut"] | null;
             /** Title */
             title?: string | null;
+            /**
+             * Undo Target
+             * @description The version the head's "Back to version" goes to; null when there is none.
+             */
+            undo_target?: number | null;
             version?: components["schemas"]["WorkflowVersionOut"] | null;
             /** Versions */
             versions: components["schemas"]["WorkflowVersionOut"][];
@@ -71397,6 +71615,8 @@ export interface components {
             } | null;
             /** Digest */
             digest: string;
+            /** Restored From */
+            restored_from?: number | null;
             /** Version Number */
             version_number: number;
             /** Yaml */
@@ -141222,13 +141442,23 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description A run id: only runs older than it. */
+                /** @description A run id: only runs older than it. An id that is not this workflow's returns no runs. */
                 before?: string | null;
+                /** @description Timezone-aware instant: only runs created at or after it. */
+                since?: string | null;
+                /** @description Timezone-aware instant: only runs created before it. Default: now. */
+                until?: string | null;
+                /** @description Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished. */
+                status?: ("running" | "needs_you" | "failed" | "stopped" | "finished")[] | null;
+                /** @description live or test; omitted: both. */
+                mode?: ("live" | "test") | null;
             };
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -141256,13 +141486,19 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                        detail: {
+                            /** @constant */
+                            error: "invalid_filter";
+                            message: string;
+                        };
+                    };
                 };
             };
         };
@@ -141312,6 +141548,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runs_summary_api_workflows__artifact_id__runs_summary_get: {
+        parameters: {
+            query?: {
+                /** @description Timezone-aware instant: only runs created at or after it. */
+                since?: string | null;
+                /** @description Timezone-aware instant: only runs created before it. Default: now. */
+                until?: string | null;
+                /** @description Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished. */
+                status?: ("running" | "needs_you" | "failed" | "stopped" | "finished")[] | null;
+                /** @description live or test; omitted: both. */
+                mode?: ("live" | "test") | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunsSummaryOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                        detail: {
+                            /** @constant */
+                            error: "invalid_filter";
+                            message: string;
+                        };
+                    };
+                };
+            };
+            /** @description The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunsSummaryTimeoutOut"];
                 };
             };
         };
@@ -141387,6 +141694,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowSaved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_version_api_workflows__artifact_id__versions__version__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionRestore"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRestored"];
                 };
             };
             /** @description Not authenticated */

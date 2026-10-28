@@ -33,8 +33,9 @@ Ask one or two questions at a time, plainly, skipping what the user already
 said. You need:
 
 1. **Goal.** One sentence the process always heads for.
-2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), or a
-   cron schedule.
+2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), a
+   cron schedule, a signed call from another system, or a new Jira issue in one
+   project (an event start).
 3. **Steps.** What happens in order. Which steps need judgement (an agent) and
    which are one fixed action.
 4. **Who and what.** Which agent does the judging; which Linear project, Slack
@@ -76,8 +77,8 @@ validate it and continue as below.
 
 YAML or JSON. Keep it small.
 
-- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}` or a
-  cron), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
+- `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
+  cron, `{webhook: true}` or `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with

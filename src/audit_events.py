@@ -3684,6 +3684,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An Editor saved a new version of a workflow: its definition passed validation; nothing was activated.",
     ),
+    "workflow.version.restore": AuditEvent(
+        "workflow.version.restore",
+        "mutation",
+        "An Editor saved an older version's definition of a workflow as a new version; nothing was activated.",
+    ),
     "workflow.approval.decide": AuditEvent(
         "workflow.approval.decide",
         "mutation",

@@ -1351,6 +1351,10 @@ _Avoid_: Callback, notification, hook
 A signed web address that starts a live run of a Workflow when another system calls it, after the owner arms it. The call's body becomes the run's input and is read as content, never as instructions; it can be repeated safely, and a call is limited per hour and by how many runs it may keep open.
 _Avoid_: Inbound hook, callback URL
 
+**Event Start**:
+A Workflow that starts by itself when something happens in another system; today a new Jira issue in one project of one Jira Cloud site, delivered through the Webhook Trigger the owner arms. The run's input is a short summary of the issue, read as content, never as instructions, and each issue starts one run at most.
+_Avoid_: Jira trigger, listener, poller
+
 **Rework Block**:
 A part of a Workflow that starts again from its first step when an approval inside it is rejected, with the rejection reason handed to its steps, up to a declared number of repeats. Writes it already sent are not sent again. Distinct from a loop, which repeats by its own rule rather than by a rejection.
 _Avoid_: Retry, redo, feedback loop

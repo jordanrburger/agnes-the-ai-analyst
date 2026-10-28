@@ -45,11 +45,11 @@ def switch_on(monkeypatch):
 PAYLOAD = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
 
 
-def _open_approval(run: dict, specs: tuple[ApprovalSpec, ...]) -> dict:
+def _open_approval(run: dict, specs: tuple[ApprovalSpec, ...], step_path: str = "do[0].notify") -> dict:
     from src.db_pg import get_engine
     from src.repositories import workflow_approvals_repo, workflow_dispatch_repo, workflow_runs_repo
 
-    step = workflow_runs_repo().ensure_step_run(run["id"], "do[0].notify")
+    step = workflow_runs_repo().ensure_step_run(run["id"], step_path)
     invocation, _ = workflow_dispatch_repo().plan_invocation(
         root_run_id=run["root_run_id"],
         run_id=run["id"],
@@ -213,3 +213,39 @@ def test_a_deputy_of_the_child_workflow_sees_and_decides_what_the_child_asks(svc
         A.view_approval(row["id"], THIRD)
     decided = A.decide_by_person(approval_id=row["id"], user_id=OTHER, approve=True, payload_hash=row["payload_hash"])
     assert decided["state"] == "approved"
+
+
+def test_the_detail_says_where_each_field_comes_from_only_while_the_content_is_shown(
+    running, switch_on, monkeypatch, pg_engine
+):
+    row = _open_approval(running, (ApprovalSpec("person", "checker"),), step_path="notify")
+    origins = {o["field"]: o for o in _get(monkeypatch, THIRD, row["id"]).json()["origins"]}
+    assert origins["channel"]["declared"] is True
+    assert origins["channel"]["sources"][0]["kind"] == "binding"
+    assert origins["channel"]["sources"][0]["binding"] == "channel"
+    assert origins["text"]["sources"][0]["step"] == "assess"
+    assert origins["text"]["sources"][0]["producer"] == "agent"
+
+    from src.repositories import workflow_approvals_repo
+
+    workflow_approvals_repo().decide(row["id"], approve=True, decided_by_user_id=THIRD, via="person", now=A._now())
+    decided = _get(monkeypatch, THIRD, row["id"]).json()
+    assert decided["content"] is None and decided["origins"] is None
+
+
+def test_origins_are_absent_when_the_step_is_not_in_the_pinned_definition(running, switch_on, monkeypatch):
+    unmatched = _open_approval(running, (ApprovalSpec("person", "checker"),))
+    shown = _get(monkeypatch, THIRD, unmatched["id"]).json()
+    assert shown["content"] is not None and shown["origins"] is None
+
+
+def test_origins_are_absent_when_the_contract_disagrees_with_the_pinned_definition(
+    running, switch_on, monkeypatch, pg_engine
+):
+    row = _open_approval(running, (ApprovalSpec("person", "checker"),), step_path="notify")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_invocations SET contract_name = 'artifact.update' WHERE id = :id"),
+            {"id": row["invocation_id"]},
+        )
+    assert _get(monkeypatch, THIRD, row["id"]).json()["origins"] is None
