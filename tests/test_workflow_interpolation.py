@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from src.workflows.dsl import INTERPOLATION_NOTE
 from src.workflows.engine.evaluate import Scope, resolve
 
-
 _ROWS = SimpleNamespace(columns=["n"], rows=[(42,)], truncated=False)
 
 
