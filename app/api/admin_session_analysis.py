@@ -1159,12 +1159,13 @@ def extraction(
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
-    current_version = facets_prompt_version(
-        knowledge_signals=knowledge_signals, personal_signals=_personal_signals(source, knowledge_signals)
-    )
+    personal_signals = _personal_signals(source, knowledge_signals)
+    current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
-    transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
+    transcript, _truncated = transcript_for_extraction(
+        record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
+    )
     return {
         "state": "faithful",
         "row": row,

@@ -16,8 +16,15 @@ from app.instance_config import get_memory_config
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.agent_capture import capturing_agent, route_agent
-from src.corporate_memory.personal_capture import content_hash, personal_owner, route_personal
+from src.corporate_memory.personal_capture import (
+    NEAR_DUPLICATE_SCORE,
+    content_hash,
+    personal_owner,
+    route_personal,
+    same_numbers,
+)
 from src.corporate_memory.personal_signal_pass import run_personal_signal_pass
+from src.corporate_memory.retrieval import tokens
 from src.corporate_memory.signal_pass import (
     MemorySignalDraft,
     SignalDrop,
@@ -46,6 +53,8 @@ MIN_SIGNAL_CALL_SECONDS = 5.0
 MAX_CAPTURE_ATTEMPTS = 3
 
 UNCAPTURED_GRACE = timedelta(minutes=30)
+
+MAX_PERSONAL_NOTES = 6
 
 FACET_VERSIONS = (SIGNALS_PROMPT_VERSION, PERSONAL_SIGNALS_PROMPT_VERSION)
 
@@ -90,14 +99,14 @@ def _offer_personal(
     deadline: float | None,
     owner: str | None,
 ) -> None:
-    if owner is None:
+    if owner is None or len(dispatch.personal) >= MAX_PERSONAL_NOTES:
         return
     remaining = _remaining(deadline)
     if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
         logger.info("personal-capture: budget spent before %s/%s#%d", record.source, record.thread_id, ordinal)
         return
     try:
-        draft = run_personal_signal_pass(
+        drafts = run_personal_signal_pass(
             record, replace(ref, kind=PERSONAL_KIND), ordinal, extractor, owner_user_id=owner, timeout_s=remaining
         )
     except Exception:
@@ -109,8 +118,37 @@ def _offer_personal(
             exc_info=True,
         )
         return
-    if draft is not None:
-        dispatch.personal.append(draft)
+    for draft in drafts:
+        _keep_personal(dispatch.personal, draft, record)
+
+
+def _overlap(left: str, right: str) -> float:
+    a, b = tokens(left) - {"user"}, tokens(right) - {"user"}
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
+
+
+def _said_at(record: ConversationRecord, quote: str) -> int:
+    wanted = " ".join(quote.split())
+    return max(
+        (index for index, message in enumerate(record.messages) if wanted in " ".join(message.content.split())),
+        default=-1,
+    )
+
+
+def _keep_personal(kept: list[MemorySignalDraft], draft: MemorySignalDraft, record: ConversationRecord) -> None:
+    for index, other in enumerate(kept):
+        if _overlap(draft.statement, other.statement) >= NEAR_DUPLICATE_SCORE:
+            if same_numbers(draft.statement, other.statement):
+                wins = len(tokens(draft.statement)) > len(tokens(other.statement))
+            else:
+                wins = _said_at(record, draft.evidence_quote) > _said_at(record, other.evidence_quote)
+            if wins:
+                kept[index] = draft
+            return
+    if len(kept) < MAX_PERSONAL_NOTES:
+        kept.append(draft)
 
 
 def _place(

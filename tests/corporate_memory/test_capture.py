@@ -247,17 +247,19 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
 
     def personal_pass(record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None):
         passes.append((ref.kind, ordinal))
-        return MemorySignalDraft(
-            ordinal,
-            ref.kind,
-            ref.subject,
-            f"note {ordinal}",
-            "q q q",
-            ref.turn_ids,
-            "personal",
-            (),
-            (),
-            owner_user_id=owner_user_id,
+        return (
+            MemorySignalDraft(
+                ordinal,
+                ref.kind,
+                ref.subject,
+                f"note {('alpha', 'bravo', 'charlie')[ordinal]}",
+                "q q q",
+                ref.turn_ids,
+                "personal",
+                (),
+                (),
+                owner_user_id=owner_user_id,
+            ),
         )
 
     monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
@@ -282,7 +284,9 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
     ]
 
 
-def test_a_conversation_offers_at_most_three_personal_notes_its_own_statements_first(memory_on, monkeypatch):
+def test_a_conversation_keeps_at_most_six_personal_notes_its_own_first_no_near_duplicates_and_the_later_correction(
+    memory_on, monkeypatch
+):
     from src.corporate_memory.signal_pass import MemorySignalDraft
 
     facets_reply = dict(
@@ -292,13 +296,32 @@ def test_a_conversation_offers_at_most_three_personal_notes_its_own_statements_f
         ]
         + [{"kind": "user_stated_self", "subject": f"user's role {n}", "turn_ids": [0]} for n in range(2)],
     )
+    moved = "The user moved from their home country to Prague with their partner in {}."
+    statements = {
+        3: [
+            ("The user is learning the piano.", "q q q"),
+            ("The user's home country is Sweden.", "q q q"),
+            (moved.format(2019), "how many on bench?"),
+            ("The user runs every morning before work.", "q q q"),
+        ],
+        4: [
+            ("The user is learning the piano as a creative outlet.", "q q q"),
+            (moved.format(2018), "bench is the is_bench flag"),
+            ("The user's 18th birthday was in 2013.", "q q q"),
+            ("The user is learning Czech at an evening course.", "q q q"),
+        ],
+        0: [("The user leads the pricing team.", "q q q")],
+    }
     passes = []
 
     def personal_pass(record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None):
         passes.append(ordinal)
-        return MemorySignalDraft(
-            ordinal, ref.kind, ref.subject, f"note {ordinal}", "q q q", ref.turn_ids, "personal", (), (),
-            owner_user_id=owner_user_id,
+        return tuple(
+            MemorySignalDraft(
+                ordinal, ref.kind, ref.subject, statement, quote, ref.turn_ids, "personal", (), (),
+                owner_user_id=owner_user_id,
+            )
+            for statement, quote in statements[ordinal]
         )
 
     monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
@@ -310,8 +333,16 @@ def test_a_conversation_offers_at_most_three_personal_notes_its_own_statements_f
     capture_mod.capture_memory_signals(
         _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
     )
-    assert passes == [3, 4, 0]
-    assert [row["signal_ordinal"] for row in repo.personal] == [3, 4, 0]
+    assert passes == [3, 4]
+    assert [row["statement"] for row in repo.personal] == [
+        "The user is learning the piano as a creative outlet.",
+        "The user's home country is Sweden.",
+        moved.format(2018),
+        "The user runs every morning before work.",
+        "The user's 18th birthday was in 2013.",
+        "The user is learning Czech at an evening course.",
+    ]
+    assert len({row["content_hash"] for row in repo.personal}) == 6
     assert repo.calls[0]["rows"] == []
 
 
@@ -354,8 +385,10 @@ def test_a_failing_personal_lookup_or_store_never_costs_the_organisation_signals
     monkeypatch.setattr(
         capture_mod,
         "run_personal_signal_pass",
-        lambda record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None: capture_mod.MemorySignalDraft(
-            ordinal, ref.kind, ref.subject, "note", "q q q", ref.turn_ids, "personal", (), (), owner_user_id="u1"
+        lambda record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None: (
+            capture_mod.MemorySignalDraft(
+                ordinal, ref.kind, ref.subject, "note", "q q q", ref.turn_ids, "personal", (), (), owner_user_id="u1"
+            ),
         ),
     )
     extractor = Sequenced(facets_reply, SIGNAL_REPLY)
@@ -483,3 +516,39 @@ def test_route_signal_sends_each_draft_to_one_place_and_never_a_personal_one_to_
     from src.corporate_memory.signal_routing import route_signal
 
     assert route_signal(draft, owner=owner, agent=agent, source=source) == expected
+
+
+def test_a_user_fact_in_the_middle_of_a_long_chat_reaches_the_personal_pass(memory_on, monkeypatch):
+    import dataclasses
+
+    fact = "I've known these friends for 4 years, since I moved from my home country, Sweden."
+    messages = []
+    for n in range(10):
+        messages += [Message("user", fact if n == 5 else f"Next question number {n}?"), Message("assistant", "a" * 1500)]
+    record = dataclasses.replace(_record(), messages=tuple(messages), message_count=len(messages), turn_count=10)
+    flagged = f"[t10] user: {fact}"
+
+    class Reading:
+        def __init__(self):
+            self.prompts = []
+
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+            self.prompts.append(prompt)
+            if schema_name == "conversation_facets":
+                refs = [{"kind": "user_stated_self", "subject": "user's move", "turn_ids": [10]}] if flagged in prompt else []
+                return dict(FACETS_REPLY, knowledge_signals=refs)
+            statement = "The user has known their current friends for 4 years, since moving from their home country, Sweden."
+            return {"notes": [{"statement": statement, "evidence_quote": "I've known these friends for 4 years"}]}
+
+    organisation_only = Reading()
+    extract_facets(record, organisation_only, model="m", knowledge_signals=True)
+    assert flagged not in organisation_only.prompts[0]
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    monkeypatch.setattr(capture_mod, "route_personal", lambda owner: {})
+    reading = Reading()
+    facets = extract_facets(record, reading, model="m", knowledge_signals=True, personal_signals=True)
+    assert flagged in reading.prompts[0] and f"[t1] assistant: {'a' * 300} [...]\n" in reading.prompts[0]
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(facets, reading, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo)
+    assert [row["evidence_quote"] for row in repo.personal] == ["I've known these friends for 4 years"]

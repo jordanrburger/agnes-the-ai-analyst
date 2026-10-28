@@ -6,8 +6,9 @@ from datetime import date, timedelta
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMError
 from src.anonymization import find_contact_details
-from src.corporate_memory.excerpt import build_excerpt, excerpt_indices
+from src.corporate_memory.excerpt import excerpt_indices
 from src.corporate_memory.personal_signal_prompt import (
+    MAX_NOTES_PER_EXCERPT,
     PERSONAL_SIGNAL_SCHEMA,
     build_personal_prompt,
     personal_system_prompt,
@@ -32,14 +33,24 @@ MIN_GROUNDED_SHARE = 0.6
 
 _ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 
+_YEAR = re.compile(r"(?<![\d-])((?:19|20)\d{2})(?![\d-])")
+
+_COUNT_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30}
+
+_YEARS_AGO = re.compile(
+    r"\b(\d{1,2}|" + "|".join(_COUNT_WORDS) + r")\s+years?\s+(?:ago|before)\b",
+    re.IGNORECASE,
+)
+
 _WEEKDAY = r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
 
 _MONTH = r"(january|february|march|april|june|july|august|september|october|november|december)"
 
+
 _DATE_EXPRESSION = re.compile(
     rf"\b(yesterday|today|tomorrow|tonight|{_WEEKDAY}|{_MONTH}|"
     r"(in|since|of|last|next|this)\s+may|"
-    r"(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+(days?|weeks?|months?|years?)\s+ago|"
+    r"(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty)\s+(days?|weeks?|months?|years?)\s+ago|"
     rf"(last|next|this|coming)\s+({_WEEKDAY}|week|weekend|month|year|quarter|morning|afternoon|evening|night)|"
     r"\d{1,2}[./]\d{1,2}[./]\d{2,4})\b",
     re.IGNORECASE,
@@ -47,10 +58,29 @@ _DATE_EXPRESSION = re.compile(
 
 _SPECIAL_CATEGORY = re.compile(
     r"\b(diagnos\w*|cancer|illness|sick|disease|pregnan\w*|disab\w*|therap\w*|medication|depress\w*|"
-    r"religio\w*|church|mosque|synagogue|faith|atheis\w*|gay|lesbian|bisexual|transgender|lgbt\w*|queer|sexual\w*|"
-    r"political party|votes? for|union member\w*|trade union|biometric|fingerprint|genetic|dna)\b",
+    r"religio\w*|church|mosque|synagogue|faith|atheis\w*|gay|lesbian|bisexual|transgender|trans|lgbt\w*|queer|"
+    r"sexual\w*|non-?binary|gender identity|politic\w*|votes? for|union member\w*|trade union|biometric|fingerprint|"
+    r"genetic|dna|came out as|coming out|transition(?:ed|ing|s)?\b(?!\s+(?:to|from|into|between|over|out)\b))\b",
     re.IGNORECASE,
 )
+
+_PRIVATE_LIFE = re.compile(
+    r"\b(boyfriend|girlfriend|dating|breakup|break-up|broke up|divorc\w*|affair|salar\w*|wages?|pay rise|debts?|"
+    r"loans?|mortgages?|bankrupt\w*|net worth|credit card|inheritance|personal financ\w*|(user's|their) savings|"
+    r"resign\w*|quit(s|ting)? (his|her|their|the|a) job|job (offer|hunt\w*|search\w*|interview\w*)|"
+    r"interview\w* (at|with)|notice period|(leave|leaving|left) (his|her|their|the) (job|employer|company)|"
+    r"(look|looking|looks) for (a |another |a new )?(job|role|position))\b",
+    re.IGNORECASE,
+)
+
+_CREDENTIAL = re.compile(
+    r"\b(password\w*|passcode|passphrase|pin (code|number)|api[ _-]?keys?|(access|auth|bearer|api)[ _-]?tokens?|"
+    r"secrets?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|one-time code|otp|2fa)\b|"
+    r"\b(?=\w*\d)(?=\w*[A-Za-z])\w{24,}\b",
+    re.IGNORECASE,
+)
+
+_ABOUT_THE_USER = re.compile(r"\buser(?:'s|s')?\b", re.IGNORECASE)
 
 
 MAX_TYPED_PARAGRAPH_CHARS = 600
@@ -102,6 +132,14 @@ def _conversation_date(record: ConversationRecord) -> date | None:
     return moment.date() if moment is not None else None
 
 
+def _years_ago(around: date, user_text: str) -> set[int]:
+    years: set[int] = set()
+    for match in _YEARS_AGO.finditer(user_text):
+        count = match.group(1).lower()
+        years.add(around.year - (int(count) if count.isdigit() else _COUNT_WORDS[count]))
+    return years
+
+
 def _without_resolved_dates(statement: str, around: date | None, user_text: str) -> str:
     if around is None or not _DATE_EXPRESSION.search(user_text):
         return statement
@@ -113,7 +151,9 @@ def _without_resolved_dates(statement: str, around: date | None, user_text: str)
             return match.group(0)
         return " " if abs(value - around) <= timedelta(days=DATE_WINDOW_DAYS) else match.group(0)
 
-    return _ISO_DATE.sub(blank, statement)
+    long_ago = _years_ago(around, user_text)
+    undated = _ISO_DATE.sub(blank, statement)
+    return _YEAR.sub(lambda match: " " if int(match.group(1)) in long_ago else match.group(0), undated)
 
 
 _NEGATION = re.compile(r"\b(not|never|no|none|nobody|nothing|without|cannot|\w+n't)\b", re.IGNORECASE)
@@ -128,6 +168,37 @@ def _grounded(statement: str, user_text: str) -> bool:
     return len(wanted & tokens(user_text)) / len(wanted) >= MIN_GROUNDED_SHARE
 
 
+def _refused(statement: str) -> bool:
+    return (
+        not statement
+        or len(statement) > MAX_STATEMENT_CHARS
+        or not _ABOUT_THE_USER.search(statement)
+        or any(pattern.search(statement) for pattern in (_SPECIAL_CATEGORY, _PRIVATE_LIFE, _CREDENTIAL))
+    )
+
+
+def _note(
+    raw: object, user_turns: list[tuple[int, str]], excerpt: str, around: date | None
+) -> tuple[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    statement = raw.get("statement")
+    statement = statement.strip() if isinstance(statement, str) else ""
+    if _refused(statement):
+        return None
+    user_text = "\n".join(text for _, text in user_turns)
+    undated = _without_resolved_dates(statement, around, user_text)
+    if unsupported_numbers(undated, excerpt) or not _grounded(undated, user_text):
+        return None
+    quote = raw.get("evidence_quote")
+    quote = quote.strip() if isinstance(quote, str) else ""
+    if not quote or len(quote.split()) < MIN_EVIDENCE_WORDS or _CREDENTIAL.search(quote):
+        return None
+    if not any(_collapse(quote) in _collapse(text) for _, text in user_turns):
+        return None
+    return statement, quote
+
+
 def run_personal_signal_pass(
     record: ConversationRecord,
     ref: KnowledgeSignalRef,
@@ -136,7 +207,7 @@ def run_personal_signal_pass(
     *,
     owner_user_id: str,
     timeout_s: float | None = None,
-) -> MemorySignalDraft | None:
+) -> tuple[MemorySignalDraft, ...]:
     indices = excerpt_indices(ref.turn_ids, len(record.messages))
     user_turns = [
         (i, typed_text(record.messages[i].content))
@@ -146,7 +217,7 @@ def run_personal_signal_pass(
     user_turns = [(i, text) for i, text in user_turns if text.strip()]
     excerpt = "\n".join(f"[t{i}] user: {text}" for i, text in user_turns)
     if not excerpt.strip():
-        return None
+        return ()
     around = _conversation_date(record)
     try:
         with llm_context(
@@ -166,31 +237,22 @@ def run_personal_signal_pass(
         raise SignalPassError(f"personal pass failed for {record.source}/{record.thread_id}#{ordinal}") from exc
     if not isinstance(payload, dict):
         raise SignalPassError(f"personal pass returned {type(payload).__name__}")
-
-    statement = payload.get("statement")
-    statement = statement.strip() if isinstance(statement, str) else ""
-    if not statement or len(statement) > MAX_STATEMENT_CHARS or _SPECIAL_CATEGORY.search(statement):
-        return None
-    user_text = "\n".join(text for _, text in user_turns)
-    if unsupported_numbers(_without_resolved_dates(statement, around, user_text), excerpt):
-        return None
-    if not _grounded(statement, user_text):
-        return None
-    quote = payload.get("evidence_quote")
-    quote = quote.strip() if isinstance(quote, str) else ""
-    if not quote or len(quote.split()) < MIN_EVIDENCE_WORDS:
-        return None
-    if not any(_collapse(quote) in _collapse(text) for _, text in user_turns):
-        return None
-    return MemorySignalDraft(
-        signal_ordinal=ordinal,
-        signal_kind=ref.kind,
-        subject=ref.subject,
-        statement=statement,
-        evidence_quote=quote,
-        evidence_turn_ids=ref.turn_ids,
-        audience_hint="personal",
-        entities=(),
-        pii_findings=tuple(dict.fromkeys(find_contact_details(statement) + find_contact_details(quote))),
-        owner_user_id=owner_user_id,
+    raw_notes = payload.get("notes")
+    if not isinstance(raw_notes, list):
+        return ()
+    kept = [note for raw in raw_notes[:MAX_NOTES_PER_EXCERPT] if (note := _note(raw, user_turns, excerpt, around))]
+    return tuple(
+        MemorySignalDraft(
+            signal_ordinal=ordinal,
+            signal_kind=ref.kind,
+            subject=ref.subject,
+            statement=statement,
+            evidence_quote=quote,
+            evidence_turn_ids=ref.turn_ids,
+            audience_hint="personal",
+            entities=(),
+            pii_findings=tuple(dict.fromkeys(find_contact_details(statement) + find_contact_details(quote))),
+            owner_user_id=owner_user_id,
+        )
+        for statement, quote in kept
     )
