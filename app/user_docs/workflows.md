@@ -150,7 +150,7 @@ Delivery is at least once: a failed delivery is tried again up to eight times wi
 
 ## Start a workflow from another system
 
-A workflow that says `trigger: {webhook: true}` can be started by a signed HTTP call from another system. Only the owner turns it on, from a signed-in session: `agnes workflow webhook-trigger arm WORKFLOW` (or `PUT /api/workflows/ID/webhook-trigger`). You get the URL and a signing secret once; copy it then. `rotate` makes a new secret, `disarm` stops accepting calls, and `show` tells what arrived in the last 24 hours. Activating the workflow never turns it on, and handing the workflow over turns it off: the new owner arms it again.
+A workflow that says `trigger: {webhook: true}` can be started by a signed HTTP call from another system. Only the owner turns it on, in the workflow's **Settings** tab under **Start from another system** → **Turn on…**. You get the address and, for a standard signature, a signing secret shown once; copy them then. **New secret…** replaces the secret, **Turn off…** stops accepting calls, and the section shows what arrived in the last 24 hours. Turning it on or off and making a new secret need a signed-in browser session, so `agnes workflow webhook-trigger arm`, `rotate` and `disarm` are refused with a personal access token; `agnes workflow webhook-trigger show` works from the CLI. Activating the workflow never turns it on, and handing the workflow over turns it off: the new owner arms it again.
 
 Sign the call the {{ brand }} way: compute `HMAC-SHA256` over the timestamp, a dot and the raw body, and send it as `sha256=` plus the hex digest.
 
@@ -162,12 +162,12 @@ curl -X POST "$URL" -H "x-agnes-timestamp: $TS" -H "x-agnes-signature: sha256=$S
   -H "content-type: application/json" --data "$BODY"
 ```
 
-`arm --provider github` or `--provider linear` accepts those senders' own signatures instead, with the sender's secret read from stdin by `--secret-stdin`.
+Under **Who signs the calls**, choose GitHub or Linear to accept those senders' own signatures instead, and paste the secret the sender already uses.
 
 The body must be a JSON object of at most 256 KB and 20 levels deep. It becomes the run's input, `$run.input`, and is handed to agent steps as content to work on, never as instructions. The call answers `202` with `{"status": "accepted", "run_id": ...}`. The run starts live with the owner's rights, and nobody is its initiator.
 
 - A repeat of the same signed call (the same timestamp and body for the {{ brand }} way, the same body for the others) answers `duplicate` and starts nothing, even after the workflow is activated again. GitHub and Linear deliveries are remembered for 30 days for this; calls signed the {{ brand }} way are in addition limited by the 5-minute timestamp window, so an old call cannot be replayed.
-- At most 60 accepted calls an hour and 3 open runs of the workflow at once, both settable with `--rate-limit` and `--max-open`. Over either limit the call answers `429`; send it again later.
+- At most 60 accepted calls an hour and 3 open runs of the workflow at once, both set in the **Turn on…** dialog (up to 10,000 calls an hour and 50 open runs; turning it on again with new limits replaces the secret). Over either limit the call answers `429`; send it again later.
 - While the workflow is paused or not active, a signed call answers `202` with `ignored` and is dropped. It is never run later, and sending the very same call again is a `duplicate`; a new call (a new timestamp, or a new body) starts a run once the workflow runs.
 - The open-run limit counts every open run of the workflow, however it was started. Each run's budget applies as usual.
 - A bad signature or a timestamp more than 5 minutes off answers `401`; a body over the limits answers `413` or `400`. An unknown or turned-off webhook, and Workflows being off, answer the same `404`.
