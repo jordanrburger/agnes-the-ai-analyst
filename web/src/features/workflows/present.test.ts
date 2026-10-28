@@ -18,6 +18,16 @@ describe('summarizeSteps', () => {
   })
 })
 
+describe('a long agent task', () => {
+  const task = `Write a plain explanation. ${'Use the reviewer feedback. '.repeat(10)}End here.`
+  const [step] = summarizeSteps({ do: [{ draft: { agent: 'writer', task } }] } as never)
+
+  it('reads in full in the step panel and clipped in the step list', () => {
+    expect(step!.text).toContain('End here.')
+    expect(step!.line.endsWith('…')).toBe(true)
+  })
+})
+
 describe('step explanations', () => {
   const definition = {
     bindings: { reviewer: { person: 'petr@keboola.com' }, notes: { collection: 'team-notes' } },
