@@ -2058,7 +2058,7 @@ spawn and the agent's owner gets `409 source_owned` from
 
 `POST /api/admin/doctor/new-instance` (admin-only) runs the new-instance
 deployment checks — `login-door`, `email-delivery`, `chat-grant`,
-`agent-scope`, `app-state-backend`, `support-mirror`, `branding` — and returns
+`agent-scope`, `app-state-backend`, `support-mirror`, `issue-triage`, `branding` — and returns
 `{status, checks: [{name, status, audience, detail}]}` using the
 `agnes diagnose` status vocabulary (`ok`/`warning`/`error`/`info`).
 Optional body `{"email_to": "..."}` makes the email-delivery check send a
@@ -4867,6 +4867,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
+- /api/admin/issue-triage/rubric
 
 A single gesture on every surface (web rail, `agnes issue …`, MCP) that files
 a report with page/session/version context attached automatically, keeps the
@@ -5075,6 +5076,18 @@ refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
 is deliberately untouched, and `external_key_history` is cleared with the rest. `reason` is required and recorded on the audit
 trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
 a convenience.
+
+`GET /api/admin/issue-triage/rubric` (admin) answers the issue triage rubric:
+`responders` (`id`, `name`, `description`, `kind` of `group` or
+`support_tracker`, `group_id`), `coordinators_group_id`, the resolved
+`default_group_id` (the coordinators group, or the system `Admin` group),
+`enabled`, `enabled_at`, `updated_at`, `updated_by`. `PUT` (admin) replaces
+it with `{responders, coordinators_group_id?, enabled}`: `400 invalid_rubric`
+or `400 unknown_group` for a malformed responder or a group that does not
+exist, `409 coordinators_empty` when the group behind the default responder
+has no active members. Both answer `404` while the `issue_triage` switch is
+off. CLI: `agnes admin issue rubric show|set`. No MCP tool: the rubric decides
+which reports leave the instance. See `docs/issue-reporting.md` (Triage).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships

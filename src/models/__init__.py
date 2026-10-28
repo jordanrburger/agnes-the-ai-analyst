@@ -133,6 +133,7 @@ from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
+from src.models.issue_triage import IssueResponderMove, IssueTriage, IssueTriageRubric
 from src.models.jobs import Job
 from src.models.knowledge import (
     MemoryDomain,
@@ -489,6 +490,9 @@ __all__ = [
     "HomeLayout",
     "HomePin",
     "IssueReport",
+    "IssueResponderMove",
+    "IssueTriage",
+    "IssueTriageRubric",
     "Job",
     "KnowledgeDigest",
     "LlmCall",

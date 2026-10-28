@@ -21,6 +21,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.issue_triage import NOT_HELD_FROM_TRACKER_SQL
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUS_ACTIVE,
@@ -349,14 +350,17 @@ class IssueReportsPgRepository:
         on a page render, so a count would grow with the table for ever to
         answer a question that never needed the total.
         """
-        where = "external_key IS NULL AND external_error IS NULL AND status <> 'resolved'"
+        where = (
+            f"r.external_key IS NULL AND r.external_error IS NULL AND r.status <> 'resolved' "
+            f"AND {NOT_HELD_FROM_TRACKER_SQL}"
+        )
         params: dict[str, Any] = {}
         if cutover_at is not None:
-            where += " AND created_at >= :cutover"
+            where += " AND r.created_at >= :cutover"
             params["cutover"] = cutover_at
         with self._engine.connect() as conn:
             return bool(
-                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM issue_reports WHERE {where})"), params).scalar()
+                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM issue_reports r WHERE {where})"), params).scalar()
             )
 
     def any_external_category(self) -> bool:
@@ -490,7 +494,10 @@ class IssueReportsPgRepository:
         an ordinary queued one and files the ticket without the screenshot —
         permanently, because the attachment rides the file operation.
         """
+        from src.issue_triage import initial_triage
+
         issue_id = f"iss_{uuid4().hex[:16]}"
+        triage = initial_triage(source_surface=source_surface, page_url=page_url)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -516,6 +523,14 @@ class IssueReportsPgRepository:
                     "context": json.dumps(context) if context is not None else None,
                 },
             )
+            if triage is not None:
+                from src.repositories.issue_triage_pg import write_initial_triage
+
+                write_initial_triage(conn, issue_id, triage)
+        if triage is not None and triage.state == "waiting":
+            from src.repositories.jobs_pg import notify_job_waiters
+
+            notify_job_waiters(self._engine)
         return self.get(issue_id)  # type: ignore[return-value]
 
     def add_comment(
@@ -1988,10 +2003,11 @@ class IssueReportsPgRepository:
                         # Only the id: `deliver_report` takes one and
                         # re-reads the row itself, so selecting more would
                         # read every pending report twice per tick.
-                        """SELECT r.id FROM issue_reports r
+                        f"""SELECT r.id FROM issue_reports r
                              WHERE r.external_key IS NULL
                                 AND r.external_error IS NULL
                                 AND r.status <> 'resolved'
+                                AND {NOT_HELD_FROM_TRACKER_SQL}
                                 AND r.created_at >= :cutover
                                 AND r.next_attempt_at <= current_timestamp
                                 AND r.created_at <= current_timestamp - make_interval(secs => :min_age)

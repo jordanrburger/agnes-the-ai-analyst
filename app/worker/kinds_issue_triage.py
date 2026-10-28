@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from src.issue_privacy import withheld_from_sinks
+from src.issue_triage import (
+    REASON_CLASSIFIER_FAILED,
+    REASON_RESPONDER_GONE,
+    REASON_WITHHELD,
+    Decision,
+    classify,
+    default_responder,
+    load_rubric,
+    resolve_responder,
+)
+from src.models.issue_triage import DEFAULT_RESPONDER_ID
+from src.repositories import RequiresPostgresBackend, issue_reports_repo, issue_triage_repo
+
+logger = logging.getLogger(__name__)
+
+
+def run(payload: dict[str, Any]) -> dict[str, Any]:
+    issue_id = payload.get("issue_id")
+    if not issue_id:
+        return {"skipped": "no_issue_id"}
+    try:
+        triage = issue_triage_repo()
+        report = issue_reports_repo().get(str(issue_id))
+    except RequiresPostgresBackend:
+        return {"skipped": "requires_postgres_backend"}
+    current = triage.get(str(issue_id))
+    if report is None or current is None or current["state"] != "waiting":
+        return {"skipped": "not_waiting"}
+    rubric = load_rubric()
+    if withheld_from_sinks(report):
+        state, responder, decision = "skipped", default_responder(rubric), None
+        reason = REASON_WITHHELD
+    else:
+        try:
+            decision = classify(report, rubric)
+            state = "decided"
+        except Exception:
+            logger.exception("issue triage: the decision failed for %s; it goes to the default responder", issue_id)
+            decision = Decision(responder_id=DEFAULT_RESPONDER_ID, confidence=None, reason=REASON_CLASSIFIER_FAILED)
+            state = "failed"
+        responder = resolve_responder(rubric, decision.responder_id)
+        reason = decision.reason if responder.id == decision.responder_id else REASON_RESPONDER_GONE
+    assigned = triage.assign(
+        str(issue_id),
+        state=state,
+        responder=responder,
+        confidence=decision.confidence if decision else None,
+        reason=reason,
+        actor_id=None,
+        move="triage",
+        from_states=("waiting",),
+    )
+    if not assigned:
+        return {"skipped": "not_waiting"}
+    if responder.kind == "support_tracker":
+        from app.services.support_sender import deliver_report
+
+        deliver_report(str(issue_id))
+    return {"state": state, "responder_id": responder.id}

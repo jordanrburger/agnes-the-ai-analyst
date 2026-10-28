@@ -78978,6 +78978,56 @@
         "title": "ResolveResult",
         "type": "object"
       },
+      "ResponderBody": {
+        "additionalProperties": false,
+        "description": "One responder: who answers a kind of issue report.",
+        "properties": {
+          "description": {
+            "description": "What this responder takes; triage reads it.",
+            "title": "Description",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group, for a `group` responder.",
+            "title": "Group Id"
+          },
+          "id": {
+            "description": "Stable id, lowercase letters, digits, `-` or `_`; `default` is reserved.",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`group`: an instance group answers in Agnes. `support_tracker`: sent to the support tracker.",
+            "enum": [
+              "group",
+              "support_tracker"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "kind"
+        ],
+        "title": "ResponderBody",
+        "type": "object"
+      },
       "RestartAck": {
         "properties": {
           "acknowledged_at": {
@@ -79611,6 +79661,123 @@
           }
         },
         "title": "RotateSecretRequest",
+        "type": "object"
+      },
+      "RubricBody": {
+        "additionalProperties": false,
+        "description": "The rubric an admin saves.",
+        "properties": {
+          "coordinators_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group behind the default responder. Empty: the system Admin group.",
+            "title": "Coordinators Group Id"
+          },
+          "enabled": {
+            "default": false,
+            "description": "Whether new reports wait for triage.",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "responders": {
+            "items": {
+              "$ref": "#/components/schemas/ResponderBody"
+            },
+            "title": "Responders",
+            "type": "array"
+          }
+        },
+        "title": "RubricBody",
+        "type": "object"
+      },
+      "RubricView": {
+        "description": "The instance's rubric and its default responder.",
+        "properties": {
+          "coordinators_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coordinators Group Id"
+          },
+          "default_group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Group Id"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "enabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled At"
+          },
+          "responders": {
+            "items": {
+              "$ref": "#/components/schemas/ResponderBody"
+            },
+            "title": "Responders",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "responders",
+          "coordinators_group_id",
+          "default_group_id",
+          "enabled",
+          "enabled_at",
+          "updated_at",
+          "updated_by"
+        ],
+        "title": "RubricView",
         "type": "object"
       },
       "RuleCreate": {
@@ -123493,6 +123660,126 @@
         "summary": "Admin Sync If Configured",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/admin/issue-triage/rubric": {
+      "get": {
+        "description": "The issue triage rubric: the responders, the coordinators group and whether it is on.",
+        "operationId": "get_rubric_api_admin_issue_triage_rubric_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RubricView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Rubric",
+        "tags": [
+          "issue-triage"
+        ]
+      },
+      "put": {
+        "description": "Replace the issue triage rubric.\n\nRefused with 400 when a responder is malformed or names a group that does\nnot exist, and with 409 `coordinators_empty` when the group behind the\ndefault responder has no active members. Switching it on records the\nmoment: reports filed before it are sent to the support tracker as before.",
+        "operationId": "put_rubric_api_admin_issue_triage_rubric_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RubricBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RubricView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Rubric",
+        "tags": [
+          "issue-triage"
         ]
       }
     },

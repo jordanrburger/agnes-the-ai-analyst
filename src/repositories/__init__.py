@@ -261,6 +261,7 @@ __all__ = [
     "sharepoint_connection_merge_repo",
     # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
     "issue_reports_repo",
+    "issue_triage_repo",
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
@@ -1091,6 +1092,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # RequiresPostgresBackend, translated to a typed 501 by app/main.py.
     "issue_reports": {
         PG: ("src.repositories.issue_reports_pg", "IssueReportsPgRepository"),
+    },
+    "issue_triage": {
+        PG: ("src.repositories.issue_triage_pg", "IssueTriagePgRepository"),
     },
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
     # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
@@ -2103,6 +2107,10 @@ def sharepoint_connection_merge_repo() -> Any:
 def issue_reports_repo() -> Any:
     """Issue reports + comments (PG-only, step 1 of issue reporting)."""
     return _build("issue_reports")
+
+
+def issue_triage_repo() -> Any:
+    return _build("issue_triage")
 
 
 # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises

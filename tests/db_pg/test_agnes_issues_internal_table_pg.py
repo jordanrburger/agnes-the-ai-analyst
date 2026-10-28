@@ -159,3 +159,39 @@ def test_admin_sees_every_row(seeded_app_both, state_backend):
     resp = _query(seeded_app_both, seeded_app_both["admin_token"], f"SELECT COUNT(*) FROM {ISSUES_ID}")
     assert resp.status_code == 200, resp.text
     assert int(resp.json()["rows"][0][0]) >= 2
+
+
+@pytest.mark.pg_only
+def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backend, monkeypatch):
+    from app import switches
+    from app.worker.kinds_issue_triage import run
+    from src.repositories import issue_triage_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "issue_triage" else real(name))
+    _boot()
+    _grant_usage_package(ANALYST_ID)
+    issue_triage_repo().save_rubric(responders=[], coordinators_group_id=None, enabled=True, updated_by="admin1")
+    mine = issue_reports_repo().create(
+        title="mine",
+        body=None,
+        kind="bug",
+        created_by=ANALYST_ID,
+        created_by_email=None,
+        source_surface="web",
+        page_url=None,
+        context=None,
+    )
+    assert run({"issue_id": mine["id"]})["state"] == "decided"
+    token = seeded_app_both["analyst_token"]
+
+    resp = _query(seeded_app_both, token, f"SELECT * FROM {ISSUES_ID}")
+    assert resp.status_code == 200, resp.text
+    columns = {str(c).lower() for c in resp.json()["columns"]}
+    assert not {c for c in columns if "responder" in c or "triage" in c or c in {"state", "confidence", "set_by"}}
+    for sql in (
+        "SELECT * FROM issue_triage",
+        "SELECT * FROM issue_responder_moves",
+        f"SELECT i.number FROM {ISSUES_ID} i JOIN issue_triage t ON t.issue_id = i.id",
+    ):
+        assert _query(seeded_app_both, token, sql).status_code != 200, sql

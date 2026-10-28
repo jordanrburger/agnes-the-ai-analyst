@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+from src.issue_triage import InitialTriage, Responder
+from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
+from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
+
+
+def _insert_move(
+    conn: Connection,
+    issue_id: str,
+    *,
+    move: str,
+    from_responder_id: str | None,
+    responder: Responder,
+    confidence: float | None,
+    reason: str | None,
+    actor_id: str | None,
+) -> None:
+    conn.execute(
+        sa.text(
+            """INSERT INTO issue_responder_moves
+                 (id, issue_id, move, from_responder_id, to_responder_id, to_responder_kind,
+                  confidence, reason, actor_id, created_at)
+               VALUES (:id, :issue_id, :move, :from_id, :to_id, :to_kind, :confidence, :reason, :actor,
+                       current_timestamp)"""
+        ),
+        {
+            "id": f"irm_{uuid4().hex[:16]}",
+            "issue_id": issue_id,
+            "move": move,
+            "from_id": from_responder_id,
+            "to_id": responder.id,
+            "to_kind": responder.kind,
+            "confidence": confidence,
+            "reason": reason,
+            "actor": actor_id,
+        },
+    )
+
+
+def _enqueue_triage(conn: Connection, issue_id: str) -> None:
+    from app.worker.registry import job_max_attempts
+
+    insert_job_row(
+        conn,
+        kind=TRIAGE_JOB_KIND,
+        payload={"issue_id": issue_id},
+        priority=0,
+        run_after=None,
+        max_attempts=job_max_attempts(TRIAGE_JOB_KIND),
+        idempotency_key=f"{TRIAGE_JOB_KIND}:{issue_id}",
+        created_at=datetime.now(UTC),
+    )
+
+
+def write_initial_triage(conn: Connection, issue_id: str, plan: InitialTriage) -> None:
+    responder = plan.responder
+    conn.execute(
+        sa.text(
+            """INSERT INTO issue_triage (issue_id, state, responder_id, responder_kind, set_at)
+               VALUES (:issue_id, :state, :responder_id, :responder_kind, current_timestamp)"""
+        ),
+        {
+            "issue_id": issue_id,
+            "state": plan.state,
+            "responder_id": responder.id if responder else None,
+            "responder_kind": responder.kind if responder else None,
+        },
+    )
+    if responder is not None:
+        _insert_move(
+            conn,
+            issue_id,
+            move="triage",
+            from_responder_id=None,
+            responder=responder,
+            confidence=None,
+            reason=plan.reason,
+            actor_id=None,
+        )
+    if plan.state == "waiting":
+        _enqueue_triage(conn, issue_id)
+
+
+class IssueTriagePgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    def get_rubric(self) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM issue_triage_rubric WHERE id = :id"), {"id": RUBRIC_ROW_ID})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def save_rubric(
+        self,
+        *,
+        responders: list[dict[str, Any]],
+        coordinators_group_id: str | None,
+        enabled: bool,
+        updated_by: str | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO issue_triage_rubric
+                             (id, responders, coordinators_group_id, enabled, enabled_at, updated_at, updated_by)
+                           VALUES (:id, CAST(:responders AS jsonb), :coordinators, :enabled,
+                                   CASE WHEN :enabled THEN current_timestamp END, current_timestamp, :by)
+                           ON CONFLICT (id) DO UPDATE SET
+                             responders = EXCLUDED.responders,
+                             coordinators_group_id = EXCLUDED.coordinators_group_id,
+                             enabled = EXCLUDED.enabled,
+                             enabled_at = CASE
+                               WHEN NOT EXCLUDED.enabled THEN NULL
+                               WHEN issue_triage_rubric.enabled THEN issue_triage_rubric.enabled_at
+                               ELSE current_timestamp
+                             END,
+                             updated_at = EXCLUDED.updated_at,
+                             updated_by = EXCLUDED.updated_by
+                           RETURNING *"""
+                    ),
+                    {
+                        "id": RUBRIC_ROW_ID,
+                        "responders": json.dumps(responders),
+                        "coordinators": coordinators_group_id,
+                        "enabled": bool(enabled),
+                        "by": updated_by,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+        return dict(row)
+
+    def get(self, issue_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(sa.text("SELECT * FROM issue_triage WHERE issue_id = :id"), {"id": issue_id})
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def list_moves(self, issue_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM issue_responder_moves WHERE issue_id = :id ORDER BY created_at, id"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def ensure_waiting(self, issue_id: str) -> bool:
+        with self._engine.begin() as conn:
+            inserted = conn.execute(
+                sa.text(
+                    """INSERT INTO issue_triage (issue_id, state, set_at)
+                       VALUES (:id, 'waiting', current_timestamp)
+                       ON CONFLICT (issue_id) DO NOTHING
+                       RETURNING issue_id"""
+                ),
+                {"id": issue_id},
+            ).first()
+            if inserted is None:
+                return False
+            _enqueue_triage(conn, issue_id)
+        notify_job_waiters(self._engine)
+        return True
+
+    def assign(
+        self,
+        issue_id: str,
+        *,
+        state: str,
+        responder: Responder,
+        confidence: float | None,
+        reason: str | None,
+        actor_id: str | None,
+        move: str,
+        from_states: tuple[str, ...],
+    ) -> bool:
+        with self._engine.begin() as conn:
+            current = (
+                conn.execute(
+                    sa.text("SELECT state, responder_id FROM issue_triage WHERE issue_id = :id FOR UPDATE"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if current is None or current["state"] not in from_states:
+                return False
+            conn.execute(
+                sa.text(
+                    """UPDATE issue_triage
+                          SET state = :state, responder_id = :responder_id, responder_kind = :responder_kind,
+                              confidence = :confidence, set_at = current_timestamp, set_by = :actor
+                        WHERE issue_id = :id"""
+                ),
+                {
+                    "id": issue_id,
+                    "state": state,
+                    "responder_id": responder.id,
+                    "responder_kind": responder.kind,
+                    "confidence": confidence,
+                    "actor": actor_id,
+                },
+            )
+            _insert_move(
+                conn,
+                issue_id,
+                move=move,
+                from_responder_id=current["responder_id"],
+                responder=responder,
+                confidence=confidence,
+                reason=reason,
+                actor_id=actor_id,
+            )
+        return True
