@@ -6,8 +6,8 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { useState, type ReactNode } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/errors'
 import {
   BuilderShell,
@@ -22,7 +22,7 @@ type Send = (
   signal: AbortSignal,
 ) => Promise<BuilderTurnReply<Draft>>
 
-function Page({ send }: { send: Send }) {
+function Page({ send, primaryAction }: { send: Send; primaryAction?: ReactNode }) {
   const [draft, setDraft] = useState<Draft>({ name: '' })
   const conversation = useBuilderConversation<Draft, Draft>({
     draft,
@@ -31,7 +31,7 @@ function Page({ send }: { send: Send }) {
   })
   return (
     <BuilderShell
-      header={{ title: 'New model' }}
+      header={{ title: 'New model', primaryAction }}
       conversation={conversation}
       intro="Describe the model."
       configLabel="Draft"
@@ -40,12 +40,12 @@ function Page({ send }: { send: Send }) {
   )
 }
 
-function renderShell(send: Send) {
+function renderShell(send: Send, primaryAction?: ReactNode) {
   const rootRoute = createRootRoute()
   const page = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
-    component: () => <Page send={send} />,
+    component: () => <Page send={send} primaryAction={primaryAction} />,
   })
   const router = createRouter({
     routeTree: rootRoute.addChildren([page]),
@@ -102,5 +102,42 @@ describe('BuilderShell', () => {
     await waitFor(() => expect(send.mock.calls[0]?.[1].aborted).toBe(true))
     expect(screen.queryByText('Late')).not.toBeInTheDocument()
     expect(screen.getByLabelText('draft name')).toBeEmptyDOMElement()
+  })
+})
+
+describe('BuilderShell width', () => {
+  const send = vi.fn<Send>()
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  function measuredAt(width: number) {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width,
+    } as DOMRect)
+  }
+
+  it('stacks the panes and keeps the header action when its own container is narrow', async () => {
+    measuredAt(640)
+    renderShell(send, <button type="button">Done</button>)
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument()
+    expect(document.querySelector('.builder-shell__stack')).not.toBeNull()
+    expect(document.querySelector('.builder-shell__panes')).toBeNull()
+  })
+
+  it('splits the panes when its container is wide', async () => {
+    measuredAt(1100)
+    renderShell(send, <button type="button">Done</button>)
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument()
+    expect(document.querySelector('.builder-shell__panes')).not.toBeNull()
+    expect(document.querySelector('.builder-shell__stack')).toBeNull()
   })
 })

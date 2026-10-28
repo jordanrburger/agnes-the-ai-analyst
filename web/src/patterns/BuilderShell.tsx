@@ -11,7 +11,7 @@ import {
   ThinkingIndicator,
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { builderErrorText, type BuilderConversation } from './builder'
 import { LeaveGuard } from './leaveGuard'
 import { Note } from './Note'
@@ -33,6 +33,23 @@ export type {
 export { builderErrorText, useBuilderConversation } from './builder'
 
 const BUILDER_STACK_QUERY = '(max-width: 960px)'
+export const BUILDER_STACK_WIDTH = 720
+
+function useStacked(ref: RefObject<HTMLElement | null>): boolean {
+  const viewportNarrow = useNarrow(BUILDER_STACK_QUERY)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const measure = () => setWidth(node.getBoundingClientRect().width)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [ref])
+  return width > 0 ? width <= BUILDER_STACK_WIDTH : viewportNarrow
+}
 
 interface BuilderShellBase {
   header: PageHeaderProps
@@ -373,10 +390,11 @@ function Pane({
 
 export function BuilderShell(props: BuilderShellProps) {
   const { header, config, configLabel, configHint, dirty = false, tabParam, blocked } = props
-  const stacked = useNarrow(BUILDER_STACK_QUERY)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const stacked = useStacked(shellRef)
   if (blocked)
     return (
-      <div className="builder-shell">
+      <div className="builder-shell" ref={shellRef}>
         <PageHeader {...header} />
         <Blocked blocked={blocked} />
         <LeaveGuard dirty={dirty} tabParam={tabParam} />
@@ -431,7 +449,7 @@ export function BuilderShell(props: BuilderShellProps) {
   if (chatVariant) classes.push('builder-shell--chat')
   if (chatVariant && !stacked) classes.push('builder-shell--pinned')
   return (
-    <div className={classes.join(' ')}>
+    <div className={classes.join(' ')} ref={shellRef}>
       <PageHeader {...header} />
       {chatVariant ? <div className="builder-shell__body">{body}</div> : body}
       <LeaveGuard dirty={dirty} tabParam={tabParam} />

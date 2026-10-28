@@ -178,6 +178,7 @@ function WorkflowRoute() {
     api,
     enabled: designerOpen,
     status: { label: state.label, tone: state.tone },
+    isOwner: role === 'owner',
     onDone: closeDesigner,
   })
 

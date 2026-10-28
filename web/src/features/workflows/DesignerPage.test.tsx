@@ -82,6 +82,51 @@ describe('Designer entry', () => {
   })
 })
 
+describe('Saved version bar', () => {
+  const OTHER = { id: 'u-editor', email: 'editor@example.com' }
+
+  async function openAndSave(data: Record<string, unknown>, viewer = OWNER) {
+    renderAt(`/workflows/${WF_ID}?designer=1`, {}, viewer)
+    const chat = await screen.findByRole('region', { name: 'Designer chat' })
+    const frame = chat.querySelector('iframe')!
+    post(frame, { type: WORKFLOW_TURN_END_MESSAGE, artifactId: WF_ID })
+    post(frame, data)
+    return frame
+  }
+
+  it('shows nothing before a save event, including after a turn ends or a save without a version', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID })
+    await screen.findByText('Version 2, not active · version 1 is active')
+    expect(screen.queryByText(/saved \(not active\)/)).toBeNull()
+  })
+
+  it('names the saved version and leaves the designer for its readiness and activation', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 })
+    expect(await screen.findByText('Version 2 saved (not active).')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Check readiness' }).getAttribute('href')).toBe(
+      `/workflows/${WF_ID}?tab=readiness&version=2`,
+    )
+    expect(screen.getByRole('link', { name: 'Review and activate' }).getAttribute('href')).toBe(
+      `/workflows/${WF_ID}?activate=2`,
+    )
+  })
+
+  it('offers the newer head instead of the saved version', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 1 })
+    expect(await screen.findByText(/Version 2 is newer/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Review and activate' }).getAttribute('href')).toBe(
+      `/workflows/${WF_ID}?activate=2`,
+    )
+  })
+
+  it('does not offer activation to someone who is not the owner', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER)
+    expect(await screen.findByText('Version 2 saved (not active).')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Review and activate' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Check readiness' })).toBeTruthy()
+  })
+})
+
 describe('versionLine', () => {
   it('separates the drawn version from the active one', () => {
     expect(versionLine({ ...SHOW, active_version: 2 })).toBe('Version 2 · active')

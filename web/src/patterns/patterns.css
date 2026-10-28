@@ -5641,6 +5641,28 @@ button.resource-chip:active {
   flex-direction: column;
   gap: 16px;
   min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+.builder-shell > .page-header {
+  min-width: 0;
+}
+
+.builder-shell .page-header--plain.page-header--with-actions .page-header__main {
+  flex-basis: 200px;
+}
+
+.builder-shell .page-header__title {
+  overflow-wrap: anywhere;
+}
+
+.builder-shell__panes,
+.builder-shell__stack,
+.builder-shell__body {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .builder-shell__blocked {
@@ -5749,6 +5771,11 @@ button.resource-chip:active {
 .builder-shell__config-head .builder-shell__progress {
   flex-basis: 100%;
   font-size: var(--fs-12-5, 12.5px);
+}
+
+.builder-shell__config,
+.builder-shell__config-body {
+  min-width: 0;
 }
 
 .builder-shell__config-body {
