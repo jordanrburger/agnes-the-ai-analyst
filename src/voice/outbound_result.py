@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 OUTCOMES = ("answered", "no_answer", "busy", "voicemail", "wrong_person", "declined", "failed", "unknown")
 CONVERSATION_OUTCOMES = ("answered", "voicemail", "wrong_person", "declined", "no_answer")
 DECLINE_REASONS = ("not_now", "refused")
+SILENCE_REASON = "silence"
 PROVIDER_OUTCOMES = {
     "busy": "busy",
     "no-answer": "no_answer",
@@ -234,6 +235,8 @@ def build_result(row: dict[str, Any], voice: dict[str, Any] | None, chunks: list
         decided = provider_outcome(row)
         if decided is not None:
             return {**base, "outcome": decided}
+        if SILENCE_REASON in (row.get("stop_reason"), (voice or {}).get("end_reason")):
+            return {**base, "outcome": "no_answer"}
         if provider == "completed" or row.get("stop_reason") in ("time_limit", "timeout_canceled", "gateway_lost"):
             return {**base, "processing_failed": True}
         return {**base, "placement_uncertain": provider is None}

@@ -753,6 +753,12 @@ def _handle_opening(correlation: str | None, params: dict[str, str]) -> str:
     return on_opening(correlation or "", params)
 
 
+def _known_correlation(correlation: str) -> bool:
+    from src.voice.outbound import _repo
+
+    return _repo().get_by_correlation(correlation) is not None
+
+
 async def _quarantine_rejected(request: Request, rejection: JSONResponse) -> None:
     from src.voice.outbound import quarantine
 
@@ -761,6 +767,9 @@ async def _quarantine_rejected(request: Request, rejection: JSONResponse) -> Non
     except ValueError:
         return
     if error not in ("invalid_signature", "account_mismatch"):
+        return
+    correlation = request.query_params.get("oc") or ""
+    if not correlation or not await asyncio.to_thread(_known_correlation, correlation):
         return
     form = await request.form()
     params = {key: value for key, value in form.items() if isinstance(value, str)}

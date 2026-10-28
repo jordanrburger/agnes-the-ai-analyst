@@ -191,3 +191,12 @@ def test_declined_is_a_contract_outcome_and_the_classifier_may_return_it():
 
     assert "declined" in PHONE_OUTCOMES and "declined" in outbound_result.CONVERSATION_OUTCOMES
     assert outbound_result.CLASSIFY_SCHEMA["properties"]["decline_reason"]["enum"] == ["none", "not_now", "refused"]
+
+
+@pytest.mark.parametrize("where", ["row", "voice"])
+def test_a_callee_who_stayed_silent_until_the_agent_ended_the_call_is_no_answer_not_a_failed_summary(where):
+    over = {"stop_reason": "silence"} if where == "row" else {}
+    voice = {"end_reason": "silence"} if where == "voice" else None
+    result = build_result(row(provider_status="completed", **over), voice, [CHUNKS[1]])
+    assert result["outcome"] == "no_answer" and result["processing_failed"] is False
+    assert build_result(row(provider_status="completed", **over), voice, [])["outcome"] == "no_answer"
