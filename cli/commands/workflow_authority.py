@@ -111,7 +111,10 @@ def workflow_activate(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Activate a version (owner only), or return to an earlier one. The readiness check has to be green."""
+    """Activate a version, or return to an earlier one (owner only).
+
+    The readiness check has to be green.
+    """
     payload: dict[str, Any] = {"acknowledged": list(acknowledge)}
     if version is not None:
         payload["version"] = version
