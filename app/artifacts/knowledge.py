@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import json
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from app.artifacts import access as pub_access
+from app.artifacts import links_view
+from src.artifacts.errors import ArtifactError
+
+SWITCH = "artifact_knowledge_spaces"
+
+DEFAULT_MAX_CHARS = 30_000
+MIN_MAX_CHARS = 5_000
+MAX_MAX_CHARS = 200_000
+
+MAX_VERSIONS = 15
+MAX_RECENT_COMMENTS = 20
+STATEMENT_CHARS = 500
+COMMENT_BODY_CHARS = 500
+QUOTE_CHARS = 300
+NOTE_CHARS = 300
+_OMITTED_RESERVE = 3_500
+
+_HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH))
+
+
+def _size(value: Any) -> int:
+    return len(json.dumps(value, default=str, ensure_ascii=False))
+
+
+def _clip(text: Any, limit: int) -> tuple[str | None, bool]:
+    if text is None:
+        return None, False
+    value = str(text)
+    if len(value) <= limit:
+        return value, False
+    return value[:limit], True
+
+
+def outline(text: str) -> list[dict]:
+    headings: list[dict] = []
+    fence: str | None = None
+    lines = text.splitlines(keepends=True)
+    start = 0
+    if lines and lines[0].strip() == "---":
+        for index in range(1, len(lines)):
+            if lines[index].strip() in ("---", "..."):
+                start = index + 1
+                break
+    offset = sum(len(line) for line in lines[:start])
+    for line in lines[start:]:
+        marker = line.strip()[:3]
+        if marker in ("```", "~~~"):
+            if fence is None:
+                fence = marker
+            elif marker == fence:
+                fence = None
+        elif fence is None:
+            match = _HEADING.match(line.rstrip("\r\n"))
+            if match:
+                headings.append({"level": len(match.group(1)), "text": match.group(2), "offset": offset})
+        offset += len(line)
+    return headings
+
+
+def _artifact_block(svc: Any, pub: dict, latest: int | None) -> dict:
+    summary = svc.head_summary(pub)
+    return {
+        "id": pub["id"],
+        "share_id": pub.get("share_id"),
+        "title": pub.get("title"),
+        "status": pub.get("status"),
+        "visibility": pub.get("visibility"),
+        "head_mode": pub.get("head_mode"),
+        "head_version": pub.get("head_version"),
+        "latest_version": latest,
+        "head_summary": summary.get("head_summary"),
+        "head_keywords": summary.get("head_keywords") or [],
+        "design_system_ref": pub.get("design_system_ref"),
+        "content_system_ref": pub.get("content_system_ref"),
+        "writing_style_ref": pub.get("writing_style_ref"),
+        "data_mode": pub.get("data_mode") or "none",
+        "updated_at": pub.get("updated_at"),
+        "url": svc.reader_urls(pub).get("url"),
+    }
+
+
+def _outline_block(svc: Any, pub: dict) -> tuple[dict, list[dict]]:
+    from src.artifacts.agent_access import agent_text
+
+    number = pub.get("head_version")
+    if number is None:
+        return {"version": None, "representation": None, "total_chars": 0}, []
+    try:
+        text, representation = agent_text(svc, pub["id"], int(number))
+    except ArtifactError as exc:
+        return {"version": number, "representation": None, "total_chars": 0, "error": exc.code}, []
+    return {"version": number, "representation": representation, "total_chars": len(text)}, outline(text)
+
+
+def _decision_item(row: dict) -> dict:
+    statement, cut = _clip(row.get("statement"), STATEMENT_CHARS)
+    return {
+        "id": row.get("id"),
+        "title": row.get("title"),
+        "outcome": row.get("outcome"),
+        "statement": statement,
+        "statement_truncated": cut,
+        "decided_by_name": row.get("decided_by_name"),
+        "decided_at": row.get("decided_at"),
+        "version_number": row.get("version_number"),
+    }
+
+
+def _comment_item(svc: Any, pub: dict, row: dict) -> dict:
+    selector = row.get("selector")
+    selector = selector if isinstance(selector, dict) else {}
+    quote, _ = _clip(selector.get("exact"), QUOTE_CHARS)
+    body, cut = _clip(row.get("body"), COMMENT_BODY_CHARS)
+    return {
+        "id": row.get("id"),
+        "status": row.get("status"),
+        "kind": row.get("kind"),
+        "origin": row.get("origin"),
+        "author_name": row.get("author_name"),
+        "version_number": row.get("version_number"),
+        "addressed_in_version": row.get("addressed_in_version"),
+        "quote": quote,
+        "title": row.get("title"),
+        "body": body,
+        "body_truncated": cut,
+        "reply_count": len(row.get("replies") or []),
+        "created_at": row.get("created_at"),
+        "url": svc.comment_url(pub, row["id"]) if row.get("id") else None,
+    }
+
+
+def _version_item(row: dict) -> dict:
+    note, _ = _clip(row.get("note"), NOTE_CHARS)
+    return {
+        "number": row.get("number"),
+        "title": row.get("title"),
+        "note": note,
+        "author_user_id": row.get("author_user_id"),
+        "author_agent_id": row.get("author_agent_id"),
+        "base_version": row.get("base_version"),
+        "created_at": row.get("created_at"),
+        "finalized_at": row.get("finalized_at"),
+    }
+
+
+def _live_data_block(pub: dict, level: str) -> dict | None:
+    from src.artifacts.audience import require_audience
+    from src.artifacts.live_data import live_data_service
+
+    mode = pub.get("data_mode") or "none"
+    if mode == "none":
+        return None
+    try:
+        require_audience(pub)
+    except ArtifactError as exc:
+        return {"mode": mode, "error": exc.code, "queries": []}
+    live = live_data_service()
+    manifest = live.manifest_for(pub)
+    sql_by_name: dict[str, Any] = {}
+    if pub_access.at_least(level, "manage"):
+        sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
+    queries = []
+    for entry in manifest.get("queries") or []:
+        item = {
+            "name": entry.get("name"),
+            "description": entry.get("description"),
+            "refreshed_at": entry.get("refreshed_at"),
+            "stale_seconds": entry.get("stale_seconds"),
+            "row_count": entry.get("row_count"),
+            "last_error": entry.get("last_error"),
+        }
+        if entry.get("name") in sql_by_name:
+            item["sql"] = sql_by_name[entry["name"]]
+        queries.append(item)
+    return {"mode": mode, "queries": queries}
+
+
+def _calls(aid: str) -> dict[str, tuple[str, str]]:
+    ref = json.dumps(aid)
+    return {
+        "outline": (
+            f"artifact_read(artifact_id={ref}, offset=<heading offset>)",
+            f"agnes artifact read {aid} --offset N",
+        ),
+        "decisions": (f"artifact_decisions(artifact_id={ref})", f"agnes artifact decision list {aid}"),
+        "comments.open": (
+            f'artifact_comments(artifact_id={ref}, status="open")',
+            f"agnes artifact comments {aid} --status open",
+        ),
+        "comments.recent": (f"artifact_comments(artifact_id={ref})", f"agnes artifact comments {aid}"),
+        "comment.body": (
+            f"artifact_comment_get(artifact_id={ref}, thread_id=<id>)",
+            f"agnes artifact comments {aid} --thread ID",
+        ),
+        "links": (f"artifact_links(artifact_id={ref})", f"agnes artifact connections {aid}"),
+        "versions": (f"artifact_versions(artifact_id={ref})", f"agnes artifact versions {aid}"),
+        "live_data": (f"artifact_data(artifact_id={ref})", f"agnes artifact data {aid}"),
+    }
+
+
+def build(svc: Any, user: Any, pub: dict, level: str, actor: dict, *, max_chars: int = DEFAULT_MAX_CHARS) -> dict:
+    max_chars = max(MIN_MAX_CHARS, min(int(max_chars), MAX_MAX_CHARS))
+    aid = pub["id"]
+    calls = _calls(aid)
+    omitted: list[dict] = []
+
+    def omit(call: str, section: str, count: int, reason: str) -> None:
+        mcp, cli = calls[call]
+        omitted.append({"section": section, "count": count, "reason": reason, "mcp": mcp, "cli": cli})
+
+    versions_all = svc.repo.list_versions(aid)
+    latest = versions_all[0]["number"] if versions_all else None
+    outline_meta, headings = _outline_block(svc, pub)
+
+    decision_rows = svc.decisions.list_decisions(actor=actor, artifact_id=aid)["data"]
+    current = [_decision_item(r) for r in decision_rows if not r.get("superseded")]
+    superseded = len(decision_rows) - len(current)
+
+    listed = svc.list_comments(actor=actor, artifact_id=aid)
+    threads = sorted(listed["data"], key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    open_threads = [_comment_item(svc, pub, r) for r in threads if r.get("status") == "open"]
+    closed = [r for r in threads if r.get("status") != "open"]
+    recent = [_comment_item(svc, pub, r) for r in closed[:MAX_RECENT_COMMENTS]]
+
+    links = links_view.public_links(links_view.visible_links(svc.repo, user, aid))
+    versions = [_version_item(r) for r in versions_all[:MAX_VERSIONS]]
+    live = _live_data_block(pub, level)
+
+    bundle: dict[str, Any] = {
+        "artifact": _artifact_block(svc, pub, latest),
+        "outline": {**outline_meta, "headings": []},
+        "decisions": {"current": [], "superseded_count": superseded},
+        "comments": {"scope": listed.get("scope"), "counts": listed.get("counts"), "open": [], "recent": []},
+        "links": {"related": [], "references": [], "referenced_by": []},
+        "versions": {"total": len(versions_all), "data": []},
+        "live_data": None if live is None else {**live, "queries": []},
+        "omitted": [],
+        "as_of": {"head_version": pub.get("head_version"), "generated_at": datetime.now(UTC).isoformat()},
+        "max_chars": max_chars,
+    }
+
+    plan: list[tuple[str, str, list, str, str]] = [
+        ("outline", "outline.headings", headings, "outline", "headings"),
+        ("decisions", "decisions", current, "decisions", "current"),
+        ("comments.open", "comments.open", open_threads, "comments", "open"),
+        ("links", "links.related", links.get("related") or [], "links", "related"),
+        ("links", "links.references", links.get("references") or [], "links", "references"),
+        ("links", "links.referenced_by", links.get("referenced_by") or [], "links", "referenced_by"),
+        ("versions", "versions", versions, "versions", "data"),
+        ("comments.recent", "comments.recent", recent, "comments", "recent"),
+    ]
+    if live is not None:
+        plan.append(("live_data", "live_data.queries", live["queries"], "live_data", "queries"))
+
+    used = _size(bundle) + _OMITTED_RESERVE
+    exhausted = False
+    for call, section, items, key, slot in plan:
+        kept: list = []
+        for item in items:
+            cost = _size(item) + 1
+            if exhausted or used + cost > max_chars:
+                exhausted = True
+                break
+            kept.append(item)
+            used += cost
+        bundle[key][slot] = kept
+        if len(kept) < len(items):
+            omit(call, section, len(items) - len(kept), "budget")
+
+    if superseded:
+        omit("decisions", "decisions.superseded", superseded, "superseded")
+    if len(closed) > MAX_RECENT_COMMENTS:
+        omit("comments.recent", "comments.recent", len(closed) - MAX_RECENT_COMMENTS, "cap")
+    if len(versions_all) > MAX_VERSIONS:
+        omit("versions", "versions", len(versions_all) - MAX_VERSIONS, "cap")
+    cut_statements = sum(1 for d in bundle["decisions"]["current"] if d["statement_truncated"])
+    if cut_statements:
+        omit("decisions", "decisions.statement", cut_statements, "truncated")
+    cut_bodies = sum(1 for c in bundle["comments"]["open"] + bundle["comments"]["recent"] if c["body_truncated"])
+    if cut_bodies:
+        omit("comment.body", "comments.body", cut_bodies, "truncated")
+    bundle["omitted"] = omitted
+    return bundle

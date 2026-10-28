@@ -4086,6 +4086,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
+| Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
@@ -5204,6 +5205,51 @@ transcript (`web/src/features/chat/ArtifactDock.tsx` and `useArtifactDock.ts`). 
   can repeat author text, and an image URL sends data out without a click.
   Same-origin and `data:` images still render.
 
+### Knowledge bundle
+
+Behind the rollout switch `artifact_knowledge_spaces` (off by default; the
+switch also gates the later "artifacts as knowledge spaces" features). One
+read gives an agent the whole picture of one artifact instead of seven calls:
+`GET /api/artifacts/{id}/knowledge`, MCP `artifact_knowledge`,
+`agnes artifact knowledge <id> [--max-chars N] [--json]`. Assembled in
+`app/artifacts/knowledge.py` from the same service and repository calls the
+single-purpose routes use, so every visibility rule holds unchanged: Reader
+level is enough, comments hidden from the caller by `comments_visible` stay
+hidden (`scope: own`), unreadable linked artifacts are left out, and SQL of
+live data queries is shown to Editors only. No LLM, no new table.
+
+- `artifact` — id, title, status, visibility, `head_mode`, `head_version`,
+  `latest_version` (the newest live version), head summary and keywords,
+  design system, document type and writing style refs, `data_mode`,
+  `updated_at`, reader link.
+- `outline` — the headings of the head version's agent text (the text
+  `artifact_read` returns), each with `level`, `text` and the character
+  `offset` it starts at, so the agent continues with
+  `artifact_read(offset=…)`. Front matter and fenced code are skipped.
+- `decisions` — current (not superseded) decisions, newest first, the
+  statement cut at 500 characters, plus `superseded_count`.
+- `comments` — every open thread and the 20 most recent addressed or
+  dismissed ones, newest first: status, author, version, quote or title, body
+  cut at 500 characters, reply count, link.
+- `links` — `related`, `references`, `referenced_by`, as `artifact_links`.
+- `versions` — the latest 15 live versions with note, author and times.
+- `live_data` — `null` without live data; else the mode and each query's
+  name, description and freshness (`error: audience_exceeded` when the
+  backing account no longer covers the audience).
+- `omitted` — what was cut: `{section, count, reason, mcp, cli}`, the reason
+  being `budget`, `cap`, `truncated` or `superseded`, with the exact call
+  that reads it.
+- `as_of` — `head_version` and `generated_at`.
+
+`max_chars` (5,000-200,000, default 30,000) bounds the JSON. Sections are
+filled in a fixed order (outline, decisions, open comments, links, versions,
+recent comments, live data) after the always-present artifact block; once one
+item does not fit, it and everything after it go to `omitted`. MCP and the
+CLI fence comment text as untrusted (per-call nonce, as `artifact_comments`)
+and add `untrusted` and a `notice`; the budget is measured before fencing.
+Reading the bundle is audited as `artifact.read`. Off: the route answers
+`404 artifact_knowledge_spaces_disabled` and `tools/list` hides the tool.
+
 ### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace
@@ -5270,6 +5316,7 @@ agnes artifact update <id> --html report.html --base-version 3 \
 agnes artifact update <id> --html report.html --base-version 2 --no-require-head   # publish on purpose from an older version
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
+agnes artifact knowledge <id> [--max-chars N] [--json]   # everything about one artifact in one read (switch artifact_knowledge_spaces)
 agnes artifact connections <id>            # related, references, referenced by
 agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin

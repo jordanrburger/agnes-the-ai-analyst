@@ -7485,6 +7485,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "artifact_knowledge_spaces": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_knowledge_spaces", False),
+            "hint": (
+                "Let agents read everything about one artifact in one call: outline, decisions, comments, "
+                "links, versions and live data queries, as the caller may see them. OFF by default. "
+                "Takes effect on the next request."
+            ),
+        },
         "data_app_query_cost": {
             "kind": "bool",
             "default": _flag_default("features", "data_app_query_cost", False),

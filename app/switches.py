@@ -2757,6 +2757,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_knowledge_spaces",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-28",
+        config_keys=("features", "artifact_knowledge_spaces"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifacts as knowledge spaces: an agent reads everything it may see about one artifact in one call, "
+            "the knowledge bundle (`GET /api/artifacts/{id}/knowledge`, MCP `artifact_knowledge`, "
+            "`agnes artifact knowledge`): its metadata, the outline of the current version with character "
+            "offsets, current decisions, open and recent comments, links, latest versions and live data queries, "
+            "within a size budget that lists what it left out and how to read it. Later knowledge-space "
+            "features ship behind the same switch. Off: the route answers `404 "
+            "artifact_knowledge_spaces_disabled` and the MCP tool is hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="usage_visible_to_everyone",
         purpose="rollout",
         issue=5376,

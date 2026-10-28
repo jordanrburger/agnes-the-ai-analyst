@@ -539,6 +539,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
     "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),

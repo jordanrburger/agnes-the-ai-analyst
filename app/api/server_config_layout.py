@@ -3699,6 +3699,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_knowledge_spaces": {
+        "label": "Artifact knowledge for agents",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
+        "queries in one call, limited to what the person it works for may see.",
+        "control": "toggle",
+    },
     "features.usage_visible_to_everyone": {
         "label": "Everyone sees everyone's sessions",
         "area": "access",

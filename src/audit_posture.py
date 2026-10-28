@@ -2598,6 +2598,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
     "GET /api/artifacts/{artifact_id}/links": "artifact.read",
     "GET /api/artifacts/{artifact_id}/context": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/knowledge": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data": "artifact.read",
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
@@ -3441,6 +3442,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
     "artifact_links": "artifact.read",
+    "artifact_knowledge": "artifact.read",
     "artifact_link_add": "artifact.related.add",
     "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
