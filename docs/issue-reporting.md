@@ -523,7 +523,8 @@ Switching the rubric or the switch off changes only reports filed afterwards:
 a report already assigned keeps its responder, and one still waiting is
 released when its job runs and sent as before. A report waiting more than ten
 minutes, because its job was lost or ran out of attempts, gets a new job from
-the `support-sync` worker. A rubric that is off saves even when its
+the `issue-triage-sweep` job, which the scheduler runs every ten minutes while
+the switch is on, with or without a support tracker. A rubric that is off saves even when its
 coordinators group has no active members, so it can always be switched off.
 
 The triage state and every assignment (with its reason, who made it and

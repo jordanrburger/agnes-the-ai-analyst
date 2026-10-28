@@ -2794,7 +2794,7 @@ flowchart LR
   e_wkRuntime -->|"agent_response runs a turn on the live ChatManager [in-process]"| e_gwChatManager
   e_wkRuntime -->|"Claim, failure, duration and running-job metrics [in-process]"| e_apiTelemetry
   e_wkRuntime -->|"Per-job leases such as artifacts-refresh [Redis]"| e_coordination
-  e_wkRuntime -->|"agent_run, agent-job-sweep, support-sync, issue-triage, voice and wallet jobs…"| e_wkProductJobs
+  e_wkRuntime -->|"agent_run, agent-job-sweep, support-sync, issue-triage and its sweep, voice…"| e_wkProductJobs
   e_wkRuntime -->|"Webhook, artifact watch, mention, expiry, agent-job-deliveries and…"| e_wkDeliveries
   e_wkRuntime -->|"push-deliver jobs [in-process]"| e_wkPush
   e_wkPush -->|"One push request per device, signed with an ES256 provider token [HTTPS]"| e_apns

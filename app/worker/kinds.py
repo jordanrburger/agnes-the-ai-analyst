@@ -2284,6 +2284,12 @@ def _run_issue_triage(payload: dict) -> dict:
     return run(payload)
 
 
+def _run_issue_triage_sweep(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import sweep
+
+    return sweep(payload)
+
+
 def _run_session_topic_findings(payload: dict) -> dict:
     from app.worker.kinds_session_topic_findings import run
 
@@ -3644,6 +3650,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="issue-triage-sweep",
+            handler=_run_issue_triage_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

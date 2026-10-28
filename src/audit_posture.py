@@ -3009,6 +3009,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
     "issue-triage": "job.run",
+    "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",

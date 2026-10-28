@@ -72,6 +72,7 @@ CHECK_NAMES = (
     "agent-scope",
     "app-state-backend",
     "support-mirror",
+    "issue-triage",
     "branding",
 )
 
