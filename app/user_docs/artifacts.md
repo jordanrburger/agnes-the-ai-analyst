@@ -1287,6 +1287,22 @@ menu next to the message box has **Artifact**: pick a document you can
 read (or paste its link) and it goes with your next message, as a chip. See
 [Chats, files and sharing](/documentation/chats#attaching-files).
 
+### Everything about an artifact in one read
+
+Where your admin has turned it on, an assistant can read the whole picture of
+one artifact in a single step instead of collecting it piece by piece: its
+details, the outline of the current version, the decisions in force, open
+and recent comments, linked artifacts, the latest versions and the names of
+its live data queries. It sees only what you may see: comments that are
+hidden from you stay hidden, and query SQL is shown only to Editors. When
+there is more than fits, it is told what was left out and how to read it.
+From a terminal:
+
+```bash
+agnes artifact knowledge <id>                 # add --json for the full bundle
+agnes artifact knowledge <id> --max-chars 60000
+```
+
 ## Suggested questions
 
 When readers open an artifact in a chat, an Editor can give them a head
@@ -1353,6 +1369,7 @@ agnes artifact settings <id> --chat-question "What changed since last quarter?" 
     --chat-question "Which region drove the growth?"   # replaces the list, up to 5
 agnes artifact settings <id> --no-chat-questions        # clear them
 agnes artifact links <id>          # the reader link and friends
+agnes artifact knowledge <id>      # everything about one artifact in one read, where turned on
 agnes artifact connections <id>    # related, references, referenced by
 agnes artifact link add <id> <other-id>
 ```

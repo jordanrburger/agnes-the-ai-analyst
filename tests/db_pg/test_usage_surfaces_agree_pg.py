@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 
 from src.llm_pricing import aggregate_cost_usd
 from src.repositories import usage_repo, usage_turns_repo
@@ -305,3 +306,93 @@ def test_a_session_whose_turns_are_partly_recorded_counts_from_its_summary(seede
     assert (body["strip"]["active_days"], body["strip"]["sessions"]) == (3, 1)
     mine = next(r for r in body["leaderboard"]["rows"] if r["is_me"])
     assert mine["tokens"] == 100
+
+
+def _transcript(started: datetime, later: datetime) -> list[dict]:
+    def prompt(k: int, at: datetime) -> dict:
+        return {
+            "type": "user",
+            "uuid": f"p{k}",
+            "timestamp": at.isoformat(),
+            "message": {"role": "user", "content": f"question {k}"},
+        }
+
+    def reply(k: int, at: datetime) -> dict:
+        return {
+            "type": "assistant",
+            "uuid": f"a{k}",
+            "timestamp": at.isoformat(),
+            "message": {"id": f"m{k}", "role": "assistant", "model": MODEL, "usage": {"input_tokens": 10 * k}},
+        }
+
+    return [
+        prompt(1, started),
+        prompt(2, started + timedelta(minutes=1)),
+        reply(1, started + timedelta(minutes=2)),
+        prompt(3, later + timedelta(minutes=1)),
+        reply(2, later + timedelta(minutes=2)),
+    ]
+
+
+@pytest.mark.pg_only
+def test_a_session_started_before_the_period_counts_only_its_prompts_inside_it(seeded_app_both):
+    from app.services.usage_stats import period_start
+    from services.session_processors.usage_lib import compute_summary, turn_usage_rows
+    from src.db_pg import get_engine
+
+    today = period_start(1)
+    lines = _transcript(today - timedelta(days=10, hours=-10), today - timedelta(days=1))
+    session_file = f"{ANALYST_ID}/straddle.jsonl"
+    summary = {
+        **compute_summary(lines, []),
+        "session_file": session_file,
+        "session_id": "s-straddle",
+        "username": ANALYST_EMAIL,
+        "user_id": ANALYST_ID,
+    }
+    rows, unanswered = turn_usage_rows(lines)
+    assert (summary["user_messages"], unanswered) == (3, 0)
+    usage_repo().upsert_summary(summary, processor_version=1)
+    usage_turns_repo().insert_batch(
+        [{**row, "session_file": session_file, "session_id": "s-straddle", "user_id": ANALYST_ID} for row in rows]
+    )
+    older = _summary(f"{ANALYST_ID}/older-writer.jsonl", "s-older", ANALYST_ID, ANALYST_EMAIL, CLI_TOKENS)
+    older.update(started_at=today - timedelta(hours=15), ended_at=today - timedelta(hours=14), user_messages=2)
+    usage_repo().upsert_summary(older, processor_version=1)
+    usage_turns_repo().insert_batch(
+        [
+            {
+                **_turn(older["session_file"], ANALYST_ID, "claude_code", CLI_TOKENS),
+                "occurred_at": today + timedelta(hours=1),
+            }
+        ]
+    )
+
+    client = seeded_app_both["client"]
+    admin = _auth(seeded_app_both["admin_token"])
+
+    def prompts(window: str, days: int) -> tuple:
+        activity = _activity(seeded_app_both, days)["strip"]
+        drill = client.get(f"/api/admin/adoption/users/{ANALYST_ID}/kpis?window={window}", headers=admin).json()
+        kpis = client.get(f"/api/admin/adoption/kpis?window={window}", headers=admin).json()
+        top = client.get(f"/api/admin/adoption/top-users?window={window}", headers=admin).json()["rows"]
+        trend = client.get("/api/admin/adoption/series", headers=admin).json()["days"]
+        mine = client.get(f"/api/admin/adoption/users/{ANALYST_ID}/series", headers=admin).json()["days"]
+        return (
+            activity["prompts"]["total"],
+            sum(d["prompts"] for d in activity["daily"]),
+            drill["prompts"],
+            kpis["prompts"],
+            [r["prompts"] for r in top if r.get("user_id") == ANALYST_ID],
+            sum(d["prompts"] for d in trend[-days:]),
+            sum(d["prompts"] for d in mine[-days:]),
+        )
+
+    want = {("7d", 7): (3, 3, 3, 3, [3], 3, 3), ("30d", 30): (5, 5, 5, 5, [5], 5, 5)}
+    for state in ("filled", "emptied", "rebuilt"):
+        if state == "emptied":
+            with get_engine().begin() as conn:
+                conn.execute(sa.text("DELETE FROM usage_turn_days"))
+        if state == "rebuilt":
+            usage_turns_repo().rebuild_turn_days()
+        assert {key: prompts(*key) for key in want} == want, state

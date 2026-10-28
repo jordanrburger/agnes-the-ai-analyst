@@ -445,6 +445,72 @@ def test_parallel_attempts_on_a_full_sandbox_host_wait_for_a_slot_instead_of_fai
     ]
 
 
+def test_two_evaluations_under_a_per_user_cap_of_one_wait_instead_of_erroring(world, monkeypatch):
+    import asyncio
+
+    from app.chat.check_executor import ChatTurnExecutor
+    from app.chat.manager import ConcurrencyCapHit
+    from app.chat.memory_rules import render_check_session_rules
+    from src.corporate_memory import check_runner
+
+    monkeypatch.setattr(check_runner, "SANDBOX_WAIT_S", 0.05, raising=False)
+    monkeypatch.setattr("app.chat.check_executor._session_cost", lambda chat_id: 0.01)
+    use_check_config(world, monkeypatch, check_parallel_attempts=2)
+    first, second = _create_proposal("BENCH-NEW first."), _create_proposal("BENCH-NEW second.")
+    cap = {"active": 0, "calls": 0, "refused": 0}
+    answers: dict[str, str] = {}
+    held: list[asyncio.Event] = []
+
+    async def one_shot(manager, *, on_session_created, **_):
+        if not held:
+            held.append(asyncio.Event())
+        if cap["active"] >= 1:
+            cap["refused"] += 1
+            if cap["refused"] >= 2:
+                held[0].set()
+            raise ConcurrencyCapHit(
+                "user memory-check-runner@system.local has 1 active sessions; cap = 1", active=1, cap=1
+            )
+        cap["active"] += 1
+        cap["calls"] += 1
+        session_id = f"s{cap['calls']}"
+        try:
+            on_session_created(session_id)
+            session = SimpleNamespace(id=session_id, user_email="memory-check-runner@system.local", agent_id=None)
+            rules = "\n".join((render_check_session_rules(session) or {}).values())
+            answers[session_id] = RIGHT if "BENCH-NEW" in rules else WRONG
+            await asyncio.wait_for(held[0].wait(), timeout=10)
+        finally:
+            cap["active"] -= 1
+        return {"chat_id": session_id, "answer": answers[session_id], "timed_out": False, "error": None}
+
+    async def close(*_, **__):
+        return None
+
+    manager = SimpleNamespace(
+        _repo=SimpleNamespace(
+            list_messages=lambda chat_id: [{"parts": [{"type": "text", "text": answers.get(chat_id, "")}]}]
+        ),
+        kill=close,
+        archive_abandoned_session=lambda chat_id: None,
+    )
+    monkeypatch.setattr("app.chat.check_executor.run_one_shot", one_shot)
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        _run(ChatTurnExecutor(manager, loop))
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=5)
+        loop.close()
+    assert cap["refused"] >= 2
+    for proposal in (first, second):
+        latest = _latest(proposal["id"])
+        assert (latest["status"], latest["reason"]) == ("verified", "verified")
+        assert all(a["status"] in ("passed", "failed") for a in _attempts(latest["id"]))
+
+
 def test_a_proposal_the_budget_stopped_is_checked_once_the_budget_has_room(world):
     proposal = _create_proposal()
     _settled(proposal["id"], "budget_exhausted")

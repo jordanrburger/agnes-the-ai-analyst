@@ -82,8 +82,10 @@ reader link, so pass whatever the user gave you.
 
 ## Rules you never break
 
-- Read before you write: `artifact_get`, `artifact_versions` and
-  `artifact_comments` before commenting or publishing.
+- Read before you write: `artifact_knowledge` when your tool list has it
+  (one call for details, outline, decisions, comments, links and versions),
+  else `artifact_get`, `artifact_versions` and `artifact_comments`, before
+  commenting or publishing.
 - Every new version sends `base_version`, `markdown_source` alongside any
   HTML, a `summary` and a few `keywords` — a version inherits none of these.
   A base that is no longer the latest version is refused (`409
