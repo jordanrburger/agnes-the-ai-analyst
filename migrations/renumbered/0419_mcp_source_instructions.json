@@ -1,7 +1,8 @@
 {
   "apply": [
     "0419_workflow_event_webhooks",
-    "0420_otlp_inbox"
+    "0420_otlp_inbox",
+    "0421_workflow_webhook_trigger"
   ],
-  "stamp": "0421_mcp_source_instructions"
+  "stamp": "0422_mcp_source_instructions"
 }
