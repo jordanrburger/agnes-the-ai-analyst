@@ -4,8 +4,8 @@ The downgrade turns budget reservations of kind phone_call into model_call, the 
 a reservation that pays for a Gemini Live conversation. It is not step, whose unknown reservations the agent-run
 reconciler settles.
 
-Revision ID: 0423_voice_outbound_calls
-Revises: 0422_mcp_source_instructions
+Revision ID: 0425_voice_outbound_calls
+Revises: 0424_workflow_jira_trigger
 Create Date: 2026-10-28
 """
 
@@ -17,8 +17,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0423_voice_outbound_calls"
-down_revision: str | Sequence[str] | None = "0422_mcp_source_instructions"
+revision: str = "0425_voice_outbound_calls"
+down_revision: str | Sequence[str] | None = "0424_workflow_jira_trigger"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
