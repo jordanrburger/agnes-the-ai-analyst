@@ -1,9 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DesignerChat } from './DesignerChat'
 import { versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
 import { SHOW, WF_ID } from './testing/fixtures'
-import { json, renderAt, stubFetch } from './testing/harness'
+import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
 vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
 
@@ -79,5 +79,29 @@ describe('versionLine', () => {
     expect(versionLine({ ...SHOW, active_version: null })).toBe(
       'Version 2 (draft) · no version is active',
     )
+  })
+})
+
+describe('Back to version K', () => {
+  const RESTORE = `/api/workflows/${WF_ID}/versions/1/restore`
+  const withTarget = () => json({ ...SHOW, undo_target: 1 })
+
+  it('asks the server to go back from the head it saw, and says so when someone saved first', async () => {
+    renderAt(`/workflows/${WF_ID}?designer=1`, {
+      [`GET /api/workflows/${WF_ID}`]: withTarget,
+      [`POST ${RESTORE}`]: () => json({ detail: { error: 'stale_revision' } }, 409),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to version 1' }))
+    expect(
+      await screen.findByText('Someone saved a newer version; look at it before going back.'),
+    ).toBeTruthy()
+    expect(await bodyOf('POST', RESTORE)).toEqual({ base_version: 2 })
+    await waitFor(() => expect(requestsTo('POST', RESTORE)).toHaveLength(1))
+  })
+
+  it('is not offered when there is nothing to go back to', async () => {
+    renderAt(`/workflows/${WF_ID}?designer=1`)
+    await screen.findByRole('region', { name: 'Designer chat' })
+    expect(screen.queryByRole('button', { name: /Back to version/ })).toBeNull()
   })
 })
