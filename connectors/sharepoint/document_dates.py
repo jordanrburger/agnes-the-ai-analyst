@@ -3,17 +3,18 @@ from __future__ import annotations
 import re
 from datetime import UTC, date, datetime
 
-_FULL_DATE = re.compile(r"(?<!\d)((?:19|20)\d{2})[-_. ]?(0[1-9]|1[0-2])[-_. ]?(0[1-9]|[12]\d|3[01])(?!\d)")
+_FULL_DATE = re.compile(r"(?<!\d)((?:19|20)\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})(?!\d)")
 _YEAR_MONTH = re.compile(r"(?<!\d)((?:19|20)\d{2})[-_. ]?(0[1-9]|1[0-2])(?!\d)")
 
 
 def _date_in(segment: str) -> date | None:
+    masked = segment
     for match in _FULL_DATE.finditer(segment):
         try:
             return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
         except ValueError:
-            continue
-    match = _YEAR_MONTH.search(segment)
+            masked = masked[: match.start()] + " " * (match.end() - match.start()) + masked[match.end() :]
+    match = _YEAR_MONTH.search(masked)
     if match:
         return date(int(match.group(1)), int(match.group(2)), 1)
     return None

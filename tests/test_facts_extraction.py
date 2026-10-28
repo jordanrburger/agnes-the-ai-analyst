@@ -225,6 +225,7 @@ def test_a_document_date_comes_from_the_nearest_dated_path_segment():
     assert path_date("Clients/Archive - 2023-2025 Projects/plan.md", "plan.md") is None
     assert path_date("Tax/2022 1099s/form.md", "form.md") is None
     assert path_date("Ledger/20240231_close.md", "20240231_close.md") is None
+    assert path_date("Ledger/2026-02-30_report.md", "2026-02-30_report.md") is None
 
 
 def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
@@ -1405,6 +1406,16 @@ def test_batch_poll_s(monkeypatch, config, expected):
 # ---------------------------------------------------------------------------
 # Per-document state — idempotent re-runs
 # ---------------------------------------------------------------------------
+
+
+def test_a_changed_document_date_re_plans_an_unchanged_document():
+    entry = {"status": "done", "extracted_sha": "s1", "model": "m1", "prompt_fingerprint": "f1"}
+    same = dict(entry, document_date="2026-05-01")
+
+    assert is_up_to_date(entry, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-05-01")
+    assert not is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert not is_up_to_date(dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
 
 
 def test_an_unchanged_document_is_up_to_date():
