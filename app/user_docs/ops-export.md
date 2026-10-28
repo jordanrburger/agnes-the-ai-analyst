@@ -66,7 +66,7 @@ agnes admin ops-export token clear
 
 - `status` shows whether the export is on, the Storage host, when it last ran and
   last succeeded, how many runs in a row failed, and the outcome of each table.
-- `run` starts a run now. `--days` re-sends that many days of the daily tables.
+- `run` starts a run now. `--days` re-sends that many days of the daily tables and the recent rows.
 - `token set` stores a new token; `token clear` removes it **and switches the
   export off for good**. Switching the setting off in Instance settings does the
   same. The operator's provisioning never turns an export back on that an

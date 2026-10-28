@@ -3,7 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
@@ -224,16 +224,27 @@ def test_recent_rows_follow_the_export_window_and_widen_with_days(env, monkeypat
             created_at=datetime.now(UTC) - timedelta(days=days_ago),
         ).to_row()
 
+    from src.db_pg import get_engine
+
     monkeypatch.setitem(TABLES, "llm_calls_recent", RECENT_CALLS_TABLE)
-    llm_calls_repo().insert_batch([call(1), call(20)])
+    window_start = datetime.combine(datetime.now(UTC).date() - timedelta(days=6), time.min, tzinfo=UTC)
+    edge = call(1)
+    edge["created_at"] = window_start + timedelta(hours=1)
+    llm_calls_repo().insert_batch([call(1), edge, call(20)])
     assert _provision(env).status_code == 200
 
-    assert runner.tick(force=True)["status"] == "ok"
-    assert len(env.storage.of("import", "llm_calls_recent")[0]["csv"]) - 1 == 1
+    monkeypatch.setenv("PGTZ", "America/New_York")
+    get_engine().dispose()
+    try:
+        assert runner.tick(force=True)["status"] == "ok"
+    finally:
+        monkeypatch.delenv("PGTZ")
+        get_engine().dispose()
+    assert len(env.storage.of("import", "llm_calls_recent")[0]["csv"]) - 1 == 2
     assert env.storage.of("delete", "llm_calls_recent") == []
 
     assert runner.tick(force=True, days=30)["status"] == "ok"
-    assert len(env.storage.of("import", "llm_calls_recent")[1]["csv"]) - 1 == 2
+    assert len(env.storage.of("import", "llm_calls_recent")[1]["csv"]) - 1 == 3
 
 
 @pytest.mark.parametrize(

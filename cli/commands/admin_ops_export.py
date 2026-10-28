@@ -103,7 +103,7 @@ def run(
     """Queue an export run now, ahead of its schedule.
 
     `POST /api/admin/ops-export/runs`. `--days` widens the window re-sent for the
-    daily tables; without it each table's own window applies."""
+    daily tables and the recent rows; without it each table's own window applies."""
     resp = api_post(f"{_BASE}/runs", params={"days": days} if days else None)
     if resp.status_code != 202:
         _fail(resp)

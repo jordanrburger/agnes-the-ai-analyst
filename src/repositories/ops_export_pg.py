@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -170,6 +170,8 @@ class OpsExportPgRepository:
         params: dict[str, Any] = {}
         if since_day is not None and any(c["name"] == since_column for c in columns):
             statement += f" WHERE {quote_ident(since_column)} >= :since_day"
-            params["since_day"] = since_day
+            params["since_day"] = (
+                since_day if since_column == "day" else datetime.combine(since_day, time.min, tzinfo=UTC)
+            )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(statement), params).mappings().all()]
