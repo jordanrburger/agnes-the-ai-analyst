@@ -668,3 +668,24 @@ def test_phone_call_is_refused_inside_a_rework_block(phone_on, monkeypatch):
     raw = _phone_definition()
     raw["do"] = [{"round": {"rework": {"max_repeats": 2, "do": [raw["do"][0]]}}}]
     assert "phone_in_rework" in _codes(raw)
+
+
+def test_the_jira_event_trigger_validates_without_the_jira_actions_switch_and_refuses_a_bad_site_or_project(
+    monkeypatch,
+):
+    monkeypatch.setattr("src.workflows.validator.jira_actions_enabled", lambda: False)
+    event = {"jira": "issue_created", "site": "acme.atlassian.net", "project": "SUP"}
+    good = {**_base(), "trigger": {"event": event}}
+    assert _codes(good) == []
+    assert validate_definition(good).normalized["trigger"] == {"event": event}
+    for bad in (
+        {**event, "site": "acme.example.com"},
+        {**event, "site": "acme.atlassian.net\n"},
+        {**event, "project": "SUP\n"},
+        {**event, "site": "$bindings.site"},
+        {**event, "project": "sup"},
+        {**event, "project": "SUP/Bug"},
+        {**event, "jira": "issue_updated"},
+        {"jira": "issue_created", "site": "acme.atlassian.net"},
+    ):
+        assert _codes({**_base(), "trigger": {"event": bad}}) != [], bad

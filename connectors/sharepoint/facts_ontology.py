@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
+
+NODE_TYPE_SOURCE = "ontology_node_type:"
+
+
+def render_ontology(models: Sequence[Dict[str, Any]]) -> str:
+    """The ontology as the prompt sees it: entity types with their
+    attributes, relationship types with their endpoints, and any guidance
+    the translation folded into ``ai_context``.
+
+    Deliberately a rendering of the STORED document rather than a copy of
+    the producer's ``ontology.yaml``: the document is the owner (see
+    CLAUDE.md, "Semantic layer"), so an ontology edited in the builder
+    changes the next extraction pass without a code change.
+    """
+    lines: List[str] = []
+    for entry in models:
+        model = entry["model"]
+        lines.append(f"# ontology: {model.get('name') or entry.get('name') or 'ontology'}")
+        lines.append("")
+        lines.append("entity types:")
+        for dataset in model.get("datasets") or []:
+            if not isinstance(dataset, dict):
+                continue
+            if not str(dataset.get("source") or "").startswith("ontology_node_type:"):
+                continue
+            name = dataset.get("name")
+            description = (dataset.get("description") or "").strip()
+            lines.append(f"  - {name}" + (f": {description}" if description else ""))
+            attrs = [f.get("name") for f in (dataset.get("fields") or []) if isinstance(f, dict) and f.get("name")]
+            if attrs:
+                lines.append(f"      attrs: {', '.join(str(a) for a in attrs)}")
+        relationships = model.get("relationships") or []
+        if relationships:
+            lines.append("")
+            lines.append("relationship types:")
+            for rel in relationships:
+                if not isinstance(rel, dict):
+                    continue
+                line = f"  - {rel.get('name')}: {rel.get('from', '?')} -> {rel.get('to', '?')}"
+                note = (rel.get("ai_context") or "").strip()
+                if note:
+                    line += f" — {note}"
+                lines.append(line)
+        instructions = ((model.get("ai_context") or {}) if isinstance(model.get("ai_context"), dict) else {}).get(
+            "instructions"
+        )
+        if instructions:
+            lines.append("")
+            lines.append("conventions and rules:")
+            for raw_line in str(instructions).splitlines():
+                lines.append(f"  {raw_line}")
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+def ontology_vocabulary(models: Sequence[Dict[str, Any]]) -> Tuple[Set[str], Set[str]]:
+    node_types: Set[str] = set()
+    edge_types: Set[str] = set()
+    for entry in models:
+        model = entry.get("model") or {}
+        for dataset in model.get("datasets") or []:
+            if isinstance(dataset, dict) and str(dataset.get("source") or "").startswith(NODE_TYPE_SOURCE):
+                node_types.add(str(dataset.get("name")))
+        for rel in model.get("relationships") or []:
+            if not isinstance(rel, dict) or not rel.get("name"):
+                continue
+            edge_types.add(str(rel["name"]))
+            node_types.update(str(rel[end]) for end in ("from", "to") if rel.get(end))
+    return node_types, edge_types
+
+
+def vocabulary_for(report: Any, load_models: Callable[[], List[Dict[str, Any]]]) -> Tuple[Set[str], Set[str]]:
+    cached = getattr(report, "ontology_vocabulary", None)
+    if cached is None:
+        cached = ontology_vocabulary(load_models())
+        report.ontology_vocabulary = cached
+    return cached
+
+
+def _id_type(subject_id: Any) -> str:
+    return str(subject_id or "").split(":", 1)[0]
+
+
+def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int:
+    node_types, edge_types = vocabulary
+    if not node_types:
+        return 0
+    nodes = [n for n in result.nodes if n.get("type") in node_types and _id_type(n.get("id")) in node_types]
+    edges = [
+        e
+        for e in result.edges
+        if e.get("type") in edge_types and _id_type(e.get("src")) in node_types and _id_type(e.get("dst")) in node_types
+    ]
+    dropped = len(result.nodes) - len(nodes) + len(result.edges) - len(edges)
+    result.nodes[:] = nodes
+    result.edges[:] = edges
+    return dropped

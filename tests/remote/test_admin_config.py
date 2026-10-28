@@ -80,6 +80,7 @@ EXCLUDED_FROM_SWEEP = {
     "workflow_phone_calls": "turning it on lets a workflow ring real phone numbers through the Twilio account",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
     "library_xlsm_and_visio": "adds no route; it only widens which file types a Library upload accepts",
+    "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
 }
 
 
