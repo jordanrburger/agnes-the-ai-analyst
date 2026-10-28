@@ -59,11 +59,13 @@ export function useDesignerShell({
       ),
     },
     chatLabel: 'Designer chat',
-    chat: <DesignerChat
+    chat: (
+      <DesignerChat
         artifactId={id}
         onChange={refresh}
         onSaved={(version) => setSaved({ id, version })}
-      />,
+      />
+    ),
     configLabel: 'Diagram',
     configHint: versionLine(show),
     config: (

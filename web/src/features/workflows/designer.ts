@@ -38,7 +38,10 @@ export function isWorkflowSignal(message: Record<string, unknown>, artifactId: s
   )
 }
 
-export function savedVersionOf(message: Record<string, unknown>, artifactId: string): number | null {
+export function savedVersionOf(
+  message: Record<string, unknown>,
+  artifactId: string,
+): number | null {
   if (message.type !== WORKFLOW_SAVED_MESSAGE || message.artifactId !== artifactId) return null
   const version = message.version
   return typeof version === 'number' && Number.isInteger(version) && version > 0 ? version : null
