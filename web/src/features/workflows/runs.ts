@@ -1,5 +1,6 @@
 import { FINISHED_WORD, runStatus, STATUS_WORDS, type StatusTone } from '../../patterns'
 import { durationText } from '../../patterns/moment'
+import { humanize } from './present'
 import type {
   NextSchedule,
   RunActivity,
@@ -81,25 +82,46 @@ export function modeLabel(run: Pick<WorkflowRun, 'mode'>): string {
 export function triggerLabel(kind: string): string {
   switch (kind) {
     case 'manual':
-      return 'Started by hand'
+      return 'By hand'
     case 'schedule':
       return 'Schedule'
+    case 'webhook':
+      return 'Webhook'
     case 'nested':
-      return 'Started by another workflow'
+      return 'Another workflow'
     case 'rerun':
       return 'Run again from a step'
-    case 'webhook':
-      return 'Started by a webhook'
     default:
       return kind
   }
 }
 
+const BRANCH_SEGMENT = /([^/[~]+)(?:~(\d+)|\[(\d+)\])\//g
+
+function repeatWords(branch: string): string[] {
+  const words: string[] = []
+  let rest = branch
+  for (const match of branch.matchAll(BRANCH_SEGMENT)) {
+    if (match[2] !== undefined) words.push(`round ${Number(match[2]) + 1}`)
+    else words.push(`item ${Number(match[3]) + 1}`)
+    rest = rest.replace(match[0], '')
+  }
+  const named = rest.replace(/\/+$/, '')
+  if (named) words.push(`branch ${named}`)
+  return words
+}
+
+export function stepPathText(step: Pick<RunStep, 'step_path' | 'branch'>): string {
+  return `${step.branch}${step.step_path}`
+}
+
 export function stepName(step: Pick<RunStep, 'step_path' | 'branch' | 'iteration'>): string {
-  const parts = [step.step_path]
-  if (step.branch) parts.push(`branch ${step.branch}`)
-  if (step.iteration > 0) parts.push(`round ${step.iteration + 1}`)
-  return parts.join(', ')
+  const words = step.branch
+    ? repeatWords(step.branch)
+    : step.iteration > 0
+      ? [`round ${step.iteration + 1}`]
+      : []
+  return [humanize(step.step_path), ...words].join(' · ')
 }
 
 export function previewOf(value: unknown): string | null {
@@ -175,19 +197,18 @@ export function runElapsed(
 export function startedBy(
   run: Pick<WorkflowRun, 'trigger_kind' | 'initiator_name' | 'initiator_user_id'>,
 ): string {
+  const who = run.initiator_name ?? (run.initiator_user_id ? 'A person' : null)
   switch (run.trigger_kind) {
     case 'schedule':
-      return 'Schedule'
-    case 'nested':
-      return 'Another workflow'
-    case 'rerun':
-      return 'Run again'
     case 'webhook':
-      return 'Webhook'
+    case 'nested':
+      return triggerLabel(run.trigger_kind)
+    case 'rerun':
+      return who ? `${who}, run again` : 'Run again'
+    case 'manual':
+      return who ? `${who}, by hand` : triggerLabel('manual')
     default:
-      return (
-        run.initiator_name ?? (run.initiator_user_id ? 'A person' : triggerLabel(run.trigger_kind))
-      )
+      return who ?? triggerLabel(run.trigger_kind)
   }
 }
 
@@ -236,7 +257,9 @@ const MILESTONES: Record<string, string> = {
 }
 
 export function milestoneText(item: RunActivity): string {
-  const where = item.step_path ? `: ${item.step_path}` : ''
+  const where = item.step_path
+    ? `: ${stepName({ step_path: item.step_path, branch: item.branch ?? '', iteration: 0 })}`
+    : ''
   switch (item.kind) {
     case 'run_finished':
       return `Run ${item.state === 'succeeded' ? FINISHED_WORD.toLowerCase() : runMark({ state: item.state ?? '', cancel_requested_at: null }).label.toLowerCase()}`

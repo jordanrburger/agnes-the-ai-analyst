@@ -2,15 +2,7 @@ import { ActivityList, dateTime, FactList, Note, type Fact, type StatusTone } fr
 import type { ActivityRowItem } from '../../patterns/ActivityList'
 import { SectionCard } from '../../patterns/SectionCard'
 import { STATUS_WORDS } from '../../patterns/statusWords'
-import {
-  budgetText,
-  milestoneText,
-  progressText,
-  runElapsed,
-  runMark,
-  startedBy,
-  stepMark,
-} from './runs'
+import { budgetText, milestoneText, progressText, runElapsed, runMark, stepMark } from './runs'
 import type { RunActivity, RunConsole as RunConsoleData, WorkflowRun } from './types'
 import { useNow } from './useNow'
 
@@ -36,7 +28,6 @@ export function RunConsoleView({ data, run }: { data: RunConsoleData; run: Workf
   const now = useNow()
   const elapsed = runElapsed(run, now)
   const facts: Fact[] = [
-    { label: 'Started by', value: startedBy({ ...run, initiator_name: data.initiator_name }) },
     { label: 'Time', value: elapsed },
     { label: 'Budget', value: budgetText(data.budget) },
     ...Object.entries(data.progress.counts).map(([state, count]) => ({

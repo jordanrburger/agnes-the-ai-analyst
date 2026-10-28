@@ -2568,6 +2568,17 @@
             ],
             "title": "Attempts"
           },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"

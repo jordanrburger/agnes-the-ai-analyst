@@ -37,7 +37,8 @@ import {
   simulatedReceipt,
   stepMark,
   stepName,
-  triggerLabel,
+  stepPathText,
+  startedBy,
 } from './runs'
 import type {
   RunInvocation,
@@ -188,12 +189,19 @@ function PathsFacts({ paths }: { paths: RunPaths }) {
   return <FactList facts={facts} layout="properties" label="What this run covered" />
 }
 
-function runFacts(run: WorkflowRun, onOpen: (id: string) => void): Fact[] {
+function runFacts(
+  run: WorkflowRun,
+  initiatorName: string | null | undefined,
+  onOpen: (id: string) => void,
+): Fact[] {
   const mark = runMark(run)
   return [
     { label: 'Result', value: <StatusMark {...mark} /> },
     ...(runNote(run) ? [{ label: 'What is happening', value: runNote(run) }] : []),
-    { label: 'Started by', value: triggerLabel(run.trigger_kind) },
+    {
+      label: 'Started by',
+      value: startedBy({ ...run, initiator_name: initiatorName ?? run.initiator_name }),
+    },
     { label: 'Started', value: <Timestamp value={run.started_at ?? run.created_at} /> },
     { label: 'Finished', value: run.finished_at ? <Timestamp value={run.finished_at} /> : '—' },
     ...(run.seeded_from_run_id
@@ -405,7 +413,7 @@ export function RunDetail({
       id: step.id,
       summary: (
         <>
-          <span>{stepName(step)}</span> <StatusMark {...mark} quiet />
+          <span title={stepPathText(step)}>{stepName(step)}</span> <StatusMark {...mark} quiet />
           {step.attempts > 0 && ` · Attempt ${step.attempts} of ${step.max_attempts}`}
         </>
       ),
@@ -463,7 +471,11 @@ export function RunDetail({
           </>
         }
       >
-        <FactList facts={runFacts(run, onOpen)} layout="properties" label="About this run" />
+        <FactList
+          facts={runFacts(run, detail.console?.initiator_name, onOpen)}
+          layout="properties"
+          label="About this run"
+        />
       </SectionCard>
       {detail.console && <RunConsoleView data={detail.console} run={run} />}
       {run.mode === 'test' && (

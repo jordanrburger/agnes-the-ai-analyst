@@ -88,6 +88,7 @@ class ActivityOut(BaseModel):
     kind: str
     run_id: str
     step_path: str | None = None
+    branch: str | None = None
     state: str | None = None
     attempts: int | None = None
 

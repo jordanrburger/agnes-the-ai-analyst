@@ -35696,6 +35696,8 @@ export interface components {
             at: string;
             /** Attempts */
             attempts?: number | null;
+            /** Branch */
+            branch?: string | null;
             /** Kind */
             kind: string;
             /** Run Id */
