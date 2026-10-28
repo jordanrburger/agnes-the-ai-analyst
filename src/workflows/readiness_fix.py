@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -163,7 +164,12 @@ def _admin(action: str, link: str | None = SERVER_CONFIG) -> Rule:
     return Rule(action, "admin", link)
 
 
-_LENDER_CONSENT = "{who} has to give consent; the owner can ask them from the workflow's Settings tab"
+_LEND_HOW = (
+    "Agnes does not ask them: share the workflow with them so they can lend it from the Settings tab, "
+    "or ask them to run `agnes workflow consent grant {wf} --connection <connection> --operation <operation>`"
+)
+_LENDER_CONSENT = "{who} has to lend it. " + _LEND_HOW
+_ASK_TO_LEND = "Someone has to lend it. " + _LEND_HOW
 _LENDER_AGENT = _LENDER_CONSENT
 
 DEFAULT_REMEDIES: dict[str, Rule] = {
@@ -206,7 +212,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "artifact_not_allowed": _designer("use an artifact the owner can change"),
     "agent_lender_unknown": _designer("choose an active person as the lender"),
     "agent_loan_missing": Rule(
-        "Ask the lender to lend the agent on the workflow page",
+        _ASK_TO_LEND,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_AGENT,
@@ -215,21 +221,21 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "consent_person_unknown": _designer("name a person who has an account"),
     "consent_person_inactive": _designer("name an active person"),
     "consent_missing": Rule(
-        "Ask the person to agree to lend the connection on the workflow page",
+        _ASK_TO_LEND,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_CONSENT,
         WORKFLOW_SETTINGS,
     ),
     "consent_resources": Rule(
-        "Ask the person to widen their consent on the workflow page",
+        _ASK_TO_LEND,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_CONSENT,
         WORKFLOW_SETTINGS,
     ),
     "consent_outputs": Rule(
-        "Ask the person to allow these values in their consent on the workflow page",
+        _ASK_TO_LEND,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_CONSENT,
@@ -241,7 +247,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "sender_unknown": _designer("name a sender who has an account"),
     "sender_inactive": _designer("name an active sender"),
     "sender_consent_missing": Rule(
-        "Ask the sender to agree to send on the workflow page",
+        _ASK_TO_LEND,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_CONSENT,
@@ -303,8 +309,9 @@ def default_fix(code: str, workflow_id: str, person: str | None = None) -> Fix |
         return None
     encoded = quote(workflow_id, safe="")
     link = rule.link.format(wf=encoded) if rule.link else None
+    wf_arg = shlex.quote(workflow_id)
     if person and rule.person_text:
-        text = rule.person_text.format(who=person)
+        text = rule.person_text.format(who=person, wf=wf_arg)
         if rule.person_text == _LENDER_CONSENT:
             return Fix(text=text, actor="owner", link=link, owner_only=True, others_text=text)
         return Fix(text=text, actor=f"person:{person}")
@@ -320,5 +327,6 @@ def default_fix(code: str, workflow_id: str, person: str | None = None) -> Fix |
     if rule.actor == "admin":
         return admin_fix(rule.text, link)
     if rule.link == WORKFLOW_SETTINGS:
-        return Fix(text=rule.text, actor=rule.actor, link=link, owner_only=True, others_text=rule.text)
+        text = rule.text.format(wf=wf_arg) if "{wf}" in rule.text else rule.text
+        return Fix(text=text, actor=rule.actor, link=link, owner_only=True, others_text=text)
     return Fix(text=rule.text, actor=rule.actor, link=link)
