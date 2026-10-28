@@ -1,7 +1,8 @@
 {
   "apply": [
     "0424_workflow_jira_trigger",
-    "0425_cant_answer_reports"
+    "0425_cant_answer_reports",
+    "0426_voice_outbound_calls"
   ],
-  "stamp": "0426_source_modified_at"
+  "stamp": "0427_source_modified_at"
 }
