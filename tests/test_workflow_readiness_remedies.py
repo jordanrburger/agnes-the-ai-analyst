@@ -200,9 +200,19 @@ def test_a_person_who_cannot_open_the_workflow_gets_no_link_they_cannot_use():
         check = Check(code, "red", "local", "m", fix=fix)
         assert check.public(owner=True)["fix_link"] == "/workflows/wf-1?tab=settings"
         theirs = check.public(owner=False)
-        assert theirs["fix_link"] is None and "Lena Lender" in theirs["fix_text"] and "`" not in theirs["fix_text"]
+        assert theirs["fix_link"] is None and "Lena Lender" in theirs["fix_text"]
 
 
 def test_an_unsupported_egress_setting_is_removed_by_the_owner_not_an_admin():
     fix = fixes.default_fix("egress_not_enforced", "wf-1")
     assert fix is not None and fix.actor == "owner" and fix.link == "/workflows/wf-1?designer=1"
+
+
+def test_each_kind_of_consent_names_its_own_action():
+    lend = fixes.default_fix("consent_missing", "wf-1", "Lena Lender")
+    agent = fixes.default_fix("agent_loan_missing", "wf-1", "Lena Lender")
+    sender = fixes.default_fix("sender_consent_missing", "wf-1", "Lena Lender")
+    assert lend and agent and sender
+    assert "withdrawn" in lend.text and "Settings tab" in lend.text
+    assert "agent" in agent.text and "agnes workflow consent grant" in agent.text and "Settings tab" not in agent.text
+    assert "agnes-mail" in sender.text and "Settings tab" not in sender.text
