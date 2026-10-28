@@ -126,6 +126,18 @@ class Walk:
         if context is not None:
             run_vars: dict[str, Any] = {"id": run["id"], **context, "input": self.info.input_value}
             return Scope(bindings=self.info.binding_values, run=run_vars)
+        snapshot = replay_event_context(self.info.replay_context) if run["parent_run_id"] is not None else None
+        cutoff = parse_time(snapshot["started_at"]) if snapshot else None
+        if snapshot is not None and cutoff is not None:
+            earlier = self.repo.previous_success_at(run["artifact_id"], cutoff, run["root_run_id"])
+            run_vars = {
+                "id": run["id"],
+                "trigger_kind": run["trigger_kind"],
+                "started_at": snapshot["started_at"],
+                "previous_success": earlier.isoformat() if earlier else None,
+                "input": self.info.input_value,
+            }
+            return Scope(bindings=self.info.binding_values, run=run_vars)
         previous = self.repo.previous_success_at(run["artifact_id"], run["started_at"], run["root_run_id"])
         run_vars = {
             "id": run["id"],
@@ -358,11 +370,13 @@ class Walk:
 
     def replay_reported(self, sr: dict[str, Any], source: str) -> set[str]:
         reported: set[str] = set()
+        artifacts = {r["id"]: r["artifact_id"] for r in self.repo.tree(self.root_id)}
         for step in self.repo.steps_for_root(self.root_id):
             decision = step.get("decision") or {}
             output = step.get("output") or {}
             if (
-                step["id"] != sr["id"]
+                artifacts.get(step["run_id"]) == self.run["artifact_id"]
+                and step["id"] != sr["id"]
                 and step["state"] == "succeeded"
                 and decision.get("dry_run")
                 and decision.get("source") == source

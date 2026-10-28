@@ -59,6 +59,7 @@ class RunInfo:
     input_value: Any = None
     start_step: str | None = None
     replay_tree: bool = False
+    replay_context: dict[str, Any] | None = None
     step_bodies: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -316,7 +317,8 @@ class Coordinator:
             step_bodies=bodies,
         )
         root = run if run["parent_run_id"] is None else self.engine.get_run(run["root_run_id"])
-        info.replay_tree = bool(root and root.get("replay_context") is not None)
+        info.replay_context = root.get("replay_context") if root else None
+        info.replay_tree = info.replay_context is not None
         if run["parent_run_id"] is not None:
             marker = self.engine.ensure_step(run["root_run_id"], run["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
             info.input_value = marker["output"]

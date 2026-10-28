@@ -364,7 +364,8 @@ def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[st
     keys = ("id", "run_id", "contract_name", "effect", "state", "payload_hash", "destination_digest", "created_at")
     return {
         "reduced": True,
-        "run": _summary(root) | {"error": None, "initiator_user_id": None},
+        "run": _summary(root)
+        | {"error": None, "initiator_user_id": None, "replayed_from_run_id": None, "replay_context": None},
         "runs": [],
         "steps": [],
         "invocations": [

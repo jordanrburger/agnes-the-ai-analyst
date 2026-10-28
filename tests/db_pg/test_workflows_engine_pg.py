@@ -1396,6 +1396,50 @@ def test_a_replay_sees_events_as_new_after_a_live_run_saw_them_and_a_revoked_ini
     assert co.access_problem({**detached, "trigger_kind": "manual"}) is None
 
 
+def test_a_nested_workflow_in_a_replay_has_its_own_event_ledger_and_the_replayed_event_time(svc):
+    from src.repositories import workflows_repo
+    from src.workflows import service as workflow_service
+
+    child_text = """
+workflow: child-ledger
+goal: "g"
+trigger: {manual: true}
+do:
+  - cseen: {by: $run.input.ids, scope: workflow}
+  - cstart: {by: $run.started_at, scope: workflow}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-ledger
+goal: "g"
+trigger: {{manual: true}}
+do:
+  - pseen: {{by: $run.input.ids, scope: workflow}}
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}", input: {{ids: ["T-1"]}}}}
+"""
+    _, activation = _save(svc, parent_text)
+    source = _root(activation)
+    with workflows_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO workflow_run_inputs (run_id, input) VALUES (:id, CAST(:v AS jsonb))"),
+            {"id": source, "v": '{"ids": ["T-1"]}'},
+        )
+    replay, _ = workflow_service.start_replay_test_run(
+        user={"id": OWNER},
+        activation_id=activation["id"],
+        source_run_id=source,
+        trigger_key="replay:nested:1",
+        budget_cap_usd=None,
+        expected_activation_id=activation["id"],
+    )
+    assert _drive(replay["id"], Scripted()).state == "succeeded"
+    steps = _steps(replay["id"])
+    assert steps["pseen"]["output"]["new"] == ["T-1"]
+    assert steps["cseen"]["output"] == {"keys": ["T-1"], "new": ["T-1"], "unchanged": []}
+    assert steps["cstart"]["output"]["keys"] == [replay["replay_context"]["started_at"]]
+
+
 def test_a_retained_output_never_crosses_to_a_later_attempt(svc):
     from src.repositories import workflow_dispatch_repo, workflow_engine_repo
 
