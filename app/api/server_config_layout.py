@@ -953,7 +953,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "days",
-        "help": "How many days of the daily tables each run re-sends, 1 to 90. Grows by itself after a gap.",
+        "help": "How many days of the daily tables each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
     },
     "ops_export.include_recent": {
         "label": "Include recent rows",

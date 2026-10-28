@@ -87,11 +87,10 @@ def _gate_closed() -> str | None:
 
 def _window_days(table_state: dict[str, Any], now: datetime, cfg: dict[str, Any], override: int | None) -> int:
     last = table_state.get("last_success_at")
-    if not last:
-        catch_up = MAX_WINDOW_DAYS
-    else:
+    catch_up = cfg["window_days"]
+    if last:
         since = (now - datetime.fromisoformat(last)).days + 1
-        catch_up = max(cfg["window_days"], min(MAX_WINDOW_DAYS, since))
+        catch_up = max(catch_up, min(MAX_WINDOW_DAYS, since))
     return catch_up if override is None else min(MAX_WINDOW_DAYS, max(catch_up, override))
 
 
