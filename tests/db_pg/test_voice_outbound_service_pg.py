@@ -247,9 +247,11 @@ def test_an_unknown_cost_is_kept_unknown_and_never_released_as_zero(env):
 
 
 def test_the_same_number_may_be_rung_again_right_away(env):
+    from src.voice.lifecycle import finalize_call
     from src.voice.outbound import place
 
     first = place(request(env, "k1"), env["budget"])
+    assert finalize_call(first["voice_call_id"], "failed", "hangup")
     second = place(request(env, "k2"), env["budget"])
     assert first["id"] != second["id"] and len(env["twilio"].created) == 2
 
