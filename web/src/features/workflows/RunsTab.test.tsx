@@ -8,6 +8,7 @@ import {
   SHOW,
   WF_ID,
 } from './testing/fixtures'
+import { startedBy, stepName } from './runs'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
 vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
@@ -272,5 +273,48 @@ describe('Workflow runs', () => {
       })
       expect(asked()).toBeGreaterThan(settled)
     })
+  })
+})
+
+describe('Workflow run labels', () => {
+  const step = (step_path: string, branch: string, iteration = 0) => ({
+    step_path,
+    branch,
+    iteration,
+  })
+
+  it('names a step in plain words with its repeat context', () => {
+    expect(stepName(step('publish', 'round~0/'))).toBe('Publish · round 1')
+    expect(stepName(step('draft', 'round~1/', 1))).toBe('Draft · round 2')
+    expect(stepName(step('notify', 'loop[2]/', 2))).toBe('Notify · item 3')
+    expect(stepName(step('notify', 'slack/'))).toBe('Notify · branch slack')
+    expect(stepName(step('read', ''))).toBe('Read')
+  })
+
+  it('says who started a run in one phrase', () => {
+    const run = { trigger_kind: 'manual', initiator_name: 'Petr', initiator_user_id: 'u' }
+    expect(startedBy(run)).toBe('Petr, by hand')
+    expect(startedBy({ ...run, trigger_kind: 'schedule' })).toBe('Schedule')
+    expect(startedBy({ ...run, trigger_kind: 'webhook' })).toBe('Webhook')
+    expect(startedBy({ ...run, trigger_kind: 'nested' })).toBe('Another workflow')
+  })
+
+  it('shows a single Started by fact in run detail', async () => {
+    renderAt(RUNS, {
+      [`GET /api/workflow-runs/${RUN_TEST.id}`]: () =>
+        json({
+          ...RUN_TEST_DETAIL,
+          console: {
+            initiator_name: 'Petr',
+            progress: { finished: 0, current: [], counts: {} },
+            activity: [],
+            activity_truncated: false,
+            budget: null,
+          },
+        }),
+    })
+    await openRun(/Test run/)
+    expect(await screen.findAllByText('Started by')).toHaveLength(1)
+    expect(screen.getByText('Petr, by hand')).toBeInTheDocument()
   })
 })
