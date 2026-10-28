@@ -54,7 +54,6 @@ logger = logging.getLogger(__name__)
 #: (``app/chat/runner.py::_AGNES_MCP_SERVER_NAME``). Restated rather than
 #: imported so this module stays importable without the runner's globals.
 AGNES_MCP_SERVER = "agnes"
-FOUNDATION_MCP_SERVER = "agnes-foundation"
 
 #: The server name the kai engine's sandbox registers the host (Agnes) MCP
 #: under (``packages/kai-agent-sandbox/src/tools.ts::HOST_MCP_SERVER_NAME``).

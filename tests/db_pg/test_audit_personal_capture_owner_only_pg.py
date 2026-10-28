@@ -113,7 +113,4 @@ def test_a_standing_instruction_tool_call_writes_no_named_tool_row(seeded_app_bo
             duration_ms=5,
         )
     rows, _ = audit_repo().query(user_id=ANALYST_ID, action="chat.tool_call")
-    assert sorted(r["params"]["tool"] for r in rows) == [
-        "mcp__host__list_tables",
-        "mcp__other__remember_standing_instruction",
-    ]
+    assert [r["params"]["tool"] for r in rows] == ["mcp__host__list_tables"]

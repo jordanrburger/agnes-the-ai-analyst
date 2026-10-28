@@ -38,12 +38,10 @@ def _resolve_user_id(user_email: str) -> str:
     return resolved
 
 
-def _owner_only_tool_names() -> frozenset[str]:
-    from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER
+def _names_owner_only_tool(tool: object) -> bool:
     from src.audit_events import OWNER_ONLY_TOOLS
 
-    servers = (AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER)
-    return frozenset(f"mcp__{server}__{tool}" for server in servers for tool in OWNER_ONLY_TOOLS)
+    return str(tool or "").rsplit("__", 1)[-1] in OWNER_ONLY_TOOLS
 
 
 def write_audit(
@@ -85,7 +83,7 @@ def write_audit(
     DuckDB system connection, silently dropping chat audit rows on
     Postgres-backed instances.
     """
-    if action == "chat.tool_call" and details.get("tool") in _owner_only_tool_names():
+    if action == "chat.tool_call" and _names_owner_only_tool(details.get("tool")):
         return
     try:
         from src.repositories import audit_repo
