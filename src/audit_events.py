@@ -898,6 +898,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Twilio reported a phone call's status change; a finished call was closed and its minutes recorded.",
     ),
+    "voice.twilio.opening": AuditEvent(
+        "voice.twilio.opening",
+        "mutation",
+        "A workflow phone call was answered; what the callee first said was passed on and the call was connected.",
+    ),
     "voice.twilio.extension": AuditEvent(
         "voice.twilio.extension",
         "mutation",
@@ -3692,7 +3697,7 @@ CATALOG: dict[str, AuditEvent] = {
     "workflow.run.test": AuditEvent(
         "workflow.run.test",
         "mutation",
-        "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run.",
+        "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run or replay an earlier run's input.",
     ),
     "workflow.run.form": AuditEvent(
         "workflow.run.form",

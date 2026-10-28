@@ -8,7 +8,7 @@ from typing import Any
 from src.workflows import form as form_rules
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
-from src.workflows.errors import ActivationInactive, SeedNotAllowed, WorkflowError, WorkflowPaused
+from src.workflows.errors import ActivationInactive, ReplayRefused, SeedNotAllowed, WorkflowError, WorkflowPaused
 from src.workflows.rework import steps_in_rework
 
 INTERNAL_STEP_SUFFIXES = (":iter",)
@@ -117,6 +117,8 @@ def start_test_run(
     seed_run_id: str | None = None,
     idempotency_key: str | None = None,
     input_value: Any = None,
+    replay_run_id: str | None = None,
+    expected_activation_id: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo, workflows_repo
     from src.workflows import service as workflow_service
@@ -126,9 +128,26 @@ def start_test_run(
     activation = _active(artifact_id)
     if (from_step is None) != (seed_run_id is None):
         raise RunRefused("invalid_request", "from_step and seed_run_id go together", 422)
-    test_input = _test_input(_active_definition(activation), input_value, seed_run_id is not None)
+    if replay_run_id is not None and seed_run_id is not None:
+        raise RunRefused("invalid_request", "replay_run_id cannot be combined with from_step or seed_run_id", 422)
+    if expected_activation_id is not None and replay_run_id is None:
+        raise RunRefused("invalid_request", "expected_activation_id goes with replay_run_id", 422)
+    if replay_run_id is not None and expected_activation_id is not None and expected_activation_id != activation["id"]:
+        raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
+    test_input = _test_input(
+        _active_definition(activation), input_value, seed_run_id is not None or replay_run_id is not None
+    )
     try:
-        if seed_run_id is None:
+        if replay_run_id is not None:
+            run, created = workflow_service.start_replay_test_run(
+                user=user,
+                activation_id=activation["id"],
+                source_run_id=replay_run_id,
+                trigger_key=f"replay:{replay_run_id}:{idempotency_key or uuid.uuid4().hex}",
+                budget_cap_usd=_budget_cap(activation),
+                expected_activation_id=expected_activation_id,
+            )
+        elif seed_run_id is None:
             run, created = workflow_runs_repo().create_root_run(
                 activation_id=activation["id"],
                 initiator_user_id=caller_user_id,
@@ -163,12 +182,23 @@ def start_test_run(
             )
     except SeedNotAllowed as exc:
         raise RunRefused("seed_not_allowed", exc.message, 403) from exc
+    except ReplayRefused as exc:
+        raise RunRefused(exc.code, exc.message, exc.status) from exc
     except WorkflowPaused as exc:
         raise RunRefused("workflow_paused", exc.message) from exc
     except ActivationInactive as exc:
+        if expected_activation_id is not None and _current_activation_id(artifact_id) != expected_activation_id:
+            raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409) from exc
         raise RunRefused("activation_inactive", exc.message) from exc
     kick_run(run["id"])
     return {**run, "created": created}
+
+
+def _current_activation_id(artifact_id: str) -> str | None:
+    from src.repositories import workflow_activations_repo
+
+    activation = workflow_activations_repo().get_active(artifact_id)
+    return activation["id"] if activation else None
 
 
 def workflow_service_activation(activation_id: str) -> dict[str, Any] | None:
@@ -275,6 +305,9 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "owner_user_id",
         "initiator_user_id",
         "seeded_from_run_id",
+        "parent_run_id",
+        "replayed_from_run_id",
+        "replay_context",
         "error",
         "cancel_requested_at",
         "created_at",
@@ -340,7 +373,8 @@ def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[st
     keys = ("id", "run_id", "contract_name", "effect", "state", "payload_hash", "destination_digest", "created_at")
     return {
         "reduced": True,
-        "run": _summary(root) | {"error": None, "initiator_user_id": None},
+        "run": _summary(root)
+        | {"error": None, "initiator_user_id": None, "replayed_from_run_id": None, "replay_context": None},
         "runs": [],
         "steps": [],
         "invocations": [

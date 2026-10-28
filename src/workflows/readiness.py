@@ -957,7 +957,7 @@ def _consent_checks(
                 path=path,
                 subject=req.person_label,
                 person=req.person_label,
-            )
+                            )
             continue
         wanted = view.destinations_for_connection(definition, req.connection, req.operations)
         scope_resources = match["scope"].get("resources")
@@ -970,7 +970,7 @@ def _consent_checks(
                     path=path,
                     subject=req.person_label,
                     person=req.person_label,
-                )
+                                    )
                 continue
         held_outputs = match["scope"].get("outputs")
         if isinstance(held_outputs, dict):
@@ -988,7 +988,7 @@ def _consent_checks(
                     path=path,
                     subject=req.person_label,
                     person=req.person_label,
-                )
+                                    )
                 continue
         access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
         if not access.ok:

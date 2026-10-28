@@ -395,6 +395,16 @@ Step kinds: `switch` takes the first case whose `when` holds, else `default`; `d
 
 A test run reads live and never writes: a write step gets a simulated receipt (`label: simulated`, payload and destination digests) saved in the step, and no invocation. `from_step` with `seed_run_id` seeds every step before it from the saved run's outputs (same version only); the start step is kept in the run's trigger key. Seeding is checked again on each tick (the starter must still be an Editor).
 
+**Replay.** `replay_run_id` (REST, `agnes workflow test-run --replay RUN`, MCP `workflow_test_run`) starts a test run over an earlier root run's input and event context. It is owner-only like any test run, and the source must be a non-nested run of the same workflow that the caller may open (owner level, its initiator or an active deputy). It cannot be combined with `from_step` or `seed_run_id`. What it does:
+
+- Runs the workflow's current active activation, whatever version the source used. Choosing an older version means activating it first; a test-only run of a non-active version is not offered. `expected_activation_id` (the web client always sends it) makes the start fail with `409 version_changed` when another activation became the active one, so a retry never silently runs another version.
+- Copies `workflow_run_inputs.input` in SQL, and stores a server-built `replay_context` (`trigger_kind`, `started_at`, `previous_success`, `reconstructed`) in the same transaction, under the workflow lock and then a share lock on the source row. `$run.trigger_kind`, `$run.started_at` and `$run.previous_success` read from it; `$run.id` and the time budget stay the new run's. The context is reconstructed at replay time, not captured when the source ran: it differs from the original only when historical runs were deleted, and a source that never started is marked `reconstructed` and uses its creation time. A replay of a replay, or a seeded run of a replay, keeps the original context. A schedule source has no payload, so its replay carries the event context only. `replay_context` is never accepted from a client.
+- A nested workflow run inside a replay reads `$run.started_at` from the replayed event time (its `$run.previous_success` is computed for its own workflow at that time); its `$run.trigger_kind`, `$run.id` and `$run.input` stay its own.
+- Neither reads nor writes the live seen and notified state: a `by` step reports a key as unchanged only when an earlier `by` step of the same workflow in the same replay already reported it, and a read call's `dedupe_by` skip is not applied. Writes stay simulated.
+- Human tasks go to the person testing with fresh due dates, nested workflows resolve their current pins, and step deadlines use execution time.
+- The starter must stay an Editor while it runs (checked on each tick from the run's `replay` trigger kind, so it holds after the source is deleted). Deleting the source keeps the copy of its input.
+- The idempotency key is scoped to the active activation and the source run. A replay is not a webhook delivery: no rate limit, no delivery dedupe, no concurrency cap. Each replay stores a copy of the input, so repeated replays cost storage; they are owner-only.
+
 The executor protocol lives in `src/workflows/engine/executors.py`: `StepExecutor` (agent, human), `ActionExecutor` (plan, send, simulate for `call`), `ApprovalGate`, and a registry. With nothing installed the engine blocks the step instead of guessing; with no approval gate a step that needs approval waits.
 
 Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired), `cancelled`, or stop in `blocked`, `waiting_for_approval` or `outcome_unknown` until someone acts.
@@ -648,7 +658,7 @@ settlement do not read the switch, and a step whose call is in flight still obse
   number, never a literal and never taken from a step), `agent` (a `$bindings.<name>` of kind `agent`: who speaks, its
   voice and caller ID; its instructions are not used, only the brief), `questions` (1 to 5 texts of at most 300
   characters), `brief` (at most 2000 characters) and `language` (`cs` or `en`). The output: `call_id`, `outcome`
-  (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `failed`, `unknown`), `provider_status`, `summary`,
+  (`answered`, `no_answer`, `busy`, `voicemail`, `wrong_person`, `declined`, `failed`, `unknown`), `reason` (only with `declined`: `not_now` or `refused`), `provider_status`, `summary`,
   `quotes` (each `speaker: callee`, `text`, `chunk_id`, `start`, `end`, `label: transcript quote`), `transcript_url`
   (nullable), `duration_s`, `processing_failed` and `placement_uncertain`. The provider status is kept apart from the
   conversational outcome. Everything in the output is untrusted content downstream, like any step output.
@@ -688,12 +698,32 @@ settlement do not read the switch, and a step whose call is in flight still obse
   workflow budget affords, enforced locally and with Twilio `TimeLimit`; the result has two minutes after the call
   ends, then a degraded result (`processing_failed: true`) is published. The `voice-call-sweep` job covers a missing
   SID, queued, ringing, active, hang-up pending and result pending calls.
-- Opening and scope: the opening is fixed and played by the telephone system itself (a TwiML `<Say>` in the call's
-  language, before the media stream starts), so no brief and no model can skip it; the model is told it was already
-  played. It says the caller is an AI assistant calling on behalf of the workflow owner and that a written transcript
-  is kept (no audio is recorded). The approved payload holds that exact text; the owner and agent names in it, and
-  the duration and cost limits, are pinned at the first plan of the step so a rename or a config change while the
-  approval is pending does not change the approved payload.
+- Opening and scope: the callee speaks first. The TwiML submitted with the call is a speech `<Gather>` (3 seconds,
+  `actionOnEmptyResult`) whose absolute https action is `/api/voice/twilio/outbound/opening?oc=<correlation>`. Twilio
+  signs that request like the status callback; the handler also checks the correlation, the dialled and caller
+  numbers, the direction and the account, and quarantines anything else with a hang-up answer. The answer is TwiML
+  played by the telephone system itself, so no brief and no model can skip it: "Haló, slyšíte mě?" / "Hello, can you
+  hear me?" only when `SpeechResult` is empty, then the approved disclosure, then a second speech `<Gather>` (4
+  seconds) whose action is the same route with `stage=answer`. The first words are stored server-side under the
+  correlation (same TTL as the stream token), so a Twilio retry of either stage is answered identically. The answer
+  stage returns `<Connect><Stream>` with the stream token (stored under the correlation at placement) and the
+  parameters `heard` (first words), `answer` (the reply to the check question) and `silent`; each is cleaned
+  (control characters removed, angle brackets escaped, 200 characters at most) and stored once as a callee line of the
+  transcript, and the model gets one text turn with them as untrusted data: a yes continues with the first question, a
+  no or refusal ends the call politely, an empty answer leaves the silence recovery to repeat once. The disclosure says the caller is an AI assistant calling on behalf of the workflow owner, that a
+  written transcript is kept (no audio is recorded), and ends with the check question "Is now a good time for a short
+  call?". The approved payload holds that exact text, the effective voice (agent override, else `voice.default_voice`)
+  and its grammatical gender; the model instruction receives the stored text, never a re-rendering. Czech wording
+  follows the gender in `src/voice/gender.py` (female "asistentka", male "asistent", any other voice "systém"); the
+  `<Say>` voice stays `Google.cs-CZ-Wavenet-B` because Twilio has no male Czech voice. The owner and agent names, the
+  voice, and the duration and cost limits are pinned at the first plan of the step so a rename or a config change
+  while the approval is pending does not change the approved payload. The model gets no generation-triggering opening
+  turn: it listens. If nobody answers the check question, the session says one short repeat after about 6 seconds
+  and a goodbye after about 8 more, then ends the call (`ended` / `silence`). A payload without a pinned voice (an
+  approval made before this behaviour) keeps the earlier flow: the disclosure ends with "I have a few questions for
+  you" and the model starts with the first question.
+  A person who says it is not a good time or refuses gets the outcome `declined` (reason `not_now` or `refused`; the summary is a fixed line in the call's language),
+  a completed attempt: no redial, no invented answers. Silence or a hang-up alone is never `declined`.
   The system instruction forbids payments, codes, PINs, transaction authorisation, binding commitments and
   substantive voicemail messages. The brief and questions are delimited data.
 - A call that finished but left no callee speech in the transcript is `unknown` with `processing_failed`, never

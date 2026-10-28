@@ -270,3 +270,24 @@ def test_a_phone_is_a_disclosure_destination_that_needs_an_acknowledgement(phone
     ]
     monkeypatch.setattr(disclosure, "pinned_definition", lambda c: (result.normalized, acknowledged))
     disclosure.enforce(ctx, contract, destinations)
+
+
+def test_the_voice_pinned_at_planning_decides_gender_and_disclosure_whatever_the_settings_become_later():
+    pins = {"owner_name": "Jana", "agent_name": "Scout", "limits": {}, "voice_name": "Kore"}
+    content = phone.voice_content(pins, "cs", "Scout", "Jana")
+    assert content["voice_gender"] == "female" and "asistentka" in content["disclosure"]
+    assert content["disclosure"].endswith("Hodí se vám teď krátce mluvit?")
+    male = phone.voice_content({**pins, "voice_name": "Puck"}, "cs", "Scout", "Jana")
+    assert male["voice_gender"] == "male" and digest_of(male) != digest_of(content)
+    assert phone.voice_content({"owner_name": "Jana"}, "cs", "Scout", "Jana") == {}
+
+
+def test_pins_stored_at_the_first_plan_win_over_a_changed_voice_setting(monkeypatch):
+    stored = {"owner_name": "Jana", "voice_name": "Kore"}
+    repo = SimpleNamespace(get_step=lambda step_run_id: {"decision": {"phone_pins": stored}})
+    monkeypatch.setattr("src.repositories.workflow_engine_repo", lambda: repo)
+
+    def changed():
+        raise AssertionError("the live voice must not be read again")
+
+    assert phone.pinned(make_ctx(), changed) == stored

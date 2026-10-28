@@ -37,7 +37,15 @@ import {
   searchParams,
   type RunFilters,
 } from './runsFilter'
-import { budgetText, runElapsed, scheduleNote, runMark, startedBy, summaryFacts } from './runs'
+import {
+  budgetText,
+  modeLabel,
+  runElapsed,
+  scheduleNote,
+  runMark,
+  startedBy,
+  summaryFacts,
+} from './runs'
 import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
 
 function scheduleValue(schedule: NextSchedule) {
@@ -151,6 +159,16 @@ export function RunsTab({
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
 
+  const replay = useMutation({
+    mutationFn: (runId: string) => client.startReplay(id, runId, show.active_activation_id),
+    onSuccess: async (run) => {
+      toast.success('Replay started as a test run')
+      await queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+      setSelected(run.id)
+    },
+    onError: (error: unknown) => toast.error(workflowError(error)),
+  })
+
   if (selected) {
     return (
       <RunDetail
@@ -209,6 +227,18 @@ export function RunsTab({
       when: dateTime(run.started_at ?? run.created_at),
       outcome: mark.label,
       onOpen: () => setSelected(run.id),
+      ...(canStart && show.active_activation_id
+        ? {
+            menu: [
+              {
+                label: 'Replay as test run',
+                disabled: replay.isPending,
+                onSelect: () => replay.mutate(run.id),
+              },
+            ],
+            menuLabel: `More for ${modeLabel(run)}, ${startedBy(run)}`,
+          }
+        : {}),
     }
   })
 
@@ -216,7 +246,9 @@ export function RunsTab({
     <SectionCard
       id="workflow-runs"
       title="Runs"
-      description="Live runs act with the owner’s authority. A test run reads for real and only pretends to write."
+      description={`Live runs act with the owner’s authority. A test run reads for real and only pretends to write.${
+        canStart ? ' A replay runs the active version over an earlier run’s input.' : ''
+      }`}
       actions={
         <>
           {!neverRan && (

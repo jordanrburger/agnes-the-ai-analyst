@@ -163,8 +163,36 @@ def _admin(action: str, link: str | None = SERVER_CONFIG) -> Rule:
     return Rule(action, "admin", link)
 
 
-_LENDER_CONSENT = "{who} has to give consent; the owner can ask them from the workflow's Settings tab"
-_LENDER_AGENT = _LENDER_CONSENT
+_LENDER_CONSENT = (
+    "{who} has to lend the connection for everything this workflow asks for. Agnes does not ask them: share the "
+    "workflow with {who} so they can lend it from the Settings tab; a narrower consent they already gave is "
+    "withdrawn there first and then lent again"
+)
+_ASK_TO_LEND = (
+    "Someone has to lend the connection for everything this workflow asks for. Agnes does not ask them: share the "
+    "workflow with them so they can lend it from the Settings tab; a narrower consent is withdrawn there first"
+)
+_LENDER_AGENT = (
+    "{who} has to lend their agent to this workflow with the command agnes workflow consent grant, the agent as "
+    "the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above. Agnes "
+    "does not ask them"
+)
+_ASK_AGENT = (
+    "The agent's owner has to lend it to this workflow with the command agnes workflow consent grant, the agent as "
+    "the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above. Agnes "
+    "does not ask them"
+)
+_SENDER_CONSENT = (
+    "{who} has to approve sending email as them with the command agnes workflow consent grant --connection "
+    "agnes-mail --operation email.send, giving the recipients, digest, fingerprint and version this check lists. "
+    "Agnes does not ask them"
+)
+_ASK_SENDER = (
+    "The sender has to approve sending email as them with the command agnes workflow consent grant --connection "
+    "agnes-mail --operation email.send, giving the recipients, digest, fingerprint and version this check lists. "
+    "Agnes does not ask them"
+)
+_OWNER_RELAYED = (_LENDER_CONSENT, _LENDER_AGENT, _SENDER_CONSENT)
 
 DEFAULT_REMEDIES: dict[str, Rule] = {
     "not_a_workflow": Rule(REPORT, "none"),
@@ -206,7 +234,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "artifact_not_allowed": _designer("use an artifact the owner can change"),
     "agent_lender_unknown": _designer("choose an active person as the lender"),
     "agent_loan_missing": Rule(
-        "Ask the lender to lend the agent on the workflow page",
+        _ASK_AGENT,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_AGENT,
@@ -215,21 +243,21 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "consent_person_unknown": _designer("name a person who has an account"),
     "consent_person_inactive": _designer("name an active person"),
     "consent_missing": Rule(
-        "Ask the person to agree to lend the connection on the workflow page",
+        _ASK_TO_LEND,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_CONSENT,
         WORKFLOW_SETTINGS,
     ),
     "consent_resources": Rule(
-        "Ask the person to widen their consent on the workflow page",
+        _ASK_TO_LEND,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_CONSENT,
         WORKFLOW_SETTINGS,
     ),
     "consent_outputs": Rule(
-        "Ask the person to allow these values in their consent on the workflow page",
+        _ASK_TO_LEND,
         "owner",
         WORKFLOW_SETTINGS,
         _LENDER_CONSENT,
@@ -241,10 +269,10 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "sender_unknown": _designer("name a sender who has an account"),
     "sender_inactive": _designer("name an active sender"),
     "sender_consent_missing": Rule(
-        "Ask the sender to agree to send on the workflow page",
+        _ASK_SENDER,
         "owner",
         WORKFLOW_SETTINGS,
-        _LENDER_CONSENT,
+        _SENDER_CONSENT,
         WORKFLOW_SETTINGS,
     ),
     "phone_agent_unknown": _designer("choose an agent that exists"),
@@ -290,14 +318,23 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
 }
 
 
-ADMIN_ALSO: dict[str, tuple[str, str]] = {"agent_other_owner": ("turn on shared agents", SERVER_CONFIG)}
+ADMIN_ALSO: dict[str, tuple[str, str]] = {
+    "agent_other_owner": (
+        "turn on shared agents so the agent's owner can lend it through the owner binding",
+        SERVER_CONFIG,
+    )
+}
 
 
 def designer_link(workflow_id: str) -> str:
     return DESIGNER.format(wf=quote(workflow_id, safe=""))
 
 
-def default_fix(code: str, workflow_id: str, person: str | None = None) -> Fix | None:
+def default_fix(
+    code: str,
+    workflow_id: str,
+    person: str | None = None,
+) -> Fix | None:
     rule = DEFAULT_REMEDIES.get(code)
     if rule is None:
         return None
@@ -305,7 +342,7 @@ def default_fix(code: str, workflow_id: str, person: str | None = None) -> Fix |
     link = rule.link.format(wf=encoded) if rule.link else None
     if person and rule.person_text:
         text = rule.person_text.format(who=person)
-        if rule.person_text == _LENDER_CONSENT:
+        if rule.person_text in _OWNER_RELAYED:
             return Fix(text=text, actor="owner", link=link, owner_only=True, others_text=text)
         return Fix(text=text, actor=f"person:{person}")
     if code in ADMIN_ALSO:

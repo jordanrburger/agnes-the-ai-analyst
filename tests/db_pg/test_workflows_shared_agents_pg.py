@@ -576,7 +576,6 @@ def test_a_lender_who_does_not_exist_is_replaced_by_the_owner(world, shared):  #
     check = next(c for c in readiness(aid, 1, prober=Prober()).checks if c.code == "agent_lender_unknown")
     shown = check.public(admin=False, owner=True)
     assert shown["fix_actor"] == "owner" and shown["fix_link"] == f"/workflows/{aid}?designer=1"
-    assert "ghost" not in shown["fix_text"]
 
 
 def test_an_agent_of_someone_else_is_swapped_by_the_owner_and_an_admin_may_switch_sharing_on(world, shared):  # noqa: F811
@@ -584,6 +583,7 @@ def test_an_agent_of_someone_else_is_swapped_by_the_owner_and_an_admin_may_switc
     _lender_agent("analyst", "wfa-analyst")
     aid = _save_raw(world, _lent_definition(approver=False, step_agent=True))
     check = next(c for c in readiness(aid, 1, prober=Prober()).checks if c.code == "agent_other_owner")
-    assert "belongs to the workflow owner" in check.public(admin=False)["fix_text"]
+    plain = check.public(admin=False)
+    assert plain["fix_actor"] == "owner" and plain["fix_link"] == f"/workflows/{aid}?designer=1"
     admin = check.public(admin=True)
-    assert "turn on shared agents" in admin["fix_text"] and admin["fix_link"] == "/admin/server-config"
+    assert admin["fix_link"] == "/admin/server-config" and admin["fix_text"] != plain["fix_text"]

@@ -381,10 +381,21 @@ def test_a_lender_who_is_only_a_reader_sees_just_the_action_they_may_settle_and_
     client, tokens = api
     artifact_id, root, notify, read, _ = _unknown(svc)
     _lend(notify, artifact_id)
+    from src.repositories import workflows_repo
+
+    with workflows_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE workflow_runs SET mode = 'test', replayed_from_run_id = id, "
+                'replay_context = CAST(\'{"trigger_kind": "webhook"}\' AS jsonb) WHERE id = :id'
+            ),
+            {"id": root},
+        )
     seen = client.get(f"/api/workflow-runs/{root}", headers=tokens[LENDER])
     assert seen.status_code == 200, seen.text
     body = seen.json()
     assert body["reduced"] is True
+    assert body["run"]["replayed_from_run_id"] is None and body["run"]["replay_context"] is None
     assert body["steps"] == [] and body["runs"] == [] and body["paths"] == {}
     assert not body.get("console")
     assert "initiator_name" not in str(body)

@@ -264,9 +264,10 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
     }
     by_code = {c.code: c for c in run.checks if c.status == "red"}
     template = by_code["template_unmapped"]
-    assert "pick an available sandbox template" in template.public(admin=False)["fix_text"]
+    plain = template.public(admin=False)
+    assert "'big'" not in plain["fix_text"] and plain["fix_link"] == "/workflows/a?designer=1"
     shown = template.public(admin=True)
-    assert "add an image mapping for 'big'" in shown["fix_text"] and shown["fix_link"] == "/admin/server-config"
+    assert "'big'" in shown["fix_text"] and shown["fix_link"] == "/admin/server-config"
     egress = by_code["egress_not_enforced"].public(admin=False)
     assert egress["fix_actor"] == "owner" and egress["fix_link"] == "/workflows/a?designer=1"
     assert by_code["network_not_enforced"].public(admin=True)["fix_actor"] == "admin"
@@ -1593,29 +1594,32 @@ def test_each_mutating_gap_names_its_remedy_and_only_an_admin_gets_the_link(worl
     _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
     check = mutating()
     assert check.public(admin=True)["fix_link"] == "/admin/mcp-tools/t-slack/grants"
-    assert "mutating grant" in check.public(admin=True)["fix_text"]
     assert "'Notify'" in check.message and "slack.post_message" in check.message and "wfa-owner" in check.message
     plain = check.public(admin=False)
-    assert plain["fix_link"] is None and plain["fix_text"].startswith("Ask an admin to ")
+    assert plain["fix_link"] is None and plain["fix_text"] != check.public(admin=True)["fix_text"]
+    texts = {"no_mutating_grant": check.public(admin=True)["fix_text"]}
     _sql(world, "UPDATE tool_grants SET allow_mutating = TRUE WHERE tool_id = 't-slack'")
 
     _sql(world, "UPDATE tool_registry SET enabled = FALSE WHERE tool_id = 't-slack'")
     shown = mutating().public(admin=True)
-    assert shown["fix_link"] == "/admin/mcp-sources/src-slack" and shown["fix_text"].startswith("Enable ")
+    assert shown["fix_link"] == "/admin/mcp-sources/src-slack"
+    texts["disabled"] = shown["fix_text"]
     _sql(world, "UPDATE tool_registry SET enabled = TRUE, mode = 'materialize' WHERE tool_id = 't-slack'")
-    assert "passthrough mode" in mutating().public(admin=True)["fix_text"]
+    texts["not_passthrough"] = mutating().public(admin=True)["fix_text"]
     _sql(world, "UPDATE tool_registry SET mode = 'passthrough' WHERE tool_id = 't-slack'")
     _sql(
         world,
         "INSERT INTO tool_registry (tool_id, source_id, original_name, exposed_name, mode, mutating) "
         "VALUES ('t-twin', 'src-slack', 'slack_send_message', 'twin', 'passthrough', TRUE)",
     )
-    assert "duplicate" in mutating().public(admin=True)["fix_text"]
+    texts["duplicate"] = mutating().public(admin=True)["fix_text"]
     _sql(world, "DELETE FROM tool_registry WHERE tool_id = 't-twin'")
     _sql(world, "DELETE FROM tool_grants WHERE tool_id = 't-slack'")
     _sql(world, "DELETE FROM tool_registry WHERE tool_id = 't-slack'")
     shown = mutating().public(admin=True)
-    assert shown["fix_text"].startswith("Register ") and shown["fix_link"] == "/admin/mcp-sources/src-slack"
+    assert shown["fix_link"] == "/admin/mcp-sources/src-slack"
+    texts["not_registered"] = shown["fix_text"]
+    assert len(set(texts.values())) == 5
 
 
 def test_two_steps_that_share_one_failure_are_both_named(world):
@@ -1641,7 +1645,7 @@ def test_a_missing_account_connection_names_who_must_connect(world):
     assert owner["fix_actor"] == "owner" and owner["fix_link"] == "/connections/src-slack"
     deputy = next(c for c in report.public(viewer_id=DEPUTY)["checks"] if c["code"] == "connection_not_connected")
     assert deputy["fix_actor"] == "owner" and deputy["fix_link"] is None
-    assert deputy["fix_text"] == "The owner wfa-owner has to connect their slack account"
+    assert deputy["fix_actor"] == "owner" and "wfa-owner" in deputy["fix_text"]
 
 
 def test_an_unconfigured_connection_is_not_the_same_as_an_inconclusive_check(world, monkeypatch):
@@ -1650,7 +1654,6 @@ def test_an_unconfigured_connection_is_not_the_same_as_an_inconclusive_check(wor
     missing = _check(readiness(aid, 1, prober=Prober()), "connection_not_configured").public(admin=False)
     assert missing["fix_actor"] == "admin" and missing["fix_link"] is None
     assert missing["steps"] == [{"id": "read", "label": "Read"}]
-    assert missing["fix_text"].startswith("Ask an admin to ")
     _sql(world, "UPDATE mcp_sources SET name = 'Linear' WHERE id = 'src-linear'")
 
     async def hangs(source, user_id):
@@ -1659,7 +1662,7 @@ def test_an_unconfigured_connection_is_not_the_same_as_an_inconclusive_check(wor
     monkeypatch.setattr(readiness_mod, "PROBE_TIMEOUT_S", 0.1)
     report = readiness(aid, 1, prober=hangs)
     inconclusive = _check(report, "connection_unknown").public(admin=False)
-    assert inconclusive["fix_actor"] == "owner" and "Check connections" in inconclusive["fix_text"]
+    assert inconclusive["fix_actor"] == "owner" and inconclusive["fix_link"] is None
     assert report.probe_scope == "live"
     assert readiness(aid, 1, probe=False, prober=Prober()).probe_scope == "local"
 
@@ -1680,4 +1683,4 @@ def test_an_unacknowledged_disclosure_is_counted_apart_from_blocking_checks(worl
     report = readiness(aid, 1, prober=Prober())
     assert (report.blocking_count, report.to_confirm_count) == (1, 1)
     pending = _check(report, "disclosure_unacknowledged").public(admin=False)
-    assert pending["fix_actor"] == "owner" and pending["fix_text"] == "Confirm this in the activation dialog"
+    assert pending["fix_actor"] == "owner" and pending["fix_link"] is None
