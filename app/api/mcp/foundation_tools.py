@@ -1742,13 +1742,14 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_deputy_set",
         "workflow_deputy_remove",
         "workflow_handover",
+        "workflow_runs_summary",
     }
 )
 
 WORKFLOW_RUN_START_TOOL_NAMES: frozenset[str] = frozenset({"workflow_run", "workflow_test_run"})
 
 WORKFLOW_RUN_VIEW_TOOL_NAMES: frozenset[str] = frozenset(
-    {"workflow_cancel_run", "workflow_reconcile", "workflow_runs", "workflow_runs_summary", "workflow_run_show"}
+    {"workflow_cancel_run", "workflow_reconcile", "workflow_runs", "workflow_run_show"}
 )
 
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(

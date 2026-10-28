@@ -173,7 +173,7 @@ def test_the_route_gate_reads_the_switch_at_call_time(state_backend, seeded_app_
 
 
 @pytest.mark.pg_only
-def test_the_runs_summary_is_for_editors_validates_its_window_and_reads_with_the_switch_off(
+def test_the_runs_summary_is_for_editors_validates_its_window_and_is_gone_with_the_switch_off(
     state_backend, seeded_app_both, switch
 ):
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
@@ -211,7 +211,9 @@ def test_the_runs_summary_is_for_editors_validates_its_window_and_reads_with_the
     assert derived["until"].startswith("2026-10-01T00:00:00") and derived["since"].startswith("2026-09-01T00:00:00")
 
     switch["on"] = False
-    assert c.get(path, headers=owner).status_code == 200
+    off = c.get(path, headers=owner)
+    assert (off.status_code, off.json()["detail"]["error"]) == (404, "feature_disabled")
+    assert c.get(f"/api/workflows/{wf['artifact_id']}/runs", headers=owner).status_code == 200
 
 
 @pytest.mark.pg_only

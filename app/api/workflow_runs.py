@@ -351,7 +351,12 @@ def list_runs(
         },
     },
 )
-def runs_summary(artifact_id: str, flt: RunFilter = Depends(), ctx: Any = Depends(_require_manage)) -> dict:
+def runs_summary(
+    artifact_id: str,
+    flt: RunFilter = Depends(),
+    ctx: Any = Depends(_require_manage),
+    _enabled: None = Depends(require_workflows_enabled),
+) -> dict:
     """Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included."""
     _user, pub, _level = ctx
     since, until = flt.resolve(default_window=True)
