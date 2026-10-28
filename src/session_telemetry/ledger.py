@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src import repositories
-from src.repositories.telemetry_health_pg import HISTOGRAM_BUCKETS
+from src.repositories.telemetry_health_pg import HISTOGRAM_BUCKETS, PROCESSING_OUTCOMES
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,6 @@ OUTCOMES = (
     "unauthorized",
     "unknown_signal",
     "unsupported_media_type",
-    "processed",
     "failed",
 )
 REFUSED_OUTCOMES = ("busy", "db_unavailable", "client_gone_lost", "too_large", "undecodable")
@@ -142,7 +141,11 @@ def record_outcome(signal: str | None, outcome: str, timings: RequestTimings | N
             if timings.ingest_ms is not None:
                 cell.ingest_ms_sum = cell.ingest_ms_max = timings.ingest_ms
                 cell.ingest_histogram[bisect_left(BUCKET_UPPER_MS, timings.ingest_ms)] = 1
-        key = (_minute(time.time()), normalise_signal(signal), outcome if outcome in OUTCOMES else "failed")
+        key = (
+            _minute(time.time()),
+            normalise_signal(signal),
+            outcome if outcome in OUTCOMES or outcome in PROCESSING_OUTCOMES else "failed",
+        )
         with _lock:
             existing = _cells.get(key)
             if existing is not None:

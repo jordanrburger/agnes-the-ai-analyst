@@ -2477,6 +2477,15 @@ FIELDS: dict[str, _Field] = {
         "agnes update.",
         "control": "toggle",
     },
+    "features.otlp_store_first": {
+        "label": "Store telemetry before processing it",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
+        "database never makes Agnes refuse or lose a batch. Off by default.",
+        "control": "toggle",
+    },
     "features.quiet_telemetry": {
         "label": "Flag people whose telemetry went quiet",
         "area": "privacy",

@@ -42,6 +42,14 @@ def test_ingest_status_text(monkeypatch):
         "unassigned_sessions": 2,
         "claimed_sessions": 1,
         "identities": {"total": 4, "unassigned": 2},
+        "store_first": True,
+        "inbox": {
+            "pending_rows": 5,
+            "pending_bytes": 2048,
+            "oldest_pending_at": "2026-10-27T08:00:00Z",
+            "oldest_pending_age_seconds": 12.4,
+            "failed": {"undecodable": 2},
+        },
     }
     monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
     r = runner.invoke(app, ["admin", "telemetry", "ingest-status"])
@@ -50,6 +58,8 @@ def test_ingest_status_text(monkeypatch):
     assert "last batch: never" in out
     assert "sessions: 7 (3 in 24 h), unassigned 2, claimed 1" in out
     assert "identities: 4 (2 unassigned)" in out
+    assert "telemetry inbox: 5 pending (2048 bytes), oldest waiting 12 s" in out
+    assert "telemetry inbox failed: undecodable 2" in out
 
 
 def test_identities_passes_filters(monkeypatch):

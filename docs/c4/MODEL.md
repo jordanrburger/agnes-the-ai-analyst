@@ -1596,7 +1596,7 @@ Activity timeline and facets, telemetry export, ask (text to SQL) and prune, usa
 
 *Component · Python*
 
-Ingests Claude Code and Codex OTLP logs and traces from analyst machines into client_sessions and backs the admin sessions browser: listing, bounded transcript search, purge of transcripts and derived rows, the conversation-export record builder and validation of telemetry text-to-SQL.
+Ingests Claude Code and Codex OTLP logs and traces from analyst machines into client_sessions (with the otlp_store_first switch on, the request only stores the batch in the telemetry inbox and the worker's ingest lane does the ingest) and backs the admin sessions browser: listing, bounded transcript search, purge of transcripts and derived rows, the conversation-export record builder and validation of telemetry text-to-SQL.
 
 - Uses:
   - → `apiSessionPipeline` Session pipeline — Usage projection and telemetry merge [in-process]
@@ -2238,7 +2238,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
 
 *Component · Python*
 
-Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh lease_token per claim), heartbeat at a third of the lease, reap expired leases and drain on shutdown; a stale slot's late write is rejected by its lease_token. Lanes are heavy, light, agent and extraction, chosen with AGNES_WORKER_LANES; a process that runs extraction also starts an implicit interactive lane for sharepoint-folder-reindex. register_all_kinds holds the handlers for about 50 job kinds; agent_response and agent_run register only where a live ChatManager exists.
+Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh lease_token per claim), heartbeat at a third of the lease, reap expired leases and drain on shutdown; a stale slot's late write is rejected by its lease_token. Lanes are heavy, light, agent, ingest and extraction, chosen with AGNES_WORKER_LANES (the ingest lane runs no jobs: its slots drain the telemetry inbox of OTLP batches stored by the receiver); a process that runs extraction also starts an implicit interactive lane for sharepoint-folder-reindex. register_all_kinds holds the handlers for about 50 job kinds; agent_response and agent_run register only where a live ChatManager exists.
 
 - Uses:
   - → `apiSharepointAccess` SharePoint read scope — Marks SharePoint-origin files and rechecks folder reindex caller access [in-process]

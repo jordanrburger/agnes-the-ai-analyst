@@ -14,11 +14,13 @@ from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
     client_sessions_repo,
+    otlp_inbox_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
 from src.service_accounts import HUMAN_KIND
+from src.session_telemetry.inbox import store_first_enabled
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-ingest"])
 
@@ -37,6 +39,15 @@ class IdentityCounts(BaseModel):
     unassigned: int
 
 
+class InboxStatus(BaseModel):
+    pending_rows: int
+    pending_bytes: int
+    oldest_pending_at: datetime | None
+    newest_pending_at: datetime | None
+    oldest_pending_age_seconds: float | None
+    failed: dict[str, int]
+
+
 class IngestStatusResponse(BaseModel):
     last_received_at: datetime | None
     sessions: SessionCounts
@@ -45,6 +56,8 @@ class IngestStatusResponse(BaseModel):
     claimed_sessions: int
     identities: IdentityCounts
     duplicate_summaries: int
+    store_first: bool
+    inbox: InboxStatus
 
 
 class ClientIdentityRow(BaseModel):
@@ -115,8 +128,12 @@ def require_quiet_telemetry(user: dict = Depends(get_current_user)) -> None:
 
 @router.get("/ingest", response_model=IngestStatusResponse)
 def ingest_status(admin: dict = Depends(require_admin)) -> dict:
-    """Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities."""
+    """Session telemetry ingest: last batch, session and batch counts, unassigned and claimed sessions, identities, and the inbox of batches stored but not yet processed."""
     status = client_sessions_repo().ingest_status()
+    status["store_first"] = store_first_enabled()
+    status["inbox"] = otlp_inbox_repo().status()
+    arrivals = [at for at in (status["last_received_at"], status["inbox"]["newest_pending_at"]) if at is not None]
+    status["last_received_at"] = max(arrivals) if arrivals else None
     log_safe(user_id=admin["id"], action="telemetry.ingest_status.read", resource="telemetry:ingest", params={})
     return status
 

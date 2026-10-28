@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0420_workflow_webhook_trigger"
-down_revision: str | Sequence[str] | None = "0419_workflow_event_webhooks"
+revision: str = "0421_workflow_webhook_trigger"
+down_revision: str | Sequence[str] | None = "0420_otlp_inbox"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
