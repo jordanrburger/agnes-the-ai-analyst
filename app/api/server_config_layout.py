@@ -4283,6 +4283,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
         "place, a laptop or a run in Agnes, may take it over.",
     },
+    "features.knowledge_repository_capture": {
+        "label": "Deliver notes drawn from repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Delivers personal notes drawn from a person's repository only to their own private conversations "
+        "on their default agent or an agent they own. Needs repository hosting and chat user memory. Off by default.",
+        "control": "toggle",
+    },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
         "area": "server",
