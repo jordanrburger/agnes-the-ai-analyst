@@ -26,6 +26,7 @@ import type {
   WorkflowReadiness,
   WorkflowReconcile,
   WorkflowReconcileOutcome,
+  WorkflowRestored,
   WorkflowShow,
 } from './types'
 
@@ -79,6 +80,13 @@ export function workflowsApi(api: ApiClient) {
               ...(acknowledged.length > 0 ? { acknowledged } : {}),
             },
           },
+        }),
+      ),
+    restore: (id: string, version: number, base: number): Promise<WorkflowRestored> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/versions/{version}/restore', {
+          params: { path: { artifact_id: id, version } },
+          body: { base_version: base },
         }),
       ),
     activate: (id: string, version: number, acknowledged: string[]): Promise<WorkflowActivation> =>

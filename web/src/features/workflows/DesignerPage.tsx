@@ -6,6 +6,7 @@ import { BuilderShell } from '../../patterns/BuilderShell'
 import type { StatusTone } from '../../patterns/statusWords'
 import { DesignerChat } from './DesignerChat'
 import { DiagramTab } from './DiagramTab'
+import { UndoControl } from './UndoControl'
 import { headVersion, versionLine } from './designer'
 import { ALL_OF, SHOW_KEY } from './keys'
 import type { WorkflowShow } from './types'
@@ -61,6 +62,7 @@ export function DesignerPage({
               <Note tone="neutral">Version {saved} saved</Note>
             </div>
           )}
+          <UndoControl api={api} show={show} />
           <DiagramTab show={show} api={api} panel />
         </div>
       }
