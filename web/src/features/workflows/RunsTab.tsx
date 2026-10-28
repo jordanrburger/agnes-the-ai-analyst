@@ -37,7 +37,15 @@ import {
   searchParams,
   type RunFilters,
 } from './runsFilter'
-import { budgetText, runElapsed, scheduleNote, runMark, startedBy, summaryFacts } from './runs'
+import {
+  budgetText,
+  modeLabel,
+  runElapsed,
+  scheduleNote,
+  runMark,
+  startedBy,
+  summaryFacts,
+} from './runs'
 import type { NextSchedule, WorkflowRun, WorkflowShow } from './types'
 
 function scheduleValue(schedule: NextSchedule) {
