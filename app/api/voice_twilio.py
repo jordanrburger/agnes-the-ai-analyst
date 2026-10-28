@@ -747,10 +747,10 @@ async def twilio_status(request: Request) -> Response:
     return Response(status_code=204)
 
 
-def _handle_opening(correlation: str | None, params: dict[str, str]) -> str:
+def _handle_opening(correlation: str | None, params: dict[str, str], stage: str = "") -> str:
     from src.voice.outbound import on_opening
 
-    return on_opening(correlation or "", params)
+    return on_opening(correlation or "", params, stage)
 
 
 def _known_correlation(correlation: str) -> bool:
@@ -789,7 +789,9 @@ async def twilio_outbound_opening(request: Request) -> Response:
         await _quarantine_rejected(request, signed)
         return signed
     params, _ = signed
-    twiml = await asyncio.to_thread(_handle_opening, request.query_params.get("oc"), params)
+    twiml = await asyncio.to_thread(
+        _handle_opening, request.query_params.get("oc"), params, request.query_params.get("stage") or ""
+    )
     return TwiMLResponse(content=twiml)
 
 
@@ -858,12 +860,16 @@ def _ringing_phone_call(call_id: str, call_sid: str) -> dict | None:
     return call
 
 
-def _opening_facts(message: dict) -> tuple[str, bool]:
+def _opening_facts(message: dict) -> tuple[str, str, bool]:
     raw_start = message.get("start")
     start: dict[str, Any] = raw_start if isinstance(raw_start, dict) else {}
     raw_custom = start.get("customParameters")
     custom: dict[str, Any] = raw_custom if isinstance(raw_custom, dict) else {}
-    return str(custom.get("heard") or "")[:OPENING_HEARD_MAX_CHARS], str(custom.get("silent") or "") == "true"
+    return (
+        str(custom.get("heard") or "")[:OPENING_HEARD_MAX_CHARS],
+        str(custom.get("answer") or "")[:OPENING_HEARD_MAX_CHARS],
+        str(custom.get("silent") or "") == "true",
+    )
 
 
 def _start_fields(message: dict) -> tuple[str, str, str, str]:
@@ -929,6 +935,8 @@ async def twilio_media_stream(ws: WebSocket) -> None:
         await ws.close(code=4403, reason=refusal)
         return
     transport = TwilioTransport(ws, stream_sid, call_id=str(call["id"]), call_sid=call_sid)
-    heard, silent = _opening_facts(start) if not claims["call_sid"] else ("", False)
-    session = VoiceSession(call, transport, make_provider(), process_id=lease_owner(), heard=heard, silent=silent)
+    heard, answer, silent = _opening_facts(start) if not claims["call_sid"] else ("", "", False)
+    session = VoiceSession(
+        call, transport, make_provider(), process_id=lease_owner(), heard=heard, answer=answer, silent=silent
+    )
     await session.run()

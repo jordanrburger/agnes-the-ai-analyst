@@ -9,6 +9,7 @@ from typing import Any
 
 from src.audit_helpers import log_safe
 from src.voice.config import outbound_config
+from src.voice.outbound_prompt import language_of
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,10 @@ OUTCOMES = ("answered", "no_answer", "busy", "voicemail", "wrong_person", "decli
 CONVERSATION_OUTCOMES = ("answered", "voicemail", "wrong_person", "declined", "no_answer")
 DECLINE_REASONS = ("not_now", "refused")
 SILENCE_REASON = "silence"
+DECLINE_SUMMARIES = {
+    "cs": {"not_now": "Volaný teď nemohl mluvit.", "declined": "Volaný hovor odmítl."},
+    "en": {"not_now": "The person could not talk now.", "declined": "The person declined the call."},
+}
 PROVIDER_OUTCOMES = {
     "busy": "busy",
     "no-answer": "no_answer",
@@ -255,7 +260,9 @@ def build_result(row: dict[str, Any], voice: dict[str, Any] | None, chunks: list
     if outcome == "declined":
         reason = str(verdict.get("decline_reason") or "")
         result["reason"] = reason if reason in DECLINE_REASONS else None
-        result["summary"] = f"The person declined ({reason})." if result["reason"] else "The person declined."
+        result["summary"] = DECLINE_SUMMARIES[language_of(str(row.get("language") or "en"))][
+            "not_now" if result["reason"] == "not_now" else "declined"
+        ]
     return result
 
 

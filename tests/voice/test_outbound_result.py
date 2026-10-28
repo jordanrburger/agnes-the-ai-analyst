@@ -135,7 +135,7 @@ def test_a_clear_refusal_is_a_declined_result_with_its_reason_and_no_invented_an
     _verdict(monkeypatch, conversation_outcome="declined", decline_reason="not_now", summary="", quotes=[])
     result = build_result(row(), None, CHUNKS)
     assert result["outcome"] == "declined" and result["reason"] == "not_now"
-    assert result["summary"] == "The person declined (not_now)." and result["quotes"] == []
+    assert result["summary"] == "The person could not talk now." and result["quotes"] == []
 
 
 def test_a_declined_result_drops_the_models_summary_and_keeps_only_verbatim_callee_quotes(monkeypatch):
@@ -147,7 +147,7 @@ def test_a_declined_result_drops_the_models_summary_and_keeps_only_verbatim_call
         quotes=[{"chunk": 0, "text": "We open at eight."}, {"chunk": 0, "text": "Delivery is Friday."}],
     )
     result = build_result(row(), None, CHUNKS)
-    assert result["summary"] == "The person declined (refused)."
+    assert result["summary"] == "The person declined the call."
     assert [q["text"] for q in result["quotes"]] == ["We open at eight."]
 
 
@@ -161,6 +161,7 @@ def test_words_captured_before_the_stream_are_stored_once_and_make_a_refusal_dec
     monkeypatch.setattr(session_module, "append_transcript", lambda *a, **k: stored.append(a))
     s = VoiceSession.__new__(VoiceSession)
     s._heard = "Nechci s vámi mluvit."
+    s._answer = ""
     s.call_id = "c1"
     s._seq = 0
     asyncio.run(s._persist_opening_heard())
@@ -173,6 +174,21 @@ def test_words_captured_before_the_stream_are_stored_once_and_make_a_refusal_dec
     s._heard = "  "
     asyncio.run(s._persist_opening_heard())
     assert len(stored) == 1
+
+
+@pytest.mark.parametrize(
+    ("language", "reason", "expected"),
+    [
+        ("cs", "not_now", "Volaný teď nemohl mluvit."),
+        ("cs", "refused", "Volaný hovor odmítl."),
+        ("en", "not_now", "The person could not talk now."),
+        ("en", "refused", "The person declined the call."),
+    ],
+)
+def test_the_decline_summary_is_a_fixed_line_in_the_language_of_the_call(monkeypatch, language, reason, expected):
+    _verdict(monkeypatch, conversation_outcome="declined", decline_reason=reason, summary="x", quotes=[])
+    result = build_result(row(language=language), None, CHUNKS)
+    assert result["summary"] == expected and result["reason"] == reason
 
 
 def test_a_decline_with_an_unknown_reason_keeps_the_outcome_and_drops_the_reason(monkeypatch):

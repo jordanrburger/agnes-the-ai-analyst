@@ -693,10 +693,14 @@ settlement do not read the switch, and a step whose call is in flight still obse
   signs that request like the status callback; the handler also checks the correlation, the dialled and caller
   numbers, the direction and the account, and quarantines anything else with a hang-up answer. The answer is TwiML
   played by the telephone system itself, so no brief and no model can skip it: "Haló, slyšíte mě?" / "Hello, can you
-  hear me?" only when `SpeechResult` is empty, then the approved disclosure, then `<Connect><Stream>` with the stream
-  token (stored under the correlation at placement; a repeated request returns the same answer and changes nothing)
-  and the parameters `heard` (the words, control characters removed, angle brackets escaped, 200 characters at most)
-  and `silent`. The disclosure says the caller is an AI assistant calling on behalf of the workflow owner, that a
+  hear me?" only when `SpeechResult` is empty, then the approved disclosure, then a second speech `<Gather>` (4
+  seconds) whose action is the same route with `stage=answer`. The first words are stored server-side under the
+  correlation (same TTL as the stream token), so a Twilio retry of either stage is answered identically. The answer
+  stage returns `<Connect><Stream>` with the stream token (stored under the correlation at placement) and the
+  parameters `heard` (first words), `answer` (the reply to the check question) and `silent`; each is cleaned
+  (control characters removed, angle brackets escaped, 200 characters at most) and stored once as a callee line of the
+  transcript, and the model gets one text turn with them as untrusted data: a yes continues with the first question, a
+  no or refusal ends the call politely, an empty answer leaves the silence recovery to repeat once. The disclosure says the caller is an AI assistant calling on behalf of the workflow owner, that a
   written transcript is kept (no audio is recorded), and ends with the check question "Is now a good time for a short
   call?". The approved payload holds that exact text, the effective voice (agent override, else `voice.default_voice`)
   and its grammatical gender; the model instruction receives the stored text, never a re-rendering. Czech wording
@@ -708,7 +712,7 @@ settlement do not read the switch, and a step whose call is in flight still obse
   and a goodbye after about 8 more, then ends the call (`ended` / `silence`). A payload without a pinned voice (an
   approval made before this behaviour) keeps the earlier flow: the disclosure ends with "I have a few questions for
   you" and the model starts with the first question.
-  A person who says it is not a good time or refuses gets the outcome `declined` (reason `not_now` or `refused`),
+  A person who says it is not a good time or refuses gets the outcome `declined` (reason `not_now` or `refused`; the summary is a fixed line in the call's language),
   a completed attempt: no redial, no invented answers. Silence or a hang-up alone is never `declined`.
   The system instruction forbids payments, codes, PINs, transaction authorisation, binding commitments and
   substantive voicemail messages. The brief and questions are delimited data.

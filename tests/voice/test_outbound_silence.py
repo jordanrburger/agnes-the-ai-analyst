@@ -115,3 +115,18 @@ def test_a_callee_who_answers_after_the_repeat_is_not_hung_up_on(harness):
     harness.session._hanging_up = False
     asyncio.run(scenario())
     assert len(harness.sent) == 1 and harness.session.outcome is None
+
+
+def test_what_the_person_said_before_the_stream_reaches_the_model_and_an_answer_ends_the_silence_watch(monkeypatch):
+    h = Harness(monkeypatch)
+    s = h.session
+    s._heard, s._answer = "Nechci mluvit", ""
+    asyncio.run(s._announce_opening_facts())
+    assert len(h.sent) == 1 and "Nechci mluvit" in h.sent[0] and "refusal" in h.sent[0]
+    assert s._caller_heard is False
+    s._heard, s._answer = "", "Ne, nemám čas"
+    asyncio.run(s._announce_opening_facts())
+    assert "Ne, nemám čas" in h.sent[1] and "if it is a no" in h.sent[1].lower() and s._caller_heard is True
+    s._heard, s._answer = "", ""
+    asyncio.run(s._announce_opening_facts())
+    assert len(h.sent) == 2

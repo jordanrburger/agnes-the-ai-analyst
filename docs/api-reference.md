@@ -10726,7 +10726,8 @@ check → `204`. A terminal `CallStatus` closes the call.
 approved workflow phone call (`phone.call`, behind `workflow_phone_calls`),
 same signature check over the action URL including its `oc` correlation, plus
 the correlation, dialled and caller numbers, direction and account of the
-call; anything else gets a hang-up answer and is quarantined. It carries what
+call; anything else gets a hang-up answer and is quarantined. It has two stages: the first answers with the
+opening and a second speech Gather, the second (`stage=answer`) connects the stream. It carries what
 the callee said first (`SpeechResult`) and answers with TwiML: the approved
 disclosure (preceded by "Hello, can you hear me?" when nobody spoke) and the
 call stream with the cleaned, capped words as a stream parameter. A repeated

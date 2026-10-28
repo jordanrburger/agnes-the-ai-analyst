@@ -28,6 +28,7 @@ from src.voice.twilio import (
     TwilioUncertain,
     twiml_listen_first,
     twiml_say_hangup,
+    twiml_say_then_listen,
     twiml_say_then_stream,
 )
 
@@ -38,6 +39,8 @@ STREAM_PATH = "/api/voice/twilio/stream"
 OPENING_PATH = "/api/voice/twilio/outbound/opening"
 STREAM_KEY_PREFIX = "voice-stream:"
 OPENING_KEY_PREFIX = "voice-opening:"
+HEARD_KEY_PREFIX = "voice-heard:"
+ANSWER_STAGE = "answer"
 STREAM_TOKEN_TTL_SECONDS = 180
 RINGING_TIMEOUT_S = 30
 QUEUE_WAIT_S = 60
@@ -650,7 +653,23 @@ def on_status(correlation: str, params: dict[str, str]) -> str:
 OPENING_DEAD_STATES = ("ended", "result_pending", "done", "failed", "cancelled")
 
 
-def on_opening(correlation: str, params: dict[str, str]) -> str:
+def _kv() -> Any:
+    from app.coordination.factory import coordination
+
+    return coordination()
+
+
+def _stored_heard(correlation: str, fresh: str) -> str:
+    kv = _kv()
+    key = f"{HEARD_KEY_PREFIX}{correlation}"
+    stored = kv.kv_get(key)
+    if stored is not None:
+        return str(json.loads(stored).get("heard", ""))
+    kv.kv_set(key, json.dumps({"heard": fresh}), ttl_s=STREAM_TOKEN_TTL_SECONDS)
+    return fresh
+
+
+def on_opening(correlation: str, params: dict[str, str], stage: str = "") -> str:
     row = _verified_row(correlation, params)
     language = language_of(str((row or {}).get("language") or "en"))
     refusal = twiml_say_hangup(apology_text(language), _say_language(language))
@@ -660,22 +679,32 @@ def on_opening(correlation: str, params: dict[str, str]) -> str:
         quarantine("opening_not_live", params)
         return refusal
     try:
-        from app.coordination.factory import coordination
-
-        token = coordination().kv_get(f"{OPENING_KEY_PREFIX}{correlation}")
+        token = _kv().kv_get(f"{OPENING_KEY_PREFIX}{correlation}")
     except Exception:
         logger.warning("outbound call %s: the opening token could not be read", row["id"], exc_info=True)
         token = None
     if not token:
         quarantine("opening_token_missing", params)
         return refusal
-    heard = clean_heard(str(params.get("SpeechResult", "")))
+    spoken_now = clean_heard(str(params.get("SpeechResult", "")))
+    try:
+        if stage == ANSWER_STAGE:
+            heard, answer = _stored_heard(correlation, ""), spoken_now
+        else:
+            heard, answer = _stored_heard(correlation, spoken_now), ""
+    except Exception:
+        logger.warning("outbound call %s: the opening words could not be kept", row["id"], exc_info=True)
+        quarantine("opening_state_unavailable", params)
+        return refusal
     silent = not heard
-    spoken = (HELLO_PROBE[language], disclosure_of(row)) if silent else (disclosure_of(row),)
+    if stage != ANSWER_STAGE:
+        spoken = (HELLO_PROBE[language], disclosure_of(row)) if silent else (disclosure_of(row),)
+        action = f"{public_base()}{OPENING_PATH}?oc={correlation}&stage={ANSWER_STAGE}"
+        return twiml_say_then_listen(spoken, action, _say_language(language))
     return twiml_say_then_stream(
-        spoken,
+        (),
         _ws_base(public_base()) + STREAM_PATH,
-        {"token": token, "heard": heard, "silent": "true" if silent else "false"},
+        {"token": token, "heard": heard, "answer": answer, "silent": "true" if silent else "false"},
         apology_text(language),
         _say_language(language),
     )

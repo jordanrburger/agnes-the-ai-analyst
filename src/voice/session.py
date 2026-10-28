@@ -19,7 +19,7 @@ from src.voice.lifecycle import (
     renew_lease,
     take_stop_request,
 )
-from src.voice.outbound_prompt import silence_goodbye_turn, silence_repeat_turn
+from src.voice.outbound_prompt import opening_facts_turn, silence_goodbye_turn, silence_repeat_turn
 from src.voice.prompt import (
     apology_text,
     compose_voice_instruction,
@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 UPLINK_QUEUE_MAX = 50
 OPENING_HEARD_MARK = "(said before the call was connected)"
+OPENING_ANSWER_MARK = "(answer to the opening question, said before the call was connected)"
 DEFAULT_CONNECT_TIMEOUT_S = 5.0
 
 
@@ -170,10 +171,12 @@ class VoiceSession:
         *,
         process_id: str,
         heard: str = "",
+        answer: str = "",
         silent: bool = False,
     ) -> None:
         self.call = call
         self._heard = heard
+        self._answer = answer
         self._silent = silent
         self.call_id = str(call["id"])
         self.transport = transport
@@ -276,6 +279,8 @@ class VoiceSession:
         self._listens_first = await asyncio.to_thread(self._outbound_listens_first)
         if not self._listens_first:
             await self._session.send_text_turn(await asyncio.to_thread(self._opening_turn))
+        else:
+            await self._announce_opening_facts()
         steps = [self._send_uplink, self._pump_events, self._keep_lease, self._watch_clock]
         if self._listens_first:
             steps.append(self._watch_silence)
@@ -608,17 +613,25 @@ class VoiceSession:
             await asyncio.sleep(self.TICK_S)
 
     async def _persist_opening_heard(self) -> None:
-        heard = self._heard.strip()
-        if not heard:
-            return
-        seq = self._seq
-        self._seq += 1
-        try:
-            await asyncio.to_thread(append_transcript, self.call_id, seq, "caller", f"{OPENING_HEARD_MARK} {heard}")
-        except Exception:
-            logger.warning(
-                "voice call %s: the words heard before the stream were not stored", self.call_id, exc_info=True
-            )
+        for mark, text in ((OPENING_HEARD_MARK, self._heard), (OPENING_ANSWER_MARK, self._answer)):
+            words = text.strip()
+            if not words:
+                continue
+            seq = self._seq
+            self._seq += 1
+            try:
+                await asyncio.to_thread(append_transcript, self.call_id, seq, "caller", f"{mark} {words}")
+            except Exception:
+                logger.warning(
+                    "voice call %s: the words heard before the stream were not stored", self.call_id, exc_info=True
+                )
+
+    async def _announce_opening_facts(self) -> None:
+        if self._answer.strip():
+            self._caller_heard = True
+        facts_turn = opening_facts_turn(self.language, self._heard, self._answer)
+        if facts_turn is not None:
+            await self._text_turn(facts_turn)
 
     def _silence_over(self) -> bool:
         return self._caller_heard or self._done.is_set()

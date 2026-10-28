@@ -162,10 +162,13 @@ def twiml_say_then_stream(
 GATHER_SPEECH_TIMEOUT_S = 3
 
 
-def twiml_listen_first(action: str, language: str) -> str:
+ANSWER_SPEECH_TIMEOUT_S = 4
+
+
+def _gather_speech(action: str, language: str, timeout_s: int) -> str:
     attrs = {
         "input": "speech",
-        "timeout": str(GATHER_SPEECH_TIMEOUT_S),
+        "timeout": str(timeout_s),
         "speechTimeout": "auto",
         "language": language,
         "actionOnEmptyResult": "true",
@@ -173,7 +176,18 @@ def twiml_listen_first(action: str, language: str) -> str:
         "action": action,
     }
     rendered = " ".join(f"{name}={quoteattr(value)}" for name, value in attrs.items())
-    return f'<?xml version="1.0" encoding="UTF-8"?><Response><Gather {rendered}/></Response>'
+    return f"<Gather {rendered}/>"
+
+
+def twiml_listen_first(action: str, language: str) -> str:
+    gather = _gather_speech(action, language, GATHER_SPEECH_TIMEOUT_S)
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response>{gather}</Response>'
+
+
+def twiml_say_then_listen(spoken: tuple[str, ...], action: str, language: str) -> str:
+    says = "".join(_say(text, language) for text in spoken)
+    gather = _gather_speech(action, language, ANSWER_SPEECH_TIMEOUT_S)
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response>{says}{gather}</Response>'
 
 
 class TwilioClient:

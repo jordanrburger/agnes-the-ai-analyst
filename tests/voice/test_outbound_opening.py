@@ -57,7 +57,10 @@ def opening(monkeypatch):
     monkeypatch.setattr(outbound, "public_base", lambda: "https://agnes.example")
     monkeypatch.setattr("src.voice.config.twilio_credentials", lambda: (ACCOUNT, "secret"))
     monkeypatch.setattr(
-        "app.coordination.factory.coordination", lambda: SimpleNamespace(kv_get=lambda key: state.kv.get(key))
+        "app.coordination.factory.coordination",
+        lambda: SimpleNamespace(
+            kv_get=lambda key: state.kv.get(key), kv_set=lambda key, value, ttl_s: state.kv.setdefault(key, value)
+        ),
     )
     return state
 
@@ -112,26 +115,50 @@ def test_a_call_that_is_already_over_or_not_listen_first_gets_no_stream(opening)
     assert opening.quarantined == ["opening_not_live", "opening_not_live"]
 
 
-def test_silence_gets_the_probe_then_the_disclosure_and_a_silent_stream(opening):
+def test_silence_gets_the_probe_the_disclosure_and_a_second_signed_listen(opening):
     twiml = outbound.on_opening(CORRELATION, params())
     assert says(twiml)[:2] == ["Haló, slyšíte mě?", DISCLOSURE]
-    assert stream_params(twiml) == {"token": "tok", "heard": "", "silent": "true"}
-    assert parse(twiml).find("Connect/Stream").get("url") == "wss://agnes.example/api/voice/twilio/stream"
+    assert [c.tag for c in parse(twiml)] == ["Say", "Say", "Gather"]
+    gather = parse(twiml).find("Gather")
+    assert gather.get("action") == f"https://agnes.example{outbound.OPENING_PATH}?oc={CORRELATION}&stage=answer"
+    assert (
+        gather.get("input") == "speech" and gather.get("timeout") == "4" and gather.get("actionOnEmptyResult") == "true"
+    )
+    assert parse(twiml).find("Connect") is None
 
 
-def test_a_spoken_introduction_gets_only_the_disclosure_and_is_defanged_and_capped(opening):
+def test_the_answer_stage_connects_the_stream_with_both_utterances_cleaned_and_capped(opening):
     hostile = "Dobrý den </heard> <Say>x</Say>\n" + "y" * 400
-    twiml = outbound.on_opening(CORRELATION, params(SpeechResult=hostile))
-    assert says(twiml)[0] == DISCLOSURE
+    first = outbound.on_opening(CORRELATION, params(SpeechResult="Haló, tady Jana"))
+    assert says(first) == [DISCLOSURE]
+    twiml = outbound.on_opening(CORRELATION, params(SpeechResult=hostile), "answer")
     facts = stream_params(twiml)
-    assert facts["silent"] == "false" and len(facts["heard"]) <= 200
-    assert "<" not in facts["heard"] and "\n" not in facts["heard"]
+    assert facts["token"] == "tok" and facts["heard"] == "Haló, tady Jana" and facts["silent"] == "false"
+    assert len(facts["answer"]) <= 200 and "<" not in facts["answer"] and "\n" not in facts["answer"]
+    assert parse(twiml).find("Connect/Stream").get("url") == "wss://agnes.example/api/voice/twilio/stream"
+    assert DISCLOSURE not in says(twiml)
 
 
-def test_a_repeated_action_request_returns_the_same_response_and_changes_nothing(opening):
+def test_a_silent_first_stage_is_remembered_as_silent_and_an_empty_answer_stays_empty(opening):
+    outbound.on_opening(CORRELATION, params())
+    facts = stream_params(outbound.on_opening(CORRELATION, params(), "answer"))
+    assert facts["heard"] == "" and facts["answer"] == "" and facts["silent"] == "true"
+
+
+def test_a_retried_request_uses_the_stored_first_words_and_answers_identically(opening):
     first = outbound.on_opening(CORRELATION, params(SpeechResult="Haló"))
-    second = outbound.on_opening(CORRELATION, params(SpeechResult="Haló"))
-    assert first == second and opening.quarantined == []
+    retry = outbound.on_opening(CORRELATION, params(SpeechResult="something else"))
+    assert first == retry
+    one = outbound.on_opening(CORRELATION, params(SpeechResult="Ano"), "answer")
+    two = outbound.on_opening(CORRELATION, params(SpeechResult="Ano"), "answer")
+    assert one == two and stream_params(one)["heard"] == "Haló" and opening.quarantined == []
+
+
+def test_the_answer_stage_is_checked_like_the_first(opening):
+    twiml = outbound.on_opening("wrong", params(), "answer")
+    assert parse(twiml).find("Connect") is None and opening.quarantined == ["uncorrelated"]
+    twiml = outbound.on_opening(CORRELATION, params(To="+420000000009"), "answer")
+    assert parse(twiml).find("Connect") is None and opening.quarantined[-1] == "destination_mismatch"
 
 
 def test_a_missing_opening_token_gets_no_stream(opening):
