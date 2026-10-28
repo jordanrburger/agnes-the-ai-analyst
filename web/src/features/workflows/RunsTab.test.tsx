@@ -89,7 +89,9 @@ describe('Workflow runs', () => {
     const list = await runList()
     expect(within(list).getAllByRole('button')).toHaveLength(4)
     expect(within(list).getAllByRole('button', { name: /^More for/ })).toHaveLength(2)
-    expect(within(list).getByRole('button', { name: /^(?!More for).*Schedule/ })).toBeInTheDocument()
+    expect(
+      within(list).getByRole('button', { name: /^(?!More for).*Schedule/ }),
+    ).toBeInTheDocument()
     fireEvent.click(within(list).getByRole('button', { name: /^(?!More for).*Test/ }))
     expect(await screen.findByText('escalate')).toBeInTheDocument()
     expect(requestsTo('GET', `/api/workflow-runs/${RUN_TEST.id}`)).toHaveLength(1)
@@ -209,7 +211,7 @@ describe('Workflow runs', () => {
     renderAt(RUNS, {
       [`POST /api/workflows/${WF_ID}/test-runs`]: () => json({ ...RUN_TEST, created: true }, 201),
     })
-    await openRun(/Test run/)
+    await openRun(/Test/)
     fireEvent.click(await screen.findByRole('button', { name: 'Replay as test run' }))
     await waitFor(() =>
       expect(requestsTo('POST', `/api/workflows/${WF_ID}/test-runs`)).toHaveLength(1),
@@ -225,7 +227,7 @@ describe('Workflow runs', () => {
       [`GET /api/workflow-runs/${RUN_TEST.id}`]: () =>
         json({ ...RUN_TEST_DETAIL, run: { ...RUN_TEST, parent_run_id: RUN_LIVE.id } }),
     })
-    await openRun(/Test run/)
+    await openRun(/Test/)
     await screen.findByText('escalate')
     expect(screen.queryByRole('button', { name: 'Replay as test run' })).toBeNull()
   })
