@@ -25,15 +25,18 @@ export function FormReceipts({
     <ActivityList
       label="Your submissions"
       items={receipts.map((receipt) => {
-        const mark = runMark({ state: receipt.state ?? 'queued', cancel_requested_at: null })
+        const mark = receipt.state
+          ? runMark({ state: receipt.state, cancel_requested_at: null })
+          : undefined
         return {
           id: receipt.run_id,
-          tone: mark.tone,
+          tone: mark?.tone ?? 'stopped',
           title: 'Submission',
-          context: receipt.run_id,
+          context: 'From the form',
+          contextHint: receipt.run_id,
           when: receipt.submitted_at ? relativeAgo(receipt.submitted_at) : undefined,
-          outcome: mark.label,
-          outcomeTone: mark.tone,
+          outcome: mark?.label,
+          outcomeTone: mark?.tone,
         }
       })}
     />

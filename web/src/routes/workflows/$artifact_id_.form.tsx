@@ -124,10 +124,15 @@ function WorkflowFormRoute() {
       ]}
       loading="Loading form…"
       failed={
-        <StateView
-          state="not_found"
-          message="This form does not exist, is not open to you, or its workflow is not active."
-        />
+        query.error instanceof ApiError &&
+        (query.error.status === 404 || query.error.status === 403) ? (
+          <StateView
+            state="not_found"
+            message="This form does not exist, is not open to you, or its workflow is not active."
+          />
+        ) : (
+          <StateView state="failed" message="Failed to load the form. Reload to try again." />
+        )
       }
     />
   )
