@@ -85,9 +85,7 @@ describe('Designer entry', () => {
 describe('versionLine', () => {
   it('separates the drawn version from the active one', () => {
     expect(versionLine({ ...SHOW, active_version: 2 })).toBe('Version 2 · active')
-    expect(versionLine({ ...SHOW, active_version: null })).toBe(
-      'Version 2, not active',
-    )
+    expect(versionLine({ ...SHOW, active_version: null })).toBe('Version 2, not active')
   })
 })
 
