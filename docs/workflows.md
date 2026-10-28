@@ -43,8 +43,9 @@ activates.
 "Back to version k" never rewinds history and never touches activation: it
 validates version k of the same workflow under the current contracts and saves
 its definition as the next version, only if `base_version` is still the head
-(otherwise `409`, never retried). The new version records `restored_from = k`
-in the same transaction that writes it. `GET /api/workflows/{id}` returns
+(otherwise `409`, never retried). The new version records `restored_from`, the
+version whose definition it carries with chains collapsed (restoring a restore
+records the original), in the same transaction that writes it. `GET /api/workflows/{id}` returns
 `undo_target` for the head, computed on the server whatever the page of
 versions: `prev(v) = prev(v.restored_from)` when `v` was a restore, else `v - 1`,
 and none for version 1. With v1, v2, v3 and v4 = restore of v2, the target of v4

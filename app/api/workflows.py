@@ -333,6 +333,7 @@ def add_version(body: VersionCreate, ctx: Any = Depends(_require_manage), svc: A
 
 @router.post("/{artifact_id}/versions/{version}/restore", status_code=201, response_model=WorkflowRestored)
 def restore_version(
+    artifact_id: str,
     version: int,
     body: VersionRestore,
     ctx: Any = Depends(_require_manage),
