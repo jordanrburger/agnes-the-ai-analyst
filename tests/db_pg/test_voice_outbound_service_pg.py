@@ -624,6 +624,11 @@ def test_a_finished_call_whose_invocation_is_marked_unknown_later_is_still_settl
             sa.text("UPDATE workflow_invocations SET state = 'outcome_unknown' WHERE id = :id"),
             {"id": invocation["id"]},
         )
+    with voice_outbound_calls_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE voice_outbound_calls SET updated_at = now() - interval '25 hours' WHERE id = :id"),
+            {"id": row["id"]},
+        )
     settled: list[str] = []
     monkeypatch.setattr(outbound, "reconcile_invocation", lambda r: settled.append(r["id"]))
     outbound.sweep()
@@ -656,3 +661,73 @@ def test_a_lost_gateway_stops_the_outbound_call_before_it_is_reported_ended(env)
     sweep()
     assert repo.get(row["id"])["state"] in ("ended", "result_pending")
     assert voice_calls_repo().get(row["voice_call_id"])["state"] == "failed"
+
+
+def test_a_provisional_duration_from_a_running_call_never_replaces_the_final_one_and_the_price_is_read(env):
+    from src.repositories import voice_calls_repo, voice_outbound_calls_repo
+    from src.voice.outbound import on_status, place, reconcile
+    from src.voice.outbound_result import compute_costs
+
+    row = place(request(env), env["budget"])
+    repo = voice_outbound_calls_repo()
+    on_status(*status(row["correlation_id"], CallStatus="in-progress"))
+    stored = repo.get(row["id"])
+    env["twilio"].info = {"CallStatus": "in-progress", "CallDuration": "0", "Price": None, "PriceUnit": None}
+    reconcile(stored, stored["conversation_deadline_at"] + timedelta(seconds=1))
+    stopped = repo.get(row["id"])
+    assert stopped["state"] in ("ended", "result_pending") and stopped["call_seconds"] is None
+    repo.merge_provider(row["id"], None, 0)
+    on_status(*status(row["correlation_id"], CallStatus="completed", CallDuration="42"))
+    final = repo.get(row["id"])
+    assert final["call_seconds"] == 42 and final["provider_status"] == "completed"
+    env["twilio"].info = {"CallStatus": "completed", "CallDuration": "42", "Price": "-0.0130", "PriceUnit": "USD"}
+    costs = compute_costs(final, voice_calls_repo().get(row["voice_call_id"]))
+    assert costs.twilio == Decimal("0.0130") and costs.currency == "USD"
+
+
+def test_a_terminal_callback_that_lands_before_the_result_is_stored_is_merged_into_it(env):
+    from src.repositories import voice_outbound_calls_repo
+    from src.voice.outbound import on_status, on_voice_call_finalized, place
+    from src.voice.outbound_result import build_result, publish
+
+    row = place(request(env), env["budget"])
+    repo = voice_outbound_calls_repo()
+    on_status(*status(row["correlation_id"], CallStatus="in-progress"))
+    on_voice_call_finalized(row["voice_call_id"])
+    stale = repo.get(row["id"])
+    built = build_result(stale, None, [])
+    assert built["provider_status"] == "in-progress" and built["duration_s"] is None
+    on_status(*status(row["correlation_id"], CallStatus="completed", CallDuration="42"))
+    publish(stale, built)
+    stored = repo.get(row["id"])["result"]
+    assert stored["provider_status"] == "completed" and stored["duration_s"] == 42
+
+
+def test_a_result_model_attempt_still_running_keeps_the_cost_open_until_it_has_finished(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.repositories import voice_outbound_calls_repo
+    from src.voice import outbound_result
+    from src.voice.outbound import place
+    from src.voice.outbound_result import publish_degraded, reconcile_costs
+
+    row = place(request(env), env["budget"])
+    repo = voice_outbound_calls_repo()
+    repo.begin_model_attempt(row["id"], datetime.now(UTC))
+    repo.end_model_attempt(row["id"])
+    repo.begin_model_attempt(row["id"], datetime.now(UTC))
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.003"))
+    publish_degraded(repo.get(row["id"]), "post_processing_timeout")
+    assert reservation_states(env) == ["unknown"]
+    assert repo.get(row["id"])["summary_cost_usd"] is None
+    repo.end_model_attempt(row["id"])
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.007"))
+    env["twilio"].info = {"CallStatus": "completed", "CallDuration": "42", "Price": "-0.0130", "PriceUnit": "USD"}
+    reconcile_costs(datetime.now(UTC))
+    assert reservation_states(env) == ["settled"]
+    with repo.engine.connect() as conn:
+        actual = conn.execute(
+            sa.text("SELECT actual_usd FROM workflow_budget_reservations WHERE id = :id"),
+            {"id": env["budget"].opened[0]},
+        ).scalar()
+    assert Decimal(str(actual)) == Decimal("0.0200")

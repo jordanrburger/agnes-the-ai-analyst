@@ -233,8 +233,15 @@ class VoiceOutboundCallsPgRepository:
             "AND state = 'intent' AND submitted_at IS NULL",
         )
 
-    def mark_model_called(self, call_id: str) -> None:
-        self._update(call_id, "model_called = true", {})
+    def begin_model_attempt(self, call_id: str, now: datetime) -> None:
+        self._update(
+            call_id,
+            "model_attempts_started = model_attempts_started + 1, model_last_started_at = :now",
+            {"now": now},
+        )
+
+    def end_model_attempt(self, call_id: str) -> None:
+        self._update(call_id, "model_attempts_finished = model_attempts_finished + 1", {})
 
     def refresh_result_provider(self, call_id: str) -> None:
         self._update(
@@ -244,12 +251,11 @@ class VoiceOutboundCallsPgRepository:
             "AND result IS NOT NULL AND state = 'done'",
         )
 
-    def terminal_with_unknown_invocation(self, since: datetime, limit: int) -> list[dict[str, Any]]:
+    def terminal_with_unknown_invocation(self, after: str, limit: int) -> list[dict[str, Any]]:
         return self._list(
-            "AS c WHERE c.state IN ('done', 'failed', 'cancelled') AND c.updated_at >= :since AND EXISTS ("
-            "SELECT 1 FROM workflow_invocations i WHERE i.id = c.invocation_id AND i.state = 'outcome_unknown') "
-            "ORDER BY c.updated_at LIMIT :limit",
-            {"since": since, "limit": limit},
+            "WHERE invocation_id IN (SELECT id FROM workflow_invocations WHERE state = 'outcome_unknown') "
+            "AND state IN ('done', 'failed', 'cancelled') AND id > :after ORDER BY id LIMIT :limit",
+            {"after": after, "limit": limit},
         )
 
     def discard_intent(self, call_id: str) -> bool:
@@ -296,7 +302,9 @@ class VoiceOutboundCallsPgRepository:
             call_id,
             "provider_status = CASE WHEN CAST(:ps AS VARCHAR) IS NULL THEN provider_status "
             "WHEN provider_status IS NULL OR NOT provider_status = ANY(CAST(:terminal AS VARCHAR[])) THEN :ps "
-            "ELSE provider_status END, call_seconds = COALESCE(call_seconds, CAST(:secs AS INTEGER))",
+            "ELSE provider_status END, call_seconds = CASE WHEN CAST(:ps AS VARCHAR) IS NOT NULL "
+            "THEN COALESCE(CAST(:secs AS INTEGER), call_seconds) "
+            "ELSE COALESCE(call_seconds, CAST(:secs AS INTEGER)) END",
             {"ps": provider_status, "secs": call_seconds, "terminal": list(PROVIDER_TERMINAL)},
             "AND state <> 'cancelled'",
         )
@@ -331,7 +339,10 @@ class VoiceOutboundCallsPgRepository:
     ) -> dict[str, Any] | None:
         return self._update(
             call_id,
-            "result = CAST(:result AS JSONB), result_at = :now, state = :state, gemini_cost_usd = :g, "
+            "result = CAST(:result AS JSONB) || jsonb_build_object("
+            "'provider_status', COALESCE(provider_status, CAST(:result AS JSONB) ->> 'provider_status'), "
+            "'duration_s', COALESCE(call_seconds, CAST(CAST(:result AS JSONB) ->> 'duration_s' AS INTEGER))), "
+            "result_at = :now, state = :state, gemini_cost_usd = :g, "
             "twilio_cost = :t, twilio_currency = :cur, summary_cost_usd = :s, cost_final = :final",
             {
                 "result": json.dumps(result),

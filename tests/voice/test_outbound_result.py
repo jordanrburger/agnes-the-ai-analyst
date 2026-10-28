@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -83,10 +83,21 @@ def test_a_recorded_result_model_charge_is_counted_even_when_the_result_was_neve
     costs = compute_costs(row(result=None), None)
     assert costs.summary == Decimal("0.003")
     monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal(0))
-    assert compute_costs(row(result=None, model_called=True), None).summary is None
+    assert compute_costs(row(result=None, model_attempts_started=1, model_attempts_finished=1), None).summary is None
 
 
 def test_the_day_old_estimate_uses_the_reserved_allowance_for_an_unknown_result_model_cost():
     costs = outbound_result.Costs(Decimal(0), Decimal("0.1"), "USD", None, False)
     estimate = outbound_result.estimate_total(row(reserved_usd=Decimal(5), call_seconds=60), costs)
     assert estimate == Decimal("0.1") + outbound.SUMMARY_ALLOWANCE_USD
+
+
+def test_a_result_model_attempt_in_flight_makes_the_summary_cost_unknown_until_it_finishes_or_ages_out(monkeypatch):
+    monkeypatch.setattr(outbound_result, "summary_cost", lambda r: Decimal("0.003"))
+    now = datetime.now(UTC)
+    running = row(result=None, model_attempts_started=2, model_attempts_finished=1, model_last_started_at=now)
+    assert compute_costs(running, None).summary is None
+    aged = {**running, "model_last_started_at": now - timedelta(minutes=11)}
+    assert compute_costs(aged, None).summary == Decimal("0.003")
+    done = {**running, "model_attempts_finished": 2}
+    assert compute_costs(done, None).summary == Decimal("0.003")

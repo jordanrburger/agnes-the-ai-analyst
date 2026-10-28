@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -45,6 +45,7 @@ def provider_outcome(row: dict[str, Any]) -> str | None:
 
 
 MAX_QUOTES = 5
+MODEL_ATTEMPT_WINDOW = timedelta(minutes=10)
 MAX_QUOTE_CHARS = 300
 MAX_SUMMARY_CHARS = 600
 TRANSCRIPT_PROMPT_MAX_CHARS = 14000
@@ -170,9 +171,9 @@ def classify(row: dict[str, Any], chunks: list[dict[str, Any]]) -> dict[str, Any
         extractor = _extractor()
     except ValueError:
         return None
-    _repo().mark_model_called(str(row["id"]))
     questions = "\n".join(f"- {q}" for q in row["questions"])
     prompt = f"Questions asked:\n{questions}\n\nTranscript:\n{transcript_for_prompt(chunks)}"
+    _repo().begin_model_attempt(str(row["id"]), _now())
     try:
         with llm_context(
             workload="voice_summary",
@@ -191,6 +192,8 @@ def classify(row: dict[str, Any], chunks: list[dict[str, Any]]) -> dict[str, Any
     except Exception:
         logger.warning("outbound call %s: the result model call failed", row["id"], exc_info=True)
         return None
+    finally:
+        _repo().end_model_attempt(str(row["id"]))
     return result if isinstance(result, dict) else None
 
 
@@ -268,12 +271,21 @@ def summary_component(row: dict[str, Any], llm_called: bool | None) -> Decimal |
     stored = row.get("summary_cost_usd")
     if stored is not None:
         return Decimal(str(stored))
+    if model_attempt_in_flight(row):
+        return None
     value = summary_cost(row)
     if value is not None and value > 0:
         return value
-    if llm_called or row.get("model_called"):
+    if llm_called or int(row.get("model_attempts_started") or 0) > 0:
         return None
     return Decimal(0)
+
+
+def model_attempt_in_flight(row: dict[str, Any]) -> bool:
+    started = int(row.get("model_attempts_started") or 0)
+    finished = int(row.get("model_attempts_finished") or 0)
+    last = row.get("model_last_started_at")
+    return started > finished and last is not None and _now() - last < MODEL_ATTEMPT_WINDOW
 
 
 def compute_costs(row: dict[str, Any], voice: dict[str, Any] | None, llm_called: bool | None = None) -> Costs:

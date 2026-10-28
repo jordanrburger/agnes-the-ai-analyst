@@ -35,7 +35,7 @@ POLL_AFTER_S = 60
 OBSERVE_POLL_S = 30
 POST_PROCESSING_S = 120
 COST_BOUND_AFTER = timedelta(hours=24)
-UNKNOWN_INVOCATION_WINDOW = timedelta(hours=24)
+UNKNOWN_INVOCATION_PAGES = 10
 GEMINI_TOKENS_PER_MINUTE = 3000
 SUMMARY_ALLOWANCE_USD = Decimal("0.05")
 RESERVATION_KIND = "phone_call"
@@ -836,8 +836,9 @@ def _finish_stop(row: dict[str, Any]) -> None:
         return
     repo = _repo()
     if info is not None:
+        terminal = status in TWILIO_TERMINAL
         repo.merge_provider(
-            str(row["id"]), status if status in TWILIO_TERMINAL else None, _seconds(info.get("CallDuration"))
+            str(row["id"]), status if terminal else None, _seconds(info.get("CallDuration")) if terminal else None
         )
     repo.advance(str(row["id"]), "ended", now=_now())
     state, reason = STOP_VOICE_CLOSE.get(str(row.get("stop_reason")), ("failed", "stopped"))
@@ -935,8 +936,14 @@ def sweep(now: datetime | None = None) -> int:
         except Exception:
             logger.exception("voice sweep: reconciling outbound call %s failed", row.get("id"))
     try:
-        for row in repo.terminal_with_unknown_invocation(now - UNKNOWN_INVOCATION_WINDOW, 50):
-            _kick(row)
+        after = ""
+        for _ in range(UNKNOWN_INVOCATION_PAGES):
+            batch = repo.terminal_with_unknown_invocation(after, 50)
+            for row in batch:
+                _kick(row)
+            if len(batch) < 50:
+                break
+            after = str(batch[-1]["id"])
     except Exception:
         logger.exception("voice sweep: settling invocations of finished outbound calls failed")
     try:
