@@ -3018,6 +3018,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
+    "memory.rules_share_repository": {
+        "label": "Repository part of the personal share",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
+        "to 1. The rest stays for the notes they saved themselves.",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",

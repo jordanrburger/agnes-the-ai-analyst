@@ -3103,6 +3103,31 @@ SWITCHES: tuple[Switch, ...] = (
             "worker lane, which is on by default. Postgres only. Read on every request."
         ),
     ),
+    Switch(
+        name="knowledge_repository_capture",
+        purpose="rollout",
+        issue=5117,
+        introduced="2026-10-28",
+        config_keys=("features", "knowledge_repository_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal notes drawn from a person's Personal Knowledge Repository reach only conversations that "
+            "are theirs alone, on their default agent or an agent they own, whose origin is the person's own "
+            "chat, own token or own schedule. The first such note a conversation would receive makes it "
+            "private, as a repository read does, so it is withheld from admin transcript routes and kept out of "
+            "OTLP content export; a conversation that cannot be made private, a Slack direct message, a shared "
+            "agent and an agent's own notes receive none, and the laptop copy (`agnes pull`) never carries one. "
+            "They get their own part of the person's share of the memory budget, `memory.rules_share_repository`, "
+            "plus whatever the person's typed notes leave unused, so they never crowd out what the person typed. Needs "
+            "`knowledge_repository` and chat user memory. Off: no such note is delivered anywhere; notes already "
+            "saved stay on the person's notes page. Postgres only. Read on every call."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

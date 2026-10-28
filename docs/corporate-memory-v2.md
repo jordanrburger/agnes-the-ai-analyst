@@ -740,7 +740,11 @@ agent's notes (`agent_memory.md`) share `memory.rules_budget_tokens`
 `memory.rules_share_personal` and `memory.rules_share_agent` (defaults 0.4,
 0.4, 0.2). A share a part leaves unused goes to the parts that still have
 items, in proportion to their shares; within a part, notes are taken newest
-first. Every key is read per call and editable in `/admin/server-config`; a
+first. Notes drawn from the person's Personal Knowledge Repository, delivered
+only to that person's Private Sessions, take at most
+`memory.rules_share_repository` (default 0.5) of the personal share, and room
+either half leaves unused goes to the other half first; the laptop copy
+(`agnes pull`) never carries them. Every key is read per call and editable in `/admin/server-config`; a
 mistyped value is clamped, never trusted. Paths with only organisation items
 (`GET /api/memory/bundle`, `agnes pull`, the workspace convergence, memory
 check runs) receive the whole budget. The company decisions file keeps its

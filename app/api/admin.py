@@ -5876,6 +5876,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.2,
             "hint": "Part of the memory budget kept for the agent's notes, from 0 to 1. Unused room goes to the others.",
         },
+        "rules_share_repository": {
+            "kind": "float",
+            "default": 0.5,
+            "hint": (
+                "Part of the personal share kept for notes drawn from the person's Personal Knowledge Repository, "
+                "from 0 to 1. The rest stays for the notes the person saved themselves; room either part leaves "
+                "unused goes to the other. Read on every conversation start."
+            ),
+        },
     },
     "company_decisions": {
         "enabled": {
