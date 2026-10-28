@@ -239,6 +239,12 @@ A workflow reaches a connection such as Linear or Slack through a binding named 
 
 Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
 
+`readiness` also lists what changed against the active version: the steps added, removed or changed. Add `--note "why"` to `activate` (the web page asks for one) to record the reason; everyone who can open the workflow sees it next to the version. `--expected-active <activation id>` (or `none`) makes the activation fail if someone activated something else after you looked.
+
+### Return to an earlier version
+
+Open the Definition tab, choose the version's menu and pick "Activate this version". Newer versions stay saved. Runs still in progress on the current activation stop, and what already happened is not undone. An armed webhook keeps calling and now starts the restored version, and a schedule restarts from now. If the older version needs a new "email in a person's name" consent, save that definition again as a new version and ask the person to consent to it.
+
 ## Consents
 
 When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
