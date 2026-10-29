@@ -642,7 +642,7 @@ export function useLibraryPage({
         }}
       >
         Connect your AI tools to give them access to the same knowledge.{' '}
-        <AppLink href="/how-it-works#connect">Take {brand} to your tools →</AppLink>
+        <AppLink href="/home#connect">Take {brand} to your tools →</AppLink>
       </Note>
     ) : null
   const loadErrors =

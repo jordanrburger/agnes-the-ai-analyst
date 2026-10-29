@@ -50537,6 +50537,10 @@
             "title": "Capability",
             "type": "string"
           },
+          "connect_guide": {
+            "title": "Connect Guide",
+            "type": "boolean"
+          },
           "hint": {
             "title": "Hint",
             "type": "string"
@@ -50566,7 +50570,8 @@
           "label",
           "capability",
           "hint",
-          "icon_url"
+          "icon_url",
+          "connect_guide"
         ],
         "title": "HomeAgent",
         "type": "object"
@@ -50643,6 +50648,10 @@
             "title": "Automode",
             "type": "boolean"
           },
+          "cli_profile_name": {
+            "title": "Cli Profile Name",
+            "type": "string"
+          },
           "example_prompts": {
             "items": {
               "type": "string"
@@ -50652,6 +50661,25 @@
           },
           "is_admin": {
             "title": "Is Admin",
+            "type": "boolean"
+          },
+          "macos_app_connect_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macos App Connect Url"
+          },
+          "macos_app_download": {
+            "title": "Macos App Download",
+            "type": "boolean"
+          },
+          "mcp_connector_ui": {
+            "title": "Mcp Connector Ui",
             "type": "boolean"
           },
           "news_intro_html": {
@@ -50694,7 +50722,11 @@
           "news_intro_html",
           "agents",
           "example_prompts",
-          "setup_script"
+          "setup_script",
+          "mcp_connector_ui",
+          "cli_profile_name",
+          "macos_app_download",
+          "macos_app_connect_url"
         ],
         "title": "HomePage",
         "type": "object"
@@ -62442,6 +62474,17 @@
       },
       "MemoryListResponse": {
         "properties": {
+          "can_suggest": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Suggest"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/MemoryRow"
@@ -62591,6 +62634,69 @@
           "stack_entries"
         ],
         "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemoryPromotion": {
+        "properties": {
+          "mark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Kind"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "MemoryPromotion",
+        "type": "object"
+      },
+      "MemoryPromotionDraft": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          }
+        },
+        "title": "MemoryPromotionDraft",
         "type": "object"
       },
       "MemoryProposalDecisionIn": {
@@ -64242,6 +64348,16 @@
               }
             ],
             "title": "Origin"
+          },
+          "promotion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPromotion"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reason": {
             "anyOf": [
@@ -106730,6 +106846,19 @@
         "title": "UsageWindow",
         "type": "object"
       },
+      "UseAnywhereResponse": {
+        "properties": {
+          "use_anywhere": {
+            "title": "Use Anywhere",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "use_anywhere"
+        ],
+        "title": "UseAnywhereResponse",
+        "type": "object"
+      },
       "UseCase": {
         "description": "One \"When to use it\" example from marketplace-metadata.json.\nCurator-authored: friendly title + 1-2-sentence description + the\nliteral prompt the user would paste into Claude Code.",
         "properties": {
@@ -114294,7 +114423,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.44.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -175096,7 +175225,7 @@
     },
     "/api/home": {
       "get": {
-        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML.",
+        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML, and what the connect and CLI\nsetup needs: whether the MCP connector is offered, the CLI profile name\nfor a second instance, and whether the macOS app is offered with its\nsign-in link.",
         "operationId": "get_home_api_home_get",
         "parameters": [
           {
@@ -182193,6 +182322,62 @@
         "summary": "Tile Candidates",
         "tags": [
           "me-home"
+        ]
+      }
+    },
+    "/api/me/journey/use-anywhere": {
+      "post": {
+        "description": "Record that the caller opened the connect and CLI setup on ``/home``.\n\nTicks the onboarding step ``use_anywhere`` (taking the workspace to your tools)\nand retires the chat landing's one-time tools offer. True-only and\nbest-effort, like every other journey milestone.",
+        "operationId": "post_use_anywhere_api_me_journey_use_anywhere_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseAnywhereResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Use Anywhere",
+        "tags": [
+          "me"
         ]
       }
     },
@@ -202456,6 +202641,80 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": {
+      "post": {
+        "description": "Draft a generalised statement from an active note, for its owner to edit before suggesting it for everyone.\n\n`statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never\noffered in its place. Needs an interactive sign-in and the `memory_promotion` switch.",
+        "operationId": "draft_agent_memory_promotion_api_v1_agents__agent_id__memories__memory_id__promotion_draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "title": "Memory Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPromotionDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draft Agent Memory Promotion",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/panel": {
       "get": {
         "description": "What the agent panel shows for this agent, scoped to the caller's relationship to it. The owner gets the management links and the names of the team channels they belong to with the agent. Someone the agent is shared with gets its details and reach only. An admin gets the same inspection rights as everywhere else. Anyone else, a channel-only member included, gets `404 agent_not_found`.",
@@ -221341,9 +221600,25 @@
     },
     "/how-it-works": {
       "get": {
-        "description": "The single orientation page: what {brand} is, what it knows for you,\nwhere you can use it, how to connect each surface, and where your data\ngoes \u2014 one scroll with a sticky table of contents.\n\nConsolidates what used to be split across /home's \"Four places, one\nworkspace\" + first-session narrative and the standalone AI Connector\npage. The connector content is not summarized here, it LIVES here\n(``#connect`` / ``#cli`` / ``#reference``), so there is exactly one\nsource of truth for \"how do I connect\" \u2014 the two pages had already\ndrifted (\"four places\" vs. six tool tabs). ``#connect`` is one section\nwith two large tabs, the MCP connector and the CLI; ``#cli`` is the\nanchor of the second tab, which the page's script opens on arrival.\n``/me/ai-connector`` and its legacy aliases redirect to ``#connect``.\n\nAny authenticated user; nothing on the page is admin-gated.",
+        "description": "Retired: folded into ``/home`` (connect and CLI setup) and the\ndocumentation (the prose). Answers 302 to ``/home``; the browser keeps the\n``#connect`` / ``#cli`` fragment, and a known ``?tool=<agent id>`` carries\nover so ``/home`` opens that tool's connector guide.",
         "operationId": "how_it_works_page_how_it_works_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "tool",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -222782,7 +223057,7 @@
     },
     "/me/ai-connector": {
       "get": {
-        "description": "AI Connector \u2014 consolidated into /how-it-works#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).\n\nChecked first (#1024): with the MCP connector UI hidden\n(``mcp.connector_ui_enabled: false`` \u2014 a VPN/intranet-only instance whose\ncloud-side MCP clients can never reach the endpoint), this whole page IS\nthe surface being hidden, so it bounces home instead.",
+        "description": "AI Connector \u2014 consolidated into /home#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).\n\nChecked first (#1024): with the MCP connector UI hidden\n(``mcp.connector_ui_enabled: false`` \u2014 a VPN/intranet-only instance whose\ncloud-side MCP clients can never reach the endpoint), this whole page IS\nthe surface being hidden, so it bounces home instead.",
         "operationId": "me_ai_connector_page_me_ai_connector_get",
         "parameters": [
           {

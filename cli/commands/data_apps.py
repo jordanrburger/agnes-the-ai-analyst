@@ -448,7 +448,10 @@ def _print_tables_result(result: dict | None) -> None:
     if not result or result.get("status") == "skipped":
         return
     if result.get("status") == "error":
-        typer.echo(f"Tables: error applying agnes-config/tables.json ({result.get('error')})")
+        error = result.get("error")
+        if result.get("error_class"):
+            error = f"{error}: {result['error_class']}"
+        typer.echo(f"Tables: error applying agnes-config/tables.json ({error})")
         return
     lines: list[str] = []
     for table in result.get("created") or []:

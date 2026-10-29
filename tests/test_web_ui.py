@@ -252,13 +252,10 @@ class TestUnauthenticatedHtmlRedirects:
     @pytest.mark.parametrize(
         "hostile_next,expected_location",
         [
-            # Freshly created user has never onboarded, so the safe fallback for
-            # a rejected `next` is the agent picker (/how-it-works#connect),
-            # not the operator-configured home route.
-            ("javascript:alert(1)", "/how-it-works#connect"),
-            ("http://evil.example/", "/how-it-works#connect"),
-            ("//evil.example/", "/how-it-works#connect"),
-            ("dashboard", "/how-it-works#connect"),  # missing leading slash
+            ("javascript:alert(1)", "/home#connect"),
+            ("http://evil.example/", "/home#connect"),
+            ("//evil.example/", "/home#connect"),
+            ("dashboard", "/home#connect"),
             ("/foo?bar=baz", "/foo?bar=baz"),  # valid same-origin with query
         ],
     )

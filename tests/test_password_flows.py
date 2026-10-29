@@ -372,9 +372,7 @@ class TestSetupConfirm:
             },
         )
         assert resp.status_code == 302
-        # A user who has not completed onboarding lands on /how-it-works#connect (the agent picker),
-        # not the configured home route — see app.auth._common.resolve_post_login_redirect.
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
         assert "access_token" in resp.cookies or "access_token" in resp.headers.get("set-cookie", "")
         u = _get_user("s1@test.com")
         assert u["setup_token"] is None
