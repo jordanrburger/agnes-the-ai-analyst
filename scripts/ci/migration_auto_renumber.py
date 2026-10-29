@@ -1,0 +1,382 @@
+"""Renumber an open pull request's Alembic revision onto main's head, prove it, and push it.
+
+The migration-renumber workflow runs four steps after a migration lands on main:
+
+  select  lists the open, non-draft pull requests from this repository whose own revisions
+          no longer sit on main's head (a fork, a stacked pull request, a reused id or the
+          `no-auto-renumber` label keeps a pull request on the comment-only notice);
+  prepare merges main into the pull request with `renumber_migration.py --merge` and refuses
+          when that merge conflicts anywhere but migrations/HEAD, or when a pushed copy could
+          not be repaired; it reads revision files as data and never runs the branch's code;
+  prove   runs the checks a person would, executing the branch's code in a job that holds a
+          read-only token: one Alembic head, the revision ratchet, an upgrade from an empty
+          database, and an upgrade from each old id through its boot repair, on Postgres;
+  push    prepares again with main's copy of this script, pushes only when the tree matches the
+          proven one and the branch has not moved, never by force, and comments the outcome.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from scripts.ci import migration_reparent_notice as notice_cli
+from scripts.ci.migration_reparent_notice import (
+    PR_REF,
+    collision_notice,
+    fetch_heads,
+    open_prs,
+    version_blobs,
+)
+from scripts.dev.renumber_migration import (
+    REPAIRS_DIR,
+    RenumberError,
+    base_revisions,
+    conflicts_beyond_renumber,
+    merge_base_branch,
+    own_chain,
+    renumber,
+    single_head,
+)
+
+OPT_OUT_LABEL = "no-auto-renumber"
+MARKER = "<!-- migration-auto-renumber:{head}:{sha} -->"
+BOT_NAME = "github-actions[bot]"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+READY = "ready"
+FOOTER = "\n\n_Posted by the migration-renumber workflow._"
+
+
+def _run(
+    cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False)
+
+
+def _git(checkout: Path, *args: str) -> str:
+    result = _run(["git", "-C", str(checkout), *args])
+    if result.returncode != 0:
+        raise RenumberError(f"git {' '.join(args[:2])} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def stale(base: dict, branch: dict, head: str) -> bool:
+    if collision_notice(base, branch) or not any(rid not in base for rid in branch):
+        return False
+    return own_chain(base, branch)[0].parents != (head,)
+
+
+def select(repo: str, checkout: Path, base: str, base_branch: str) -> list[dict[str, Any]]:
+    base_revs = base_revisions(checkout, base)
+    head = single_head(base_revs, base)
+    base_blobs = version_blobs(checkout, base)
+    prs = [pr for pr in open_prs(repo, base_branch) if pr.head_repo == repo and OPT_OUT_LABEL not in pr.labels]
+    fetched = fetch_heads(checkout, prs)
+    targets: list[dict[str, Any]] = []
+    for pr in prs:
+        if pr.number not in fetched:
+            continue
+        ref = PR_REF.format(n=pr.number)
+        try:
+            if version_blobs(checkout, ref) <= base_blobs or not stale(base_revs, base_revisions(checkout, ref), head):
+                continue
+        except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
+            print(f"#{pr.number}: left to the notice, {exc}", file=sys.stderr)
+            continue
+        targets.append({"number": pr.number, "branch": pr.head_ref, "head_sha": pr.head_sha})
+        print(f"#{pr.number}: {pr.head_ref} at {pr.head_sha[:9]} sits on an old parent")
+    return targets
+
+
+def prepare(checkout: Path, branch: str, head_sha: str, base_sha: str) -> dict[str, Any]:
+    _git(checkout, "check-ref-format", "--branch", branch)
+    remote = _git(checkout, "rev-parse", f"refs/remotes/origin/{branch}").strip()
+    if remote != head_sha:
+        return {"status": "moved", "detail": f"`{branch}` moved to {remote[:9]} after {head_sha[:9]} was selected"}
+    _git(checkout, "checkout", "-q", "-B", branch, head_sha)
+    blocking = conflicts_beyond_renumber(checkout, head_sha, base_sha)
+    if blocking:
+        names = ", ".join(f"`{path}`" for path in blocking)
+        return {"status": "conflicts", "detail": f"merging main also conflicts in {names}", "conflicts": blocking}
+    merge_base_branch(checkout, base_sha)
+    result = renumber(checkout, base_sha, dry_run=False)
+    if result.warnings:
+        return {"status": "needs-person", "detail": "; ".join(result.warnings)}
+    moved = [
+        move for move in result.moves if move.old.revision != move.new_id or move.old.parents != (move.new_parent,)
+    ]
+    if not moved:
+        return {"status": "noop", "detail": "the branch already sits on main's head"}
+    return {
+        "status": READY,
+        "tree": _git(checkout, "write-tree").strip(),
+        "base_head": result.base_head,
+        "head": result.moves[-1].new_id,
+        "moves": [
+            {
+                "old": move.old.revision,
+                "new": move.new_id,
+                "old_parent": move.old.parents[0],
+                "parent": move.new_parent,
+                "repair": move.old.revision in result.repairs,
+            }
+            for move in result.moves
+        ],
+        "staged": result.staged,
+    }
+
+
+def _step(name: str, cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> dict[str, Any]:
+    result = _run(cmd, cwd=cwd, env=env)
+    tail = (result.stdout + result.stderr).strip().splitlines()[-15:]
+    return {"name": name, "ok": result.returncode == 0, "output": "\n".join(tail)}
+
+
+def _stamped(url: str) -> str:
+    import sqlalchemy as sa
+
+    engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+    with engine.connect() as conn:
+        rows = [row[0] for row in conn.execute(sa.text("SELECT version_num FROM alembic_version"))]
+    engine.dispose()
+    return ",".join(rows)
+
+
+def prove(checkout: Path, head_sha: str, prepared: dict[str, Any]) -> dict[str, Any]:
+    import pixeltable_pgserver as pgserver
+    from sqlalchemy.engine import make_url
+
+    head = str(prepared["head"])
+    python = sys.executable
+    steps: list[dict[str, Any]] = []
+    heads = _run([python, "-m", "alembic", "heads"], cwd=checkout)
+    listed = [line.split()[0] for line in heads.stdout.splitlines() if line.strip()]
+    steps.append(
+        {
+            "name": f"one Alembic head, `{head}`",
+            "ok": heads.returncode == 0 and listed == [head],
+            "output": (heads.stdout + heads.stderr).strip(),
+        }
+    )
+    steps.append(
+        _step(
+            "revision ratchet and id length",
+            [
+                python,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "tests/test_alembic_revision_ratchet.py",
+                "tests/test_alembic_revision_id_length.py",
+            ],
+            checkout,
+        )
+    )
+    old_tree = Path(tempfile.mkdtemp(prefix="renumber-old-"))
+    _git(checkout, "worktree", "add", "-q", "--detach", "--force", str(old_tree), head_sha)
+    pgdata = tempfile.mkdtemp(prefix="renumber-pg-")
+    server = pgserver.get_server(pgdata, cleanup_mode="stop")
+    try:
+        root = make_url(server.get_uri().replace("postgresql://", "postgresql+psycopg://", 1))
+        olds: list[str | None] = [None, *(str(move["old"]) for move in prepared["moves"] if move["repair"])]
+        for index, old in enumerate(olds):
+            database = f"renumber_proof_{index}"
+            server.psql(f"CREATE DATABASE {database};")
+            url = root.set(database=database).render_as_string(hide_password=False)
+            env = {**os.environ, "DATABASE_URL": url}
+            if old is None:
+                name = f"upgrade an empty database to `{head}`"
+                ran = _step(name, [python, "-m", "alembic", "upgrade", "heads"], checkout, env)
+            else:
+                name = f"upgrade from `{old}` through `{REPAIRS_DIR}/{old}.json` to `{head}`"
+                ran = _step(name, [python, "-m", "alembic", "upgrade", old], old_tree, env)
+                if ran["ok"] and _stamped(url) != old:
+                    ran = {"name": name, "ok": False, "output": f"the old tree stamped {_stamped(url)!r}, not {old!r}"}
+                if ran["ok"]:
+                    boot = "from src.db_pg import ensure_pg_at_head; ensure_pg_at_head()"
+                    ran = _step(name, [python, "-c", boot], checkout, env)
+            if ran["ok"] and _stamped(url) != head:
+                ran = {**ran, "ok": False, "output": f"the database ended at {_stamped(url)!r}, not {head!r}"}
+            steps.append(ran)
+    finally:
+        server.cleanup()
+        _run(["git", "-C", str(checkout), "worktree", "remove", "--force", str(old_tree)])
+    return {"passed": all(step["ok"] for step in steps), "steps": steps}
+
+
+def _moves_table(prepared: dict[str, Any]) -> str:
+    rows = ["| Old id | New id | Parent | Boot repair |", "|---|---|---|---|"]
+    for move in prepared["moves"]:
+        repair = f"`{REPAIRS_DIR}/{move['old']}.json`" if move["repair"] else "none: the old id never left this branch"
+        rows.append(f"| `{move['old']}` | `{move['new']}` | `{move['old_parent']}` → `{move['parent']}` | {repair} |")
+    return "\n".join(rows)
+
+
+def _proof_lines(proof: dict[str, Any]) -> str:
+    return "\n".join(f"- {'✅' if step['ok'] else '❌'} {step['name']}" for step in proof["steps"])
+
+
+def success_comment(prepared: dict[str, Any], proof: dict[str, Any], sha: str, base_sha: str, run_url: str) -> str:
+    outside = sorted(path for path in prepared["staged"] if not path.startswith("migrations/"))
+    touched = (
+        "Outside `migrations/` it only renamed the old id in this branch's own files: "
+        + ", ".join(f"`{path}`" for path in outside)
+        + "."
+        if outside
+        else "Nothing outside `migrations/` changed."
+    )
+    return (
+        f"Another migration took this pull request's number on main, so the migration-renumber workflow "
+        f"merged main at {base_sha[:9]} and moved this branch's revisions onto main's head "
+        f"`{prepared['base_head']}` in {sha[:9]}. {touched}\n\n"
+        f"{_moves_table(prepared)}\n\n"
+        f"Proven before the push ([run]({run_url})):\n\n{_proof_lines(proof)}\n\n"
+        "Pull before you push again (`git pull --no-rebase`): a push that does not contain this commit is "
+        "rejected. The new head needs CI and an approval again; auto-merge stays armed if it was. Add the "
+        f"`{OPT_OUT_LABEL}` label to keep the workflow off this pull request."
+        f"\n\n{MARKER.format(head=prepared['head'], sha=sha)}{FOOTER}"
+    )
+
+
+def refusal_reason(prepared: dict[str, Any] | None, proof: dict[str, Any] | None, run_url: str) -> str:
+    if prepared is None:
+        why = "it could not prepare the renumber"
+    elif prepared.get("status") != READY:
+        why = str(prepared.get("detail") or prepared.get("status"))
+    elif proof is None:
+        why = "the proof job did not finish"
+    elif not proof.get("passed"):
+        failed = [step for step in proof["steps"] if not step["ok"]]
+        details = "\n\n".join(f"{step['name']}:\n\n```\n{step['output']}\n```" for step in failed)
+        why = f"the proof failed:\n\n{_proof_lines(proof)}\n\n{details}"
+    else:
+        why = str(proof.get("detail") or "it could not push")
+    return f"The migration-renumber workflow left this pull request alone ([run]({run_url})): {why}"
+
+
+def _load(path: Path) -> dict[str, Any] | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _push_ready(
+    checkout: Path, branch: str, head_sha: str, base_sha: str, proven: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    again = prepare(checkout, branch, head_sha, base_sha)
+    if again.get("status") != READY or again.get("tree") != proven.get("tree"):
+        raise RenumberError(
+            f"preparing again with main's script gave {again.get('status')} tree {again.get('tree')}, "
+            f"not the proven tree {proven.get('tree')}"
+        )
+    message = f"Renumber migration onto main's head {again['base_head']}\n\n" + "\n".join(
+        f"{move['old']} -> {move['new']}" for move in again["moves"]
+    )
+    _git(checkout, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}", "commit", "-q", "-m", message)
+    parents = _git(checkout, "rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
+    if parents != [head_sha, base_sha] or _git(checkout, "rev-parse", "HEAD^{tree}").strip() != again["tree"]:
+        raise RenumberError(f"the commit has parents {parents} and is not the proven tree")
+    sha = _git(checkout, "rev-parse", "HEAD").strip()
+    _git(checkout, "push", "-q", "origin", f"{sha}:refs/heads/{branch}")
+    return sha, again
+
+
+def push(args: argparse.Namespace) -> int:
+    checkout = Path(args.checkout).resolve()
+    proven = _load(Path(args.prepared))
+    proof = _load(Path(args.proof))
+    reason = ""
+    sha = ""
+    pushed: dict[str, Any] | None = None
+    if not args.can_push:
+        reason = (
+            "The migration-renumber workflow has no push credential here (the `migration-renumber` "
+            "environment's `MIGRATION_RENUMBER_TOKEN`, released to main only), so it renumbers nothing."
+        )
+    elif proven is None or proven.get("status") != READY or proof is None or not proof.get("passed"):
+        reason = refusal_reason(proven, proof, args.run_url)
+    else:
+        try:
+            sha, pushed = _push_ready(checkout, args.branch, args.head_sha, args.base_sha, proven)
+        except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
+            reason = refusal_reason(proven, {**proof, "detail": str(exc)}, args.run_url)
+    if sha and pushed is not None and proof is not None:
+        body = success_comment(pushed, proof, sha, args.base_sha, args.run_url)
+        print(f"#{args.number}: pushed {sha[:9]} onto {args.branch}")
+        if args.number:
+            _run(["gh", "api", f"repos/{args.repo}/issues/{args.number}/comments", "-f", f"body={body}"])
+        _summary(body)
+        return 0
+    print(f"#{args.number}: {reason}")
+    _summary(reason)
+    if args.number:
+        return notice_cli.run(args.repo, checkout, args.base_sha, "main", False, only=args.number, reason=reason)
+    return 0
+
+
+def _summary(text: str) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write(text + "\n\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sel = sub.add_parser("select", help="write the pull requests to renumber as a JSON list")
+    sel.add_argument("--repo", required=True, help="owner/name")
+    sel.add_argument("--base", default="HEAD", help="git ref of main's tip")
+    sel.add_argument("--base-branch", default="main")
+    sel.add_argument("--out", required=True)
+    for name in ("prepare", "prove", "push"):
+        cmd = sub.add_parser(name)
+        cmd.add_argument("--checkout", required=True, help="a full clone with the pull request's branch fetched")
+        cmd.add_argument("--branch", required=True)
+        cmd.add_argument("--head-sha", required=True)
+        cmd.add_argument("--base-sha", required=True)
+        cmd.add_argument("--prepared", required=True, help="the prepare result, JSON")
+    sub.choices["prove"].add_argument("--out", required=True, help="the proof result, JSON")
+    push_cmd = sub.choices["push"]
+    push_cmd.add_argument("--repo", required=True)
+    push_cmd.add_argument("--number", type=int, required=True, help="the pull request, 0 for a bare branch")
+    push_cmd.add_argument("--proof", required=True)
+    push_cmd.add_argument("--run-url", required=True)
+    push_cmd.add_argument("--can-push", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "select":
+            targets = select(args.repo, Path.cwd(), args.base, args.base_branch)
+            Path(args.out).write_text(json.dumps(targets), encoding="utf-8")
+            return 0
+        if args.command == "prepare":
+            prepared = prepare(Path(args.checkout).resolve(), args.branch, args.head_sha, args.base_sha)
+            Path(args.prepared).write_text(json.dumps(prepared, indent=2), encoding="utf-8")
+            print(json.dumps(prepared, indent=2))
+            return 0
+        if args.command == "prove":
+            loaded = _load(Path(args.prepared))
+            if loaded is None or loaded.get("status") != READY:
+                print("nothing to prove: the prepare step refused")
+                return 0
+            result = prove(Path(args.checkout).resolve(), args.head_sha, loaded)
+            Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
+            print(_proof_lines(result))
+            return 0
+        return push(args)
+    except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
+        print(f"migration-auto-renumber: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
