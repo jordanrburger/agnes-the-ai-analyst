@@ -813,7 +813,7 @@ users today" pulse and the usage summary's slow-actions list, whose rolling coun
 would otherwise show when one happened, do not count them. An admin viewing as
 the person does not see them either. The rows carry the note id and its status,
 never the signal, the turns or the conversation, and on Postgres migration
-`0424_audit_capture_opaque` removes those ids from rows written before (DuckDB
+`0439_audit_capture_opaque` removes those ids from rows written before (DuckDB
 app-state is frozen and keeps them). A call to a tool in `OWNER_ONLY_TOOLS`
 (`remember_standing_instruction`) writes no `mcp.tool_call` or `chat.tool_call`
 row naming the tool: the capture route's own owner-only row is its audit.

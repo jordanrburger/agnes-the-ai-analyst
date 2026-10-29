@@ -1,7 +1,7 @@
 """audit_log: personal-capture rows keep the note, never the conversation, signal or turns
 
-Revision ID: 0424_audit_capture_opaque
-Revises: 0423_workflow_restored_from
+Revision ID: 0439_audit_capture_opaque
+Revises: 0438_memory_item_links
 Create Date: 2026-10-28
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0424_audit_capture_opaque"
-down_revision: str | Sequence[str] | None = "0423_workflow_restored_from"
+revision: str = "0439_audit_capture_opaque"
+down_revision: str | Sequence[str] | None = "0438_memory_item_links"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
