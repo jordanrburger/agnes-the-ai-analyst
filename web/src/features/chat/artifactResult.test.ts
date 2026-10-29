@@ -49,6 +49,13 @@ describe('artifactResultOf', () => {
     expect(item).toMatchObject({ id: 'a1', version: 4, created: false, title: 'From args' })
   })
 
+  it('reads a result from the foundation tool server too', () => {
+    const ok = { id: 'a1', head_version: 1, url: 'https://r.example/p/s1' }
+    expect(
+      artifactResultOf(part('mcp__agnes-foundation__artifact_create', ok), 'https://r.example'),
+    ).toMatchObject({ id: 'a1', version: 1, created: true })
+  })
+
   it('ignores a failed call, another tool and a url off the reader host', () => {
     const ok = { id: 'a1', head_version: 1, url: 'https://r.example/p/s1' }
     expect(artifactResultOf(part('mcp__agnes__artifact_create', ok, 'output-error'), '')).toBeNull()
