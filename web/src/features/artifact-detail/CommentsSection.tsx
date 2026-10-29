@@ -49,6 +49,7 @@ export function CommentsSection({
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
+  const [all, setAll] = useState(false)
   const list = useQuery({
     queryKey: KEYS.comments(artifactId, filter),
     queryFn: () => client.comments(artifactId, filter),
@@ -133,7 +134,7 @@ export function CommentsSection({
         <p className="tw:m-0 tw:text-muted-foreground">{emptyText(filter, scope)}</p>
       ) : (
         <ul className="tw:m-0 tw:list-none tw:p-0">
-          {data.data.map((row) => (
+          {(all ? data.data : data.data.slice(0, 10)).map((row) => (
             <CommentCard
               key={row.id}
               row={row}
@@ -158,6 +159,13 @@ export function CommentsSection({
             />
           ))}
         </ul>
+      )}
+      {data && !all && data.data.length > 10 && (
+        <div>
+          <Button variant="invisible" size="small" onClick={() => setAll(true)}>
+            Show all ({data.data.length})
+          </Button>
+        </div>
       )}
       {problem && (
         <Note tone="danger" role="alert">

@@ -1,10 +1,17 @@
 import { Badge, Button, Label, Select, Tooltip } from '@keboola/design'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { AppLink, CollapsibleList, ConfirmAction, Note } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
-import type { ArtifactDetailApi, Decision, DecisionDraft, DecisionsResponse } from './api'
+import {
+  KEYS,
+  type ArtifactDetailApi,
+  type Decision,
+  type DecisionDraft,
+  type DecisionsResponse,
+} from './api'
+import { commentHeading } from './comments'
 import {
   OUTCOME_COLOR,
   createBody,
@@ -48,6 +55,15 @@ export function DecisionsSection({
   const [drafts, setDrafts] = useState<{ version: number; drafts: DecisionDraft[] } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const byId = new Map(data.data.map((d) => [d.id, d]))
+  const threads = useQuery({
+    queryKey: KEYS.comments(artifactId, 'all'),
+    queryFn: () => client.comments(artifactId, 'all'),
+    enabled: Boolean(drafts && drafts.drafts.length > 0),
+  })
+  const threadText = (id: string) => {
+    const row = threads.data?.data.find((t) => t.id === id)
+    return row ? commentHeading(row) : 'Source details unavailable'
+  }
 
   const save = useMutation({
     mutationFn: (form: DecisionForm) =>
