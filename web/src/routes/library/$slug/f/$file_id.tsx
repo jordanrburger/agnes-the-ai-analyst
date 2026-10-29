@@ -3,13 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { detailBackFor } from '../../../../bootstrap'
 import { humanError } from '../../../../api/errorMessages'
-import {
-  AppLink,
-  chatHref,
-  ConfirmAction,
-  DetailPage,
-  type OverflowMenuItem,
-} from '../../../../patterns'
+import { chatHref, ConfirmAction, DetailPage, type OverflowMenuItem } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { toast } from '../../../../patterns/toast'
 import { FilePreviewDialog } from '../../../../features/chat/FilePreviewDialog'

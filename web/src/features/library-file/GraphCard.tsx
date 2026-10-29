@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
+import { GraphRow } from './GraphRow'
 import { NodeList } from './NodeList'
 import type { FileGraphCard } from './types'
 
