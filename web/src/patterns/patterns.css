@@ -5830,6 +5830,12 @@ button.resource-chip:active {
   font-size: var(--fs-15, 15px);
 }
 
+.builder-section__note {
+  font-size: var(--fs-12-5, 12.5px);
+  font-weight: var(--fw-400, 400);
+  color: var(--ds-text-muted);
+}
+
 .builder-section__number {
   display: grid;
   flex-shrink: 0;
