@@ -166,19 +166,10 @@ FEEDBACK_VISIBILITY_LAG = timedelta(seconds=60)
 #: conversation whose extraction fails permanently would pin the cursor and
 #: block every later thumb in the corpus — the same "one poisoned
 #: conversation stops everything behind it" failure the main walk explicitly
-#: refuses (see `TRANSIENT_LLM_ERRORS`). So the wait is bounded: past this
+#: refuses. So the wait is bounded: past this
 #: window the sweep gives up on that one conversation and moves on, and the
 #: thumb is applied by the next extraction of it instead.
 PENDING_EXTRACTION_GRACE = timedelta(minutes=30)
-
-#: Failure classes worth holding the watermark for. A rate limit or a
-#: timeout is the provider saying "not now", so the conversation deserves
-#: another tick. Everything else — a refusal, an unparseable response, an
-#: unsupported request, a bad key — fails identically on every retry, and
-#: holding for those turns one poisoned conversation into a total stall:
-#: the page it sits on is re-read forever and nothing past it is ever
-#: fetched. Advancing past a permanent failure loses that ONE conversation
-#: until it next changes; holding loses every conversation after it.
 
 
 def _is_transient(exc: BaseException) -> bool:

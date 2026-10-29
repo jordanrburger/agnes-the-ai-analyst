@@ -1,6 +1,7 @@
 ### Added
 - **Issue triage now picks a responder for each new report** (behind the
-  `issue_triage` switch, off by default). One LLM call on the instance's own
+  `issue_triage` switch, off by default), where until now every report went
+  to the default responder. One LLM call on the instance's own
   `ai:` key reads the report against the rubric's responder descriptions and
   answers a responder, a confidence and a staff-only reason. A report it is
   less sure of than `issue_triage.confidence_threshold` (default 0.6), or

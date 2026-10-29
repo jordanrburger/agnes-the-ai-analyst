@@ -164,15 +164,13 @@ def test_a_report_triage_gives_the_support_tracker_is_sent(env):
     )
 
 
-def test_a_pinned_triage_model_replaces_the_default(env, monkeypatch):
-    from app import instance_config
-
-    real = instance_config.get_value
-    monkeypatch.setattr(
-        instance_config,
-        "get_value",
-        lambda *keys, **kw: "claude-haiku-5-5" if keys == ("issue_triage", "model") else real(*keys, **kw),
+def test_a_pinned_triage_model_replaces_the_default(env):
+    r = env["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"issue_triage": {"model": "claude-haiku-5-5"}}},
+        headers=auth(env["admin_token"]),
     )
+    assert r.status_code == 200, r.text
     _rubric_on(env, TRACKER)
     row = file_report(env["client"], env["analyst_token"])
 
@@ -253,8 +251,6 @@ def test_no_ai_key_fails_triage_to_the_coordinators(env, monkeypatch):
     monkeypatch.setattr(
         "connectors.llm.create_extractor_from_env_or_config", factory.create_extractor_from_env_or_config
     )
-    monkeypatch.setattr("src.corporate_memory.llm_client.ai_block", lambda: None)
-    monkeypatch.setattr(factory, "page_ai_key", lambda: "")
     for name in ("ANTHROPIC_API_KEY", "LLM_API_KEY", "ANTHROPIC_VERTEX_PROJECT_ID"):
         monkeypatch.delenv(name, raising=False)
     _rubric_on(env, TRACKER)
