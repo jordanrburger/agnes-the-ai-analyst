@@ -96,6 +96,15 @@ const statusSchema = z.looseObject({
 
 export type EntityStatus = z.infer<typeof statusSchema>
 
+const turnSchema = z.looseObject({
+  reply: z.string().nullish(),
+  patch: z.record(z.string(), z.unknown()).nullish(),
+  engine: z.string().nullish(),
+})
+
+export type TurnReply = z.infer<typeof turnSchema>
+export type TurnBody = components['schemas']['EntityTurnRequest']
+
 export function skillBuilderApi(api: ApiClient) {
   const dryRunMarkdown = async (
     body: MarkdownPayload,
@@ -183,6 +192,12 @@ export function skillBuilderApi(api: ApiClient) {
         }),
       )
       return createdSchema.parse(raw)
+    },
+    turn: async (body: TurnBody, signal: AbortSignal): Promise<TurnReply> => {
+      const raw: unknown = await unwrap(
+        api.POST('/api/store/entities/builder/turn', { body, signal }),
+      )
+      return turnSchema.parse(raw)
     },
     status: async (id: string): Promise<EntityStatus> => {
       const raw: unknown = await unwrap(

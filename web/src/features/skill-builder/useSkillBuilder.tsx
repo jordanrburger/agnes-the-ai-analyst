@@ -36,7 +36,14 @@ import {
   type ShareGroup,
   type Subject,
 } from './model'
-import { SKILL_ZIP_HINT, failureText, type ProblemField, type Problems } from './problems'
+import {
+  SKILL_ZIP_HINT,
+  failureText,
+  isProblemField,
+  type ProblemField,
+  type Problems,
+} from './problems'
+import { PATCH_FIELDS, type PatchField } from './conversation'
 import { TYPES, TYPE_ORDER, type BuilderType, type Home } from './types'
 import { useSaveFlow } from './useSaveFlow'
 
@@ -57,6 +64,14 @@ export type Boot = { kind: 'ready' } | { kind: 'opening' } | { kind: 'failed' }
 export type SectionKey = 'identity' | 'content' | 'access'
 
 export type TextField = 'name' | 'description' | 'what_it_does' | 'try_asking' | 'body'
+
+export type ResetReason = 'boot' | 'switch' | 'another' | 'edit'
+
+export interface Epoch {
+  n: number
+  reason: ResetReason
+  incoming: Draft | null
+}
 
 const FIELD_SECTION: Record<ProblemField, SectionKey> = {
   name: 'identity',
@@ -99,6 +114,11 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
     return start ? structuredClone(start) : makeDraft()
   })
   const [boot, setBoot] = useState<Boot>(editId ? { kind: 'opening' } : { kind: 'ready' })
+  const [epoch, setEpoch] = useState<Epoch>(() => ({
+    n: 0,
+    reason: 'boot',
+    incoming: type ? (slots[type] ?? null) : null,
+  }))
   const [editing, setEditing] = useState<Editing | null>(null)
   const [bundle, setBundle] = useState<File | null>(null)
   const [check, setCheck] = useState<CheckResult | null>(null)
@@ -291,17 +311,17 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
     )
   }
 
-  function takeBundle(file: File) {
+  function takeBundle(file: File): boolean {
     if (!/\.zip$/i.test(file.name)) {
       toast.error('That is not a .zip archive.')
-      return
+      return false
     }
     if (file.size > MAX_BUNDLE_BYTES) {
       toast.error(
         `That bundle is ${fmtSize(file.size)} — the limit is ${fmtSize(MAX_BUNDLE_BYTES)}.`,
         { timeout: 7000 },
       )
-      return
+      return false
     }
     latest.current.bundle = file
     setBundle(file)
@@ -309,12 +329,13 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
     const slug = now.name.trim() ? '' : slugFromFilename(file.name)
     commit(slug ? { ...now, name: slug } : now, ['bundle'], true)
     toast.success(`Attached ${file.name} — run Check bundle before saving.`, { timeout: 6000 })
+    return true
   }
 
   function takeFile(file: File) {
     const current = latest.current.type
     if (!current) return
-    if (TYPES[current].source === 'bundle') takeBundle(file)
+    if (TYPES[current].source === 'bundle') void takeBundle(file)
     else void takeMarkdownFile(file)
   }
 
@@ -395,7 +416,8 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
     commit({ ...now, share_groups: now.share_groups.filter((group) => group.id !== id) })
   }
 
-  function resetFor(next: BuilderType, incoming: Draft | null) {
+  function resetFor(next: BuilderType, incoming: Draft | null, reason: ResetReason = 'switch') {
+    setEpoch((now) => ({ n: now.n + 1, reason, incoming }))
     flow.stopPolling()
     flow.clearBanner()
     latest.current.type = next
@@ -457,7 +479,30 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
     const cleared = dropDraft(userId, latest.current.slots, current)
     latest.current.slots = cleared
     setSlots(cleared)
-    resetFor(current, null)
+    resetFor(current, null, 'another')
+  }
+
+  function writeFields(next: Draft, fields: readonly PatchField[]) {
+    commit(next, fields.filter(isProblemField), true)
+    window.requestAnimationFrame(() => {
+      const first = fields
+        .map((field) => document.getElementById(fieldId(field)))
+        .find((element) => element !== null)
+      if (!first) return
+      const box = first.getBoundingClientRect()
+      if (box.bottom < 0 || box.top > window.innerHeight) first.scrollIntoView({ block: 'center' })
+    })
+  }
+
+  function focusedField(): PatchField | null {
+    const id = document.activeElement?.id ?? ''
+    return PATCH_FIELDS.find((field) => id === fieldId(field)) ?? null
+  }
+
+  function storeDraft(next: Draft) {
+    latest.current.draft = next
+    setDraft(next)
+    persist(next)
   }
 
   function jumpTo(field: ProblemField) {
@@ -557,7 +602,7 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
           body: body.skill_md,
           what_it_does: body.what_it_does,
           try_asking: body.try_asking,
-        })
+        }, 'edit')
         if (next.blockedReason)
           setProblems({
             lead: 'Saving is closed for now',
@@ -592,6 +637,13 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
 
   return {
     client,
+    epoch,
+    latest,
+    writeFields,
+    focusedField,
+    storeDraft,
+    takeBundle,
+    guardrailsLoaded: guardrails.data !== undefined,
     type,
     draft,
     floors,
