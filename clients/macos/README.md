@@ -1029,9 +1029,11 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   version is not the right one for that platform and are resolved again for
   it, wheel-only: `cryptography` 49 and later publish no Intel macOS wheel, so
   the Intel tree gets the newest release that has one (48.x at the time of
-  writing). The lock caps `cryptography` below 49 on Intel Macs, and uv locks
-  that cap for every macOS machine, so the Apple Silicon tree resolves it again
-  too and gets the newest arm64 wheel. An empty list is the goal; a package
+  writing). The published wheel caps `cryptography` below 49 on Intel Macs so
+  that `pip` finds a wheel there; the lock overrides that cap with
+  `cryptography>=50.0.2` (`[tool.uv] override-dependencies`), so neither tree
+  takes the locked version and both are resolved again here, the Apple Silicon
+  tree getting the newest arm64 wheel. An empty list is the goal; a package
   missing a wheel that is not listed fails the build.
 - `arm64/` and `x86_64/` are complete interpreter trees, byte-compiled with
   `--invalidation-mode unchecked-hash`, each with an `agnes-app-bundle.json`
