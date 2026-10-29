@@ -15,6 +15,7 @@ export type AssistantState =
 interface Turn {
   text: string
   last: string
+  stream: (text: string) => void
   resolve: (reply: BuilderTurnReply<null>) => void
   reject: (error: Error) => void
 }
@@ -56,8 +57,10 @@ const parseFrame = (data: string) => {
 export const applyFrame = (turn: Turn, data: string): boolean => {
   const frame = parseFrame(data)
   if (!frame) return false
-  if (frame.type === 'token') turn.text += frame.text ?? ''
-  else if (frame.type === 'assistant_message') turn.last = frame.content ?? turn.last
+  if (frame.type === 'token') {
+    turn.text += frame.text ?? ''
+    turn.stream(turn.text)
+  } else if (frame.type === 'assistant_message') turn.last = frame.content ?? turn.last
   else if (frame.type === 'error') {
     turn.reject(new Error(frame.message || 'The assistant hit an error. Try again.'))
     return true
@@ -126,14 +129,18 @@ export function useStudioAssistant(
   }, [client, profile, openSocket])
 
   const send = useCallback(
-    (request: BuilderTurnRequest<DraftValues>, signal: AbortSignal) =>
+    (
+      request: BuilderTurnRequest<DraftValues>,
+      signal: AbortSignal,
+      stream: (text: string) => void,
+    ) =>
       new Promise<BuilderTurnReply<null>>((resolve, reject) => {
         const open = socket.current
         if (!open || !open.isOpen()) {
           reject(new Error('The assistant is not connected yet. Try again in a moment.'))
           return
         }
-        const current: Turn = { text: '', last: '', resolve, reject }
+        const current: Turn = { text: '', last: '', stream, resolve, reject }
         turn.current = current
         signal.addEventListener('abort', () => {
           if (turn.current !== current) return

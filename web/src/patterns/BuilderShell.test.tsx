@@ -20,6 +20,7 @@ type Draft = { name: string }
 type Send = (
   request: BuilderTurnRequest<Draft>,
   signal: AbortSignal,
+  stream: (text: string) => void,
 ) => Promise<BuilderTurnReply<Draft>>
 
 function Page({ send }: { send: Send }) {
@@ -90,6 +91,28 @@ describe('BuilderShell', () => {
     await ask('Call it Orders')
     expect(await screen.findByText('The model timed out.')).toBeInTheDocument()
     expect(screen.getByLabelText('draft name')).toBeEmptyDOMElement()
+  })
+
+  it('shows the reply as it streams, then the finished reply', async () => {
+    let finish: (turn: BuilderTurnReply<Draft>) => void = () => {}
+    let stream: (text: string) => void = () => {}
+    const send = vi.fn<Send>((_request, _signal, onStream) => {
+      stream = onStream
+      return new Promise((resolve) => (finish = resolve))
+    })
+    renderShell(send)
+    await ask('Call it Orders')
+    await waitFor(() => expect(send).toHaveBeenCalled())
+    stream('Naming it')
+    expect(await screen.findByText('Naming it')).toBeInTheDocument()
+    finish({
+      reply: 'Named it Orders.',
+      patch: { name: 'Orders' },
+      suggestions: [],
+      engine: 'model',
+    })
+    expect(await screen.findByText('Named it Orders.')).toBeInTheDocument()
+    expect(screen.queryByText('Naming it')).not.toBeInTheDocument()
   })
 
   it('drops the answer of a stopped turn', async () => {

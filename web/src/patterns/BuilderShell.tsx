@@ -116,7 +116,7 @@ function Conversation({
   approvals,
 }: Omit<BuilderConversationLead, 'preview'>) {
   const [value, setValue] = useState('')
-  const { messages, suggestions, engine, pending, error, ask, stop } = conversation
+  const { messages, suggestions, engine, pending, streaming, error, ask, stop } = conversation
   return (
     <section className="builder-shell__chat" aria-label="Conversation">
       <div className="builder-shell__messages" role="log" aria-live="polite">
@@ -128,7 +128,13 @@ function Conversation({
             {message.role === 'user' ? message.text : <ProseBlock source={message.text} />}
           </MessageBubble>
         ))}
-        {pending && <ThinkingIndicator label="Working on it" />}
+        {pending && streaming ? (
+          <MessageBubble variant="assistant">
+            <ProseBlock source={streaming} />
+          </MessageBubble>
+        ) : (
+          pending && <ThinkingIndicator label="Working on it" />
+        )}
         {approvals}
       </div>
       <div className="builder-shell__composer">
