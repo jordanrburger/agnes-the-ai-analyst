@@ -5,6 +5,8 @@ from typing import Any
 
 from src.issue_privacy import withheld_from_sinks
 from src.issue_triage import (
+    MOVE_FAILED,
+    MOVE_TRIAGE,
     REASON_CLASSIFIER_FAILED,
     REASON_RESPONDER_GONE,
     REASON_WITHHELD,
@@ -45,20 +47,29 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
             return {"skipped": "not_waiting"}
         _deliver(issue_id)
         return {"released": "triage_off"}
-    confidence = None
+    confidence, move = None, MOVE_TRIAGE
     if withheld_from_sinks(report):
         state, responder, reason = "skipped", default_responder(rubric), REASON_WITHHELD
     else:
         try:
             decision = classify(report, rubric)
             state = "decided"
-        except Exception:
+        except Exception as exc:
             logger.exception("issue triage: the decision failed for %s; it goes to the default responder", issue_id)
-            decision = Decision(responder_id=DEFAULT_RESPONDER_ID, confidence=None, reason=REASON_CLASSIFIER_FAILED)
+            decision = Decision(
+                responder_id=DEFAULT_RESPONDER_ID,
+                confidence=None,
+                reason=f"{REASON_CLASSIFIER_FAILED}: {type(exc).__name__}",
+                move=MOVE_FAILED,
+            )
             state = "failed"
         responder = resolve_responder(rubric, decision.responder_id)
-        reason = decision.reason if responder.id == decision.responder_id else REASON_RESPONDER_GONE
-        confidence = decision.confidence
+        reason = (
+            decision.reason
+            if responder.id == decision.responder_id
+            else f"{REASON_RESPONDER_GONE}: picked `{decision.responder_id}`: {decision.reason}"
+        )
+        confidence, move = decision.confidence, decision.move
     assigned = triage.assign(
         issue_id,
         state=state,
@@ -66,7 +77,7 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         confidence=confidence,
         reason=reason,
         actor_id=None,
-        move="triage",
+        move=move,
         from_states=("waiting",),
     )
     if not assigned:

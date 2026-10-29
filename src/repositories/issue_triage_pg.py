@@ -8,7 +8,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.issue_triage import InitialTriage, Responder
+from src.issue_triage import REASON_WITHHELD, InitialTriage, Responder
 from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 
@@ -177,6 +177,20 @@ class IssueTriagePgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def count_triage_moves(self, *, within_seconds: int) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT move, count(*) FROM issue_responder_moves
+                        WHERE actor_id IS NULL AND move LIKE 'triage%'
+                          AND reason IS DISTINCT FROM :withheld
+                          AND created_at > current_timestamp - make_interval(secs => :within)
+                        GROUP BY move"""
+                ),
+                {"within": within_seconds, "withheld": REASON_WITHHELD},
+            ).all()
+        return {move: count for move, count in rows}
 
     def ensure_waiting(self, issue_id: str) -> bool:
         with self._engine.begin() as conn:

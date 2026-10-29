@@ -43,7 +43,10 @@ environment and a real page render.
   ``error``, which would fail that gate outright.
 - ``issue-triage`` — while an issue triage rubric is on, the coordinators
   group behind its default responder still has active members; otherwise
-  every report triage cannot place reaches nobody. ``info`` while it is off.
+  every report triage cannot place reaches nobody. Also a warning when most
+  recent reports triage was unsure of or failed on, which reads as "triage
+  works" while every report lands with the coordinators. ``info`` while it
+  is off.
 
 Check rows reuse the ``agnes diagnose`` vocabulary — ``{name, status,
 audience, detail}`` with ``status ∈ {ok, warning, error, info}`` — so the
@@ -486,6 +489,11 @@ def check_support_mirror() -> dict:
     )
 
 
+TRIAGE_HEALTH_WINDOW_DAYS = 7
+TRIAGE_HEALTH_MIN_REPORTS = 10
+TRIAGE_HEALTH_MAX_MISSED_RATE = 0.5
+
+
 def check_issue_triage() -> dict:
     from src.issue_triage import active_member_count, default_group_id, load_rubric, triage_on
     from src.repositories import RequiresPostgresBackend
@@ -513,6 +521,20 @@ def check_issue_triage() -> dict:
             "the coordinators group behind the default responder has no active members, so issue reports that "
             "triage cannot place, and reports withheld from outside services, reach nobody. Add a member, or name "
             "another group with `agnes admin issue rubric set`.",
+        )
+    from src.issue_triage import MOVE_FAILED, MOVE_UNSURE
+    from src.repositories import issue_triage_repo
+
+    moves = issue_triage_repo().count_triage_moves(within_seconds=TRIAGE_HEALTH_WINDOW_DAYS * 86400)
+    total = sum(moves.values())
+    missed = moves.get(MOVE_UNSURE, 0) + moves.get(MOVE_FAILED, 0)
+    if total >= TRIAGE_HEALTH_MIN_REPORTS and missed / total > TRIAGE_HEALTH_MAX_MISSED_RATE:
+        return _row(
+            "issue-triage",
+            "warning",
+            f"issue triage was unsure of or failed on {missed} of the {total} reports it triaged in the last "
+            f"{TRIAGE_HEALTH_WINDOW_DAYS} days, so they went to the coordinators. Check the worker log for failures, "
+            "the rubric's responder descriptions, and `issue_triage.confidence_threshold`.",
         )
     return _row("issue-triage", "ok", "issue triage is on and its coordinators group has active members")
 

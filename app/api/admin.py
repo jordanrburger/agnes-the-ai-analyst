@@ -3198,6 +3198,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    "issue_triage",
     "jira",
     "group_sources",
     # `retention` carries the opt-in retention-sweep windows
@@ -3529,6 +3530,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
+    "issue_triage": "live",  # `model` and `confidence_threshold` are read per triage job (src/issue_triage.py::triage_extractor, confidence_threshold -> get_value), so a save reaches the next report
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -4317,6 +4319,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The scheduler re-reads this every minute, so a change here, or turning the "
                 "mirror on for the first time, is retried on the new footing within about a "
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+            ),
+        },
+    },
+    "issue_triage": {
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model that assigns each new issue report a responder from the rubric. Blank: claude-sonnet-5-5 "
+                "when the AI provider is Anthropic or Vertex, falling back to the `ai:` block's model when the "
+                "provider lacks it; any other provider uses the `ai:` block's model. Read per report."
+            ),
+        },
+        "confidence_threshold": {
+            "kind": "float",
+            "default": 0.6,
+            "hint": (
+                "Between 0 and 1, default 0.6. A report whose triage confidence is below it goes to the default "
+                "responder, with the responder the model picked recorded in its history. Read per report."
             ),
         },
     },
@@ -9898,6 +9919,7 @@ _MODEL_ID_FIELDS: tuple[tuple[str, str], ...] = (
     ("ai", "model"),
     ("session_analysis", "model"),
     ("corporate_memory_v2", "model"),
+    ("issue_triage", "model"),
 )
 
 

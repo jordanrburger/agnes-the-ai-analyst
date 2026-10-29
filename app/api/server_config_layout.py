@@ -2270,6 +2270,22 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "issue_triage.model": {
+        "label": "Issue triage model",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The AI model that picks a responder for each new issue report. "
+        "Blank uses Claude Sonnet 5.5, or the default AI model when Sonnet 5.5 isn't available.",
+        "control": "model",
+    },
+    "issue_triage.confidence_threshold": {
+        "label": "Issue triage confidence threshold",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",

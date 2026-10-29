@@ -29,13 +29,13 @@ def configured_memory_model() -> str:
     return str(get_value("corporate_memory_v2", "model", default="") or "").strip()
 
 
-def _ai_block() -> dict | None:
+def ai_block() -> dict | None:
     try:
         from app.instance_config import get_value
 
         ai = get_value("ai", default=None)
     except Exception:
-        logger.warning("corporate memory: could not read the ai: block", exc_info=True)
+        logger.warning("could not read the ai: block", exc_info=True)
         return None
     return ai if isinstance(ai, dict) and ai else None
 
@@ -62,22 +62,43 @@ def _build(ai: dict | None, model: str | None) -> StructuredExtractor:
     return create_extractor_from_env_or_config(_with_model(ai, model or ""), model=model or None)
 
 
-def build_memory_extractor() -> StructuredExtractor:
-    ai = _ai_block()
-    pinned = configured_memory_model()
+def build_default_model_extractor(
+    ai: dict | None, *, pinned: str, default_model: str, fallback_model: str, owner: str, setting: str
+) -> StructuredExtractor:
     if pinned:
         return _build(ai, pinned)
-    previous_model = _session_analysis_model() if ai else ""
     if _provider(ai) not in CLAUDE_PROVIDERS:
-        return _build(ai, previous_model)
-    primary = _build(ai, MEMORY_DEFAULT_MODEL)
-    return DefaultModelExtractor(primary, lambda: _build(ai, previous_model))
+        return _build(ai, fallback_model)
+    primary = _build(ai, default_model)
+    return DefaultModelExtractor(primary, lambda: _build(ai, fallback_model), owner=owner, setting=setting)
+
+
+def build_memory_extractor() -> StructuredExtractor:
+    ai = ai_block()
+    pinned = configured_memory_model()
+    return build_default_model_extractor(
+        ai,
+        pinned=pinned,
+        default_model=MEMORY_DEFAULT_MODEL,
+        fallback_model=_session_analysis_model() if ai and not pinned else "",
+        owner="corporate memory",
+        setting="corporate_memory_v2.model",
+    )
 
 
 class DefaultModelExtractor:
-    def __init__(self, primary: StructuredExtractor, fallback: Callable[[], StructuredExtractor]) -> None:
+    def __init__(
+        self,
+        primary: StructuredExtractor,
+        fallback: Callable[[], StructuredExtractor],
+        *,
+        owner: str = "corporate memory",
+        setting: str = "corporate_memory_v2.model",
+    ) -> None:
         self._active = primary
         self._fallback = fallback
+        self._owner = owner
+        self._setting = setting
         self._fell_back = False
         self._lock = threading.Lock()
 
@@ -92,13 +113,14 @@ class DefaultModelExtractor:
                 if extractor_model(replacement) == extractor_model(failed):
                     raise exc
                 logger.warning(
-                    "corporate memory: the default model %r is not reachable on this instance (%s); using %r "
-                    "for this run. Enable %s with the provider, or set corporate_memory_v2.model in "
-                    "/admin/server-config.",
+                    "%s: the default model %r is not reachable on this instance (%s); using %r "
+                    "for this run. Enable %s with the provider, or set %s in /admin/server-config.",
+                    self._owner,
                     extractor_model(failed),
                     type(exc).__name__,
                     extractor_model(replacement),
-                    MEMORY_DEFAULT_MODEL,
+                    extractor_model(failed),
+                    self._setting,
                 )
                 self._active = replacement
                 self._fell_back = True
