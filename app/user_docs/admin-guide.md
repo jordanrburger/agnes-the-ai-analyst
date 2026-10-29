@@ -1302,8 +1302,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   rubric of responders (one of your groups, or the support team) and the
   coordinators group that takes every report nobody else does. While the
   rubric is on, a new report waits until it is assigned, and only a report
-  assigned to the support team is sent there. For now every new report is
-  assigned to the coordinators. Reports filed before you switched the
+  assigned to the support team is sent there. Agnes reads each new report
+  against the responders' descriptions with your instance's AI key, and a
+  report it is unsure of, or cannot read, goes to the coordinators. The
+  model and how sure it must be are **issue_triage** settings in Instance
+  settings. Reports filed before you switched the
   rubric on are sent as before.
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),

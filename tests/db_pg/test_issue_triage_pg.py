@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from connectors.llm.exceptions import LLMQuotaExhaustedError, LLMTimeoutError
 from src.models.issue_triage import TRIAGE_JOB_KIND
 from tests.db_pg._issue_helpers import auth, file_report, repo
 
@@ -12,6 +13,39 @@ pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 RUBRIC = "/api/admin/issue-triage/rubric"
 TRACKER = {"id": "support", "name": "Support", "description": "Agnes itself is broken.", "kind": "support_tracker"}
+
+
+class _FakeLLM:
+    def __init__(self) -> None:
+        self.answer: dict | Exception = {"responder_id": "default", "confidence": 0.9, "reason": "fits nobody"}
+        self.calls: list[dict] = []
+
+    def factory(self, ai_config, *, model=None):
+        llm = self
+
+        class _Extractor:
+            def __init__(self) -> None:
+                self.model = model or (ai_config or {}).get("model") or "instance-model"
+
+            def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+                from src.observability.llm_context import current_llm_context
+
+                llm.calls.append(
+                    {
+                        "model": self.model,
+                        "prompt": prompt,
+                        "max_tokens": max_tokens,
+                        "schema": json_schema,
+                        "system": system,
+                        "workload": current_llm_context().workload,
+                        **kwargs,
+                    }
+                )
+                if isinstance(llm.answer, Exception):
+                    raise llm.answer
+                return llm.answer
+
+        return _Extractor()
 
 
 @pytest.fixture
@@ -38,7 +72,10 @@ def env(state_backend, seeded_app_both, monkeypatch):
     real = switches.switch_value
     flags = {"issue_triage": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
-    return {**seeded_app_both, "flags": flags, "filed": filed}
+    llm = _FakeLLM()
+    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", llm.factory)
+    monkeypatch.setattr("src.issue_triage._extractor_cache", None)
+    return {**seeded_app_both, "flags": flags, "filed": filed, "llm": llm}
 
 
 def _put_rubric(env, **body) -> object:
@@ -97,31 +134,156 @@ def test_a_new_report_waits_for_triage_and_goes_to_the_coordinators(env):
     assert env["filed"] == []
 
 
-def test_a_report_triage_gives_the_support_tracker_is_sent(env, monkeypatch):
-    import app.worker.kinds_issue_triage as kind
-    from src.issue_triage import Decision
+def _moves(issue_id: str) -> list[dict]:
+    from src.repositories import issue_triage_repo
 
+    return issue_triage_repo().list_moves(issue_id)
+
+
+def test_a_report_triage_gives_the_support_tracker_is_sent(env):
     _rubric_on(env, TRACKER)
     row = file_report(env["client"], env["analyst_token"])
-    monkeypatch.setattr(kind, "classify", lambda report, rubric: Decision("support", 0.9, "fits"))
+    env["llm"].answer = {"responder_id": "support", "confidence": 0.9, "reason": "Agnes\u0000 itself fails"}
 
     assert _run_triage(row["id"]) == {"state": "decided", "responder_id": "support"}
     assert env["filed"] == [row["id"]]
     assert repo().get(row["id"])["external_key"] == "SUP-1"
+    [call] = env["llm"].calls
+    assert call["model"] == "claude-sonnet-5-5"
+    assert call["workload"] == "issue_triage"
+    assert call["schema"]["properties"]["responder_id"]["enum"] == ["support", "default"]
+    assert "`support`: Support. Takes: Agnes itself is broken." in call["system"]
+    assert '<untrusted field="title">' in call["prompt"]
+    assert call["timeout_s"] == 60.0
+    [move] = _moves(row["id"])
+    assert (move["move"], move["to_responder_id"], move["confidence"], move["reason"]) == (
+        "triage",
+        "support",
+        0.9,
+        "Agnes itself fails",
+    )
 
 
-def test_a_failed_decision_goes_to_the_coordinators(env, monkeypatch):
-    import app.worker.kinds_issue_triage as kind
-
-    def _boom(report, rubric):
-        raise RuntimeError("model unavailable")
-
+def test_a_pinned_triage_model_replaces_the_default(env):
+    r = env["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"issue_triage": {"model": "claude-haiku-5-5"}}},
+        headers=auth(env["admin_token"]),
+    )
+    assert r.status_code == 200, r.text
     _rubric_on(env, TRACKER)
     row = file_report(env["client"], env["analyst_token"])
-    monkeypatch.setattr(kind, "classify", _boom)
+
+    _run_triage(row["id"])
+    assert [c["model"] for c in env["llm"].calls] == ["claude-haiku-5-5"]
+
+
+def test_the_triage_client_is_rebuilt_when_the_llm_runtime_switch_flips(env):
+    from src.issue_triage import triage_extractor
+
+    first = triage_extractor()
+    assert triage_extractor() is first
+    env["flags"]["inprocess_llm_runtime"] = True
+    assert triage_extractor() is not first
+
+
+def test_an_unsure_decision_goes_to_the_coordinators_with_the_pick_recorded(env):
+    _rubric_on(env, TRACKER)
+    row = file_report(env["client"], env["analyst_token"])
+    env["llm"].answer = {"responder_id": "support", "confidence": 0.3, "reason": "maybe Agnes"}
+
+    assert _run_triage(row["id"]) == {"state": "decided", "responder_id": "default"}
+    assert env["filed"] == []
+    [move] = _moves(row["id"])
+    assert (move["move"], move["to_responder_id"], move["confidence"], move["reason"]) == (
+        "triage_unsure",
+        "default",
+        0.3,
+        "picked `support`: maybe Agnes",
+    )
+    assert _triage(row["id"])["confidence"] == 0.3
+    thin = file_report(env["client"], env["analyst_token"])
+    env["llm"].answer = {"responder_id": "default", "confidence": 0.2, "reason": "too thin"}
+    _run_triage(thin["id"])
+    assert [m["move"] for m in _moves(thin["id"])] == ["triage"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        ({"responder_id": "billing", "confidence": 0.9, "reason": "r"}, "TriageAnswerError"),
+        ({"responder_id": "support", "confidence": 1.5, "reason": "r"}, "TriageAnswerError"),
+        ({"responder_id": "support", "confidence": "high", "reason": "r"}, "TriageAnswerError"),
+        ({"responder_id": "support", "confidence": 0.9}, "TriageAnswerError"),
+        (LLMQuotaExhaustedError("the provider budget is spent"), "LLMQuotaExhaustedError"),
+    ],
+)
+def test_a_failed_decision_goes_to_the_coordinators(env, answer, error):
+    _rubric_on(env, TRACKER)
+    row = file_report(env["client"], env["analyst_token"])
+    env["llm"].answer = answer
 
     assert _run_triage(row["id"]) == {"state": "failed", "responder_id": "default"}
     assert env["filed"] == []
+    [move] = _moves(row["id"])
+    assert (move["move"], move["to_responder_id"], move["reason"]) == (
+        "triage_failed",
+        "default",
+        f"triage failed: {error}",
+    )
+
+
+def test_a_timeout_is_retried_by_the_job_then_goes_to_the_coordinators(env):
+    from src.db_pg import get_engine
+
+    _rubric_on(env, TRACKER)
+    row = file_report(env["client"], env["analyst_token"])
+    env["llm"].answer = LLMTimeoutError("the call budget ran out")
+
+    with pytest.raises(LLMTimeoutError):
+        _run_triage(row["id"])
+    assert _triage(row["id"])["state"] == "waiting"
+    assert env["llm"].calls[0]["max_attempts"] == 1
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_triage SET set_at = set_at - interval '2 minutes' WHERE issue_id = :id"),
+            {"id": row["id"]},
+        )
+
+    assert _run_triage(row["id"]) == {"state": "failed", "responder_id": "default"}
+    assert _moves(row["id"])[0]["reason"] == "triage failed: LLMTimeoutError"
+
+
+def test_no_ai_key_fails_triage_to_the_coordinators(env, monkeypatch):
+    from connectors.llm import factory
+
+    monkeypatch.setattr(
+        "connectors.llm.create_extractor_from_env_or_config", factory.create_extractor_from_env_or_config
+    )
+    for name in ("ANTHROPIC_API_KEY", "LLM_API_KEY", "ANTHROPIC_VERTEX_PROJECT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    _rubric_on(env, TRACKER)
+    row = file_report(env["client"], env["analyst_token"])
+
+    assert _run_triage(row["id"]) == {"state": "failed", "responder_id": "default"}
+    assert _moves(row["id"])[0]["reason"] == "triage failed: ValueError"
+
+
+def test_mostly_unsure_triage_warns_in_the_doctor(env):
+    from app.services.instance_doctor import check_issue_triage
+
+    _rubric_on(env, TRACKER)
+    env["llm"].answer = {"responder_id": "support", "confidence": 0.1, "reason": "unclear"}
+    for n in range(10):
+        _run_triage(_create(f"report {n}")["id"])
+
+    assert check_issue_triage()["status"] == "warning"
+    env["llm"].answer = {"responder_id": "default", "confidence": 0.9, "reason": "nobody"}
+    for n in range(10):
+        _run_triage(_create(f"clear {n}")["id"])
+    assert check_issue_triage()["status"] == "ok"
+    _rubric_on(env)
+    assert check_issue_triage()["status"] == "warning"
 
 
 def _create(title: str) -> dict:
@@ -163,6 +325,7 @@ def test_a_withheld_report_skips_triage(env, super_admin_on):
     assert _triage_jobs(row["id"]) == []
     assert repo().get(row["id"])["external_error"] is None
     assert env["filed"] == []
+    assert env["llm"].calls == []
 
 
 def test_the_rubric_refuses_coordinators_nobody_staffs(env):
