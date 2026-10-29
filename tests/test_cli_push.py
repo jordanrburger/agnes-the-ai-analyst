@@ -3,9 +3,9 @@
 push reads the workspace root from config (`workspace_root`), scans that
 workspace's Claude Code session folder for ``*.jsonl`` transcripts, and
 uploads new/grown ones (dedup by session_id + byte size against the upload
-ledger). These tests patch `get_workspace_root` + `list_session_files` in the
-push module so the scan is deterministic; the encoder itself is covered by
-`test_session_paths.py`.
+ledger). These tests patch `get_workspace_root` in the push module and
+`list_session_files` in `cli.lib.upload_plan` so the scan is deterministic; the
+encoder itself is covered by `test_session_paths.py`.
 """
 
 import gzip
@@ -56,7 +56,7 @@ def _stub_config(monkeypatch, workspace) -> None:
 
 def _stub_sessions(monkeypatch, files) -> None:
     """Make the folder scan return exactly *files* (list of Paths)."""
-    monkeypatch.setattr("cli.commands.push.list_session_files", lambda _ws: list(files))
+    monkeypatch.setattr("cli.lib.upload_plan.list_session_files", lambda _ws: list(files))
 
 
 def _record_uploads(monkeypatch) -> list[tuple[str, dict]]:

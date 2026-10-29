@@ -112,16 +112,13 @@ def status(
     if db_path.exists():
         last_synced = datetime.fromtimestamp(db_path.stat().st_mtime, tz=UTC).isoformat()
 
-    # Sessions live in <projects_root>/<encoded-workspace_root>/ where Claude
-    # Code writes them. Count what `agnes push` would scan — anchored on the
-    # `workspace_root` config key (the same anchor push uses), so a status run
-    # from any cwd reports the real workspace. 0 when unset.
     from cli.config import get_workspace_root
-    from cli.lib.session_paths import list_session_files
+    from cli.lib.upload_plan import SessionPlan, describe_skipped, pending_sessions
     from cli.lib.workspace_resolve import workspace_anchor
 
     ws_root = get_workspace_root()
-    session_count = len(list_session_files(Path(ws_root))) if ws_root else 0
+    pending = pending_sessions(Path(ws_root)) if ws_root else SessionPlan()
+    session_count = len(pending.to_upload)
 
     # #1312 (remaining scope, item 2): every OTHER field above is anchored on
     # `workspace` (`resolve_data_workspace()`, cwd-first), but the upload
@@ -142,6 +139,7 @@ def status(
         "duckdb_exists": db_path.exists(),
         "last_synced": last_synced,
         "sessions_pending_upload": session_count,
+        "sessions_skipped": pending.skipped(),
         "session_anchor": str(anchor) if anchor is not None else None,
         "session_anchor_differs_from_workspace": anchor_differs,
     }
@@ -178,10 +176,13 @@ def status(
         typer.echo(f"Tables    : {table_count}")
     typer.echo(f"DuckDB    : {'yes' if info['duckdb_exists'] else 'no'}")
     typer.echo(f"Last sync : {last_synced or 'never'}")
+    skipped = describe_skipped(pending.skipped())
+    pending_line = f"Pending uploads: {session_count} sessions"
+    if skipped:
+        pending_line += f" (skipped: {skipped})"
     if anchor_differs:
-        typer.echo(f"Pending uploads: {session_count} sessions (anchor: {anchor} — differs from Workspace above)")
-    else:
-        typer.echo(f"Pending uploads: {session_count} sessions")
+        pending_line += f" (anchor: {anchor}, differs from Workspace above)"
+    typer.echo(pending_line)
 
     if not initialized:
         typer.echo("")

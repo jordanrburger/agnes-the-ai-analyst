@@ -141,7 +141,7 @@ def _collect_auth() -> dict:
 def _collect_workspace() -> dict:
     from cli.config import get_sync_state, get_workspace_root
     from cli.lib.local_tables import count_local_tables
-    from cli.lib.session_paths import list_session_files
+    from cli.lib.upload_plan import pending_sessions
     from cli.lib.workspace_resolve import resolve_data_workspace
 
     root = resolve_data_workspace()
@@ -164,7 +164,12 @@ def _collect_workspace() -> dict:
         out["last_pull_detail"] = f"sync state unreadable: {e}"
     try:
         ws_root = get_workspace_root()
-        out["sessions_pending_upload"] = len(list_session_files(Path(ws_root))) if ws_root else 0
+        if ws_root:
+            pending = pending_sessions(Path(ws_root))
+            out["sessions_pending_upload"] = len(pending.to_upload)
+            out["sessions_skipped"] = pending.skipped()
+        else:
+            out["sessions_pending_upload"] = 0
     except Exception:
         pass
     return out
@@ -342,6 +347,8 @@ def _status_mark(status) -> str:
 
 
 def _render_markdown(bundle: dict) -> str:
+    from cli.lib.upload_plan import describe_skipped
+
     c = bundle["client"]
     lines: list[str] = [
         "# Agnes support bundle",
@@ -385,7 +392,9 @@ def _render_markdown(bundle: dict) -> str:
             lines.append(f"- Local tables: {ws['tables_queryable']} queryable{extra}")
         lines.append(f"- Last pull: {ws.get('last_pull') or 'never'} ({ws.get('pulled_tables', 0)} tables tracked)")
         if "sessions_pending_upload" in ws:
-            lines.append(f"- Sessions pending upload: {ws['sessions_pending_upload']}")
+            skipped = describe_skipped(ws.get("sessions_skipped") or {})
+            suffix = f" (skipped: {skipped})" if skipped else ""
+            lines.append(f"- Sessions pending upload: {ws['sessions_pending_upload']}{suffix}")
 
     local = c["local_data"]
     lines.append(f"- Local data delivery: [{_status_mark(local.get('status'))}] {local.get('detail', '')}")
