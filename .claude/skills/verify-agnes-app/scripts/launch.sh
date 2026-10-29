@@ -50,6 +50,8 @@ if [[ ${#AS_PG[@]} -gt 0 ]]; then
   chmod 711 "$STATE"
   mkdir -p "$STATE/pg" && touch "$STATE/pg.log"
   chown postgres "$STATE/pg" "$STATE/pg.log" && chmod 700 "$STATE/pg"
+  "${AS_PG[@]}" test -w "$STATE/pg" \
+    || { echo "launch: the postgres user cannot reach $STATE/pg; set AGNES_VERIFY_RUN_DIR under a directory it can traverse, such as /tmp" >&2; exit 1; }
 fi
 if [[ ! -f "$STATE/pg/PG_VERSION" ]]; then
   LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} initdb -D "$STATE/pg" -U agnes --auth=trust --locale=C -E UTF8 >"$STATE/initdb.log"
