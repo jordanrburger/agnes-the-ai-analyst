@@ -1,15 +1,77 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 VERSION_COLUMNS = ("version", "channel", "image_tag", "build_tag", "config_hash", "deployed_at")
 HEALTH_COLUMNS = ("status", "db_schema", "vault_key_configured")
+IMPACT_WINDOW_DAYS = 30
+IMPACT_LEVELS = (("topic", "topics"), ("category", "categories"), ("theme", "themes"))
+IMPACT_PROPOSAL_COUNTS = (
+    "proposals_created",
+    "proposals_decided",
+    "proposals_applied",
+    "proposals_checked",
+    "proposals_verified",
+    "items_delivered",
+)
+NODE_COUNTS = ("attributed", "attributed_succeeded", "unattributed", "unattributed_succeeded")
+
+
+def _column_type(value: Any) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    return "text"
 
 
 def _typed(payload: dict[str, Any], names: tuple[str, ...]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     row = {name: payload.get(name) for name in names}
-    columns = [{"name": name, "type": "boolean" if isinstance(row[name], bool) else "text"} for name in names]
-    return columns, [row]
+    return _columns(row), [row]
+
+
+def _columns(row: dict[str, Any]) -> list[dict[str, str]]:
+    return [{"name": name, "type": _column_type(value)} for name, value in row.items()]
+
+
+def _succeeded(conversations: int, rate: float | None) -> int:
+    return round(conversations * rate) if rate is not None else 0
+
+
+def impact_rows(impact: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    comparison = impact["comparison"]
+    attributed = impact["conversations_attributed"]
+    unattributed = comparison["unattributed_conversations"]
+    summary = {
+        "window_days": impact["days"],
+        "basis": comparison["basis"],
+        "attributed_conversations": attributed,
+        "attributed_succeeded": _succeeded(attributed, impact["attributed_success_rate"]),
+        "unattributed_conversations": unattributed,
+        "unattributed_succeeded": _succeeded(unattributed, comparison["unattributed_success_rate"]),
+        **{name: impact[name] for name in IMPACT_PROPOSAL_COUNTS},
+    }
+    nodes = [
+        {
+            "window_days": impact["days"],
+            "node_level": level,
+            "node_id": node["node_id"],
+            **{name: node[name] for name in NODE_COUNTS},
+        }
+        for level, key in IMPACT_LEVELS
+        for node in impact[key]
+    ]
+    return summary, nodes
+
+
+def _impact_table(table: str) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.corporate_memory.impact import compute_impact
+
+    summary, nodes = impact_rows(compute_impact(IMPACT_WINDOW_DAYS, datetime.now(UTC)))
+    if table == "memory_impact":
+        return _columns(summary), [summary]
+    return (_columns(nodes[0]) if nodes else []), nodes
 
 
 def read_instance_table(table: str) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
@@ -19,4 +81,6 @@ def read_instance_table(table: str) -> tuple[list[dict[str, str]], list[dict[str
         return _typed(version_payload(), VERSION_COLUMNS)
     if table == "instance_health":
         return _typed(health_summary(), HEALTH_COLUMNS)
+    if table in ("memory_impact", "memory_impact_nodes"):
+        return _impact_table(table)
     raise ValueError("not an instance table")

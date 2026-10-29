@@ -59,6 +59,41 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of"],
     },
+    "memory_impact": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "window_days",
+            "basis",
+            "attributed_conversations",
+            "attributed_succeeded",
+            "unattributed_conversations",
+            "unattributed_succeeded",
+            "proposals_created",
+            "proposals_decided",
+            "proposals_applied",
+            "proposals_checked",
+            "proposals_verified",
+            "items_delivered",
+        ],
+        "primaryKey": ["instance", "as_of", "window_days"],
+    },
+    "memory_impact_nodes": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "window_days",
+            "node_level",
+            "node_id",
+            "attributed",
+            "attributed_succeeded",
+            "unattributed",
+            "unattributed_succeeded",
+        ],
+        "primaryKey": ["instance", "as_of", "window_days", "node_level", "node_id"],
+    },
 }
 
 
@@ -165,8 +200,18 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
 
     assert env.storage.order("users_summary") == ["describe", "import"]
     summary_header, summary = env.storage.of("import", "users_summary")[0]["csv"]
-    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {today_before.isoformat(), today_after.isoformat()}
+    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {
+        today_before.isoformat(),
+        today_after.isoformat(),
+    }
     assert env.storage.of("import", "users_summary")[0]["host"] == "import.stack.keboola.com"
+
+    assert env.storage.order("memory_impact") == ["describe", "import"]
+    impact_header, impact = env.storage.of("import", "memory_impact")[0]["csv"]
+    impact_row = dict(zip(impact_header, impact, strict=True))
+    assert impact_row["window_days"] == "30" and impact_row["basis"] == "all_conversations"
+    assert impact_row["attributed_conversations"] == "0" and impact_row["items_delivered"] == "0"
+    assert env.storage.order("memory_impact_nodes") == ["describe"]
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "ok" and status["tables"]["actions_daily"]["status"] == "ok"
@@ -285,7 +330,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 1
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 3
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
