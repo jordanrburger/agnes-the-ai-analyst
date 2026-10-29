@@ -3967,6 +3967,20 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The voice an agent speaks with unless its own settings pick another.",
     },
+    "voice.say_voice_follow_agent": {
+        "label": "Opening in the agent's voice",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Uses Twilio's beta voices; off by default.",
+    },
+    "voice.transcription_language_hint": {
+        "label": "Transcribe in the call's language",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Tells the speech model which language the caller speaks (Czech or English) so short answers are not transcribed in another language. Applies to every voice call; off by default.",
+    },
     "voice.enrolment_from_number": {
         "label": "Number for phone verification",
         "area": "ai",
