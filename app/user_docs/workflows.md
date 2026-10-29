@@ -68,6 +68,16 @@ The rules that matter most:
 - An agent step may only read. Writing goes through a `call` step.
 - Loops need a limit, and a workflow may contain at most three levels of other
   workflows, never itself.
+- A loop goes over a list (`in`) or repeats while a condition holds (`while`),
+  never both.
+- `checks` belong on agent, human and nested workflow steps, where a failed
+  check fails the step; a `call` step cannot carry them. An empty approval list
+  is refused: write `approval: none` to send without approval.
+- A repeating schedule runs at most once every 366 days at the longest
+  (`every 8784h`).
+- A saved workflow that still uses one of the forms refused above fails when its
+  run starts, before any step runs, and its readiness shows the definition as
+  invalid until you fix it in the workflow designer.
 
 A fuller starting point is the `campaign-with-partner-email` example in the workflow designer skill: two analyst agents fed by a query and a collection search, a compliance check that can end the run, a rework block with a reviewer or owner hand-off, a human step, a Jira issue and an email sent in the sender's name with a reply check. It needs the data, Jira, email, rework and shared-agent features to be turned on; the designer agent can start from it and you change the placeholders.
 

@@ -480,6 +480,81 @@ def test_a_cron_schedule_respects_the_fifteen_minute_floor(schedule, valid):
     assert validate_definition(raw).valid is valid
 
 
+@pytest.mark.parametrize(
+    ("schedule", "valid"),
+    [
+        ("every 15m", True),
+        ("every 8784h", True),
+        ("every 8785h", False),
+        ("every 527041m", False),
+        ("every 999999999999999999999h", False),
+    ],
+)
+def test_an_interval_schedule_has_a_ceiling_of_one_year(schedule, valid):
+    raw = _base()
+    raw["trigger"] = {"schedule": schedule}
+    assert validate_definition(raw).valid is valid
+
+
+def test_one_unusable_schedule_does_not_stop_the_others_from_starting(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src import repositories
+    from src.workflows.engine import jobs
+
+    activated = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def candidate(activation_id: str, schedule: str) -> dict:
+        return {"activation_id": activation_id, "schedule": schedule, "activated_at": activated, "budget_usd": None}
+
+    started: list[str] = []
+
+    class Engine:
+        def schedule_candidates(self):
+            return [candidate("bad", "every 999999999999999999999h"), candidate("good", "every 15m")]
+
+    class Runs:
+        def create_root_run(self, *, activation_id, **kwargs):
+            started.append(activation_id)
+            return {"id": f"run-{activation_id}"}, True
+
+    monkeypatch.setattr(repositories, "workflow_engine_repo", lambda: Engine())
+    monkeypatch.setattr(repositories, "workflow_runs_repo", lambda: Runs())
+    monkeypatch.setattr(jobs, "kick_run", lambda run_id: None)
+    assert jobs.start_due_schedules(activated + timedelta(hours=1)) == 1
+    assert started == ["good"]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        lambda n: n.update(checks=[{"validate": "false"}]),
+        lambda n: n.update(approval=[]),
+    ],
+)
+def test_a_call_step_refuses_checks_it_would_not_enforce_and_an_empty_approval(patch):
+    raw = _base()
+    patch(_notify(raw))
+    assert not validate_definition(raw).valid
+
+
+def test_a_loop_runs_over_a_list_or_while_a_condition_holds_never_both():
+    raw = _base()
+    raw["do"].append(
+        {
+            "again": {
+                "for": {
+                    "in": "$assess.output.quotes",
+                    "while": "false",
+                    "max_iterations": 2,
+                    "do": [{"inner": {"by": "$assess.output.x"}}],
+                }
+            }
+        }
+    )
+    assert not validate_definition(raw).valid
+
+
 def test_a_nested_workflow_cannot_sit_inside_a_loop():
     raw = _base()
     raw["do"].append(
@@ -630,6 +705,26 @@ def test_the_published_schema_admits_the_bare_manual_trigger():
     raw["trigger"] = "manual"
     assert list(validator.iter_errors(raw)) == []
     raw["trigger"] = "weekly"
+    assert list(validator.iter_errors(raw)) != []
+
+
+def test_the_published_schema_refuses_what_the_validator_refuses():
+    from jsonschema import Draft202012Validator
+
+    from src.workflows.dsl import workflow_json_schema
+
+    validator = Draft202012Validator(workflow_json_schema())
+    assert list(validator.iter_errors(_base())) == []
+    raw = _base()
+    _notify(raw)["checks"] = [{"validate": "false"}]
+    assert list(validator.iter_errors(raw)) != []
+    raw = _base()
+    _notify(raw)["approval"] = []
+    assert list(validator.iter_errors(raw)) != []
+    raw = _base()
+    raw["do"].append(
+        {"again": {"for": {"in": "$a.output.x", "while": "true", "max_iterations": 2, "do": [{"i": {"by": "$a"}}]}}}
+    )
     assert list(validator.iter_errors(raw)) != []
 
 

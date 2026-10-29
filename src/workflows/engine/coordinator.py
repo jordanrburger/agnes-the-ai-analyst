@@ -131,6 +131,35 @@ def _bodies(items: list[dict[str, Any]], out: dict[str, dict[str, Any]]) -> None
                 _bodies(block["do"], out)
 
 
+def _legacy_problem(bodies: dict[str, dict[str, Any]], visited: set[tuple[str, str]] | None = None) -> str | None:
+    from src.repositories import workflows_repo
+
+    seen = visited if visited is not None else set()
+    for name, body in bodies.items():
+        pinned = (body.get("workflow"), body.get("digest"))
+        if isinstance(pinned[0], str) and isinstance(pinned[1], str) and pinned not in seen:
+            seen.add((pinned[0], pinned[1]))
+            version = workflows_repo().get_version_by_digest(pinned[0], pinned[1])
+            if version is not None:
+                child_bodies: dict[str, dict[str, Any]] = {}
+                _bodies((version["definition"] or {}).get("do") or [], child_bodies)
+                found = _legacy_problem(child_bodies, seen)
+                if found is not None:
+                    return f"nested workflow {name}: {found}"
+        if (body.get("call") or body.get("action")) and body.get("checks"):
+            return (
+                f"step {name}: a call step does not run checks, so this definition cannot be trusted; "
+                "remove the checks from this step in the workflow designer"
+            )
+        loop = body.get("for")
+        if isinstance(loop, dict) and "in" in loop and "while" in loop:
+            return (
+                f"step {name}: this loop declares both 'in' and 'while' and only one can apply; "
+                "keep one of them in the workflow designer"
+            )
+    return None
+
+
 class Coordinator:
     def __init__(
         self,
@@ -295,6 +324,11 @@ class Coordinator:
         ):
             return S.failed("the activation was replaced or its authority changed")
         definition = row["definition"]
+        bodies: dict[str, dict[str, Any]] = {}
+        _bodies(definition.get("do") or [], bodies)
+        legacy = _legacy_problem(bodies)
+        if legacy is not None:
+            return S.failed(legacy)
         bindings: dict[str, dict[str, str]] = {}
         values: dict[str, str] = {}
         for name, spec in (definition.get("bindings") or {}).items():
@@ -304,8 +338,6 @@ class Coordinator:
                 if kind == "agent" and isinstance(spec.get("owner"), str):
                     bindings[name]["owner"] = spec["owner"]
                 values[name] = spec[kind]
-        bodies: dict[str, dict[str, Any]] = {}
-        _bodies(definition.get("do") or [], bodies)
         info = RunInfo(
             run=run,
             definition=definition,
@@ -720,6 +752,11 @@ class Coordinator:
                 problems = output_problems(body["output_schema"], outputs)
                 if problems:
                     return walk.fail_step(sr, "invalid output: " + "; ".join(problems[:3]))
+            probe = scope.child()
+            probe.steps[name] = {"output": outputs, "state": "succeeded"}
+            failed_checks = Walk.check_problems(body, probe)
+            if failed_checks:
+                return walk.fail_step(sr, "; ".join(failed_checks[:3]))
             walk.finish(sr, "succeeded", {"child_run_id": child["id"]}, outputs)
             walk.record_step(scope, name, "succeeded", outputs)
             return S.DONE
