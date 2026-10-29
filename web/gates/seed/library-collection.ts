@@ -12,11 +12,16 @@ export async function seed(page: Page): Promise<{ path: string }> {
         description: 'Seeded by web/gates/seed/library-collection.ts',
       },
     })
-    if (made.status() !== 201) throw new Error(`create collection: ${made.status()} ${await made.text()}`)
+    if (made.status() !== 201)
+      throw new Error(`create collection: ${made.status()} ${await made.text()}`)
     const { id } = (await made.json()) as { id: string }
     const upload = await page.request.post(`/api/collections/${id}/files`, {
       multipart: {
-        files: { name: 'plan.dwg', mimeType: 'application/octet-stream', buffer: Buffer.from('plan') },
+        files: {
+          name: 'plan.dwg',
+          mimeType: 'application/octet-stream',
+          buffer: Buffer.from('plan'),
+        },
         paths: 'Reports/2026/plan.dwg',
       },
     })
@@ -24,7 +29,11 @@ export async function seed(page: Page): Promise<{ path: string }> {
       throw new Error(`upload: ${upload.status()} ${await upload.text()}`)
     const second = await page.request.post(`/api/collections/${id}/files`, {
       multipart: {
-        files: { name: 'site.dwg', mimeType: 'application/octet-stream', buffer: Buffer.from('site') },
+        files: {
+          name: 'site.dwg',
+          mimeType: 'application/octet-stream',
+          buffer: Buffer.from('site'),
+        },
       },
     })
     if (second.status() !== 201 && second.status() !== 422)

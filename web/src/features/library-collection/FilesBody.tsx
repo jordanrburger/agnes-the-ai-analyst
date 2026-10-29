@@ -52,7 +52,11 @@ export const FilesBody = ({
   const folderHref = (path: string) => searchHref({ q: path })
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      <form role="search" className="tw:flex tw:flex-wrap tw:items-center tw:gap-2" onSubmit={submit}>
+      <form
+        role="search"
+        className="tw:flex tw:flex-wrap tw:items-center tw:gap-2"
+        onSubmit={submit}
+      >
         <SearchInput
           type="search"
           className="tw:min-w-40 tw:flex-1"

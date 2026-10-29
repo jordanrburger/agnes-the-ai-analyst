@@ -31,7 +31,10 @@ export const ContentSearch = ({ client, collectionId, slug, q }: ContentSearchPr
   })
   return (
     <section aria-labelledby="content-search-title" className="tw:flex tw:flex-col tw:gap-2">
-      <h3 id="content-search-title" className="tw:m-0 tw:flex tw:items-center tw:gap-1.5 tw:text-sm tw:font-semibold">
+      <h3
+        id="content-search-title"
+        className="tw:m-0 tw:flex tw:items-center tw:gap-1.5 tw:text-sm tw:font-semibold"
+      >
         <Search aria-hidden size={14} />
         In the documents
       </h3>
@@ -81,7 +84,9 @@ export const ContentSearch = ({ client, collectionId, slug, q }: ContentSearchPr
                   )
                 }
                 sub={snippetOf(hit.text) || undefined}
-                trailing={hit.nameMatch ? <Badge color="gray-inverse">name match</Badge> : undefined}
+                trailing={
+                  hit.nameMatch ? <Badge color="gray-inverse">name match</Badge> : undefined
+                }
               />
             ))}
           </>

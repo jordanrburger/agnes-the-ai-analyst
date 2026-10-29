@@ -122,7 +122,8 @@ function CollectionRoute() {
   })
 
   const removeFile = useMutation({
-    mutationFn: (target: { id: string; fileId: string }) => client.removeFile(target.id, target.fileId),
+    mutationFn: (target: { id: string; fileId: string }) =>
+      client.removeFile(target.id, target.fileId),
     onMutate: (target) => setBusyFileId(target.fileId),
     onSuccess: () => {
       setDoomedFile(null)
@@ -134,7 +135,8 @@ function CollectionRoute() {
   })
 
   const reingest = useMutation({
-    mutationFn: (target: { id: string; fileId: string }) => client.reingest(target.id, target.fileId),
+    mutationFn: (target: { id: string; fileId: string }) =>
+      client.reingest(target.id, target.fileId),
     onMutate: (target) => setBusyFileId(target.fileId),
     onSuccess: () => {
       toast('Re-ingest started', 'success')
@@ -161,7 +163,9 @@ function CollectionRoute() {
         ),
         back,
         kind: isSingle(p) ? 'doc' : 'collection',
-        secondaryAction: canChat ? <AskButton href={chatHref(askPrompt(p))} brand={brand} /> : undefined,
+        secondaryAction: canChat ? (
+          <AskButton href={chatHref(askPrompt(p))} brand={brand} />
+        ) : undefined,
       })}
       sections={(p) =>
         mainSections(p, {

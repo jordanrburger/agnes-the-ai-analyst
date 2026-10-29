@@ -112,7 +112,10 @@ describe('/library/{slug}', () => {
   it('shows the collection, its files and the rail facts', async () => {
     mount()
     expect(await screen.findByRole('heading', { name: 'Q3 reports' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Knowledge' })).toHaveAttribute('href', '/knowledge?tab=files')
+    expect(screen.getByRole('link', { name: 'Knowledge' })).toHaveAttribute(
+      'href',
+      '/knowledge?tab=files',
+    )
     expect(screen.getByText('2 files')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'plan.pdf' })).toHaveAttribute(
       'href',
@@ -140,7 +143,9 @@ describe('/library/{slug}', () => {
     const single = { ...FILE, processing_status: 'indexed', reason: null, path_segments: [] }
     mount({
       'GET /api/library/collections/q3-reports': () =>
-        json(pageBody({ files_total_all: 1, files_total: 1, single_file: single, files: [single] })),
+        json(
+          pageBody({ files_total_all: 1, files_total: 1, single_file: single, files: [single] }),
+        ),
     })
     expect(await screen.findByText('plan.pdf · 2.0 KB')).toBeInTheDocument()
     expect(screen.getByText('File')).toBeInTheDocument()
@@ -149,13 +154,21 @@ describe('/library/{slug}', () => {
   })
 
   it('passes the search and status to the API and offers to clear them', async () => {
-    mount({
-      'GET /api/library/collections/q3-reports': () =>
-        json(pageBody({ q: 'plan', status: 'rejected', files_total: 1 })),
-      'GET /api/collections/search': () => json({ results: [], hint: 'Try fewer words.' }),
-    }, `${PAGE}?q=plan&status=rejected`)
-    expect(await screen.findByText(/1 of 2 files matches “plan” with status rejected\./)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Clear' })).toHaveAttribute('href', '/library/q3-reports#files-section')
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': () =>
+          json(pageBody({ q: 'plan', status: 'rejected', files_total: 1 })),
+        'GET /api/collections/search': () => json({ results: [], hint: 'Try fewer words.' }),
+      },
+      `${PAGE}?q=plan&status=rejected`,
+    )
+    expect(
+      await screen.findByText(/1 of 2 files matches “plan” with status rejected\./),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Clear' })).toHaveAttribute(
+      'href',
+      '/library/q3-reports#files-section',
+    )
     expect(calls.find((c) => c.path === '/api/library/collections/q3-reports')?.search).toBe(
       '?q=plan&status=rejected',
     )
@@ -171,14 +184,21 @@ describe('/library/{slug}', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Delete “plan.pdf”?' })
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
     await waitFor(() =>
-      expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/collections/col_1/files/f1')).toBe(true),
+      expect(
+        calls.some((c) => c.method === 'DELETE' && c.path === '/api/collections/col_1/files/f1'),
+      ).toBe(true),
     )
   })
 
   it('shows the source note instead of the drop zone for a managed collection', async () => {
     mount({
       'GET /api/library/collections/q3-reports': () =>
-        json(pageBody({ source_managed_by: 'Finance SharePoint', sharepoint_visible_to: ['Finance', 'Ops'] })),
+        json(
+          pageBody({
+            source_managed_by: 'Finance SharePoint',
+            sharepoint_visible_to: ['Finance', 'Ops'],
+          }),
+        ),
     })
     expect(await screen.findByText('Finance SharePoint')).toBeInTheDocument()
     expect(screen.getByText(/In SharePoint, this folder is visible to/)).toBeInTheDocument()
@@ -188,7 +208,8 @@ describe('/library/{slug}', () => {
 
   it('shows the not-found state for a 404', async () => {
     mount({
-      'GET /api/library/collections/q3-reports': () => json({ detail: 'collection_not_found' }, 404),
+      'GET /api/library/collections/q3-reports': () =>
+        json({ detail: 'collection_not_found' }, 404),
     })
     expect(await screen.findByText('This collection no longer exists.')).toBeInTheDocument()
   })

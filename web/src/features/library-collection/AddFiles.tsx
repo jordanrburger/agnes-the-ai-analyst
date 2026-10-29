@@ -16,9 +16,9 @@ export const AddFiles = ({ page, busy, onUpload }: AddFilesProps) => {
     return (
       <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm tw:text-muted-foreground">
         <p className="tw:m-0">
-          Content here is managed by the <strong>{page.source_managed_by}</strong> source
-          connection — files arrive through its pipeline, not manual upload. To hand-manage this
-          collection, unselect its scope in the connect wizard first.
+          Content here is managed by the <strong>{page.source_managed_by}</strong> source connection
+          — files arrive through its pipeline, not manual upload. To hand-manage this collection,
+          unselect its scope in the connect wizard first.
         </p>
         {page.sharepoint_visible_to && page.sharepoint_visible_to.length > 0 && (
           <p
@@ -62,7 +62,9 @@ export const AddFiles = ({ page, busy, onUpload }: AddFilesProps) => {
       </FileUpload>
       <div className="tw:flex tw:items-center tw:justify-end tw:gap-2">
         {files.length > 0 && (
-          <span className="tw:text-sm tw:text-muted-foreground">{filesCount(files.length)} ready</span>
+          <span className="tw:text-sm tw:text-muted-foreground">
+            {filesCount(files.length)} ready
+          </span>
         )}
         <Button
           id="lib-upload-btn"

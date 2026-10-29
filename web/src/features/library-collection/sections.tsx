@@ -151,4 +151,3 @@ export const asideSections = (page: CollectionPage, ctx: AsideSectionsContext): 
   }
   return sections
 }
-
