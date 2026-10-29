@@ -355,6 +355,14 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
     assert status["tables"]["users_summary"]["last_success_at"] != first
 
 
+def test_every_change_event_action_is_a_cataloged_audit_action():
+    from src.audit_events import CATALOG, DYNAMIC_ACTION_PREFIXES
+    from src.ops_export.change_events import CHANGE_KINDS
+
+    unknown = [a for a in CHANGE_KINDS if a not in CATALOG and not a.startswith(DYNAMIC_ACTION_PREFIXES)]
+    assert unknown == []
+
+
 def test_change_events_split_actors_and_link_proposal_decisions(env, monkeypatch):
     import sqlalchemy as sa
 

@@ -3,8 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from src.ops_export.change_events import TABLES as CHANGE_EVENT_TABLES
-from src.ops_export.change_events import read_rows
+from src.ops_export import change_events
 
 VERSION_COLUMNS = ("version", "channel", "image_tag", "build_tag", "config_hash", "deployed_at")
 HEALTH_COLUMNS = ("status", "db_schema", "vault_key_configured")
@@ -34,6 +33,10 @@ def _columns(row: dict[str, Any]) -> list[dict[str, str]]:
         }
         for name, value in row.items()
     ]
+
+
+def _listed(rows: list[dict[str, Any]]) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    return (_columns(rows[0]) if rows else []), rows
 
 
 def _succeeded(conversations: int, rate: float | None) -> int:
@@ -72,7 +75,7 @@ def _impact_table(table: str) -> tuple[list[dict[str, str]], list[dict[str, Any]
     summary, nodes = _impact_rows(compute_impact(IMPACT_WINDOW_DAYS, datetime.now(UTC)))
     if table == "memory_impact":
         return _columns(summary), [summary]
-    return (_columns(nodes[0]) if nodes else []), nodes
+    return _listed(nodes)
 
 
 def read_instance_table(table: str) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
@@ -84,7 +87,6 @@ def read_instance_table(table: str) -> tuple[list[dict[str, str]], list[dict[str
         return _typed(health_summary(), HEALTH_COLUMNS)
     if table in ("memory_impact", "memory_impact_nodes"):
         return _impact_table(table)
-    if table in CHANGE_EVENT_TABLES:
-        rows = read_rows(table)
-        return (_columns(rows[0]) if rows else []), rows
+    if table in change_events.TABLES:
+        return _listed(change_events.read_rows(table))
     raise ValueError("not an instance table")

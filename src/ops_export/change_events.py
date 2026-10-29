@@ -4,7 +4,6 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 WINDOW_DAYS = 90
-RECENT_LIMIT = 500
 
 CHANGE_KINDS: dict[str, str] = {
     "instance_config.update": "configuration",
@@ -84,29 +83,19 @@ CHANGE_KINDS: dict[str, str] = {
     "marketplace.git_push": "skills",
 }
 
-DAILY_TABLE = "change_events_daily"
-RECENT_TABLE = "change_events_recent"
-TABLES = (DAILY_TABLE, RECENT_TABLE)
-
-
-def _since() -> datetime:
-    start = datetime.now(UTC).date() - timedelta(days=WINDOW_DAYS - 1)
-    return datetime.combine(start, time.min, tzinfo=UTC)
-
-
-def _own_domains() -> list[str]:
-    from app.instance_config import get_allowed_domains
-
-    return sorted({str(domain).strip().lower().lstrip("@") for domain in get_allowed_domains() if domain})
+TABLES = ("change_events_daily", "change_events_recent")
 
 
 def read_rows(table: str) -> list[dict[str, Any]]:
+    from app.instance_config import get_allowed_domains
     from src.repositories import ops_export_repo
 
-    repo = ops_export_repo()
-    since, domains = _since(), _own_domains()
-    if table == DAILY_TABLE:
-        return repo.change_events_daily(since=since, kinds=CHANGE_KINDS, own_domains=domains)
-    if table == RECENT_TABLE:
-        return repo.change_events_recent(since=since, kinds=CHANGE_KINDS, own_domains=domains, limit=RECENT_LIMIT)
-    raise ValueError("not a change events table")
+    if table not in TABLES:
+        raise ValueError("not a change events table")
+    first_day = datetime.now(UTC).date() - timedelta(days=WINDOW_DAYS - 1)
+    return ops_export_repo().change_events(
+        table,
+        since=datetime.combine(first_day, time.min, tzinfo=UTC),
+        kinds=CHANGE_KINDS,
+        own_domains=get_allowed_domains(),
+    )

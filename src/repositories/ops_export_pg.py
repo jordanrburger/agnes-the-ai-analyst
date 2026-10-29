@@ -7,26 +7,28 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import Engine
 
+from src.service_accounts import HUMAN_KIND
 from src.sql_ident import quote_ident
 
 _STATE_ID = "default"
 
 _VIEW_RE = re.compile(r"^ops_[a-z0-9_]{1,56}$")
 
+_RECENT_LIMIT = 500
+
 _ACTOR_CLASS = (
-    "CASE WHEN u.id IS NULL OR u.kind <> 'human' THEN 'service' "
-    "WHEN cardinality(:domains) = 0 THEN 'human_unclassified' "
-    "WHEN lower(split_part(u.email, '@', 2)) = ANY(:domains) THEN 'own' ELSE 'outside' END"
+    f"CASE WHEN u.id IS NULL OR u.kind <> '{HUMAN_KIND}' THEN 'service' "
+    "WHEN cardinality(CAST(:domains AS text[])) = 0 THEN 'human_unclassified' "
+    "WHEN lower(split_part(u.email, '@', 2)) = ANY(CAST(:domains AS text[])) THEN 'own' ELSE 'outside' END"
 )
 
 _CHANGES = (
     "FROM audit_log a "
-    "JOIN unnest(:actions, :kinds) AS m(action, change_kind) ON m.action = a.action "
+    "JOIN unnest(CAST(:actions AS text[]), CAST(:kinds AS text[])) AS m(action, change_kind) ON m.action = a.action "
     "LEFT JOIN users u ON u.id = a.user_id "
-    "WHERE a.timestamp >= :since AND a.action = ANY(:actions) AND a.result = 'success'"
+    "WHERE a.timestamp >= :since AND a.action = ANY(CAST(:actions AS text[])) AND a.result = 'success'"
 )
 
 _CHANGES_DAILY = (
@@ -41,8 +43,10 @@ _CHANGES_RECENT = (
     "CASE WHEN a.action = 'memory.proposal_decide' "
     "AND a.resource ~ '^improvement_proposal:[A-Za-z0-9_-]{1,64}$' "
     "THEN split_part(a.resource, ':', 2) END AS target_id "
-    f"{_CHANGES} ORDER BY a.timestamp DESC, a.id LIMIT :limit"
+    f"{_CHANGES} ORDER BY a.timestamp DESC, a.id LIMIT {_RECENT_LIMIT}"
 )
+
+_CHANGE_SQL = {"change_events_daily": _CHANGES_DAILY, "change_events_recent": _CHANGES_RECENT}
 
 _STATE_COLUMNS = (
     "provisioned_at",
@@ -206,37 +210,10 @@ class OpsExportPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(statement), params).mappings().all()]
 
-    def _read_changes(
-        self,
-        statement: str,
-        *,
-        since: datetime,
-        kinds: Mapping[str, str],
-        own_domains: Sequence[str],
-        limit: int | None = None,
+    def change_events(
+        self, table: str, *, since: datetime, kinds: Mapping[str, str], own_domains: Sequence[str]
     ) -> list[dict[str, Any]]:
-        query = sa.text(statement).bindparams(
-            sa.bindparam("actions", type_=ARRAY(sa.String)),
-            sa.bindparam("kinds", type_=ARRAY(sa.String)),
-            sa.bindparam("domains", type_=ARRAY(sa.String)),
-        )
-        params: dict[str, Any] = {
-            "actions": list(kinds),
-            "kinds": list(kinds.values()),
-            "domains": list(own_domains),
-            "since": since,
-        }
-        if limit is not None:
-            params["limit"] = limit
+        query = sa.text(_CHANGE_SQL[table])
+        params = {"actions": list(kinds), "kinds": list(kinds.values()), "domains": list(own_domains), "since": since}
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(query, params).mappings().all()]
-
-    def change_events_daily(
-        self, *, since: datetime, kinds: Mapping[str, str], own_domains: Sequence[str]
-    ) -> list[dict[str, Any]]:
-        return self._read_changes(_CHANGES_DAILY, since=since, kinds=kinds, own_domains=own_domains)
-
-    def change_events_recent(
-        self, *, since: datetime, kinds: Mapping[str, str], own_domains: Sequence[str], limit: int
-    ) -> list[dict[str, Any]]:
-        return self._read_changes(_CHANGES_RECENT, since=since, kinds=kinds, own_domains=own_domains, limit=limit)
