@@ -1776,7 +1776,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Workflow phone calls: speak the opening lines the phone line says before the agent connects in the "
-            "agent's own voice (a Google Chirp 3 HD voice of the same name) instead of the fixed phone voice. "
+            "agent's own voice (a Google Chirp 3 HD voice of the same name) instead of the fixed phone voice, for languages Twilio's "
+            "Chirp 3 HD voices support (not Czech). "
             "Needs `workflow_phone_calls`. Off by default. Read on every call."
         ),
     ),

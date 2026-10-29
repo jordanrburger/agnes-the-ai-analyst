@@ -857,6 +857,20 @@ def test_artifacts_page_data_reads_the_instance_settings(
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
+@pytest.mark.parametrize("switch_on", [True, False], ids=["on", "off"])
+def test_chat_page_data_tells_chat_whether_agent_conversations_are_on(
+    monkeypatch: pytest.MonkeyPatch, switch_on: bool
+) -> None:
+    from app.api import page_data
+    from app.chat import agent_conversations
+    from app.web import router
+
+    monkeypatch.setattr(agent_conversations, "conversations_enabled", lambda: switch_on)
+    monkeypatch.setattr(router, "_voice_enabled", lambda: False)
+    monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})
+    assert page_data.chat_page_data(PLAIN_USER)["agent_conversations"] is switch_on
+
+
 @pytest.mark.parametrize(
     ("switch_on", "view_as", "shown"),
     [(True, False, True), (False, False, False), (True, True, False)],

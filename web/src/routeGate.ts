@@ -217,6 +217,26 @@ const LIBRARY_BANDS = new Set([
   'capabilities',
 ])
 const LIBRARY_MOVED_KINDS = new Set(['data_app', 'skill', 'plugin', 'mcp_source'])
+const NAMED_SECTIONS = new Set(['data_package', 'recipe', 'memory_domain', 'skill', 'plugin'])
+
+function libraryMoves(bootstrap: Bootstrap, search: URLSearchParams): boolean {
+  const section = search.get('section') ?? ''
+  const scope = search.get('scope') ?? ''
+  const view = search.get('view') ?? ''
+  if (section === 'agent' || (search.get('new') ?? '').trim()) return true
+  if (bootstrap.switches?.named_browse_destinations)
+    return NAMED_SECTIONS.has(section) || scope === 'available' || view === 'connections'
+  if (!bootstrap.switches?.plugins_destination) return false
+  const kind = (search.get('sel') ?? '').split(':', 1)[0] ?? ''
+  return (
+    LIBRARY_BANDS.has(view) ||
+    LIBRARY_MOVED_KINDS.has(section) ||
+    LIBRARY_MOVED_KINDS.has(kind) ||
+    scope === 'available' ||
+    scope === 'mine' ||
+    search.get('stack') === 'in_stack'
+  )
+}
 
 export function loginHref(pathname: string, search: string): string {
   return `/login?next=${encodeURIComponent(pathname + search)}`
@@ -248,13 +268,7 @@ export function clientRedirect(
     return opens ? `/agents/build?${search.toString()}` : null
   }
   if (entry.redirect === 'library_named') {
-    const kind = (search.get('sel') ?? '').split(':', 1)[0] ?? ''
-    const switched =
-      bootstrap.switches?.plugins_destination || bootstrap.switches?.named_browse_destinations
-    const moved =
-      ['section', 'new', 'scope', 'stack', 'template'].some((key) => search.get(key)) ||
-      (switched && (LIBRARY_BANDS.has(search.get('view') ?? '') || LIBRARY_MOVED_KINDS.has(kind)))
-    return moved ? `${pathname}?${search.toString()}` : null
+    return libraryMoves(bootstrap, search) ? `${pathname}?${search.toString()}` : null
   }
   return null
 }

@@ -219,6 +219,7 @@ export const ChatPage = ({
   const scheduleProposalsClient = useMemo(() => scheduleProposalsApi(api), [api])
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
+  const startedHere = useRef<string | null>(null)
 
   const sessions = useQuery({
     queryKey: ['chat', 'sessions'],
@@ -311,6 +312,7 @@ export const ChatPage = ({
     journeys,
     onCreated: (id) => {
       createdHere.current = id
+      startedHere.current = id
       draft.claim(id)
       onCreated(id)
     },
@@ -431,7 +433,10 @@ export const ChatPage = ({
     </>
   ) : null
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
-  const earlier = conversation.readOnly
+  useEffect(() => {
+    if (chatId !== startedHere.current) startedHere.current = null
+  }, [chatId])
+  const earlier = conversation.readOnly && startedHere.current !== chatId
   const openRunDetails = useCallback(
     (runId: string, inChat = false) => {
       window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId, inChat } }))
@@ -709,7 +714,10 @@ export const ChatPage = ({
     embeddedAgent !== null && agentConversations && chatId === null && mainLooked !== embeddedAgent
   const openCreated = useRef(onCreated)
   useEffect(() => {
-    openCreated.current = onCreated
+    openCreated.current = (id: string) => {
+      draft.claim(id)
+      onCreated(id)
+    }
   })
   useEffect(() => {
     if (!lookingForMain || embeddedAgent === null) return

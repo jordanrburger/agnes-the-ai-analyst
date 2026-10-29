@@ -156,7 +156,7 @@ export const BootstrapSchema = z.object({
         .object({
           enabled: z.boolean(),
           configured: z.boolean(),
-          max_document_chars: z.number().optional(),
+          max_document_chars: z.number().nullish(),
         })
         .optional(),
       edit_prompt: z.string().optional(),

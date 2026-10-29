@@ -19,6 +19,7 @@ function boot(extra: Partial<Bootstrap> = {}, isAdmin = false): Bootstrap {
       { path: '/metric-catalog/$', spa: true, entity: 'metric' },
       { path: '/admin/server-config/{area}', spa: true, entity: 'server_config_area' },
       { path: '/agents', spa: true, redirect: 'agents_builder' },
+      { path: '/library', spa: true, redirect: 'library_named' },
     ],
     flags: {
       guards: { knowledge_digests: false, agnes_features: false },
@@ -107,5 +108,29 @@ describe('ENTITY_CHECKS', () => {
       .filter((r) => r.spa && typeof r.entity === 'string' && !(r.entity in ENTITY_CHECKS))
       .map((r) => `${r.path}: ${r.entity}`)
     expect(missing).toEqual([])
+  })
+})
+
+describe('the library redirect', () => {
+  const switches = (named: boolean, plugins: boolean) =>
+    boot({
+      switches: {
+        plugins_destination: plugins,
+        agents_inbox_next: false,
+        named_browse_destinations: named,
+      },
+    })
+
+  it('hands the server only a query its redirect acts on, per switch', async () => {
+    const leaves = async (b: Bootstrap, search: string) =>
+      (await gate(b, '/library', search)).state === 'leave'
+    expect(await leaves(switches(false, false), '?section=agent')).toBe(true)
+    expect(await leaves(switches(false, false), '?view=apps')).toBe(false)
+    expect(await leaves(switches(false, true), '?view=apps')).toBe(true)
+    expect(await leaves(switches(true, true), '?view=apps')).toBe(false)
+    expect(await leaves(switches(true, false), '?view=connections')).toBe(true)
+    expect(await leaves(switches(false, true), '?view=connections')).toBe(true)
+    expect(await leaves(switches(false, false), '?view=connections')).toBe(false)
+    expect(await leaves(switches(true, false), '?q=sales')).toBe(false)
   })
 })

@@ -71,6 +71,7 @@ class VoiceState(BaseModel):
 
 class ChatPageData(BaseModel):
     artifacts: ArtifactsPageData
+    agent_conversations: bool
     web_journey_metrics: bool
     user_memory: ComposerMemory
     media_upload: MediaUpload
@@ -104,7 +105,7 @@ def memory_review_page_data(user: dict = Depends(get_current_user)):
     return _memory_review_roles(user)
 
 
-@router.get("/artifacts", response_model=ArtifactsPageData, response_model_exclude_none=True)
+@router.get("/artifacts", response_model=ArtifactsPageData)
 def artifacts_page_data(_user: dict = Depends(get_current_user)):
     """The instance's Artifact settings the Artifact pages and the editor assistant read."""
     from app.web.spa import _artifact_settings
@@ -112,7 +113,7 @@ def artifacts_page_data(_user: dict = Depends(get_current_user)):
     return _artifact_settings()
 
 
-@router.get("/chat", response_model=ChatPageData, response_model_exclude_none=True)
+@router.get("/chat", response_model=ChatPageData)
 def chat_page_data(user: dict = Depends(get_current_user)):
     """What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links."""
     from app.web.router import (
@@ -121,10 +122,12 @@ def chat_page_data(user: dict = Depends(get_current_user)):
         _voice_page_state,
         _web_journey_metrics_enabled,
     )
+    from app.chat.agent_conversations import conversations_enabled
     from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
 
     return {
         "artifacts": _artifact_settings(),
+        "agent_conversations": conversations_enabled(),
         "web_journey_metrics": _web_journey_metrics_enabled(),
         "user_memory": _chat_user_memory(user),
         "media_upload": _chat_media_upload(),

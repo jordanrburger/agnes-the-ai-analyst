@@ -43153,6 +43153,8 @@ export interface components {
         };
         /** ChatPageData */
         ChatPageData: {
+            /** Agent Conversations */
+            agent_conversations: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             /** Pin To Home */
