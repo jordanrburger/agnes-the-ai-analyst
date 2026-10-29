@@ -2845,6 +2845,7 @@ def _is_default_agent(agent_id: str) -> bool:
 # Both links are guarded by `tests/test_web_nav_agents.py`; don't drop them.
 # Kept as a comment rather than a docstring: FastAPI copies docstrings into the
 # OpenAPI description, and internal nav notes don't belong in the public schema.
+@router.get(f"{LEGACY_MIRROR_PREFIX}/agents/build", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/agents/build", response_class=HTMLResponse)
 async def agents_page(
     request: Request,
@@ -2867,7 +2868,8 @@ async def agents_page(
         return _feature_off_page(request, user, "agent_profiles") or RedirectResponse("/", status_code=302)
 
     open_id = request.query_params.get("open")
-    if request.url.path == "/agents/build" and open_id:
+    builder_only = request.url.path in ("/agents/build", f"{LEGACY_MIRROR_PREFIX}/agents/build")
+    if builder_only and open_id:
         if await run_in_threadpool(_is_default_agent, open_id):
             return RedirectResponse("/chat", status_code=307)
 
@@ -2923,7 +2925,7 @@ async def agents_page(
         daily_spend_limit=daily_spend_limit(request.app, user.get("email") or ""),
         wallet_spending=wallet_spending(user["id"]),
         voice_state=_voice_page_state(),
-        builder_only=request.url.path == "/agents/build",
+        builder_only=builder_only,
         template_prefill=await run_in_threadpool(agent_template_prefill, request.query_params.get("template"), user),
         attached_knowledge_names=await run_in_threadpool(
             attached_knowledge_names, user["id"], {str(k.get("id")) for k in knowledge_sources}
