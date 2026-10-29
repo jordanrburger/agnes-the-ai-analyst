@@ -69,7 +69,8 @@ runs and $17.86 in total.
 | **POC: a router at run start is no-go.** With Haiku as judge and an a-priori policy, it sent 92% of decisions to a pricier model, for 2.6 points more success at 19 times Haiku's cost. Tuned on the outcomes, the best policy was "always Haiku". It added about 3 s and picked the same tier on repeat for only 77% of tasks. | No per-request router in this design (non-goal). Model choice per agent stays the pin, `agents.model`. |
 | **POC: an advisor is no-go,** whether the worker calls it or harness triggers do. Haiku called its advisor 0 times in 144 runs; the harness triggers fired 6 times, never on a wrong run. Wrong answers are confident (about 0.85), not floundering. | No advisor tool. |
 | **POC: a mandatory review of the result before the final answer is go.** Haiku 5.5 alone solved 97.4%; Haiku with an Opus 5.5 review 100%, with a Sonnet 5.5 review 99.3%. Opus flagged 18 of 18 wrong answers, and all were fixed after a revise. A review costs about $0.03 (Opus) or $0.014 (Sonnet) per run whatever the run's length, so it pays on longer runs. For an eight-call production-sized run, Haiku with a review comes out an estimated 4–8 times cheaper than Opus. That is modelled, not measured. | Slice 3 is a mandatory end-of-run review for agent runs on the tools runtime, with a shadow comparison on real read-only runs first. |
-| **Within an agent run, 81% of the cost is cache writes;** single-shot calls cache nothing, even at 17k input tokens. | The cache rule below. Caching the shared prefix of single-shot batches is a saving that needs no routing; record it as separate work, not a slice of this design. |
+| **Within an agent run, 81% of the cost is cache writes,** mostly new tool results (about 10.5k tokens written and 29.5k read per call). Single-shot calls cache nothing, even at 17k input tokens. | The cache rule below. Two savings need no routing and are separate work, not slices of this design: caching the shared prefix of single-shot batches, and making tool results smaller. |
+| **List price is not the cost of a run.** Without caching the same agent runs would cost about 2.6 times more, so a model with a lower list price but poor caching can come out dearer. Cheap models differ by 1–2 times in price; the light and standard tiers differ by 20 times. | The cost preview uses each workload's real cache mix and the target model's cache rates, not list prices (slice 2). The cost lever is the tier. Named providers are for residency, capability and on-prem, not for saving money. |
 | **1,111 ledger calls had no tokens:** 579 on `claude-haiku-5.5` (likely a typo) and 532 on `claude-sonnet-4-5@20250929`. The cost view ignores `status` and `error_type`, so failed calls look free (#5760, open). | Routes are validated when saved (an unknown model id is refused), and outcomes next to cost (#5760) are a prerequisite for measuring routes (slice 2). |
 | **A model not in the price table is priced as Opus 5** ($5 / $25), so a router would never pick it and budgets stop early. A SaaS-only model is a new subprocessor for customer data. | Admin-set prices for routed models (slice 2). A route to a provider the instance does not already use needs explicit acknowledgement (slice 2). |
 
@@ -110,6 +111,8 @@ what this design takes from it:
 | **The quality check needs the whole answer first,** so a cheap tier cannot stream. | The cascade applies to single-shot calls, which do not stream. Chat is not routed. |
 | **A translating proxy dropped image, document and thinking blocks** without an error. | Routes go only through native providers (the Anthropic SDK or the in-process runtime). A workload that sends images or documents refuses a model that cannot take them. |
 | **Matching on model strings was brittle,** and LiteLLM had no prices for dated Vertex ids. | Routes match on `workload` and `purpose`, never on model strings. Ids compare canonically, and pricing stays in `src/llm_pricing.py`. |
+| **A smaller context window fails long requests.** The dispatcher warned when a policy rewrote a 1M-token request to a model with a smaller window (Haiku's 200k): a client plans its context against the model it asked for, so a long session eventually fails outright. | Saving a route warns when the target's window is smaller than the largest input that workload sent in the last 30 days (see *Configuration*). |
+| **An escalation pays twice:** the cheap attempt and the frontier retry are both billed. | The routes view shows each purpose's cost with escalations included, against the cost on the cascade model alone (see *Cascade*). |
 | **The routing decision went on a parent span** built from the ledger row. | `agnes.llm.route_source` comes from the same `RouteDecision` that picks the model. |
 | **It kept a second ledger, console and config store,** configured through environment variables. | None of that is rebuilt; rule 5 rules out the environment variables. |
 
@@ -193,6 +196,10 @@ ai:
   `vision` workloads, and any call site that sends image or document blocks,
   refuse a model their provider cannot serve images to. Calls that use the
   Anthropic SDK directly (see *Call sites*) refuse a non-Claude model.
+- Saving a route warns when the target model's context window is smaller
+  than the largest input its workload (and purpose) sent in the last 30 days
+  of `llm_calls`. The warning names both numbers, so an admin sees a builder
+  conversation that would outgrow Haiku before it fails.
 
 ### Resolution order
 
@@ -207,12 +214,14 @@ ai:
 3. **The feature's legacy key** (`session_analysis.model`, etc.), when it is
    set. This keeps every instance that has those keys working exactly as
    today.
-4. **`ai.model`.**
-5. **`DEFAULT_MODEL`.**
+4. **The call site's default tier,** when it declares one (see *Call
+   sites*).
+5. **`ai.model`.**
+6. **`DEFAULT_MODEL`.**
 
 `RouteDecision` holds the resolved model id, the cascade model if any, and
-its `source`: `agent_pin`, `route:<index>`, `legacy:<key>`, `ai.model` or
-`default`. The source goes onto the LLM span as `agnes.llm.route_source`,
+its `source`: `agent_pin`, `route:<index>`, `legacy:<key>`,
+`default_tier:<tier>`, `ai.model` or `default`. The source goes onto the LLM span as `agnes.llm.route_source`,
 so "why did this call use Opus" is answered from the trace.
 
 ### Cascade (single-shot calls)
@@ -228,9 +237,16 @@ cascade result is not checked again.
 A cascade catches a malformed answer, not a wrong one. So before a purpose
 moves to `light`, a shadow run compares its verdicts on a sample with
 today's model. A structured verdict can be compared directly, without an
-LLM judge. The escalation rate is then tracked per purpose, and a purpose
-whose rate stays high goes back to `standard`. A failed single-shot attempt
-leaves no cache worth keeping, so a cascade does not break the cache rule.
+LLM judge.
+
+An escalated call is billed twice: the failed light attempt and the rerun
+are both ledger rows, and the failed attempt's tokens are recorded as the
+runtime already does for a billed failure. So the routes view shows, per
+purpose, the escalation rate and the cost per call with escalations
+included, next to what the same calls would cost on the cascade model
+alone. A purpose whose cascade costs more than staying on `standard` goes
+back to `standard`. A failed single-shot attempt leaves no cache worth
+keeping, so a cascade does not break the cache rule.
 
 ### Cache rule
 
@@ -251,8 +267,17 @@ run costs nothing.
 The factory gets one entry point, used in place of every overlay helper:
 
 ```python
-create_routed_extractor(workload, *, purpose=None, agent=None)
+create_routed_extractor(workload, *, purpose=None, default_tier=None, agent=None)
 ```
+
+A call site names its work (workload and purpose) and may name a default
+tier. Adam's analysis has call sites declare a tier in place of a model;
+here the tier is only the default, and a route can override it, so an admin
+retargets a task without a code change. In slice 1 only the call sites that
+hard-code a model today declare a default tier, the one matching that model
+(auto-titles: `light`). Every other call site declares none and keeps
+resolving through its legacy key or `ai.model`, so turning the switch on
+changes nothing.
 
 It resolves the route once, overlays the model on the `ai:` block (or on
 the env fallback chain), carries the cascade model, and pushes
@@ -288,12 +313,39 @@ keeps its cache. This also lets a pin name a non-Claude model for agents
 that need no sandbox. Today such a run ends with `model_unavailable`; the
 broker's allowlist check stays the guard for sandboxed runs.
 
+What the POC leaves for slice 3's design (Adam's, per ruling 6):
+
+- **What the reviewer sees.** 18 correct answers got a needless revise,
+  mostly because the summary handed to the reviewer shortened long tool
+  results. The review has to see the tool results the answer depends on in
+  full, or work from a summary designed not to cut them.
+- **Latency.** The review took a run from 12.1 s to 17.1 s (Sonnet reviewer)
+  or 19.2 s (Opus reviewer). That matters for interactive agent-API callers,
+  so the review needs a per-profile setting, not one instance-wide default.
+- **Where it pays.** A review costs about the same per run however long the
+  run is. In the POC's short runs, Sonnet 5.5 alone cost as much as Haiku
+  with a Sonnet review, solved everything and was fastest. The shadow
+  comparison should find the run length where the review starts paying,
+  not assume it.
+- **Two measured dead ends and one gap.** Reviewing only the runs a router
+  marks hard was no-go: the router marked three quarters of runs hard and
+  added 3 s. Reviewing the plan at the start of a run was not tested.
+
+**Model choice per profile from run history.** For scheduled and triggered
+agents and personal-agent wakes the request is nearly the same every run,
+so a router per run would only add noise. The model is chosen per profile
+from that profile's history instead: the routes view lists each profile's
+runs, cost and outcome by model, and an admin can schedule an occasional
+shadow run on another tier. The pin stays the switch that applies a choice,
+and nothing changes a pin automatically. This needs slice 2's outcomes and
+slice 3's review verdicts first, and no one owns it yet.
+
 ### Surfaces (rule 8, rule 10)
 
 - `GET /api/admin/llm/routes`, gated by `require_admin`, read-only: one row
   per workload and configured purpose with the effective model, its source,
-  the cascade model, and the last 30 days of calls, cost and escalation rate
-  from `llm_calls`.
+  the cascade model, and the last 30 days of calls, cost, escalation rate
+  and cost with escalations included, from `llm_calls`.
 - `agnes admin llm routes`, the same data.
 - `/admin/server-config` → *AI*: the same table, with tiers and routes
   edited through the existing config apply path. Since `config apply`
@@ -306,8 +358,10 @@ broker's allowlist check stays the guard for sandboxed runs.
 `llm_model_routing` (the name Adam's analysis proposes, so there is one
 switch for both), `purpose="rollout"`, `default=False`. The `issue` field
 is filled in once the issue is filed. While the switch is off, `ai.tiers`
-and `ai.routes` are ignored, and steps 3 to 5 are what every call site does
-today. Turning the switch on with no routes configured changes nothing.
+and `ai.routes` are ignored: a call site's default tier resolves through
+`MODEL_TIERS`, and every other call resolves through its legacy key,
+`ai.model` or the default, as today. Turning the switch on with no routes
+configured changes nothing.
 
 ### On-prem parity (rule 1)
 
@@ -339,15 +393,24 @@ model, every tier resolves to it and routing is a no-op.
      agent runs (slice 3).
 2. **Outcomes, prices and providers.**
    - Show failed calls as failures in the cost views (#5760), and add the
-     escalation rate per purpose.
+     escalation rate and cost per purpose (see *Cascade*).
    - Admin-set prices for routed models the price table does not know, so
      an unknown model is not priced as Opus.
    - Named providers (`ai.providers.<name>`, each with its key as a vault
      row) and a `provider:` field on a tier or route. A provider the
      instance does not already use is a new subprocessor for customer data,
-     so saving it needs explicit acknowledgement.
-   - A preview of what a route change would cost, from the last 30 days of
-     that workload's tokens at the new price, labelled an estimate.
+     so saving it needs explicit acknowledgement. An `openai_compat`
+     provider's host must also be in `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`,
+     which the deployment sets. Adding one is therefore an operator step as
+     well as a config edit, and server config says so when the host is
+     missing. Named providers are for residency, capability and on-prem;
+     the price gap between cheap providers is 1–2 times, so they are not the
+     cost lever.
+   - A preview of what a route change would cost, labelled an estimate. It
+     prices the last 30 days of that workload's tokens, with their real mix
+     of uncached input, cache writes, cache reads and output, at the new
+     model's rates for each kind. It flags a target whose provider does not
+     cache prompts, since that can make a cheaper list price cost more.
 3. **Mandatory result review for agent runs** (Adam's, per ruling 6). First a shadow comparison on
    real read-only agent runs: Haiku 5.5 with a review against today's
    Opus 5.5, and against Sonnet 5.5 without a review. Then the review in the
