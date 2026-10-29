@@ -7,17 +7,20 @@ import { AppLink, ConfirmAction, type DetailPageProps, type OverflowMenuItem } f
 import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
+import { AccessRequestsSection } from './AccessRequestsSection'
+import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
 import { DecisionsSection } from './DecisionsSection'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
-import { listHref, metaLine, plural, shareLinks } from './model'
+import { atLeast, listHref, metaLine, plural, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
 import { ShareLinks } from './ShareLinks'
 import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
+import { TransferSection } from './TransferSection'
 import { VersionsSection } from './VersionsSection'
 
 export interface ArtifactPage {
@@ -64,6 +67,12 @@ export function useArtifactDetailPage(
   const decisions = useQuery({
     queryKey: KEYS.decisions(artifactId),
     queryFn: () => client.decisions(artifactId),
+  })
+  const owner = page.data ? atLeast(page.data.context.level, 'owner') : false
+  const requests = useQuery({
+    queryKey: KEYS.accessRequests(artifactId),
+    queryFn: () => client.accessRequests(artifactId),
+    enabled: owner,
   })
   const settings = useSettingsSections(client, artifactId)
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
@@ -397,6 +406,51 @@ export function useArtifactDetailPage(
             ]
           : []),
         ...(can.manage && !can.trashed ? settings.sections(artifact, context, brand) : []),
+        ...(can.owner && !can.trashed && (requests.data ?? []).length > 0
+          ? [
+              {
+                id: 'access-requests',
+                title: 'Access requests',
+                meta: plural((requests.data ?? []).length, 'pending request'),
+                collapsible: 'open' as const,
+                body: (
+                  <AccessRequestsSection
+                    client={client}
+                    artifactId={artifactId}
+                    requests={requests.data ?? []}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(can.manage
+          ? [
+              {
+                id: 'pd-analytics',
+                title: 'Access analytics',
+                meta: artifact.readership_enabled ? 'recording on' : 'recording off',
+                collapsible: artifact.readership_enabled ? ('open' as const) : ('closed' as const),
+                body: (
+                  <AnalyticsSection
+                    client={client}
+                    artifactId={artifactId}
+                    recording={Boolean(artifact.readership_enabled)}
+                  />
+                ),
+              },
+            ]
+          : []),
+        ...(context.is_page_admin
+          ? [
+              {
+                id: 'pd-transfer',
+                title: 'Transfer ownership (Admin)',
+                meta: 'admin only',
+                collapsible: 'closed' as const,
+                body: <TransferSection client={client} artifactId={artifactId} />,
+              },
+            ]
+          : []),
       ]
     },
     children: page.data ? (

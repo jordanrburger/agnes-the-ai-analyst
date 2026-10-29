@@ -5,7 +5,13 @@ import { ConfirmAction } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 
-export function TransferSection({ client, artifactId }: { client: ArtifactDetailApi; artifactId: string }) {
+export function TransferSection({
+  client,
+  artifactId,
+}: {
+  client: ArtifactDetailApi
+  artifactId: string
+}) {
   const id = useId()
   const queryClient = useQueryClient()
   const [owner, setOwner] = useState('')
@@ -31,7 +37,9 @@ export function TransferSection({ client, artifactId }: { client: ArtifactDetail
       <div>
         <Button
           variant="danger"
-          onClick={() => (owner.trim() ? setConfirming(true) : toast("Enter the new owner's user ID", 'warning'))}
+          onClick={() =>
+            owner.trim() ? setConfirming(true) : toast("Enter the new owner's user ID", 'warning')
+          }
         >
           Transfer
         </Button>

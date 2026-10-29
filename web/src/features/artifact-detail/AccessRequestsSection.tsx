@@ -10,7 +10,11 @@ export interface AccessRequestsSectionProps {
   requests: AccessRequestItem[]
 }
 
-export function AccessRequestsSection({ client, artifactId, requests }: AccessRequestsSectionProps) {
+export function AccessRequestsSection({
+  client,
+  artifactId,
+  requests,
+}: AccessRequestsSectionProps) {
   const queryClient = useQueryClient()
   const decide = useMutation({
     mutationFn: (change: { id: string; decision: 'approve' | 'decline' }) =>
@@ -26,7 +30,9 @@ export function AccessRequestsSection({ client, artifactId, requests }: AccessRe
       {requests.map((request) => (
         <div key={request.id} className="tw:flex tw:flex-col tw:gap-1">
           <span>
-            <span className="tw:font-semibold">{request.requester.name || request.requester.email}</span>
+            <span className="tw:font-semibold">
+              {request.requester.name || request.requester.email}
+            </span>
             {request.requester.name && request.requester.email && (
               <span className="tw:text-muted-foreground"> · {request.requester.email}</span>
             )}{' '}
@@ -52,7 +58,9 @@ export function AccessRequestsSection({ client, artifactId, requests }: AccessRe
           </div>
         </div>
       ))}
-      {decide.error && <Note tone="danger">Could not save the decision: {decide.error.message}</Note>}
+      {decide.error && (
+        <Note tone="danger">Could not save the decision: {decide.error.message}</Note>
+      )}
     </div>
   )
 }

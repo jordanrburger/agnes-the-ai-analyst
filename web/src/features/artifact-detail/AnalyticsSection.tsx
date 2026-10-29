@@ -24,7 +24,10 @@ const summaryText = (recording: boolean, total: number) =>
 
 export function AnalyticsSection({ client, artifactId, recording }: AnalyticsSectionProps) {
   const queryClient = useQueryClient()
-  const reads = useQuery({ queryKey: KEYS.reads(artifactId), queryFn: () => client.reads(artifactId) })
+  const reads = useQuery({
+    queryKey: KEYS.reads(artifactId),
+    queryFn: () => client.reads(artifactId),
+  })
   const toggle = useMutation({
     mutationFn: (on: boolean) => client.updateSettings(artifactId, { readership_enabled: on }),
     onSuccess: (_result, on) => {
@@ -48,9 +51,17 @@ export function AnalyticsSection({ client, artifactId, recording }: AnalyticsSec
           </span>
         ),
     },
-    { id: 'version', header: 'Version', cell: (r) => (r.version_number ? `v${r.version_number}` : '—') },
+    {
+      id: 'version',
+      header: 'Version',
+      cell: (r) => (r.version_number ? `v${r.version_number}` : '—'),
+    },
     { id: 'opens', header: 'Opens', cell: (r) => r.opens },
-    { id: 'last', header: 'Last opened', cell: (r) => <Timestamp value={r.last_read_at ?? null} /> },
+    {
+      id: 'last',
+      header: 'Last opened',
+      cell: (r) => <Timestamp value={r.last_read_at ?? null} />,
+    },
   ]
   const summary = reads.data?.summary
   const readers = reads.data?.readers ?? []
@@ -66,8 +77,8 @@ export function AnalyticsSection({ client, artifactId, recording }: AnalyticsSec
         Record who opens this artifact
       </Switch>
       <p className="tw:m-0 tw:text-muted-foreground">
-        Who opened the artifact and which version is recorded only while this is on, at most once per reader every 15
-        minutes. Visitors of a public link are counted without a name.
+        Who opened the artifact and which version is recorded only while this is on, at most once
+        per reader every 15 minutes. Visitors of a public link are counted without a name.
       </p>
       {reads.isError ? (
         <Note tone="danger">Could not load access analytics</Note>
