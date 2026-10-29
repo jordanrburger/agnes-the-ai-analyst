@@ -17,6 +17,9 @@ import {
   type Runtime,
 } from './autonomyModel'
 
+const withinCeiling = (value: number | null | undefined, ceiling: number | undefined) =>
+  value == null ? null : ceiling ? Math.min(value, ceiling) : value
+
 export interface AutonomyTarget {
   id: string
   slug: string
@@ -154,7 +157,10 @@ function useExecution(
   const save = async (): Promise<boolean> => {
     if (!current) return true
     const request = execRequest(current, {
-      max_run_minutes: data.data?.profile?.max_run_minutes ?? null,
+      max_run_minutes: withinCeiling(
+        data.data?.profile?.max_run_minutes,
+        data.data?.policy.max_run_minutes_ceiling,
+      ),
     })
     if (request.error !== undefined) {
       setMessage(request.error)
