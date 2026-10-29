@@ -10,7 +10,8 @@ import {
   prettyJson,
   previewOf,
 } from './approvalContent'
-import { humanize, isObj } from './present'
+import { humanize, isObj, originText } from './present'
+import type { FieldOrigin } from './types'
 
 function Text({ text, label }: { text: string; label: string }) {
   const [all, setAll] = useState(false)
@@ -108,4 +109,30 @@ export function SentView({ content }: { content: Record<string, unknown> }) {
       )}
     </div>
   )
+}
+
+export function approvalOriginFacts(entries: readonly FieldOrigin[]): Fact[] {
+  return entries.map((entry) => {
+    if (entry.sent === false) {
+      return {
+        label: entry.field ? humanize(entry.field) : 'More',
+        value: 'Not sent: it was left empty',
+      }
+    }
+    const tail = entry.truncated ? '; and more' : ''
+    const plain = [...new Set(entry.sources.map((source) => originText(source, true)))].join('; ')
+    const full = entry.sources.map((source) => originText(source)).join('; ')
+    return {
+      label: entry.field ? humanize(entry.field) : 'More',
+      value:
+        full === plain ? (
+          `${plain}${tail}`
+        ) : (
+          <>
+            <span title={full}>{`${plain}${tail}`}</span>
+            <span className="tw:sr-only">{` Full path: ${full}${tail}`}</span>
+          </>
+        ),
+    }
+  })
 }
