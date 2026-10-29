@@ -10404,8 +10404,10 @@ directly, and `slug` is optional on create (auto-derived from `name` when
 omitted, at most 64 characters including any uniqueness suffix, the same limit
 as an explicit slug). Existing longer slugs remain valid addresses. An
 unchanged draft name keeps its address; a renamed draft whose address still
-tracks its name uses the current 64-character derivation. Ready, default and
-custom addresses do not follow name changes.
+tracks its name uses the current 64-character derivation. Ready and default
+agents keep their addresses. A draft address tracks its name when it matches
+an automatic derivation, including a numbered uniqueness suffix, even if the
+address was explicitly supplied. A nonmatching draft address stays unchanged.
 `connections` is a list of MCP source ids (`connection` scope rows),
 returned on every agent read: omitted on a `PUT` it leaves the stored rows
 untouched, a list (including `[]`) replaces them, and each id passes the same
