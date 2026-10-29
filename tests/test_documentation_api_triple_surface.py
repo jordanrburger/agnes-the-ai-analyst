@@ -1590,6 +1590,14 @@ _EXEMPT: dict[str, str] = {
         "the React Library page's render model: interactive-session only (a token is refused) and made of "
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"
     ),
+    "/api/library/collections/{slug}/files/{file_id}": (
+        "the file page's render model (indexing state, its own sharing, the caller's rights); a CLI or MCP caller "
+        "reads the file with `agnes collections show` / `collection_file_read`"
+    ),
+    "/api/library/collections/{slug}/files/{file_id}/graph": (
+        "the file page's Knowledge graph card, labelled for display; a CLI or MCP caller reads the graph with "
+        "`graph_search` / `graph_neighbors`"
+    ),
     "/api/library/folders/{collection_id}/files": (
         "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / `collection_get` rows"
     ),

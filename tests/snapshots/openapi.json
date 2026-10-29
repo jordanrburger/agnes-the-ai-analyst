@@ -27779,6 +27779,134 @@
         "title": "CollectionFileOut",
         "type": "object"
       },
+      "CollectionFilePageResponse": {
+        "properties": {
+          "can_delete": {
+            "title": "Can Delete",
+            "type": "boolean"
+          },
+          "can_share": {
+            "title": "Can Share",
+            "type": "boolean"
+          },
+          "collection_id": {
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "collection_name": {
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "collection_slug": {
+            "title": "Collection Slug",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "download_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Href"
+          },
+          "download_label": {
+            "title": "Download Label",
+            "type": "string"
+          },
+          "file_type": {
+            "title": "File Type",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "graph_available": {
+            "title": "Graph Available",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "processing_status": {
+            "title": "Processing Status",
+            "type": "string"
+          },
+          "public_links": {
+            "title": "Public Links",
+            "type": "boolean"
+          },
+          "publishable": {
+            "title": "Publishable",
+            "type": "boolean"
+          },
+          "reingest_will_not_help": {
+            "title": "Reingest Will Not Help",
+            "type": "boolean"
+          },
+          "size_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Label"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection_id",
+          "collection_slug",
+          "collection_name",
+          "id",
+          "filename",
+          "file_type",
+          "processing_status",
+          "reingest_will_not_help",
+          "download_label",
+          "visibility",
+          "can_share",
+          "can_delete",
+          "publishable",
+          "public_links",
+          "graph_available"
+        ],
+        "title": "CollectionFilePageResponse",
+        "type": "object"
+      },
       "CollectionListOut": {
         "properties": {
           "items": {
@@ -46683,6 +46811,352 @@
           "size"
         ],
         "title": "FileEntry",
+        "type": "object"
+      },
+      "FileGraphAttr": {
+        "properties": {
+          "differs_elsewhere": {
+            "title": "Differs Elsewhere",
+            "type": "boolean"
+          },
+          "elsewhere": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphElsewhere"
+            },
+            "title": "Elsewhere",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "differs_elsewhere",
+          "elsewhere"
+        ],
+        "title": "FileGraphAttr",
+        "type": "object"
+      },
+      "FileGraphCard": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "limit_applied": {
+            "title": "Limit Applied",
+            "type": "boolean"
+          },
+          "shown_edges": {
+            "title": "Shown Edges",
+            "type": "integer"
+          },
+          "shown_nodes": {
+            "title": "Shown Nodes",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FileGraphStatus"
+          },
+          "total_edges": {
+            "title": "Total Edges",
+            "type": "integer"
+          },
+          "total_nodes": {
+            "title": "Total Nodes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "total_nodes",
+          "total_edges",
+          "groups",
+          "edges",
+          "limit_applied",
+          "shown_nodes",
+          "shown_edges"
+        ],
+        "title": "FileGraphCard",
+        "type": "object"
+      },
+      "FileGraphDocument": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "FileGraphDocument",
+        "type": "object"
+      },
+      "FileGraphEdge": {
+        "properties": {
+          "dst": {
+            "title": "Dst",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphQuote"
+            },
+            "title": "Quotes",
+            "type": "array"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "src",
+          "label",
+          "dst",
+          "quotes"
+        ],
+        "title": "FileGraphEdge",
+        "type": "object"
+      },
+      "FileGraphElsewhere": {
+        "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphDocument"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "documents"
+        ],
+        "title": "FileGraphElsewhere",
+        "type": "object"
+      },
+      "FileGraphGroup": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "more": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphNode"
+            },
+            "title": "More",
+            "type": "array"
+          },
+          "more_label": {
+            "title": "More Label",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphNode"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "label",
+          "count",
+          "rows",
+          "more",
+          "more_label"
+        ],
+        "title": "FileGraphGroup",
+        "type": "object"
+      },
+      "FileGraphNode": {
+        "properties": {
+          "attrs": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphAttr"
+            },
+            "title": "Attrs",
+            "type": "array"
+          },
+          "disagreements": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphAttr"
+            },
+            "title": "Disagreements",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/FileGraphQuote"
+            },
+            "title": "Quotes",
+            "type": "array"
+          },
+          "revealed": {
+            "title": "Revealed",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "attrs",
+          "disagreements",
+          "quotes",
+          "revealed"
+        ],
+        "title": "FileGraphNode",
+        "type": "object"
+      },
+      "FileGraphQuote": {
+        "properties": {
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          }
+        },
+        "required": [
+          "quote"
+        ],
+        "title": "FileGraphQuote",
+        "type": "object"
+      },
+      "FileGraphResponse": {
+        "properties": {
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileGraphCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "FileGraphResponse",
+        "type": "object"
+      },
+      "FileGraphStatus": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "FileGraphStatus",
         "type": "object"
       },
       "FinanceAccessList": {
@@ -114704,7 +115178,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -177943,6 +178417,154 @@
         ]
       }
     },
+    "/api/library/collections/{slug}/files/{file_id}": {
+      "get": {
+        "description": "What the file page shows to this caller: the file, its indexing state,\nits own sharing, where it lives at the source and what the caller may do\nwith it. 404 for a missing file and for one the caller cannot open, through\nits collection or through its own share.",
+        "operationId": "get_collection_file_page_api_library_collections__slug__files__file_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionFilePageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Collection File Page",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/collections/{slug}/files/{file_id}/graph": {
+      "get": {
+        "description": "The file page's Knowledge graph card: what the graph learned from this\nfile, grouped by type, with its relationships and quotes, or why it has\nnothing yet. `card` is null when the graph is off or never looks at this\nfile.",
+        "operationId": "get_collection_file_graph_api_library_collections__slug__files__file_id__graph_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileGraphResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Collection File Graph",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/library/facets/{facet}": {
       "get": {
         "description": "Typed JSON alias of the `/library/facets/{facet}` typeahead.",
@@ -222816,7 +223438,6 @@
     },
     "/library/{slug}/f/{file_id}": {
       "get": {
-        "description": "One file inside a collection \u2014 its own detail page.\n\nA single-file artifact IS its collection, so it keeps using\n``/library/{slug}``; this route serves the files *inside* a folder, which\npreviously had no page of their own. Reachable by anyone who can reach the\nparent collection OR who holds a grant on the file itself (per-file\nsharing), so a file shared out of a folder is actually openable.\n\n404 for missing AND for no-access, matching the collection contract, so the\nURL space can't be probed.",
         "operationId": "library_file_detail_library__slug__f__file_id__get",
         "parameters": [
           {
