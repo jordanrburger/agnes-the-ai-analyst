@@ -156,7 +156,7 @@ def activate(
         raise NotReady(report)
     if not get_agent_workflows_enabled():
         raise FeatureOff("workflows were turned off while the check ran")
-    _materialize_borrowed(report.pins.get("borrowed_agents") or {}, user_id)
+    borrowed_pins = report.pins.get("borrowed_agents") or {}
     stamp = (now or datetime.now(UTC)).isoformat()
     acknowledgements = [
         {
@@ -181,6 +181,7 @@ def activate(
             execution_snapshot=_json_safe(report.execution_snapshot),
             acknowledgements=_json_safe(acknowledgements),
             note=clean_note,
+            before_insert=lambda: _materialize_borrowed(borrowed_pins, user_id),
         )
     except ActivationConflict as exc:
         if expected_active_activation_id is NO_PRECONDITION:
@@ -189,7 +190,7 @@ def activate(
         if (active["id"] if active else None) != expected_active_activation_id:
             raise ActiveChanged("the active version changed since you reviewed it; review the changes again") from exc
         raise
-    _tell_lenders(report.pins.get("borrowed_agents") or {}, activation["id"], artifact_id)
+    _tell_lenders(borrowed_pins, activation["id"], artifact_id)
     logger.info(
         "workflow activated artifact=%s version=%s activation=%s epoch=%s",
         artifact_id,

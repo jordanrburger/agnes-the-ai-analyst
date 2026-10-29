@@ -587,3 +587,95 @@ def test_an_agent_of_someone_else_is_swapped_by_the_owner_and_an_admin_may_switc
     assert plain["fix_actor"] == "owner" and plain["fix_link"] == f"/workflows/{aid}?designer=1"
     admin = check.public(admin=True)
     assert admin["fix_link"] == "/admin/server-config" and admin["fix_text"] != plain["fix_text"]
+
+
+@pytest.mark.parametrize("how", ["revoked", "expired"])
+def test_a_loan_that_ends_during_the_probes_refuses_the_activation_and_leaves_no_copy(world, shared, how):  # noqa: F811
+    from src.repositories import agents_repo, notifications_inbox_repo
+
+    _lender_agent()
+    aid = _save_raw(world, _lent_definition())
+    _grant(aid)
+    _lend(aid)
+    clone_id = _ready(aid).pins["borrowed_agents"]["cos"]["agent_id"]
+    fired: list[bool] = []
+
+    def end_loan() -> None:
+        if not fired:
+            fired.append(True)
+            _stop(world, how, {"artifact_id": aid}, shared)
+
+    with pytest.raises(E.WorkflowError):
+        _activate(aid, Prober(hook=end_loan))
+    assert fired
+    assert agents_repo().get_by_id(clone_id, include_managed=True) is None
+    assert "workflow_agent_borrowed" not in [n["kind"] for n in notifications_inbox_repo().list_for_user(LENDER)]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"system_prompt": "x" * 4001}, id="instructions over the limit"),
+        pytest.param({"model": "not-a-real-model"}, id="unsupported model"),
+    ],
+)
+def test_a_lent_approver_the_runtime_would_refuse_is_not_ready(rework_on, world, shared, change):  # noqa: F811
+    _lender_agent()
+    column, value = next(iter(change.items()))
+    _sql(world, f"UPDATE agents SET {column} = :v WHERE id = 'wfa-chief'", v=value)
+    aid = _save_raw(world, _lent_definition())
+    _grant(aid)
+    _lend(aid)
+    report = _ready(aid)
+    assert not report.ready
+    assert "approver_unusable" in _codes(report)
+
+
+@pytest.mark.parametrize("session_kind", ["its own step", "no step claim", "another agent's step"])
+def test_a_borrowed_copy_authenticates_only_inside_the_step_it_was_made_for(world, shared, session_kind):  # noqa: F811
+    from app.auth.access import mint_agent_session_jwt
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo, users_repo
+    from src.workflows.agent_claims import StepClaim
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    aid = _save_raw(world, _lent_definition(approver=False, step_agent=True))
+    _grant(aid)
+    _lend(aid, connection="agent:analyst", operations=["run:assess"])
+    clone_id = _activate(aid)["execution_snapshot"]["agents"]["assess"]["agent_id"]
+
+    def claim_for(agent_id: str) -> dict:
+        return StepClaim(
+            agent_id=agent_id,
+            run_id="r",
+            root_run_id="r",
+            step_run_id="sr",
+            step_name="assess",
+            attempt=1,
+            mode="live",
+            owner_user_id=OWNER,
+            authority_epoch=1,
+            tools=(),
+            tool_ids=(),
+            profile=None,
+            bound_usd=None,
+        ).to_context()
+
+    context = {
+        "its own step": claim_for(clone_id),
+        "no step claim": {"agent_id": clone_id},
+        "another agent's step": claim_for("bw-someotheragent"),
+    }[session_kind]
+    session = chat_session_repo().create_session(
+        user_email=users_repo().get_by_id(OWNER)["email"],
+        surface=Surface.API,
+        agent_id=clone_id,
+        profile_context=context,
+    )
+    principal, reason = resolve_token_to_user(None, mint_agent_session_jwt(session.id))
+    if session_kind == "its own step":
+        assert principal is not None, reason
+        assert principal.agent_id == clone_id
+    else:
+        assert principal is None and reason == "invalid_token"

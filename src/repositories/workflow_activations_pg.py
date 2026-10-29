@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import sqlalchemy as sa
@@ -43,6 +44,7 @@ class WorkflowActivationsPgRepository:
         execution_snapshot: dict[str, Any],
         acknowledgements: list[Any],
         note: str | None = None,
+        before_insert: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         activation_id = new_id("wfa")
         with self._engine.begin() as conn:
@@ -76,6 +78,16 @@ class WorkflowActivationsPgRepository:
                 ).first()
                 if still is None:
                     raise ActivationConflict("a consent this activation depends on has ended")
+            for pinned in ((pins or {}).get("borrowed_agents") or {}).values():
+                still = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                        "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                    ),
+                    {"id": pinned["consent_id"]},
+                ).first()
+                if still is None:
+                    raise ActivationConflict("the person who lent an agent withdrew the consent or it expired")
             version = (
                 conn.execute(
                     sa.text("SELECT digest FROM workflow_versions WHERE artifact_id = :id AND version_number = :n"),
@@ -94,6 +106,8 @@ class WorkflowActivationsPgRepository:
             ).scalar()
             if expect_current != current:
                 raise ActivationConflict("the active activation changed since it was read")
+            if before_insert is not None:
+                before_insert()
             conn.execute(
                 sa.text(
                     "UPDATE workflow_activations SET state = 'superseded', retired_at = CURRENT_TIMESTAMP "
