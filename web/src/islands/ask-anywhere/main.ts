@@ -48,9 +48,23 @@ document.addEventListener(
   true,
 )
 
+function askOrSearch(): ((text?: string) => void) | null {
+  const box = document.getElementById('agnes-search')
+  const search = (window as Window & { AgnesSearch?: { open?: (text?: string) => void } })
+    .AgnesSearch
+  return box?.dataset.unified === '1' && search?.open ? search.open : null
+}
+
 window.addEventListener(ASK_EVENT, (event) => {
-  if (!newLook() || !(event instanceof CustomEvent)) return
+  if (!(event instanceof CustomEvent)) return
   const detail = event.detail as AskEventDetail | null
+  const openBox = askOrSearch()
+  if (openBox) {
+    event.preventDefault()
+    openBox(detail?.text)
+    return
+  }
+  if (!newLook()) return
   event.preventDefault()
   void import('./mount').then((m) => m.openAskPalette(detail?.text))
 })

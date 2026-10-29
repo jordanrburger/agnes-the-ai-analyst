@@ -727,6 +727,9 @@ html[data-ui-layout="rail"] .agnes-search-input {
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .agnes-search-input::placeholder { color: var(--ds-text-muted); }
+html[data-ui-layout="rail"] .agnes-search[data-unified="1"]::backdrop {
+    backdrop-filter: blur(4px);
+}
 html[data-ui-layout="rail"] .agnes-search[data-unified="1"] {
     gap: 8px;
     border: 0;
@@ -737,6 +740,25 @@ html[data-ui-layout="rail"] .agnes-search[data-unified="1"] {
 html[data-ui-layout="rail"] .agnes-search-head--composer {
     padding: 0;
     border-bottom: 0;
+}
+html[data-ui-layout="rail"] .agnes-search-cancel {
+    display: none;
+    flex: none;
+    align-items: center;
+    align-self: center;
+    margin-left: 8px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: var(--ds-radius-pill, 999px);
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    font: inherit;
+    font-weight: var(--fw-500, 500);
+    cursor: pointer;
+}
+html[data-ui-layout="rail"] .agnes-search-cancel:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
 }
 html[data-ui-layout="rail"] .agnes-search-beam {
     --ai-beam-radius: 26px;
@@ -759,7 +781,7 @@ html[data-ui-layout="rail"] .agnes-search-panel {
 html[data-ui-layout="rail"] .agnes-search-composer {
     display: flex;
     flex: 1 1 auto;
-    align-items: center;
+    align-items: flex-end;
     gap: 4px;
     min-width: 0;
     padding: 6px;
@@ -769,7 +791,10 @@ html[data-ui-layout="rail"] .agnes-search-composer {
     box-shadow: var(--ds-shadow-md);
 }
 html[data-ui-layout="rail"] .agnes-search-composer .agnes-search-input {
+    max-height: 100px;
     padding: 10px 8px;
+    overflow-y: auto;
+    resize: none;
     line-height: 20px;
 }
 html[data-ui-layout="rail"] .agnes-search-composer-icon,
@@ -1026,6 +1051,13 @@ html[data-ui-layout="rail"] .agnes-search-foot kbd {
         width: calc(100vw - 16px);
         max-height: calc(100vh - 16px);
         margin: 8px auto auto;
+    }
+    html[data-ui-layout="rail"] .agnes-search[data-unified="1"] {
+        max-height: calc(100vh - 32px);
+        margin-top: 16px;
+    }
+    html[data-ui-layout="rail"] .agnes-search-cancel {
+        display: inline-flex;
     }
 }
 

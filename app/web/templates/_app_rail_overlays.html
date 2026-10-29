@@ -115,12 +115,12 @@
                     <button type="button" role="menuitem" data-chat-tool="existing"><svg {{ _ico|safe }}><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.7h3.7M12 8v4.2l2.8 1.8"/></svg><span><b>Previous upload</b><small>From another conversation</small></span></button>
                 </div>
             </div>
-            <input type="text" id="global-search" class="agnes-search-input"
+            <textarea id="global-search" class="agnes-search-input" rows="1"
                    role="combobox" aria-expanded="true" aria-haspopup="listbox"
                    aria-controls="globalSearchResults" aria-autocomplete="list"
                    autocomplete="off" spellcheck="false"
                    aria-label="{% if _search_unified %}Ask {{ instance_brand_short or 'Agnes' }} or search{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}{% else %}Search{% endif %}"
-                   placeholder="{% if _search_unified %}Ask {{ instance_brand_short or 'Agnes' }} or search…{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}">
+                   placeholder="{% if _search_unified %}Ask {{ instance_brand_short or 'Agnes' }} or search…{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}"></textarea>
             <span class="agnes-search-context" id="agnesSearchContext" hidden>
                 <span class="agnes-search-context-kind"></span>
                 <span class="agnes-search-context-name"></span>
@@ -134,6 +134,7 @@
         </div>
         <span class="ai-beam-trace" aria-hidden="true"><span class="ai-beam-comet"></span><span class="ai-beam-comet ai-beam-comet--second"></span></span>
         </div>
+        <button type="button" class="agnes-search-cancel" id="agnesSearchCancel">Cancel</button>
     </div>
     {% else %}
     <div class="agnes-search-head">
@@ -153,7 +154,7 @@
     <div class="agnes-search-foot" aria-hidden="true">
         <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
         <span><kbd>↵</kbd> open</span>
-        {% if _search_unified %}<span>Type to ask {{ instance_brand_short or 'Agnes' }} or search</span>{% elif can_chat %}<span>Type a question to ask {{ instance_brand_short or 'Agnes' }}</span>{% endif %}
+        {% if _search_unified %}<span><kbd>⇧</kbd><kbd>↵</kbd> new line</span><span><kbd>Esc</kbd> close</span>{% elif can_chat %}<span>Type a question to ask {{ instance_brand_short or 'Agnes' }}</span>{% endif %}
     </div>
     {% if _search_unified %}</div>{% endif %}
     <script type="application/json" id="agnes-search-pages">{{ _search_pages | tojson }}</script>
@@ -168,7 +169,7 @@
             </button>
         </div>
         <dl class="rail-shortcuts-list">
-            <div class="rail-shortcuts-row"><dt>Search</dt><dd><kbd data-shortcut-key="search">⌘K</kbd></dd></div>
+            <div class="rail-shortcuts-row"><dt>{{ 'Ask or search' if _search_unified else 'Search' }}</dt><dd><kbd data-shortcut-key="search">⌘K</kbd></dd></div>
             {% if can_chat %}
             <div class="rail-shortcuts-row"><dt>New chat</dt><dd><kbd data-shortcut-key="new-chat">⇧⌘O</kbd></dd></div>
             {% endif %}

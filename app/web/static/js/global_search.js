@@ -510,7 +510,7 @@
       asks: asks,
       server: server,
       unified: unified,
-      newChatKey: isMac ? "⇧⌘O" : "Ctrl Shift O",
+      newChatKey: window.matchMedia && window.matchMedia("(hover: none)").matches ? "" : isMac ? "⇧⌘O" : "Ctrl Shift O",
     });
     rows = [];
     list.textContent = "";
@@ -614,7 +614,7 @@
     const helper = window.AgnesAskContext;
     const question = helper && askContext ? helper.withContext(text, askContext) : text;
     try {
-      sessionStorage.setItem("agnes.home.ask", JSON.stringify({ text: question, files: 0, at: Date.now() }));
+      sessionStorage.setItem("agnes.home.ask", JSON.stringify({ text: question, files: 0, at: Date.now(), send: true }));
       window.location.assign("/chat");
     } catch (e) {
       window.location.assign("/chat?q=" + encodeURIComponent(question));
@@ -647,12 +647,19 @@
   input.addEventListener("focus", syncBeam);
   input.addEventListener("blur", syncBeam);
 
+  const cancelButton = document.getElementById("agnesSearchCancel");
+  if (cancelButton) cancelButton.addEventListener("click", () => close());
+
   const sendButton = document.getElementById("agnesSearchSend");
   const addButton = document.getElementById("agnesSearchAdd");
   const addMenu = document.getElementById("agnesSearchAddMenu");
 
   function syncSend() {
     if (sendButton) sendButton.disabled = !input.value.trim();
+    if (input.tagName === "TEXTAREA") {
+      input.style.height = "auto";
+      input.style.height = input.scrollHeight + "px";
+    }
   }
 
   function setAddMenu(open) {
@@ -675,6 +682,9 @@
 
   if (addButton && addMenu) {
     addButton.addEventListener("click", () => setAddMenu(addMenu.hidden));
+    addMenu.addEventListener("focusout", (e) => {
+      if (!e.relatedTarget || !e.relatedTarget.closest || !e.relatedTarget.closest(".agnes-search-add")) setAddMenu(false);
+    });
     addMenu.addEventListener("keydown", (e) => {
       const items = Array.from(addMenu.querySelectorAll("[data-chat-tool]"));
       const at = items.indexOf(document.activeElement);
@@ -695,9 +705,11 @@
         close();
         try {
           sessionStorage.setItem("agnes.home.tool", JSON.stringify({ tool: item.dataset.chatTool, draft: draft, at: Date.now() }));
-        } finally {
+        } catch (error) {
           window.location.assign("/chat");
+          return;
         }
+        window.location.assign("/chat");
       });
     });
     dialog.addEventListener("click", (e) => {
@@ -743,11 +755,11 @@
     debounceTimer = setTimeout(() => runServerSearch(query), DEBOUNCE_MS);
   }
 
-  function open() {
+  function open(prefill) {
     if (dialog.open) return;
     returnFocus = document.activeElement;
     readPlace();
-    input.value = "";
+    input.value = typeof prefill === "string" ? prefill : "";
     server = emptyServer();
     rows = [];
     active = 0;
@@ -758,6 +770,7 @@
     setBeam("off");
     dialog.showModal();
     input.focus();
+    if (input.value) input.setSelectionRange(input.value.length, input.value.length);
     syncBeam();
     render();
     Promise.all([loadChats(), loadAgents(), loadLibrarySections()]).then(() => {
@@ -804,7 +817,7 @@
       e.preventDefault();
       moved = true;
       setActive(active - 1, true);
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && !(e.shiftKey && input.tagName === "TEXTAREA")) {
       e.preventDefault();
       choose(active);
     }
@@ -814,7 +827,7 @@
   window.AgnesSearch.unified = unified;
 
   document.querySelectorAll("#rail-search-trigger, [data-search-trigger]").forEach((trigger) => {
-    trigger.addEventListener("click", open);
+    trigger.addEventListener("click", () => open());
   });
 
   document.addEventListener("keydown", (e) => {
