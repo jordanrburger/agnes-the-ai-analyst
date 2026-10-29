@@ -18,6 +18,8 @@ export type DecisionCreate = components['schemas']['DecisionCreate']
 export type DecisionUpdate = components['schemas']['DecisionUpdate']
 export type DecisionDraft = components['schemas']['DecisionDraft']
 export type Outcome = DecisionCreate['outcome']
+export type SettingsUpdate = components['schemas']['SettingsUpdate']
+export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -44,6 +46,8 @@ export const artifactDetailApi = (api: ApiClient) => ({
   tagCounts: async (): Promise<TagCount[]> => (await unwrap(api.GET('/api/artifacts/tags'))).data,
   setTags: (id: string, body: { add?: string[]; remove?: string[] }) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/tags', { ...path(id), body })),
+  updateSettings: (id: string, body: SettingsUpdate) =>
+    unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body })),
   rename: (id: string, title: string) =>
     unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body: { title } })),
   restore: (id: string) => unwrap(api.POST('/api/artifacts/{artifact_id}/restore', path(id))),

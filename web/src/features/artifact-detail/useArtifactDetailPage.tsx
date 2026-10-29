@@ -13,6 +13,8 @@ import { DecisionsSection } from './DecisionsSection'
 import { LabelsSection } from './LabelsSection'
 import { listHref, metaLine, plural, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
+import { ShareLinks } from './ShareLinks'
+import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
 import { VersionsSection } from './VersionsSection'
@@ -62,6 +64,7 @@ export function useArtifactDetailPage(
     queryKey: KEYS.decisions(artifactId),
     queryFn: () => client.decisions(artifactId),
   })
+  const settings = useSettingsSections(client, artifactId)
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
@@ -365,10 +368,23 @@ export function useArtifactDetailPage(
             />
           ),
         },
+        ...(artifact.url
+          ? [
+              {
+                id: 'pd-links',
+                title: 'Links to share',
+                meta: 'where this artifact can be opened: reader, review, presentation, raw',
+                collapsible: 'closed' as const,
+                body: <ShareLinks links={shareLinks(artifact)} />,
+              },
+            ]
+          : []),
+        ...(can.manage && !can.trashed ? settings.sections(artifact, context, brand) : []),
       ]
     },
     children: page.data ? (
       <>
+        {settings.guard}
         {confirm && (
           <ConfirmAction
             open
