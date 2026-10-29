@@ -4716,6 +4716,15 @@ FIELDS: dict[str, _Field] = {
         "once its memory check passes.",
         "control": "toggle",
     },
+    "corporate_memory_v2.settle_unproven": {
+        "label": "Settle proposals checks show no gain for",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
+        "checks again once when they fail with and without it.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",

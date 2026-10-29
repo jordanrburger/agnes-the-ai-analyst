@@ -622,6 +622,19 @@ class MemoryChecksPgRepository:
                 or 0
             )
 
+    def evaluation_reasons(self, proposal_id: str, *, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        evaluations = self._evaluations
+        stmt = sa.select(evaluations.c.reason).where(
+            evaluations.c.proposal_id == proposal_id,
+            evaluations.c.reason.is_not(None),
+            _not_recheck(evaluations),
+            _after_statement_edit(evaluations),
+            _visible_source(reader, evaluations),
+        )
+        with self._engine.connect() as conn:
+            return [str(reason) for reason in conn.execute(stmt).scalars()]
+
     def ensure_run(self, *, evaluation_id: str, check_id: str, arm: str, role: str, overlay: list[str] | None) -> dict:
         runs = self._runs
         with self._engine.begin() as conn:
