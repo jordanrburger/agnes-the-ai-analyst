@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from scripts.ci.ci_scope import test_area
 from scripts.ci.coverage_map import MODULE_SCOPE, is_body_scope, load_map, scope_table, test_id
+from scripts.ci.flakiness_score import source_file
 from scripts.ci.name_dependents import (
     Names,
     binds_a_literal,
@@ -21,7 +22,6 @@ from scripts.ci.name_dependents import (
     local_aliases,
     top_level_definitions,
 )
-from scripts.ci.quarantine import source_file
 from scripts.ci.selection_rules import is_full_trigger, load_rules, route_patterns, rule_tests
 from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
