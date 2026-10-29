@@ -1,0 +1,104 @@
+import type { StatusTone } from '../../patterns'
+import type { CollectionFile, CollectionPage, FileStatus } from './types'
+
+export const STATUS_LABEL: Record<FileStatus, string> = {
+  indexed: 'Indexed',
+  processing: 'Processing',
+  pending: 'Pending',
+  needs_review: 'Needs review',
+  rejected: 'Rejected',
+}
+
+const STATUS_TONE: Record<string, StatusTone> = {
+  indexed: 'ready',
+  processing: 'running',
+  pending: 'running',
+  rejected: 'failed',
+  needs_review: 'needs-you',
+}
+
+export const statusTone = (status: string): StatusTone => STATUS_TONE[status] ?? 'running'
+
+export const statusWord = (status: string): string => {
+  const words = (status || 'pending').replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1).toLowerCase()
+}
+
+export const isFileStatus = (value: string): value is FileStatus => value in STATUS_LABEL
+
+export const isSingle = (page: CollectionPage): boolean => page.files_total_all === 1
+
+export const noun = (page: CollectionPage): 'file' | 'collection' =>
+  isSingle(page) ? 'file' : 'collection'
+
+export const pageTitle = (page: CollectionPage): string =>
+  page.name || page.single_file?.filename || ''
+
+export const pageDescription = (page: CollectionPage): string =>
+  page.description ||
+  (isSingle(page)
+    ? 'One file in your library — add more to build a collection.'
+    : 'The files in this collection, indexed so your agents can search them.')
+
+export const filesCount = (n: number): string => `${n} file${n === 1 ? '' : 's'}`
+
+export const headerMeta = (page: CollectionPage): string =>
+  isSingle(page) && page.single_file
+    ? `${page.single_file.filename} · ${page.single_file.size_label}`
+    : filesCount(page.files_total_all)
+
+export const fileMeta = (file: CollectionFile): string => {
+  if (file.bundle_children != null)
+    return `archive · ${file.bundle_children} files · ${file.bundle_indexed ?? 0} indexed`
+  if (file.from_archive) return `${file.file_type || 'file'} · from archive`
+  return file.file_type || 'file'
+}
+
+export const fileKind = (fileType: string): 'table' | 'image' | 'doc' => {
+  if (['csv', 'tsv', 'xlsx', 'xlsm', 'xls', 'parquet', 'json', 'jsonl'].includes(fileType))
+    return 'table'
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'tif', 'tiff'].includes(fileType)) return 'image'
+  return 'doc'
+}
+
+export const askPrompt = (page: CollectionPage): string =>
+  `Search the ${pageTitle(page)} ${noun(page)} and answer from its files.`
+
+export const filterNote = (page: CollectionPage): string => {
+  const matches = page.q ? ` match${page.files_total === 1 ? 'es' : ''} “${page.q}”` : ''
+  const status = page.status
+    ? ` with status ${(isFileStatus(page.status) ? STATUS_LABEL[page.status] : page.status).toLowerCase()}`
+    : ''
+  return `${page.files_total} of ${page.files_total_all} file${page.files_total_all === 1 ? '' : 's'}${matches}${status}.`
+}
+
+export const shareNote = (page: CollectionPage): string =>
+  isSingle(page)
+    ? 'Sharing covers this file. If it grows into a collection, the same sharing covers every file added to it.'
+    : 'Sharing the collection shares every file in it. Individual files can also be shared on their own from their own page.'
+
+export const deleteFileMessage = 'It stops being searchable immediately, and this cannot be undone.'
+
+export const deleteCollectionMessage = (page: CollectionPage): string =>
+  `It holds ${page.files_total_all === 1 ? '1 file' : `${page.files_total_all} files`}. They stop being searchable by your agents immediately, and this cannot be undone.`
+
+export const REINDEX_FAILED = 'the reindex did not finish, try again or tell an admin'
+
+export const REINDEX_REFUSALS: Record<string, string> = {
+  folder_not_reindexable: 'this folder cannot be reindexed from here',
+  sharepoint_unavailable: 'SharePoint did not answer, try again in a minute',
+  folder_moved: 'the folder moved in SharePoint, search for its new path and try again',
+  destinations_changed: "the folder's permissions changed, reload the page and try again",
+  access_revoked: 'you can no longer read everything this folder feeds',
+  scope_gone: 'this folder is no longer synced from SharePoint',
+  folder_is_large:
+    'the folder grew past 5,000 files since the page loaded, reload the page and try again',
+  reindex_failed: REINDEX_FAILED,
+}
+
+export const reindexSizeText = (level: string, files: number): string => {
+  const n = new Intl.NumberFormat('en-US').format(files)
+  return level === 'warning'
+    ? `This folder has about ${n} files. Reindexing it may take hours. Reindex a subfolder instead if you can.`
+    : `This folder has about ${n} files. Reindexing it may take several minutes. A subfolder is faster.`
+}
