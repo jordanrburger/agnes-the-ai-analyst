@@ -117,7 +117,12 @@ def status(
     from cli.lib.workspace_resolve import workspace_anchor
 
     ws_root = get_workspace_root()
-    pending = pending_sessions(Path(ws_root)) if ws_root else SessionPlan()
+    pending, pending_error = SessionPlan(), None
+    if ws_root:
+        try:
+            pending = pending_sessions(Path(ws_root))
+        except (OSError, ValueError) as e:
+            pending_error = f"count failed: {e}"
     session_count = len(pending.to_upload)
 
     # #1312 (remaining scope, item 2): every OTHER field above is anchored on
@@ -143,6 +148,9 @@ def status(
         "session_anchor": str(anchor) if anchor is not None else None,
         "session_anchor_differs_from_workspace": anchor_differs,
     }
+
+    if pending_error:
+        info["sessions_pending_detail"] = pending_error
 
     identity = _identity_for_status()
     signed_in = identity.get("signed_in", True)
@@ -176,10 +184,9 @@ def status(
         typer.echo(f"Tables    : {table_count}")
     typer.echo(f"DuckDB    : {'yes' if info['duckdb_exists'] else 'no'}")
     typer.echo(f"Last sync : {last_synced or 'never'}")
-    skipped = describe_skipped(pending.skipped())
-    pending_line = f"Pending uploads: {session_count} sessions"
-    if skipped:
-        pending_line += f" (skipped: {skipped})"
+    pending_line = f"Pending uploads: {session_count} sessions{describe_skipped(pending.skipped())}"
+    if pending_error:
+        pending_line = f"Pending uploads: unknown ({pending_error})"
     if anchor_differs:
         pending_line += f" (anchor: {anchor}, differs from Workspace above)"
     typer.echo(pending_line)

@@ -123,4 +123,5 @@ def pending_sessions(workspace: Path) -> SessionPlan:
 
 
 def describe_skipped(skipped: dict[str, int]) -> str:
-    return ", ".join(f"{count} {reason}" for reason, count in skipped.items() if count)
+    reasons = ", ".join(f"{count} {reason}" for reason, count in skipped.items() if count)
+    return f" (skipped: {reasons})" if reasons else ""

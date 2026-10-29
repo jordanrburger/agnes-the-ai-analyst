@@ -90,7 +90,8 @@ from cli.lib.upload_log import (
     session_skip_logged,
     uploaded_log_path,
 )
-from cli.lib.upload_plan import CLAUDE, SessionPlan, default_clients, other_client_candidates, plan_sessions
+from cli.lib import upload_plan
+from cli.lib.upload_plan import CLAUDE, SessionPlan
 
 _SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
 
@@ -283,7 +284,7 @@ def _resolve_clients(workspace: Path, clients: list[str] | None, transcript: Pat
         from cli.clients._codex_sessions import read_rollout_meta
 
         return ["codex"] if read_rollout_meta(transcript) is not None else [CLAUDE]
-    return default_clients(workspace)
+    return upload_plan.default_clients(workspace)
 
 
 def _log_resumed_skips(workspace: Path, skips: list[tuple[str, Path, str]], now: datetime) -> None:
@@ -421,7 +422,7 @@ def push(
                     local_md_skip = {"reason": "local_md_too_large", "max_bytes": local_md_limit}
             except OSError:
                 local_md_skip = {"reason": "local_md_unreadable"}
-        sessions = plan_sessions(workspace, clients, transcript) if export_on else SessionPlan()
+        sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else SessionPlan()
         to_upload, private_hits = sessions.to_upload, sessions.private_hits
         plan = {
             "dry_run": True,
@@ -480,8 +481,8 @@ def push(
         session_skips: list[tuple[str, Path, str]] = []
         sessions = SessionPlan()
         if export_on:
-            other, session_skips = other_client_candidates(workspace, clients, transcript)
-            sessions = plan_sessions(workspace, clients, transcript, other=other)
+            other, session_skips = upload_plan.other_client_candidates(workspace, clients, transcript)
+            sessions = upload_plan.plan_sessions(workspace, clients, transcript, other=other)
         to_upload, private_hits = sessions.to_upload, sessions.private_hits
 
         results: dict = {
