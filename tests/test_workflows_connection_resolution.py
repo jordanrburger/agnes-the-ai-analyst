@@ -167,6 +167,7 @@ def test_a_blocked_run_is_diagnosed_through_its_pinned_connections_lenders_and_m
             return rights.RightsResult(False, "connection_not_connected", "not connected", source_id)
         return rights.RightsResult(True, "ok", "")
 
+    monkeypatch.setattr("src.workflows.contracts._available", lambda name: True)
     monkeypatch.setattr(rights, "source_rights", fake_rights)
     monkeypatch.setattr(readiness, "person_name", lambda user_id: {"lender-1": "Lena", "lender-2": "Karel"}[user_id])
     pins = {

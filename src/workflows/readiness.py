@@ -10,8 +10,8 @@ from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
-from urllib.parse import quote
 from typing import Any, Literal
+from urllib.parse import quote
 
 from src.service_accounts import is_person
 from src.workflows import contracts as contract_registry
