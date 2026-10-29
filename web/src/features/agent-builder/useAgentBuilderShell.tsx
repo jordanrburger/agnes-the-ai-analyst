@@ -42,6 +42,12 @@ import { RECIPIENT_NOTE, useAboutPage } from './useAboutPage'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
 import { useAutonomy, type AutonomyTarget } from './useAutonomy'
 import { useHiddenSection } from './useHiddenSection'
+import { ActionPolicySection } from './ActionPolicySection'
+import { InstructionsArtifactSection, instructionsHidden } from './InstructionsArtifactSection'
+import { SpendingSection } from './SpendingSection'
+import { VoiceSection } from './VoiceSection'
+import { moreKey, useMoreWork } from './useMoreWork'
+import { useBuilderVoice } from './useBuilderVoice'
 import { channelsHidden } from './channels'
 import { historyHidden } from './instructionHistory'
 import { useBuilderPreview } from './useBuilderPreview'
@@ -201,14 +207,23 @@ export function useAgentBuilderShell(
     ['agent-builder', 'instruction-history', agentId],
     historyHidden,
   )
-  const sectionWork = autonomy.pending
+  const ownerId = ready && !builder.isNew && ready.row?.ownership.kind === 'mine' ? agentId : null
+  const voiceOn = !!ready?.context.voice.available
+  const more = useMoreWork(api, ownerId, voiceOn)
+  const voiceBar = useBuilderVoice(api, voiceOn)
+  const instructionsGone = useHiddenSection(
+    moreKey(agentId, 'instruction-artifact'),
+    instructionsHidden,
+  )
+  const sectionWork = [...autonomy.pending, ...more.pending]
   const saveAll = async () => {
     if (builder.isNew) return builder.save()
     const agentChanged = builder.dirty
     if (agentChanged && !(await builder.save({ quiet: true }))) return null
     setCommitting(true)
     try {
-      const failed = await autonomy.commit()
+      if (agentChanged) await more.policy.reloadTools()
+      const failed = [...(await autonomy.commit()), ...(await more.commit())]
       if (failed.length) {
         setOpenSections((was) => ({
           ...was,
@@ -391,13 +406,35 @@ export function useAgentBuilderShell(
     </>
   )
 
-  const afterAutonomy = firstIngredient + 4 + (target ? AUTONOMY_KEYS.length : 0)
-  const boundariesNumber =
-    owner && !isNew
-      ? afterAutonomy +
-        (channelsGone ? 0 : 1) +
-        (context.switches.instruction_history && !historyGone ? 1 : 0)
-      : firstIngredient + 4
+  const mineOwner = owner && !isNew
+  const firstMore = firstIngredient + 4
+  const ownerSpending = !!target && mineOwner && !!context.wallet
+  const recipientSpending = !isNew && !!context.wallet && row?.ownership.kind === 'shared'
+  const spendingAgent = {
+    id: agent.id,
+    slug: agent.slug ?? '',
+    owner: mineOwner,
+    scoped: autonomy.facts.data?.scoped ?? false,
+  }
+  const chrome = (key: string, number: number) => ({
+    number,
+    id: sectionId(key),
+    open: !!openSections[key],
+    onOpenChange: (open: boolean) => setOpenSections((was) => ({ ...was, [key]: open })),
+  })
+  const voiceStart =
+    firstMore +
+    (target ? AUTONOMY_KEYS.length + (ownerSpending ? 1 : 0) : 0) +
+    (recipientSpending ? 1 : 0)
+  const instructionsShown = mineOwner && voiceOn && !instructionsGone
+  const voiceShown = mineOwner && voiceOn && !more.voice.hidden
+  const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
+  const afterAutonomy = policyNumber + (mineOwner ? 1 : 0)
+  const boundariesNumber = mineOwner
+    ? afterAutonomy +
+      (channelsGone ? 0 : 1) +
+      (context.switches.instruction_history && !historyGone ? 1 : 0)
+    : voiceStart
   const shell: BuilderShellProps = {
     header,
     configLabel: 'Configuration',
@@ -407,6 +444,7 @@ export function useAgentBuilderShell(
         agent={agent}
         isNew={isNew}
         readOnly={!editable}
+        banner={voiceBar}
         moreOpen={moreOpen}
         onMoreOpenChange={setMoreOpen}
         onEdit={builder.edit}
@@ -451,6 +489,51 @@ export function useAgentBuilderShell(
                 }}
                 inboundEnabled={context.switches.inbound_triggers}
                 toolsRuntime={context.switches.tools_runtime}
+                afterExecution={
+                  ownerSpending && context.wallet
+                    ? (number) => (
+                        <SpendingSection
+                          chrome={chrome('spending', number)}
+                          client={more.client}
+                          agent={spendingAgent}
+                          wallet={context.wallet ?? { available: false }}
+                        />
+                      )
+                    : undefined
+                }
+              />
+            )}
+            {recipientSpending && context.wallet && (
+              <SpendingSection
+                key={agent.id}
+                chrome={chrome('spending', firstMore)}
+                client={more.client}
+                agent={spendingAgent}
+                wallet={context.wallet}
+              />
+            )}
+            {instructionsShown && (
+              <InstructionsArtifactSection
+                key={`instructions-${agent.id}`}
+                chrome={chrome('instructions', voiceStart)}
+                client={more.client}
+                agentId={agent.id}
+              />
+            )}
+            {voiceShown && (
+              <VoiceSection
+                chrome={chrome('voice', voiceStart + (instructionsShown ? 1 : 0))}
+                work={more}
+                ready={context.voice.ready}
+                agentName={agent.name}
+                slug={agent.slug ?? ''}
+              />
+            )}
+            {mineOwner && (
+              <ActionPolicySection
+                chrome={chrome('actionpolicy', policyNumber)}
+                work={more}
+                reportActions={context.switches.report_actions}
               />
             )}
             {owner && !isNew && (
