@@ -698,7 +698,33 @@ export const ChatPage = ({
   const mode = landingMode({ workflow, embeddedAgent, started })
   const showLanding = mode !== 'none'
 
-  const embeddedGreeting = chatId === null ? (embeddedProfile?.greeting?.trim() ?? '') : ''
+  const [mainLooked, setMainLooked] = useState<string | null>(null)
+  const lookingForMain =
+    embeddedAgent !== null && agentConversations && chatId === null && mainLooked !== embeddedAgent
+  const openCreated = useRef(onCreated)
+  useEffect(() => {
+    openCreated.current = onCreated
+  })
+  useEffect(() => {
+    if (!lookingForMain || embeddedAgent === null) return
+    let cancelled = false
+    client.mainConversation(embeddedAgent).then(
+      (main) => {
+        if (cancelled) return
+        setMainLooked(embeddedAgent)
+        openCreated.current(main.session_id)
+      },
+      () => {
+        if (!cancelled) setMainLooked(embeddedAgent)
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [lookingForMain, embeddedAgent, client])
+
+  const embeddedGreeting =
+    chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''
   const greetedFor = useRef<string | null>(null)
   const localReply = session.localReply
   useEffect(() => {
