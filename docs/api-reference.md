@@ -1511,6 +1511,9 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 
 - /api/studio/domains — read-only summary (slug/title/subtitle) backing the
   `/admin/studio` landing page's card grid
+- /api/studio/domains/{slug} — one domain's builder spec (chat profile,
+  create endpoint, `submit_directly`, fields) backing the `/admin/studio/{domain}`
+  builder; `404` for an unknown domain
 - /api/studio/suggestions
 - /api/studio/suggestions/mine
 - /api/admin/authoring-suggestions

@@ -1120,6 +1120,12 @@ class TestStudioDomainsSmoke:
         body = r.json()
         assert body and all(set(d) == {"slug", "title", "subtitle"} for d in body)
 
+    def test_get_domain(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
+        r = seeded_app_both["client"].get("/api/studio/domains/skill", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json()["submit_directly"] is True
+
     def test_list_domains_403s_when_studio_disabled(self, seeded_app_both, monkeypatch):
         monkeypatch.setenv("AGNES_STUDIO_ENABLED", "0")
         r = seeded_app_both["client"].get("/api/studio/domains", headers=_analyst_headers(seeded_app_both))
