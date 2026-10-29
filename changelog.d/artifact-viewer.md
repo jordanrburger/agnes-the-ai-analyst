@@ -31,3 +31,7 @@
   one line until you show its list.
   Sharing an artifact uses one field for people and groups, one "Who has access" list, and "General access" as
   one choice; changes still save together with Save, so a group share that needs approval is one request.
+  Selecting text in the viewer shows a "Comment" button next to the selection instead of opening the panel; a
+  comment's highlight stays on later versions while its passage is still there; highlights have dark-mode
+  colours. The ⋯ menu groups the extra copy links under "Copy another link" and the link and password actions
+  under "Link and password". The version picker shows from the second version on, as "Version N".

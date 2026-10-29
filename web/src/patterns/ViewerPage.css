@@ -109,3 +109,9 @@ body:has(.view-as-banner) .viewer-page {
     scrollbar-width: none;
   }
 }
+
+@media (max-width: 767px) {
+  .viewer-page__tab-count {
+    display: none;
+  }
+}

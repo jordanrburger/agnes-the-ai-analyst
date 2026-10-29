@@ -55,7 +55,7 @@ export function VersionChip({
   fresh: boolean
   onPick: (n: number) => void
 }) {
-  if (showing === null) return null
+  if (showing === null || versions.length < 2) return null
   const sorted = [...versions].sort((a, b) => b.number - a.number)
   return (
     <DropdownMenu>
@@ -64,13 +64,13 @@ export function VersionChip({
           type="button"
           variant="invisible"
           size="small"
-          aria-label={`Version ${showing}${showing === head ? ', the current version' : ''}. Pick another version`}
+          aria-label={`Version ${showing}${showing === head ? ', the latest' : ', an older version'}. Pick another version`}
         >
           {fresh && showing === head && (
             <span className="tw:sr-only">New since you last looked.</span>
           )}
-          v{showing}
-          {showing === head ? ' · current' : ''}
+          Version {showing}
+          {showing === head ? '' : ' · older'}
           <ChevronDown aria-hidden size={14} />
         </Button>
       </DropdownMenu.Trigger>
@@ -78,7 +78,7 @@ export function VersionChip({
         {sorted.map((v) => (
           <DropdownMenu.Item key={v.number} onSelect={() => onPick(v.number)}>
             {[
-              `v${v.number}${v.number === head ? ' (current)' : ''}`,
+              `Version ${v.number}${v.number === head ? ' (latest)' : ''}`,
               v.note?.trim(),
               v.author_name,
               versionWhen(v),
@@ -197,35 +197,35 @@ export function viewerMenu(
     })
     if (!hides.has('copy_link')) {
       items.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
+      const more: OverflowMenuItem[] = []
       if (!hides.has('comment'))
-        items.push({
-          label: 'Copy review link',
+        more.push({
+          label: 'Review link',
           onSelect: () => on.copy(artifact.review_url ?? artifact.url!, 'Review link'),
         })
       if (!hides.has('present') && artifact.presentation !== 'off')
-        items.push({
-          label: 'Copy presentation link',
+        more.push({
+          label: 'Presentation link',
           onSelect: () => on.copy(`${artifact.url}#present`, 'Presentation link'),
         })
       if (artifact.raw_url)
-        items.push({
-          label: 'Copy raw link',
-          onSelect: () => on.copy(artifact.raw_url!, 'Raw link'),
-        })
+        more.push({ label: 'Raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
+      if (more.length) items.push({ label: 'Copy another link', items: more })
     }
   }
   if (!trashed) items.push({ label: 'Watch…', onSelect: on.watch, separator: items.length > 0 })
   items.push({ label: 'Settings…', onSelect: on.settings, separator: trashed && items.length > 0 })
   if (manage && !trashed) items.push({ label: 'Rename…', onSelect: on.rename })
   if (owner && artifact.url && !trashed) {
-    items.push({ label: 'Rotate link', onSelect: on.rotate, separator: true })
+    const link: OverflowMenuItem[] = [{ label: 'Rotate link…', onSelect: on.rotate }]
     if (artifact.has_password) {
       if (artifact.visibility === 'public')
-        items.push({ label: 'Change password', onSelect: on.setPassword })
-      items.push({ label: 'Clear password', onSelect: on.clearPassword })
+        link.push({ label: 'Change password…', onSelect: on.setPassword })
+      link.push({ label: 'Clear password', onSelect: on.clearPassword })
     } else if (artifact.visibility === 'public') {
-      items.push({ label: 'Set password', onSelect: on.setPassword })
+      link.push({ label: 'Set password…', onSelect: on.setPassword })
     }
+    items.push({ label: 'Link and password', items: link })
   }
   if (manage && !trashed)
     items.push({ label: 'Move to trash', onSelect: on.trash, danger: true, separator: true })

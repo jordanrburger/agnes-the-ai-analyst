@@ -51,7 +51,12 @@
     "mark[" + ATTR + "]{background:rgba(250,204,21,.28);color:inherit;" +
     "border-radius:2px;cursor:pointer;transition:background .2s}" +
     "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(250,204,21,.5);outline:none}" +
-    "mark[" + ATTR + "].pub-active,mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.6)}" :
+    "mark[" + ATTR + "].pub-active,mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.6)}" +
+    "@media (prefers-color-scheme: dark){mark[" + ATTR + "]{background:rgba(250,204,21,.16);" +
+    "box-shadow:inset 0 -2px 0 rgba(250,204,21,.55)}" +
+    "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(250,204,21,.26)}" +
+    "mark[" + ATTR + "].pub-active,mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.34);" +
+    "box-shadow:inset 0 -2px 0 rgba(250,204,21,.9)}}" :
     "mark[" + ATTR + "]{background:rgba(250,204,21,.35);color:inherit;" +
     "outline:2px solid rgba(245,158,11,1);outline-offset:1px;border-radius:2px;" +
     "cursor:pointer}" +
@@ -369,14 +374,63 @@
   }
 
   var reported = false;
+  var mayComment = false;
+  var chip = null;
 
-  document.addEventListener("mouseup", function () {
+  function hideChip() {
+    if (chip && chip.parentNode) { chip.parentNode.removeChild(chip); }
+    chip = null;
+  }
+
+  /* The viewer's "Comment" button sits next to the selection, outside
+     <body> so it never becomes part of the text a quote is matched against. */
+  function showChip(quote) {
+    hideChip();
+    var selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) { return; }
+    var rect = selection.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) { return; }
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Comment";
+    button.setAttribute("data-pub-chip", "");
+    button.setAttribute("aria-label", "Comment on the selected text");
+    button.style.cssText =
+      "all:initial;position:absolute;z-index:2147483647;box-sizing:border-box;" +
+      "padding:6px 12px;border-radius:999px;background:#12142a;color:#fff;" +
+      "font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;" +
+      "box-shadow:0 4px 14px rgba(0,0,0,.18);";
+    var above = rect.top - 40;
+    var top = (above > 4 ? above : rect.bottom + 8) + window.scrollY;
+    var left = Math.max(8, Math.min(rect.right + window.scrollX - 40,
+      window.scrollX + document.documentElement.clientWidth - 110));
+    button.style.top = top + "px";
+    button.style.left = left + "px";
+    button.addEventListener("mousedown", function (event) { event.preventDefault(); });
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      hideChip();
+      post({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix });
+    });
+    document.documentElement.appendChild(button);
+    chip = button;
+  }
+
+  document.addEventListener("mouseup", function (event) {
+    if (event.target && event.target.hasAttribute && event.target.hasAttribute("data-pub-chip")) { return; }
     window.setTimeout(function () {
       var quote = readQuote();
       if (!quote) { return; }
       reported = true;
       post(quote);
+      if (VIEWER && mayComment) { showChip(quote); }
     }, 0);
+  });
+  document.addEventListener("keyup", function (event) {
+    if (!VIEWER || !mayComment || !event.shiftKey) { return; }
+    var quote = readQuote();
+    if (quote) { showChip(quote); }
   });
 
   var selectionTimer = null;
@@ -391,7 +445,10 @@
         post(quote);
       } else if (reported) {
         reported = false;
+        hideChip();
         post({ type: "pub-select-clear" });
+      } else {
+        hideChip();
       }
     }, SELECTION_DEBOUNCE_MS);
   });
@@ -509,6 +566,7 @@
     if (!data || typeof data !== "object") { return; }
     if (data.type === "pub-anchors") { applyAnchors(data.anchors || []); }
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
+    if (data.type === "pub-config") { mayComment = data.comment === true; if (!mayComment) { hideChip(); } }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
   });
 

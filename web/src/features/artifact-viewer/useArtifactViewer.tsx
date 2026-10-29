@@ -119,6 +119,7 @@ export function useArtifactViewer(
   const [picked, setPicked] = useState<number | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const pendingReveal = useRef<string | null>(null)
+  const anchored = useRef<Set<string>>(new Set())
   const mayComment = useRef<boolean | undefined>(undefined)
   const postToFrame = (message: Record<string, unknown>) => {
     const win = frameRef.current?.contentWindow
@@ -291,6 +292,10 @@ export function useArtifactViewer(
         : null,
     onShowVersion: (n: number) => setPicked(n === head ? null : n),
     onShowPassage: (thread: { id: string; version_number?: number | null }) => {
+      if (anchored.current.has(thread.id)) {
+        postToFrame({ type: 'pub-reveal', tid: thread.id })
+        return
+      }
       if (thread.version_number && thread.version_number !== showing) {
         pendingReveal.current = thread.id
         setPicked(thread.version_number === head ? null : thread.version_number)
@@ -303,7 +308,7 @@ export function useArtifactViewer(
   const anchors = useMemo(
     () =>
       (comments.query.data?.data ?? [])
-        .filter((th) => th.kind !== 'document' && th.selector && th.version_number === showing)
+        .filter((th) => th.kind !== 'document' && th.selector)
         .map((th) => {
           const s = th.selector as { exact?: string; prefix?: string; suffix?: string }
           return {
@@ -314,9 +319,13 @@ export function useArtifactViewer(
           }
         })
         .filter((x) => x.exact),
-    [comments.query.data, showing],
+    [comments.query.data],
   )
   mayComment.current = comments.query.data?.may_comment
+  const canComment = comments.query.data?.may_comment === true && !trashed
+  useEffect(() => {
+    postToFrame({ type: 'pub-config', comment: canComment })
+  }, [canComment])
   const anchorsRef = useRef(anchors)
   anchorsRef.current = anchors
   useEffect(() => {
@@ -337,13 +346,13 @@ export function useArtifactViewer(
       if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
       if (msg.type === 'pub-ready') {
         postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
+        postToFrame({ type: 'pub-config', comment: mayComment.current === true })
         if (pendingReveal.current) {
           const tid = pendingReveal.current
           pendingReveal.current = null
           window.setTimeout(() => postToFrame({ type: 'pub-reveal', tid }), 200)
         }
-      } else if (msg.type === 'pub-select') {
-        if (msg.pending === true) return
+      } else if (msg.type === 'pub-comment') {
         const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
         if (!exact || exact.length > 2000 || mayComment.current !== true) return
         setPassage({
@@ -352,6 +361,8 @@ export function useArtifactViewer(
           suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
         })
         setPanel('comments')
+      } else if (msg.type === 'pub-anchored' && Array.isArray(msg.tids)) {
+        anchored.current = new Set(msg.tids.filter((x): x is string => typeof x === 'string'))
       } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
         setActive(msg.tid)
         setPanel('comments')

@@ -12,6 +12,7 @@ export interface OverflowMenuItem {
   external?: boolean
   separator?: boolean
   keepFocus?: boolean
+  items?: OverflowMenuItem[]
 }
 
 export interface OverflowMenuProps {
@@ -22,6 +23,21 @@ export interface OverflowMenuProps {
 
 function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () => void }) {
   const className = item.danger ? 'pattern-menu__item--danger' : undefined
+  if (item.items && item.items.length > 0) {
+    return (
+      <DropdownMenu.Sub>
+        <DropdownMenu.SubTrigger disabled={item.disabled}>{item.label}</DropdownMenu.SubTrigger>
+        <DropdownMenu.SubContent>
+          {item.items.map((child, i) => (
+            <Fragment key={`${i}-${child.label}`}>
+              {child.separator && i > 0 && <DropdownMenu.Separator />}
+              <Item item={child} onKeepFocus={onKeepFocus} />
+            </Fragment>
+          ))}
+        </DropdownMenu.SubContent>
+      </DropdownMenu.Sub>
+    )
+  }
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>

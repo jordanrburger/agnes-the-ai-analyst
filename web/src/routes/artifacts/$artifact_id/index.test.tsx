@@ -111,9 +111,17 @@ describe('artifact viewer', () => {
     expect(await screen.findByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
-    for (const name of ['Copy link', 'Copy review link', 'Watch…', 'Rename…', 'Rotate link']) {
+    for (const name of [
+      'Copy link',
+      'Copy another link',
+      'Watch…',
+      'Rename…',
+      'Link and password',
+    ]) {
       expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
     }
+    await user.hover(screen.getByRole('menuitem', { name: 'Copy another link' }))
+    expect(await screen.findByRole('menuitem', { name: 'Review link' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Move to trash' })).toBeInTheDocument()
   })
 
