@@ -1352,6 +1352,13 @@ async def put_share_state(
         sync_template_declines(resource_id)
     levels = _share_levels(resource_type, resource_id)
     users = _share_users(resource_id) if resource_type == "artifact" else None
+    if collection_levels_wanted is not None:
+        log_safe(
+            user_id=user.get("id"),
+            action="sharing.state_update",
+            resource=f"collection:{resource_id}",
+            params={"group_ids": result["group_ids"], "removed": result["removed"], "levels": levels},
+        )
     if resource_type == "artifact":
         # Says more than the fallback middleware's generic
         # "sharing.state_update" can (the level map and the people, not just

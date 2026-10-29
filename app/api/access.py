@@ -1987,12 +1987,11 @@ async def update_grant_requirement(
                 status_code=422, detail={"error": "invalid_access_level", "access_level": payload.access_level}
             )
         prior_level = grants.update_access_level(grant_id, access_level)
-        _audit(
-            conn,
-            user["id"],
-            "resource_grant.access_level_updated",
-            f"grant:{grant_id}",
-            {
+        log_safe(
+            user_id=user["id"],
+            action="resource_grant.access_level_updated",
+            resource=f"grant:{grant_id}",
+            params={
                 "prior": prior_level,
                 "new": access_level,
                 "resource_type": existing["resource_type"],
