@@ -47,7 +47,8 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
     setReconciled(true)
     if (index.isError) {
       const status = errorStatus(index.error)
-      if (status === 403 || status === 404) setState('locked')
+      if (status === 403) setState('locked')
+      else if (status === 404) setState('unavailable')
       else setState('unchecked')
     } else {
       const row = index.data.find((r) => r.id === note.id)

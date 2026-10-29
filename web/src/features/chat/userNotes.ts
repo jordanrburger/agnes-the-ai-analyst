@@ -13,6 +13,7 @@ export type NoteState =
   | 'undone'
   | 'suggested'
   | 'locked'
+  | 'unavailable'
   | 'unchecked'
   | 'gone'
   | 'remembered'
@@ -142,6 +143,8 @@ export const outcomeCopy = (state: NoteState, note: UserNote, noUndo: boolean): 
       return 'Suggested for everyone. A reviewer decides whether everyone gets it.'
     case 'locked':
       return "Only the note's owner can change it."
+    case 'unavailable':
+      return "This note isn't available to you here."
     case 'unchecked':
       return "Couldn't check this note. Reload to try again."
     default:
@@ -157,6 +160,7 @@ export const COLLAPSED: ReadonlySet<NoteState> = new Set([
   'undone',
   'gone',
   'locked',
+  'unavailable',
   'unchecked',
   'suggested',
 ])

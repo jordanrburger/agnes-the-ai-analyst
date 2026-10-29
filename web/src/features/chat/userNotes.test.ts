@@ -44,8 +44,8 @@ describe('memory note proposals', () => {
           {
             scope: 'organization',
             origin: 'stated',
-            content: 'The weekly company product demo is held every Tuesday at 10:00 CET.',
-            replaces: 'mem_7f4696d8a25d12b9',
+            content: 'Our fiscal year starts in July.',
+            replaces: 'mem_1',
           },
           { ok: false, code: 'invalid_organization_note', hint: 'Never replaces a note.' },
         ),
@@ -54,25 +54,24 @@ describe('memory note proposals', () => {
           {
             scope: 'organization',
             origin: 'stated',
-            content:
-              'The weekly company product demo is on Tuesdays at 10:00 CET, not on Thursdays.',
+            content: 'Our fiscal year starts in July, not in January.',
           },
           {
             ok: true,
-            id: 'af02ad03-2e24-4abc-a0d9-a147a1c51d01',
+            id: 'n2',
             status: 'pending',
             replaces: null,
             flags: [],
             scope: 'organization',
             can_suggest: true,
-            agent_id: '10c998e8-e90b-44f2-95af-8219c5fab8ed',
+            agent_id: 'a1',
           },
         ),
       ],
     })
     expect(notes).toHaveLength(1)
     expect(notes[0]).toMatchObject({
-      id: 'af02ad03-2e24-4abc-a0d9-a147a1c51d01',
+      id: 'n2',
       scope: 'organization',
       canSuggest: true,
       replaces: null,
