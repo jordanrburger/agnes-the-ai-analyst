@@ -701,7 +701,7 @@ def _store_ossie_documents(
     from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
     from src.semantic.importer import prune_orphan_model_grants
-    from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
+    from src.semantic.prune_notice import notify_prune_skipped
     from src.semantic.projection import _model_key
 
     repo = semantic_model_repo()
@@ -797,8 +797,6 @@ def _store_ossie_documents(
             reason=skipped_reason,
             name=f"Keboola Metastore ({source_ref})" if source_ref else "Keboola Metastore",
         )
-    else:
-        resolve_prune_skipped(source, source_ref)
     return parsed_documents, skipped_reason
 
 
@@ -1065,6 +1063,11 @@ def _sync_one_source(
     purged_legacy_glossary = 0
     if report.glossary_written and not partial_composition:
         purged_legacy_glossary = purge_legacy_glossary_rows(scope_refs=scope_refs, adopt_null=adopt_null)
+
+    if not prune_skipped:
+        from src.semantic.prune_notice import resolve_prune_skipped
+
+        resolve_prune_skipped("keboola_metastore", source_ref)
 
     return {
         "status": "ok",

@@ -253,3 +253,25 @@ def test_the_admin_is_notified_once_and_the_notice_resolves_on_a_clean_sync(syst
 
     assert sent == [("admin-1", prune_notice.NOTICE_KIND, "Semantic sync of Retail repo kept all stored models")]
     assert resolved[-1] == "semantic_sync_prune_skipped:git/repo-a"
+
+
+def test_the_notice_stays_open_when_the_clean_sync_fails_in_projection(system_db, monkeypatch):
+    resolved = []
+    monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": "admin-1", "email": None}])
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload, **kw: None)
+    monkeypatch.setattr(
+        "app.notifications.resolve_notifications", lambda key, resolution=None, **kw: resolved.append(key)
+    )
+
+    import_documents(SOURCE, [_doc("shared")])
+    import_documents(SOURCE, ["semantic_model: [oops"])
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("projection failed")
+
+    resolved.clear()
+    monkeypatch.setattr("src.semantic.importer.project_document", _boom)
+    with pytest.raises(RuntimeError):
+        import_documents(SOURCE, [_doc("shared", metric="margin")])
+
+    assert resolved == []

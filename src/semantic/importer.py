@@ -321,8 +321,6 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
 
     if report.prune_skipped:
         notify_prune_skipped(src_name, src_ref, reason=report.prune_skipped, name=source.get("name"))
-    else:
-        resolve_prune_skipped(src_name, src_ref)
 
     if not report.invalid:
         orphan_pruned(src_name, src_ref)
@@ -343,5 +341,8 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
             partial=bool(report.invalid) or report.detached_excluded,
             safe_prune=safe_prune,
         )
+
+    if not report.prune_skipped:
+        resolve_prune_skipped(src_name, src_ref)
 
     return report
