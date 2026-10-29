@@ -50,7 +50,21 @@ export function templateParams(
   return params
 }
 
-export type ServerRoute = { path: string; spa: boolean; literal_siblings?: string[] }
+export type ServerRoute = {
+  path: string
+  spa: boolean
+  literal_siblings?: string[]
+  chrome?: 'admin' | 'app' | 'bare'
+}
+
+export type ClientNavigation = { topbar: boolean } | null
+
+export function clientNavigation(bootstrap: {
+  client_navigation?: boolean
+  nav?: { style: string }
+}): ClientNavigation {
+  return bootstrap.client_navigation ? { topbar: bootstrap.nav?.style === 'topbar' } : null
+}
 
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
 // literal sibling the template would also match (`/admin/data-packages/new` under
@@ -66,6 +80,25 @@ export function servedAsSpa(routes: ServerRoute[], pathname: string): boolean {
   )
 }
 
+export function serverRouteFor<R extends ServerRoute>(routes: R[], path: string): R | undefined {
+  return (
+    routes.find((r) => r.path === path) ??
+    routes.find(
+      (r) => r.spa && matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
+    )
+  )
+}
+
+export function shellKey(
+  routes: ServerRoute[],
+  path: string,
+  navigation: ClientNavigation,
+): string {
+  if (!navigation) return shellSection(path)
+  const chrome = serverRouteFor(routes, path.split('?')[0] ?? path)?.chrome ?? 'app'
+  return chrome === 'admin' && !navigation.topbar ? 'app' : chrome
+}
+
 export function shellSection(path: string): string {
   const parts = (path.split('?')[0] ?? '').split('/').filter(Boolean)
   return (parts[0] === 'admin' ? parts.slice(0, 2) : parts.slice(0, 1)).join('/')
@@ -76,9 +109,13 @@ export function leavesShell(
   currentRoute: string,
   href: string,
   embedded: boolean,
+  navigation: ClientNavigation = null,
 ): boolean {
   if (!href.startsWith('/') || href.startsWith('//')) return true
   const pathname = href.split(/[?#]/)[0] ?? href
   if (!servedAsSpa(routes, pathname)) return true
-  return !embedded && shellSection(pathname) !== shellSection(currentRoute)
+  return (
+    !embedded &&
+    shellKey(routes, pathname, navigation) !== shellKey(routes, currentRoute, navigation)
+  )
 }

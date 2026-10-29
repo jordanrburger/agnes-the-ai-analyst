@@ -4,7 +4,9 @@
 {% block container_modifier %}{% if spa_full_width %}container--full{% endif %}{% if spa_app_screen %} container--app-screen{% endif %}{% endblock %}
 
 {% block head_extra %}
-{% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
+{% if spa_admin_styles %}<link rel="stylesheet" href="{{ static_url('css/admin-nav.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">
+{% endif %}{% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
 {% endfor %}{% if spa_tokens_css %}<style id="agnes-spa-tokens">{{ spa_tokens_css }}</style>{% endif %}
 {% endblock %}
 

@@ -780,12 +780,32 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
         "routes": [
-            {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
-            {"path": "/admin/gated", "spa": True, "guard": "always_off"},
-            {"path": "/me", "spa": True},
-            {"path": "/admin/still-jinja", "spa": False},
-            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "always_exists"},
-            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": [], "entity": "never_exists"},
+            {
+                "path": "/admin/widgets",
+                "spa": True,
+                "chrome": "admin",
+                "title": "Widgets",
+                "stylesheets": [spa._static_url("css/icon_btn.css")],
+            },
+            {"path": "/admin/gated", "spa": True, "chrome": "admin", "title": "Gated", "guard": "always_off"},
+            {"path": "/me", "spa": True, "chrome": "app", "title": "Me"},
+            {"path": "/admin/still-jinja", "spa": False, "chrome": "admin", "title": "Jinja"},
+            {
+                "path": "/admin/things/{thing_id}",
+                "spa": True,
+                "chrome": "admin",
+                "title": "Thing",
+                "literal_siblings": [],
+                "entity": "always_exists",
+            },
+            {
+                "path": "/admin/other-things/{thing_id}",
+                "spa": True,
+                "chrome": "admin",
+                "title": "Other thing",
+                "literal_siblings": [],
+                "entity": "never_exists",
+            },
         ],
         "flags": {"guards": {}},
     }
@@ -1059,6 +1079,34 @@ def test_shell_bootstrap_carries_the_rail_only_behind_client_navigation(
     if on:
         assert data["nav"]["user"]["email"] == "user@example.com"
         assert data["nav"]["can"]["can_chat"] is True
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_client_navigation_serves_one_shell_and_the_unknown_path_catch_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    client = _shell_client(tmp_path, monkeypatch, list(ROUTES))
+    spa.install_shell_catch_all(client.app)
+    monkeypatch.setattr(spa, "SPA_ROUTES", list(ROUTES))
+    monkeypatch.setattr(spa, "client_navigation_enabled", lambda: on)
+    monkeypatch.setattr(
+        spa, "_build_context", lambda request, user=None, **extra: {"user": user, "session": {"user": user}}
+    )
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: PLAIN_USER
+    html = {"accept": "text/html"}
+    assert client.get("/admin/widgets").text.startswith("APP|") is on
+    r = client.get("/no/such/page", headers=html)
+    assert r.status_code == 404
+    assert r.text.startswith("APP|Page not found|") is on
+    assert ('"not_found":true' in r.text) is on
+    assert not client.get("/api/no-such", headers=html).text.startswith("APP|")
+    assert not client.get("/static/x.css", headers=html).text.startswith("APP|")
+    assert not client.get("/no/such/page").text.startswith("APP|")
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: None
+    r = client.get("/no/such?x=1", headers=html, follow_redirects=False)
+    assert (r.status_code, r.headers.get("location")) == (
+        (302, "/login?next=%2Fno%2Fsuch%3Fx%3D1") if on else (404, None)
+    )
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:

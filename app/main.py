@@ -941,7 +941,7 @@ from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.router import router as web_router
-from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
+from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
     socket_mode_preflight,
@@ -4223,6 +4223,7 @@ def create_app() -> FastAPI:
     # the include_router calls above.
     anchor_param_routes(app)
     anchor_literal_routes(app)
+    install_shell_catch_all(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
     # redirect a 401 here to the HTML login page; clients expect the raw 401.

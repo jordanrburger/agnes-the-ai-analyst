@@ -577,6 +577,21 @@ _SHELL_TEMPLATES: Final = {
     "app": "spa_shell.html",
     "bare": "spa_shell_bare.html",
 }
+_SHELL_EXCLUDED_PREFIXES: Final = (
+    "/api/",
+    "/auth/",
+    "/cli/",
+    "/desktop/",
+    "/openapi.json",
+    "/webhooks/",
+    "/marketplace.zip",
+    "/marketplace.git",
+    "/marketplace/info",
+    "/marketplace/cowork/",
+    "/admin/chat/",
+    "/static/",
+    "/apps/",
+)
 _SUPPORT_LINK_SCHEMES: Final = frozenset({"http", "https", "mailto"})
 _SUPPORT_BLOCK_TAGS: Final = frozenset({"br", "p", "div", "li", "ul", "ol", "tr", "td", "h1", "h2", "h3", "h4"})
 
@@ -1566,7 +1581,13 @@ def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
 
 
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
-    entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa, "chrome": route.chrome}
+    if route.title:
+        entry["title"] = route.title
+    if route.sheet:
+        entry["sheet"] = True
+    if route.full_width:
+        entry["full_width"] = True
     if "{" in route.path:
         entry["literal_siblings"] = list(siblings.get(route.path, []))
     if route.section_tabs:
@@ -1684,6 +1705,7 @@ def build_bootstrap(
     request: Request | None = None,
     nav: Mapping[str, Any] | None = None,
     off_page: Mapping[str, Any] | None = None,
+    not_found: bool = False,
 ) -> dict[str, Any]:
     raw_user = user
     user = user or {}
@@ -1721,6 +1743,8 @@ def build_bootstrap(
         bootstrap["nav"] = dict(nav)
     if off_page:
         bootstrap["feature_off"] = dict(off_page)
+    if not_found:
+        bootstrap["not_found"] = True
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1903,6 +1927,7 @@ def render_shell(
     route: SpaRoute,
     routes: list[SpaRoute],
     off_page: Mapping[str, Any] | None = None,
+    not_found: bool = False,
 ) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
@@ -1915,14 +1940,16 @@ def render_shell(
     siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
     react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
-    admin_inbox = request.url.path == "/inbox" and request.query_params.get("from") == "admin"
-    nav = rail_model(ctx, admin_attention=route.chrome == "admin" or admin_inbox) if react_chrome else None
+    one_document = react_chrome and ctx.get("nav_style") != "topbar"
+    chrome = "app" if one_document and route.chrome == "admin" else route.chrome
+    nav = rail_model(ctx, admin_attention=True) if react_chrome else None
     ctx.update(
         spa_react_chrome=react_chrome,
+        spa_admin_styles=one_document,
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
         spa_sheet=route.sheet,
-        spa_full_width=route.full_width,
+        spa_full_width=route.full_width or chrome != route.chrome,
         spa_app_screen=route.app_screen,
         spa_bootstrap_json=bootstrap_json(
             build_bootstrap(
@@ -1935,14 +1962,15 @@ def render_shell(
                 request=request,
                 off_page=off_page,
                 nav=nav,
+                not_found=not_found,
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-        spa_skeleton=Markup("") if serving_from_dev or off_page else page_skeleton(route.path),
+        spa_skeleton=Markup("") if serving_from_dev or off_page or not_found else page_skeleton(route.path),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
     response = templates.TemplateResponse(
-        request, _SHELL_TEMPLATES[route.chrome], ctx, status_code=404 if off_page else 200
+        request, _SHELL_TEMPLATES[chrome], ctx, status_code=404 if off_page or not_found else 200
     )
     _set_web_csrf_cookie(response, request, token)
     if route.private:
@@ -2099,6 +2127,36 @@ def anchor_literal_routes(app: FastAPI) -> None:
         if twin is not None and not _serves_its_own_shell(routes[twin]):
             routes.remove(route)
             routes.insert(twin, route)
+
+
+async def spa_catch_all(request: Request, full_path: str, user: dict | None = Depends(get_optional_user)) -> Response:
+    path = request.url.path
+    if (
+        path.startswith(_SHELL_EXCLUDED_PREFIXES)
+        or "text/html" not in request.headers.get("accept", "")
+        or not client_navigation_enabled()
+    ):
+        raise HTTPException(status_code=404, detail="Page not found")
+    if user is None:
+        target = path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+    route = SpaRoute(path=path, spa=False, title="Page not found", chrome="app", sheet=True)
+    return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES, not_found=True))
+
+
+def install_shell_catch_all(app: FastAPI) -> None:
+    app.add_api_route(
+        "/{full_path:path}",
+        spa_catch_all,
+        methods=["GET"],
+        response_class=HTMLResponse,
+        include_in_schema=False,
+        name="spa:*",
+    )
+    routes = app.router.routes
+    route = routes.pop()
+    at = next((i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"), len(routes))
+    routes.insert(at, route)
 
 
 def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
