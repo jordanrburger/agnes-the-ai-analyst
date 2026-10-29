@@ -63231,6 +63231,8 @@ export interface components {
             schedule_id?: string | null;
             /** Schedule Label */
             schedule_label?: string | null;
+            /** Session Id */
+            session_id?: string | null;
             /** Status */
             status: string;
             /** Timezone */

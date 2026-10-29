@@ -82051,6 +82051,17 @@
             ],
             "title": "Schedule Label"
           },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
           "status": {
             "title": "Status",
             "type": "string"
