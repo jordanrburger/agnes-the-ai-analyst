@@ -1735,6 +1735,10 @@ _EXEMPT: dict[str, str] = {
         "for a name/email substring search. Same reasoning as "
         "/api/admin/groups/member-search above."
     ),
+    "/api/artifacts/{artifact_id}/page-context": (
+        "backs the React Artifact detail page only (web UI): the caller's level, owner label, reach card "
+        "and edit entry; `artifact show` and `artifact_get` already return the artifact itself"
+    ),
     "/api/artifacts/{artifact_id}/comments/mentionable": (
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
         "callers pass the person's email in `mentions` and the server resolves it"
@@ -2633,6 +2637,11 @@ _EXEMPT: dict[str, str] = {
         "last session upload) read by the web page only. It aggregates the "
         "caller's own audit trail for a chart, which a terminal or an agent "
         "does not render"
+    ),
+    "/api/me/journey/use-anywhere": (
+        "bookkeeping write from the /home connect setup: it ticks the caller's own "
+        "onboarding step for taking the workspace to their tools. A CLI or MCP "
+        "caller is already in one of those tools, so there is nothing to record"
     ),
     "/api/me/onboarding-status": (
         "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "

@@ -150,7 +150,7 @@ def resolve_post_login_redirect(user_id: str | None = None) -> str:
     """Post-login landing target, onboarding-aware.
 
     A not-yet-onboarded user (``users.onboarded`` falsy) lands on
-    ``/how-it-works#connect`` — the agent picker / setup walkthrough —
+    ``/home#connect`` — the agent picker and setup walkthrough —
     regardless of the configured home route, so a brand new analyst sees
     the setup flow instead of an empty chat. An onboarded user (or one we
     can't look up, e.g. ``user_id`` unset) gets the operator-configured
@@ -166,7 +166,7 @@ def resolve_post_login_redirect(user_id: str | None = None) -> str:
 
         urow = users_repo().get_by_id(user_id)
         if urow and not urow.get("onboarded"):
-            return "/how-it-works#connect"
+            return "/home#connect"
     return get_home_route()
 
 
@@ -183,7 +183,7 @@ def safe_next_path(candidate: str | None, default: str | None = None, user_id: s
     When `default` is None, resolves via `resolve_post_login_redirect(user_id)`
     — the operator-configured home route (`AGNES_HOME_ROUTE` env >
     `instance.home_route` YAML > `/dashboard`), unless `user_id` is given and
-    not yet onboarded, in which case `/how-it-works#connect`.
+    not yet onboarded, in which case `/home#connect`.
 
     Lazy-imported to keep this module dependency-free for thin provider
     modules that don't otherwise need `app.instance_config`.

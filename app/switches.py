@@ -1610,7 +1610,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "User-facing MCP connector surface: the /me/ai-connector and /mcp-connect "
-            "install-instruction pages, the MCP tab of /how-it-works#connect, and their nav / "
+            "install-instruction pages, the MCP tab of /home#connect, and their nav / "
             "command-palette entries. On by default (current behavior unchanged). Turn off on a "
             "VPN/intranet-only instance where cloud-side MCP clients (e.g. a hosted connector "
             "resolved from outside the network) can never reach the endpoint — so users are not "
