@@ -919,10 +919,26 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
     return sources
 
 
-def connection_problems(artifact_id: str, definition: dict[str, Any], owner: str) -> list[Check]:
+def pinned_connection_problems(
+    artifact_id: str, definition: dict[str, Any], owner: str, pins: dict[str, Any]
+) -> list[Check]:
     run = _Run(artifact_id, datetime.now(UTC))
-    _connection_checks(run, definition, owner)
-    return [check for check in run.checks if check.status == "red"]
+    lenders = {rights.norm_connection(p["connection"]): p["person_user_id"] for p in pins.get("consents") or []}
+    for provider, source_id in sorted((pins.get("connections") or {}).items()):
+        subject = lenders.get(provider, owner)
+        result = rights.source_rights(subject, source_id, provider)
+        if result.ok:
+            continue
+        _connection_red(
+            run,
+            result,
+            provider,
+            fixes.steps_for_provider(definition, provider),
+            owner_id=owner,
+            subject=provider,
+            person_label=person_name(subject) if provider in lenders else None,
+        )
+    return run.checks
 
 
 def _parse_expiry(value: Any) -> datetime | None:
