@@ -898,8 +898,8 @@ def test_readiness_ignores_the_approver_agents_state_while_the_switch_is_off(svc
     from src.repositories import agents_repo
     from src.workflows import readiness as readiness_module
 
-    agents_repo().create(id="ag-writer", owner_user_id=OWNER, name="Writer", slug="writer", status="ready")
-    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer", status="ready")
+    agents_repo().create(id="ag-writer", owner_user_id=OWNER, name="Writer", slug="writer")
+    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer")
     plain = (
         HEAD
         + """
