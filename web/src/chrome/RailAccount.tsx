@@ -226,6 +226,17 @@ export function RailAccount({
           >
             Your activity
           </MenuLink>
+          {nav.can.can_wallet && nav.can.home_dashboard ? (
+            <MenuLink
+              className="app-user-menu-item"
+              icon="wallet"
+              href="/wallet"
+              id="nav-wallet"
+              active={path === '/wallet' || path.startsWith('/wallet/')}
+            >
+              Wallet
+            </MenuLink>
+          ) : null}
           <div className="app-user-menu-sep" role="separator" />
           <ThemeToggle />
           <div className="app-user-menu-sep" role="separator" />

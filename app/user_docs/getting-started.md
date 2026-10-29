@@ -111,7 +111,8 @@ navigation** button, or `Ctrl+\` (`Cmd+\` on a Mac), and bring it back the same
 way. Collapsed, it stays narrow, and pointing at an icon shows its name and its
 keyboard shortcut. On a phone or tablet the navigation is a bar with New chat,
 Search and a menu button; the menu opens over the page and
-holds everything else, Help and your account included.
+holds everything else, Help and your account included. When your instance has
+Home turned on, New chat and Search are one **Ask or search** button there.
 
 Your conversations are listed in the navigation too, pinned ones first, with a
 thin line between them and the most recent ones. Up to twenty are listed;
@@ -120,7 +121,8 @@ the heading to fold the list away, and again to bring it back; the navigation
 remembers which you chose.
 
 Press `Ctrl+Shift+O` (`Shift+Cmd+O` on a Mac) on any page to start a new chat,
-even while you are typing. **Keyboard shortcuts** in the Help menu lists every
+even while you are typing. When your instance has Home turned on, the shortcut
+opens **Ask or search** instead, with **New chat** at the top. **Keyboard shortcuts** in the Help menu lists every
 shortcut.
 
 ### Search
@@ -134,6 +136,16 @@ reads like a question and nothing matches it by name. Before you
 type anything, it suggests a few questions to ask {{ brand }} about the page you
 are on, such as how agents work when you are on Agents. Choosing one starts a
 new chat with the question filled in, ready to send.
+
+When your instance has Home turned on, **Ask or search** at the top of the
+navigation replaces both **New chat** and **Search**, and opens the same box
+with **Ctrl+K** or **Ctrl+Shift+O** (**Cmd+K** or **Shift+Cmd+O** on a Mac). It
+looks like the chat composer: type a question and press **Enter**, or choose
+the send button, and {{ brand }} starts a new chat and sends it straight away.
+**Shift+Enter** adds a new line. The **+** button attaches data, a file, an
+artifact, a skill or an earlier upload, the same as on Home. Choosing a
+suggested question sends it right away too, and **New chat** at the top of the
+list opens an empty chat. Admin pages keep the plain search.
 
 Admins also find every admin page here, so you can jump straight to, say,
 **Tokens** without opening the admin menu first.

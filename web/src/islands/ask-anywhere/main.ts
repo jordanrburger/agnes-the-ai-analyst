@@ -1,4 +1,26 @@
 import { ASK_EVENT, type AskEventDetail } from '../../patterns/askHandoff'
+import {
+  ASK_CONTEXT_NOUN,
+  readAskContext,
+  withAskContext,
+  type AskContext,
+} from '../../patterns/askContext'
+
+declare global {
+  interface Window {
+    AgnesAskContext?: {
+      read: () => AskContext | null
+      withContext: (text: string, context: AskContext | null) => string
+      noun: (context: AskContext) => string
+    }
+  }
+}
+
+window.AgnesAskContext = {
+  read: () => readAskContext(),
+  withContext: withAskContext,
+  noun: (context) => ASK_CONTEXT_NOUN[context.kind],
+}
 
 const TRIGGER = '#new-chat'
 
@@ -26,9 +48,23 @@ document.addEventListener(
   true,
 )
 
+function askOrSearch(): ((text?: string) => void) | null {
+  const box = document.getElementById('agnes-search')
+  const search = (window as Window & { AgnesSearch?: { open?: (text?: string) => void } })
+    .AgnesSearch
+  return box?.dataset.unified === '1' && search?.open ? search.open : null
+}
+
 window.addEventListener(ASK_EVENT, (event) => {
-  if (!newLook() || !(event instanceof CustomEvent)) return
+  if (!(event instanceof CustomEvent)) return
   const detail = event.detail as AskEventDetail | null
+  const openBox = askOrSearch()
+  if (openBox) {
+    event.preventDefault()
+    openBox(detail?.text)
+    return
+  }
+  if (!newLook()) return
   event.preventDefault()
   void import('./mount').then((m) => m.openAskPalette(detail?.text))
 })
