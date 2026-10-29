@@ -234,3 +234,62 @@ export function engineDeps(api: ApiClient): EngineDeps {
     submitId,
   }
 }
+
+export type MarketplaceItem = components['schemas']['MarketplaceItem']
+
+export async function marketplacePlugins(api: ApiClient): Promise<MarketplaceItem[]> {
+  const pull = async (tab: 'curated' | 'flea') => {
+    const { data, response } = await api.GET('/api/marketplace/items', {
+      params: { query: { tab, page_size: 100 } },
+    })
+    return response.ok && data ? data.items : null
+  }
+  const [curated, flea] = await Promise.all([pull('curated'), pull('flea')])
+  const seen = new Set<string>()
+  return [...(curated ?? []), ...(flea ?? [])]
+    .filter((item) => {
+      if (!item.id || seen.has(item.id)) return false
+      seen.add(item.id)
+      return true
+    })
+    .sort(
+      (a, b) =>
+        Number(b.installed) - Number(a.installed) || (a.name || '').localeCompare(b.name || ''),
+    )
+}
+
+export const pluginCandidates = (items: readonly MarketplaceItem[]): PluginCandidate[] =>
+  items.slice(0, 60).map((item) => ({
+    id: item.id,
+    name: item.name || '',
+    description: (item.description || '').slice(0, 400),
+  }))
+
+export interface TemplateScheduleRequest {
+  name: string
+  cadence: string
+  prompt: string
+  timezone: string
+}
+
+export async function createTemplateSchedule(
+  api: ApiClient,
+  slug: string,
+  request: TemplateScheduleRequest,
+): Promise<void> {
+  const { response, error } = await api.POST('/api/v1/agents/{slug}/schedules', {
+    params: { path: { slug } },
+    body: {
+      name: request.name,
+      schedule: request.cadence,
+      prompt: request.prompt || 'Run your usual check and report what you find.',
+      enabled: true,
+      ...(request.timezone ? { timezone: request.timezone } : {}),
+    },
+  })
+  if (!response.ok) {
+    const detail = detailOf(error)
+    const d = isRecord(detail) ? detail : {}
+    throw new Error(text(d.message) || text(detail) || `HTTP ${response.status}`)
+  }
+}
