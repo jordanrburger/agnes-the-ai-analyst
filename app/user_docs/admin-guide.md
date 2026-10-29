@@ -97,6 +97,42 @@ A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;
 to remove it, delete the file from its collection and the table goes with it.
 
+### Retire a table that another one replaces
+
+When a table is replaced by a new one, retire the old table instead of
+unregistering it. Unregistering removes the table, so people who still ask
+for it are told it does not exist, with no hint of where the data went. A
+retired table stays registered, and every read of it (a query, describe,
+sample, snapshot, download, its catalog page, an agent's tools) answers:
+
+> Table 'user' was retired; use 'user_v2' instead. Admin note: moved to the new CRM feed.
+
+The successor is named only to people who can read it. Everyone else is told
+the table was retired and can no longer be read, plus your note, so the
+refusal never names a successor they cannot see. The refusal comes before
+the "not in your stack" check and is the same for everyone who asks for the
+table, including people who never had access to it: it tells them the table
+exists and was retired, and shows them your note, so keep the note free of
+anything sensitive.
+Admins keep reading a retired table, so you can compare it with its
+successor before you unregister it.
+
+The catalog hides a retired table from everyone but admins, who see it
+labelled retired; its successor shows which table it replaces.
+
+To retire a table, open it on [Tables](/admin/tables), turn on **Retired**
+in the Retirement section, name the table that replaces it and add a short
+note. Turn **Retired** off to restore the table as it was. Retiring needs the
+**Retired tables** setting (Settings, Data sources) and a Postgres-backed
+instance.
+
+From the CLI (technical):
+
+```bash
+agnes admin update-table user --retire --replaced-by user_v2 --retired-note "moved to the new CRM feed"
+agnes admin update-table user --unretire
+```
+
 ## 3. Group tables into data packages
 
 A data package is the thing people receive. You share packages, not

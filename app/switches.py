@@ -3242,6 +3242,31 @@ SWITCHES: tuple[Switch, ...] = (
             "requests are kept. Postgres only. Read on every request."
         ),
     ),
+    Switch(
+        name="table_retirement",
+        purpose="rollout",
+        issue=5869,
+        introduced="2026-10-28",
+        config_keys=("features", "table_retirement"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Retired tables: an admin marks a registered table retired, optionally naming the table that "
+            "replaces it and a short note (`agnes admin update-table <id> --retire --replaced-by <id> "
+            "--retired-note ...`, `PUT /api/admin/registry/{id}`, or the table's Edit panel). Every read of a "
+            "retired table (query, describe, sample, scan, download, catalog detail, MCP) then answers "
+            "\"Table '<id>' was retired\" with its successor, named only to a caller who can read the "
+            'successor, and the note, instead of "not in your stack". Admins reading with full access keep '
+            "reading it so they can compare it with its successor. The catalog hides a retired table from "
+            "everyone else, labels it for admins, and its successor lists what it replaces. Off: marks are "
+            "kept but ignored, and setting one answers 404. Postgres only. Live: cached for up to five minutes and "
+            "cleared when the setting is saved or a table is edited."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

@@ -364,6 +364,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "comparing registry ids against the caller's grants and stack; it returns a table id and package ids "
         "and names only and reads or returns no row, column or value"
     ),
+    "src/table_retirement.py::retired_refusal": (
+        "builds the refusal for a retired table and checks whether the caller may read its successor, so the "
+        "message names the successor only to a caller who can read it; it returns table ids and the admin's "
+        "note and reads or returns no row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(

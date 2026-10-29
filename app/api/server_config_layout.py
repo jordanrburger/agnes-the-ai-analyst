@@ -2511,6 +2511,15 @@ FIELDS: dict[str, _Field] = {
         "database never makes Agnes refuse or lose a batch. Off by default.",
         "control": "toggle",
     },
+    "features.table_retirement": {
+        "label": "Retired tables",
+        "area": "data",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets an admin mark a table retired and name the table that replaces it. Every read of a retired "
+        "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
+        "control": "toggle",
+    },
     "features.cant_answer_reports": {
         "label": "Can't-Answer Reports and Data Requests",
         "area": "knowledge",

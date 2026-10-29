@@ -741,7 +741,7 @@ def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
         return None
     with contextmanager(_get_db)() as conn:
         _, allowed = table_parent_packages_and_access(table_id, user, conn)
-    return None if allowed else table_not_shared_detail(table_id)
+        return None if allowed else table_not_shared_detail(table_id, user, conn)
 
 
 def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
