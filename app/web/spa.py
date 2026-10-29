@@ -759,6 +759,33 @@ def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
         return None if allowed else table_not_shared_detail(table_id, user, conn)
 
 
+def _store_entity_visible(entity_id: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.store import _enforce_visibility
+    from app.auth.dependencies import _get_db
+    from src.repositories import store_entities_repo
+
+    entity = store_entities_repo().get(entity_id)
+    if entity is None:
+        return False
+    with contextmanager(_get_db)() as conn:
+        _enforce_visibility(entity, user, conn)
+    return True
+
+
+def _store_entity_inner_visible(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    return _store_entity_visible(params["entity_id"], user)
+
+
+def _curated_plugin_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from src.marketplace_filter import plugin_hidden_on_this_instance
+    from src.repositories import marketplace_plugins_repo
+
+    row = marketplace_plugins_repo().get(params["marketplace_id"], params["plugin_name"])
+    return row is not None and not plugin_hidden_on_this_instance(row)
+
+
 def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     from app.api.recipes import visible_recipe_by_slug
 
@@ -1089,6 +1116,17 @@ ENTITIES: dict[str, EntityLookup] = {
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found", denied=_table_denied),
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
+    "store_entity": EntityLookup(exists=_store_entity_visible, not_found="entity_not_found"),
+    "store_entity_inner": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="entity_not_found",
+        exists_params=_store_entity_inner_visible,
+    ),
+    "curated_plugin": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="plugin_not_found",
+        exists_params=_curated_plugin_exists,
+    ),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
     "user": EntityLookup(exists=_user_exists, not_found="User not found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
