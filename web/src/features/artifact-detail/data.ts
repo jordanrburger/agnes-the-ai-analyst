@@ -95,10 +95,10 @@ export function dataStatus(manifest: DataManifest): StatusLine {
   if (manifest.mode === 'viewer')
     return { text: "Each reader's numbers are fetched when they open the artifact.", failed: false }
   const times = manifest.queries.flatMap((q) => (q.refreshed_at ? [q.refreshed_at] : []))
-  const latest = times.sort().at(-1)
+  const oldest = times.sort().at(0)
   const failed = manifest.queries.some((q) => q.last_error)
-  const head = latest
-    ? `Data as of ${formatTimestamp(latest)}`
+  const head = oldest
+    ? `Data as of ${formatTimestamp(oldest)}`
     : 'Not refreshed yet — press Refresh now to fetch the first numbers.'
   const next = manifest.next_allowed_at
     ? ` · next refresh possible ${formatTimestamp(manifest.next_allowed_at)}`

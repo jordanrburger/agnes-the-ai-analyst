@@ -15,7 +15,12 @@ const kindLabel = (watch: ArtifactWatch) => (watch.target_kind === 'url' ? 'My U
 
 export function WatchRow({ watch, removeLabel, onRemove, onTest }: WatchRowProps) {
   const [result, setResult] = useState<Line | null>(null)
-  const delivery = deliveryLine(watch)
+  const delivery = deliveryLine({
+    last_status: watch.channel_last_status ?? watch.last_status,
+    last_error: watch.channel_last_error ?? watch.last_error,
+    last_delivery_at: watch.channel_last_delivery_at,
+    last_event_at: watch.last_event_at,
+  })
   const channelId = watch.channel_id
   const test = async (id: string, send: (id: string) => Promise<DeliveryTestResult>) => {
     setResult({ text: 'Sending a test…', failed: false })
