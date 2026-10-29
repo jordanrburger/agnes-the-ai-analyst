@@ -25,9 +25,13 @@ creator and private to them); **delete** = owner or admin; file
 ``can_access_collection``). Admins short-circuit every grant check.
 
 Fail-closed: the GET list returns only collections the caller can access
-(granted + owned); unknown collections on entity-scoped endpoints return 404
-(not 403) so callers cannot probe for existence of collections they cannot
-access.
+(granted + owned). A caller who cannot open a collection gets the same answer
+whether or not it exists, so the error cannot confirm that a collection exists:
+``require_collection_access`` routes answer **403** for both, the file preview,
+raw and publish routes answer **404** ``file_not_found`` for both, and the
+owner-level ``PATCH``/``DELETE`` answer **404** ``collection_not_found`` for
+both. A caller who can open the collection but is neither owner nor admin keeps
+``PATCH``/``DELETE``'s **403** ``collection_not_owned``.
 
 The two **preview** endpoints widen the read rule by one case — a grant on the
 ``corpus_file`` itself also grants them — because a file shared out of a folder
@@ -718,9 +722,9 @@ def get_collection(
     """Return a collection's metadata + a bounded preview of its files.
 
     Requires the caller to hold a grant on this collection (admins exempt).
-    Returns **404** (not 403) when the collection does not exist, so that
-    unprivileged callers cannot probe for existence via the error code
-    difference.
+    A caller without one gets the gate's **403** whether or not the
+    collection exists; a caller who passes the gate gets **404** for a
+    missing or soft-deleted one.
 
     ``files`` is capped at ``DEFAULT_FILE_LIST_LIMIT`` (oldest-first, the
     ordering this endpoint always used) — ``files_total`` is the collection's
@@ -995,7 +999,7 @@ def update_collection(
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     row = file_corpora_repo().get(collection_id)
-    if not row:
+    if not row or not (is_unrestricted_admin(user) or can_user_access_collection(user, collection_id)):
         raise HTTPException(status_code=404, detail="collection_not_found")
     if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
@@ -1099,7 +1103,7 @@ async def delete_collection(
     for the derived rows).
     """
     row = file_corpora_repo().get(collection_id)
-    if not row:
+    if not row or not (is_unrestricted_admin(user) or can_user_access_collection(user, collection_id)):
         raise HTTPException(status_code=404, detail="collection_not_found")
     if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
@@ -2693,7 +2697,7 @@ def _collection_or_grant_file_or_404(collection_id: str, file_id: str, user: dic
     from app.resource_types import ResourceType
 
     if not file_corpora_repo().get(collection_id):
-        raise HTTPException(status_code=404, detail="collection_not_found")
+        raise HTTPException(status_code=404, detail="file_not_found")
     row = corpus_files_repo().get(file_id)
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
