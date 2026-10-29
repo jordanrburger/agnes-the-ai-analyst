@@ -223,8 +223,9 @@ def test_the_detail_says_where_each_field_comes_from_only_while_the_content_is_s
     assert origins["channel"]["declared"] is True
     assert origins["channel"]["sources"][0]["kind"] == "binding"
     assert origins["channel"]["sources"][0]["binding"] == "channel"
-    assert origins["text"]["sources"][0]["step"] == "assess"
-    assert origins["text"]["sources"][0]["producer"] == "agent"
+    step_sources = [src for src in origins["text"]["sources"] if src["kind"] == "step"]
+    assert step_sources[0]["step"] == "assess"
+    assert step_sources[0]["producer"] == "agent"
 
     from src.repositories import workflow_approvals_repo
 

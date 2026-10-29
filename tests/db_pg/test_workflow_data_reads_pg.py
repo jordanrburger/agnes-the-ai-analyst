@@ -48,7 +48,7 @@ def _definition(collection: str) -> dict:
             {
                 "kb": {
                     "call": "agnes.search_collection",
-                    "input": {"collection": "$bindings.docs", "query": "$orders_q.output.rows", "top_k": 3},
+                    "input": {"collection": "$bindings.docs", "query": "Rows: $orders_q.output.rows", "top_k": 3},
                 }
             },
         ],

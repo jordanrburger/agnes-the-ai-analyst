@@ -122,7 +122,8 @@ agnes workflow update <workflow> support-watch.yaml --base-version 1
 
 `validate` lists every problem with a code and the place it is in; nothing is
 saved. `create` and `update` check the same way and refuse a definition with
-problems. `update` needs the version you started from: if someone saved a newer
+problems. A reference that fills a whole text field must point at text: `body: $count.output`
+(an object) is refused, so write `body: "Count: $count.output.rows.0.0"`. `update` needs the version you started from: if someone saved a newer
 one in the meantime, you are told and nothing is overwritten. `show` prints the
 definition of the latest version, or of the one you ask for with `--version`.
 
