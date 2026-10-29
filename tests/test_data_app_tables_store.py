@@ -334,7 +334,7 @@ def test_refresh_meta_updates_stats(tmp_path):
 def test_refresh_meta_never_raises_when_meta_missing(tmp_path):
     source_dir = tmp_path / "extracts" / "data_app_x"
     source_dir.mkdir(parents=True)
-    ok = refresh_meta(source_dir, "nonexistent_view", rows=1, size_bytes=1, retries=1)
+    ok = refresh_meta(source_dir, "nonexistent_view", rows=1, size_bytes=1)
     assert ok is False
 
 
@@ -653,3 +653,62 @@ def test_a_keyed_append_is_findable_by_its_tag_and_still_dated(tmp_path):
         # An unrelated random-suffix part and a compaction output never match a tag glob.
         append_part(source_dir, view, ANSWERS_COLUMNS, [("c",)], submitted_by=None)
         assert ts.find_part_by_tag(source_dir, view, idempotency_part_tag("submission-2")) is None
+
+
+def _attached_reader(source_dir):
+    reader = _open_duckdb(":memory:")
+    reader.execute(f"ATTACH '{source_dir / 'extract.duckdb'}' AS {source_dir.name} (READ_ONLY)")
+    return reader
+
+
+def test_every_extract_write_succeeds_while_a_reader_in_the_process_has_the_file_attached(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    with table_lock(source_dir, "v1"):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    reader = _attached_reader(source_dir)
+    ingest = _open_duckdb(str(source_dir / "extract.duckdb"), read_only=True)
+    try:
+        with table_lock(source_dir, "v2"):
+            bootstrap_table(source_dir, "v2", ANSWERS_COLUMNS, description="second")
+        with table_lock(source_dir, "v1"):
+            write_schema_part(source_dir, "v1", [*ANSWERS_COLUMNS, {"name": "score", "type": "INTEGER"}])
+            assert refresh_meta(source_dir, "v1", rows=3, size_bytes=99) is True
+        with table_lock(source_dir, "v2"):
+            assert drop_table(source_dir, "v2") is False
+        held = reader.execute("SELECT table_name FROM data_app_x._meta ORDER BY 1").fetchall()
+    finally:
+        ingest.close()
+        reader.close()
+    assert held == [("v1",)]
+
+    reader = _attached_reader(source_dir)
+    try:
+        meta = reader.execute("SELECT table_name, rows, size_bytes FROM data_app_x._meta").fetchall()
+        cols = [r[0] for r in reader.execute("DESCRIBE data_app_x.v1").fetchall()]
+    finally:
+        reader.close()
+    assert meta == [("v1", 3, 99)]
+    assert "score" in cols
+    assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]
+
+
+def test_a_failed_extract_write_publishes_nothing(tmp_path):
+    source_dir = tmp_path / "extracts" / "data_app_x"
+    source_dir.mkdir(parents=True)
+    conn = _open_duckdb(str(source_dir / "extract.duckdb"))
+    try:
+        conn.execute("CREATE TABLE _meta (name VARCHAR)")
+    finally:
+        conn.close()
+
+    with table_lock(source_dir, "v1"), pytest.raises(duckdb.BinderException):
+        bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
+
+    reader = _attached_reader(source_dir)
+    try:
+        views = reader.execute("SELECT view_name FROM duckdb_views() WHERE database_name = 'data_app_x'").fetchall()
+    finally:
+        reader.close()
+    assert views == []
+    assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]

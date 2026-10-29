@@ -409,15 +409,14 @@ EXEMPT: frozenset[str] = frozenset(
         # declarations/counters (owner/Admin/the app's own service token).
         "src/data_apps/tables_store.py::<module>",
         "src/data_apps/tables_store.py::_escape",
-        "src/data_apps/tables_store.py::bootstrap_table",
         "src/data_apps/tables_store.py::compact_parts",
         "src/data_apps/tables_store.py::recount",
         # Row COUNT of one part the app itself published earlier (idempotent
         # replay of a keyed append) — a number, never row content.
         "src/data_apps/tables_store.py::part_row_count",
-        # Additive evolve re-creates the same inner glob view (DDL text only).
+        # Declare and additive evolve create the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
-        "src/data_apps/tables_store.py::_recreate_inner_view",
+        "src/data_apps/tables_store.py::_create_inner_view",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
         # PUT /registry/{id} -- the get_analytics_db_readonly() call is
