@@ -13,23 +13,7 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".ag-back",
-      ".page-header__back",
-      ".site-footer",
-      "#sk-draft",
-      "#sk-discard",
-      "[aria-label^=\"More actions for\"]",
-      ".sk-titlewrap",
-      ".page-header__title-row",
-      "[data-sk-noreview-dismiss]",
-      ".note[role=\"alert\"] .note__fix",
-      "[data-sec=\"access\"] .ag-sec-head",
-      "[data-section=\"access\"] .builder-section__toggle",
-      ".composer__send",
-      ".ag-send"
-    ],
-    "seed": "skill-builder",
-    "reason": "Decided differences from the Jinja twin. Back: PageHeader's back is a link (`.page-header__back`), the twin's a button (`.ag-back`). Footer: the SPA chrome's footer and Privacy link sit inside the content root. Save draft and Discard draft live in the header's ⋯ menu (D22: one secondary action, one primary, then ⋯). The type switch is a dropdown beside the title, not the title itself (`.sk-titlewrap`). \"Got it — keep this as an icon\" is shown as \"Got it\". The Access summary reads \"Private\" for \"Only you\" (D46), so the section head is compared by neither twin. Send: an empty Send is disabled in the shared Composer (design-system default)."
+    "masks": [],
+    "seed": "skill-builder"
   }
 }
