@@ -59,6 +59,7 @@ export function useArtifactDetailPage(
   artifactId: string,
   search: ArtifactDetailSearch,
   brand: string,
+  instanceName: string,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -301,7 +302,7 @@ export function useArtifactDetailPage(
           id: 'pd-access',
           title: 'People & access',
           meta: [
-            reachChoices(brand, true).find((c) => c.value === reachOf(artifact))?.title,
+            reachChoices(instanceName, true).find((c) => c.value === reachOf(artifact))?.title,
             plural((context.shared_groups ?? []).length, 'group'),
           ].join(' · '),
           collapsible: 'closed' as const,
@@ -312,7 +313,7 @@ export function useArtifactDetailPage(
               artifact={artifact}
               groups={context.shared_groups ?? []}
               ownerLabel={context.owner_label}
-              brand={brand}
+              brand={instanceName}
               publicLinks={context.public_links}
               canShare={can.owner && !can.trashed}
               canEditRules={can.manage && !can.trashed}

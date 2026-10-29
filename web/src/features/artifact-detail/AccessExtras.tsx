@@ -18,7 +18,7 @@ export function AccessExtras({ client, artifact, brand, publicLinks }: AccessExt
     queryFn: () => client.shareState(artifact.id),
   })
   return (
-    <div className="tw:mt-4 tw:flex tw:flex-col tw:gap-5 tw:text-sm">
+    <div className="tw:flex tw:flex-col tw:text-sm" style={{ gap: 20, marginTop: 16 }}>
       {state.data ? (
         <PeopleGrants client={client} artifactId={artifact.id} state={state.data} />
       ) : (

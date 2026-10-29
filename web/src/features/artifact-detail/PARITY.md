@@ -114,58 +114,58 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ## People & access
 
-- [ ] Section "People & access" (collapse `artifact-access`), status "{reach label} · {n} group(s)" — `#pd-access` — all
-- [ ] Panel modes: groups/people/link editable only by owner+ on a live artifact (`data-edit-groups`); comment rules editable by manage+ on a live artifact (`data-edit-rules`); everyone else reads — `#pd-access-panel` — all
+- [x] Section "People & access" (collapse `artifact-access`), status "{reach label} · {n} group(s)" — `#pd-access` — all
+- [x] Panel modes: groups/people/link editable only by owner+ on a live artifact (`data-edit-groups`); comment rules editable by manage+ on a live artifact (`data-edit-rules`); everyone else reads — `#pd-access-panel` — all (decided, Václav 2026-10-29: owners edit in the shared Share dialog; a manager who is not the owner edits the comment rules in place)
 
 ### Groups with access
 
-- [ ] Heading "Groups with access", line "Owner: **{owner_label}** — full control." — `.pd-access__owner` — all
-- [ ] Table Group / Members / Role (/ actions); Everyone row first with sub-label "everyone signed in", then alphabetical — `#pd-access-groups`, `_artifact_shared_with` — all
-- [ ] Members count per group (`—` when unknown; column hidden ≤480px) — `user_group_members_repo().count_members` — all
-- [ ] Role as badge (Reader / Commenter / Editor; info tone when not Reader) for read-only viewers and for the Everyone row — `.badge` — all
-- [ ] Role select Reader/Commenter/Editor per group, marks dirty — `select[data-access-level]` — owner+, not trashed
-- [ ] "Remove" per row — `[data-access-remove]` — owner+, not trashed
-- [ ] Foreign group (outside the caller's shareable set, not Everyone): role select disabled, note "Shared by an admin or a previous owner — you can remove it; only an admin can change its role."; Remove still works and is sent as `remove_group_ids` — `data-foreign` (server-computed via `shareable_group_ids`), `lockForeignRows` — owner+ (page-admin's shareable set differs)
-- [ ] Empty row "Not shared with any group yet." — `#pd-access-empty` — all
-- [ ] Role legend: "**Reader** — reads." / "**Commenter** — reads and comments." / "**Editor** — publishes new versions and changes settings." — `.pd-access__levels` — all
-- [ ] Add-group search with datalist of shareable groups (minus Everyone and present ones), "Add group" button or Enter; exact name match, else a unique partial match; error "No group you can share with matches “{typed}”. Pick one from the list." — `#pd-access-add-input`, `#pd-access-add`, `addGroup`, `findTarget` ← `GET /api/sharing/groups` — owner+, not trashed
-- [ ] New row italic with "added — not saved yet, click Save access", Members "—", role Reader — `newRow` — owner+
-- [ ] Note "You can add the groups you belong to. A new group starts as Reader." — owner+, not trashed
+- [x] Heading "Groups with access", line "Owner: **{owner_label}** — full control." — `.pd-access__owner` — all
+- [x] Table Group / Members / Role (/ actions); Everyone row first with sub-label "everyone signed in", then alphabetical — `#pd-access-groups`, `_artifact_shared_with` — all (React: a read-only list in the section; editing is in the Share dialog)
+- [x] Members count per group (`—` when unknown; column hidden ≤480px) — `user_group_members_repo().count_members` — all
+- [x] Role as badge (Reader / Commenter / Editor; info tone when not Reader) for read-only viewers and for the Everyone row — `.badge` — all
+- [x] Role select Reader/Commenter/Editor per group, marks dirty — `select[data-access-level]` — owner+, not trashed (React: in the Share dialog)
+- [x] "Remove" per row — `[data-access-remove]` — owner+, not trashed (React: in the Share dialog)
+- [x] Foreign group (outside the caller's shareable set, not Everyone): role select disabled, note "Shared by an admin or a previous owner — you can remove it; only an admin can change its role."; Remove still works and is sent as `remove_group_ids` — `data-foreign` (server-computed via `shareable_group_ids`), `lockForeignRows` — owner+ (page-admin's shareable set differs) (React: the Share dialog keeps groups the owner cannot pick as locked rows)
+- [x] Empty row "Not shared with any group yet." — `#pd-access-empty` — all
+- [x] Role legend: "**Reader** — reads." / "**Commenter** — reads and comments." / "**Editor** — publishes new versions and changes settings." — `.pd-access__levels` — all
+- [x] Add-group search with datalist of shareable groups (minus Everyone and present ones), "Add group" button or Enter; exact name match, else a unique partial match; error "No group you can share with matches “{typed}”. Pick one from the list." — `#pd-access-add-input`, `#pd-access-add`, `addGroup`, `findTarget` ← `GET /api/sharing/groups` — owner+, not trashed (React: the Share dialog's group search)
+- [x] New row italic with "added — not saved yet, click Save access", Members "—", role Reader — `newRow` — owner+ (React: the Share dialog marks pending changes and summarises them above Save)
+- [x] Note "You can add the groups you belong to. A new group starts as Reader." — owner+, not trashed (React: the Share dialog's note)
 
 ### People with access (direct grants)
 
-- [ ] Heading "People with access"; table Person / Role / actions; name with email sub-line (text set via `textContent`) — `#pd-people-table`, `#pd-people-list` ← server `shared_users` (`user_grants_for`) — owner+, not trashed
-- [ ] Role select per person and "Remove" — `[data-people-level]`, `[data-people-remove]` — owner+, not trashed
-- [ ] Empty "Not shared with any person directly yet." — `#pd-people-empty` — owner+, not trashed
-- [ ] Person search (≥2 chars, 250 ms debounce, out-of-order responses dropped), datalist "Name <email>"; 429 → "Too many searches, try again in a minute." — `#pd-people-add-input` → `GET /api/artifacts/people?q=…&limit=10` — owner+, not trashed
-- [ ] "Add person" / Enter: exact label or email match; already listed → "{email} already has access to this artifact."; no match → "No person matches “{typed}”. Type at least 2 characters and pick one from the list." — `#pd-people-add`, `addPerson`, `#pd-people-err` — owner+, not trashed
-- [ ] New person row "… — added, not saved yet, click Save access" — `newPersonRow` — owner+
-- [ ] Note "A person added here gets Reader access; change the role before saving." — owner+, not trashed
+- [x] Heading "People with access"; table Person / Role / actions; name with email sub-line (text set via `textContent`) — `#pd-people-table`, `#pd-people-list` ← server `shared_users` (`user_grants_for`) — owner+, not trashed
+- [x] Role select per person and "Remove" — `[data-people-level]`, `[data-people-remove]` — owner+, not trashed
+- [x] Empty "Not shared with any person directly yet." — `#pd-people-empty` — owner+, not trashed
+- [x] Person search (≥2 chars, 250 ms debounce, out-of-order responses dropped), datalist "Name <email>"; 429 → "Too many searches, try again in a minute." — `#pd-people-add-input` → `GET /api/artifacts/people?q=…&limit=10` — owner+, not trashed (React: design-system Combobox; each term is one cached query, so late answers cannot overwrite newer ones)
+- [x] "Add person" / Enter: exact label or email match; already listed → "{email} already has access to this artifact."; no match → "No person matches “{typed}”. Type at least 2 characters and pick one from the list." — `#pd-people-add`, `addPerson`, `#pd-people-err` — owner+, not trashed
+- [x] New person row "… — added, not saved yet, click Save access" — `newPersonRow` — owner+ (React: the people list saves on its own "Save people" with an "Unsaved changes." marker)
+- [x] Note "A person added here gets Reader access; change the role before saving." — owner+, not trashed
 
 ### Who can open the link
 
-- [ ] Heading "Who can open the link" — all
-- [ ] Choice cards (radiogroup; whole card clickable): "Public link" — "Anyone with the link can open it, signed in or not." (absent when `public-off`); "Everyone signed in" — "Everyone signed in to {instance} can open it."; "Only the people and groups above" — "Only you and the people and groups listed above." — `#pd-access-reach`, `[data-reach-card]` — owner+, not trashed
-- [ ] Read-only: chosen title + description — `.pd-access__value` — read, contribute, manage (and anyone on a trashed artifact)
-- [ ] Password block shown only while "Public link" is picked: checkbox "Require a password to open the link" (hint "Anyone opening the public link enters it first; you and Editors skip it."), password input (placeholder "Password is set; type a new one to change it" / "Enter a password") shown while ticked, focused on tick — `#pd-access-password`, `#pd-access-password-on`, `#pd-access-password-input` — owner+, not trashed, not `public-off`
-- [ ] Public link turned off but artifact is public: "Public link turned off on this instance — only signed-in people it is shared with can open it." + " Pick another option to change who can open it." for editors of groups — `#pd-access-public-off` — all, `public-off`
+- [x] Heading "Who can open the link" — all
+- [x] Choice cards (radiogroup; whole card clickable): "Public link" — "Anyone with the link can open it, signed in or not." (absent when `public-off`); "Everyone signed in" — "Everyone signed in to {instance} can open it."; "Only the people and groups above" — "Only you and the people and groups listed above." — `#pd-access-reach`, `[data-reach-card]` — owner+, not trashed
+- [x] Read-only: chosen title + description — `.pd-access__value` — read, contribute, manage (and anyone on a trashed artifact)
+- [x] Password block shown only while "Public link" is picked: checkbox "Require a password to open the link" (hint "Anyone opening the public link enters it first; you and Editors skip it."), password input (placeholder "Password is set; type a new one to change it" / "Enter a password") shown while ticked, focused on tick — `#pd-access-password`, `#pd-access-password-on`, `#pd-access-password-input` — owner+, not trashed, not `public-off`
+- [x] Public link turned off but artifact is public: "Public link turned off on this instance — only signed-in people it is shared with can open it." + " Pick another option to change who can open it." for editors of groups — `#pd-access-public-off` — all, `public-off`
 
 ### How others can contribute / Comments rules
 
-- [ ] Heading "How others can contribute" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
-- [ ] Checkbox "Anyone who can open it may comment" (hint "Off: only Commenters and Editors may comment.") — `#pd-access-comments-open` — manage+, not trashed
-- [ ] Checkbox "Comments are visible to everyone who can open it" (hint "Off: each person sees only their own comments; Editors see all.") — `#pd-access-comments-visible` — manage+, not trashed
-- [ ] Checkbox "The document may ask readers to send answers" (hint "On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.") — `#pd-access-form-responses` — manage+, not trashed
-- [ ] Read-only versions: "Anyone who can open it may comment" / "Only Commenters and Editors may comment"; "Comments are visible to everyone who can open it." / "Each person sees only their own comments; Editors see all."; "The document may ask readers to send answers." / "The document cannot ask readers to send answers." — `.pd-access__value`, `.pd-note` — read, contribute (and trashed)
+- [x] Heading "How others can contribute" with "**Passage comments** — people on the page select text and comment on it." and "**Document comments** — a whole Markdown reply from a person or their assistant, often a complete suggested text. The author folds comments into a new version and marks them addressed." — `.pd-contrib` — all
+- [x] Checkbox "Anyone who can open it may comment" (hint "Off: only Commenters and Editors may comment.") — `#pd-access-comments-open` — manage+, not trashed
+- [x] Checkbox "Comments are visible to everyone who can open it" (hint "Off: each person sees only their own comments; Editors see all.") — `#pd-access-comments-visible` — manage+, not trashed
+- [x] Checkbox "The document may ask readers to send answers" (hint "On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.") — `#pd-access-form-responses` — manage+, not trashed
+- [x] Read-only versions: "Anyone who can open it may comment" / "Only Commenters and Editors may comment"; "Comments are visible to everyone who can open it." / "Each person sees only their own comments; Editors see all."; "The document may ask readers to send answers." / "The document cannot ask readers to send answers." — `.pd-access__value`, `.pd-note` — read, contribute (and trashed)
 
 ### Save access
 
-- [ ] "Save access" button + "Unsaved changes." marker shown on any edit — `#pd-access-save`, `#pd-access-dirty`, `markDirty` — manage+, not trashed
-- [ ] Validation: public + password ticked + no new password and none stored → "Enter a password, or untick Require a password." — `saveBtn` handler — owner+
-- [ ] Save order, each part only when changed: (1) comment rules → `PATCH /api/artifacts/{id}` `{comments_open, comments_visible, form_responses}`; (2) groups and/or people in ONE request → `PUT /api/sharing/artifact/{id}` `{group_ids, levels (non-read only), remove_group_ids?, users:[{email, level}]}`; (3) reach change → `PATCH /api/artifacts/{id}` `{instance_audience: everyone|shared}` when not public, then `PUT /api/artifacts/{id}/visibility` `{visibility: public|instance, password?}` when moving to/from public; (4) password → `PUT /api/artifacts/{id}/password` or `DELETE /api/artifacts/{id}/password` — `accessPanel` save — manage+ (2–4 owner+)
-- [ ] All panel controls disabled while saving; label "Saving…"; toast "Access saved" (reload) or "Nothing to save" — `accessPanel` — manage+
-- [ ] Partial failure message "Could not save {the comment settings|the groups|the people|the groups and people|who can open the link|the link and its password|the password}: {reason}" + " Already saved: …." — `fail`, `#pd-access-err` — manage+
-- [ ] Refusal wording: `audience_exceeded` (409) → server message + hint, else "The technical account that fetches this artifact's live data may not serve {names|everyone it reaches}. Remove those grants, ask an admin to widen that account's artifact audience, or switch live data to per-reader (viewer) mode."; `group_not_shareable` → "You can only share with groups you belong to. Remove that group, or ask an admin to share it."; `unknown_user` → "No Agnes account for {email}." — `refusal` — manage+
+- [x] "Save access" button + "Unsaved changes." marker shown on any edit — `#pd-access-save`, `#pd-access-dirty`, `markDirty` — manage+, not trashed (decided: each part saves on its own — groups with the dialog's Save, people, link and comment rules with their own buttons)
+- [x] Validation: public + password ticked + no new password and none stored → "Enter a password, or untick Require a password." — `saveBtn` handler — owner+
+- [x] Save order, each part only when changed: (1) comment rules → `PATCH /api/artifacts/{id}` `{comments_open, comments_visible, form_responses}`; (2) groups and/or people in ONE request → `PUT /api/sharing/artifact/{id}` `{group_ids, levels (non-read only), remove_group_ids?, users:[{email, level}]}`; (3) reach change → `PATCH /api/artifacts/{id}` `{instance_audience: everyone|shared}` when not public, then `PUT /api/artifacts/{id}/visibility` `{visibility: public|instance, password?}` when moving to/from public; (4) password → `PUT /api/artifacts/{id}/password` or `DELETE /api/artifacts/{id}/password` — `accessPanel` save — manage+ (2–4 owner+) (decided: one request per panel, each sent only when that panel changed)
+- [x] All panel controls disabled while saving; label "Saving…"; toast "Access saved" (reload) or "Nothing to save" — `accessPanel` — manage+ (React: each panel disables its own Save while saving; toast "Access saved")
+- [x] Partial failure message "Could not save {the comment settings|the groups|the people|the groups and people|who can open the link|the link and its password|the password}: {reason}" + " Already saved: …." — `fail`, `#pd-access-err` — manage+ (React: each panel names what failed — "Could not save the people / who can open the link / the comment settings: …")
+- [x] Refusal wording: `audience_exceeded` (409) → server message + hint, else "The technical account that fetches this artifact's live data may not serve {names|everyone it reaches}. Remove those grants, ask an admin to widen that account's artifact audience, or switch live data to per-reader (viewer) mode."; `group_not_shareable` → "You can only share with groups you belong to. Remove that group, or ask an admin to share it."; `unknown_user` → "No Agnes account for {email}." — `refusal` — manage+ (React: panels show the server's message; the Share dialog keeps its own refusal wording)
 
 ## Summary and tags (head version)
 

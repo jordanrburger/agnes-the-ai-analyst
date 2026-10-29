@@ -24,6 +24,7 @@ function ArtifactDetailRoute() {
     artifact_id,
     search,
     bootstrap.instance.brand_short || 'Agnes',
+    bootstrap.instance.name,
   )
   return <DetailPage<ArtifactPage> {...page} />
 }
