@@ -23,6 +23,8 @@ export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
 export type ContextGraph = components['schemas']['ArtifactContextResponse']
 export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
+export type AccessRequestItem = components['schemas']['AccessRequestItem']
+export type ReadsResponse = components['schemas']['ArtifactReadsResponse']
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -39,6 +41,8 @@ export const KEYS = {
     ['artifact-detail', id, 'comments', filter] as const,
   graph: (id: string) => ['artifact-detail', id, 'graph'] as const,
   links: (id: string) => ['artifact-detail', id, 'links'] as const,
+  accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
+  reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
@@ -70,6 +74,28 @@ export const artifactDetailApi = (api: ApiClient) => ({
         api.GET('/api/artifacts', { params: { query: { q, limit: 25, include_trashed: false } } }),
       )
     ).data,
+  accessRequests: async (id: string): Promise<AccessRequestItem[]> =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts/access-requests', { params: { query: { artifact_id: id } } }),
+      )
+    ).items,
+  decideAccessRequest: (requestId: string, decision: 'approve' | 'decline') =>
+    unwrap(
+      api.POST('/api/artifacts/access-requests/{request_id}/decision', {
+        params: { path: { request_id: requestId } },
+        body: { decision },
+      }),
+    ),
+  reads: (id: string): Promise<ReadsResponse> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/reads', path(id))),
+  transferOwnership: (id: string, newOwner: string) =>
+    unwrap(
+      api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
+        ...path(id),
+        body: { new_owner_user_id: newOwner },
+      }),
+    ),
   updateSettings: (id: string, body: SettingsUpdate) =>
     unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body })),
   rename: (id: string, title: string) =>
