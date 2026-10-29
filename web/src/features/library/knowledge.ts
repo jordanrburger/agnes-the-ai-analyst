@@ -68,6 +68,7 @@ export interface KnowledgeOverview {
 export interface KnowledgeNeighbourhood {
   subjects: Map<string, GraphSubject>
   edges: GraphEdge[]
+  capped?: boolean
 }
 
 export const KNOWLEDGE_KEYS = {
@@ -273,10 +274,15 @@ export function knowledgeApi(api: ApiClient) {
         api.POST('/api/graph/neighbors', {
           body: { subject_id: id, depth: 1, fanout: 100, limit: 120, include_claims: 0 },
         }),
-      )) as { nodes?: GraphSubject[]; edges?: GraphEdge[] }
+      )) as {
+        nodes?: GraphSubject[]
+        edges?: GraphEdge[]
+        truncated?: { fanout?: boolean; result?: boolean }
+      }
       return {
         subjects: new Map((body.nodes ?? []).map((n) => [n.id, n])),
         edges: body.edges ?? [],
+        capped: body.truncated?.fanout === true || body.truncated?.result === true,
       }
     },
     search: async (term: string): Promise<GraphSubject[]> =>

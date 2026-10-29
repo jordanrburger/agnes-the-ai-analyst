@@ -300,12 +300,15 @@ export function KnowledgeExplorer({
   const results = useMemo(() => {
     const wanted = query.trim()
     if (!wanted) return undefined
-    const local = rankKnowledgeMatches(wanted, overview?.nodes ?? [])
-    const seen = new Set(local.map((n) => n.id))
+    const local = overview?.nodes ?? []
+    const onMap = new Set(local.map((n) => n.id))
     const remote = (term === wanted ? (found.data ?? []) : [])
-      .filter((s) => !seen.has(s.id))
+      .filter((s) => !onMap.has(s.id))
       .map((s) => ({ id: s.id, label: subjectName(s), group: s.type, weight: s.claim_count ?? 0 }))
-    return [...local, ...remote].slice(0, SEARCH_RESULTS)
+    const ranked = rankKnowledgeMatches(wanted, [...local, ...remote], Number.POSITIVE_INFINITY)
+    const shown = new Set(ranked.map((n) => n.id))
+    const aliasOnly = remote.filter((n) => !shown.has(n.id))
+    return [...ranked, ...aliasOnly].slice(0, SEARCH_RESULTS)
   }, [query, term, found.data, overview])
   const resultsNote = found.isError
     ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
@@ -532,15 +535,23 @@ function EntityBody({
           />
         </SidePanelSection>
       ) : (
-        groups.map((group) => (
-          <ConnectionSection
-            key={`${entityId}:${group.type}`}
-            group={group}
-            subjectType={subject?.type ?? ''}
-            mapGroups={mapGroups}
-            onSelect={onSelect}
-          />
-        ))
+        <>
+          {neighbourhood?.capped && (
+            <p className="knowledge-group__note">
+              More is linked than the panel loads. Search the map to find a specific one.
+            </p>
+          )}
+          {groups.map((group) => (
+            <ConnectionSection
+              key={`${entityId}:${group.type}`}
+              group={group}
+              subjectType={subject?.type ?? ''}
+              mapGroups={mapGroups}
+              capped={neighbourhood?.capped ?? false}
+              onSelect={onSelect}
+            />
+          ))}
+        </>
       )}
       <SidePanelSection
         title="Where it comes from"
@@ -595,11 +606,13 @@ function ConnectionSection({
   group,
   subjectType,
   mapGroups,
+  capped,
   onSelect,
 }: {
   group: KnowledgeConnectionGroup
   subjectType: string
   mapGroups: readonly KnowledgeMapGroup[]
+  capped: boolean
   onSelect: (id: string | null) => void
 }) {
   const [showAll, setShowAll] = useState(false)
@@ -637,9 +650,12 @@ function ConnectionSection({
       )}
       {filter.trim() && matching.length === 0 && (
         <p className="knowledge-group__note">
-          No {kind} match “{filter.trim()}”.
+          {capped
+            ? `None of the ${kind} loaded here match “${filter.trim()}”. More are linked than the panel loads, so search the map to find others.`
+            : `No ${kind} match “${filter.trim()}”.`}
         </p>
       )}
+
       <div>
         {shown.map((c) => (
           <ListRow
