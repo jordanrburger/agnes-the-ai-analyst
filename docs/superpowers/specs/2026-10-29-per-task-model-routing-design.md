@@ -2,11 +2,17 @@
 
 **Status:** draft for discussion, 2026-10-29. Not scheduled.
 **Builds on:** the `connectors/llm` factory and the in-process runtime
-(#5659, switch `inprocess_llm_runtime`); the per-agent model pin enforced by
+(#5659, switch `inprocess_llm_runtime`); agents that need no sandbox running
+in process on the tools runtime (#5666); the per-agent model pin enforced by
 the secret broker (`app/api/broker_agent_policy.py`).
+**Companion analysis:** Adam Výborný's
+[*LLM autorouting v Agnes*](https://artifacts.agnes.keboola.systems/p/oEvSXt5Hw16r7dWIbm5tVSfC)
+(Agnes artifact, v3: written 2026-10-27, POC results 2026-10-29). It
+supplies the production cost numbers and the POC verdicts this design is
+ordered by (see *Production numbers and the POC*).
 **Prior art:** `keboola/token-arbitrage`, the dispatcher proof of concept
 that routed Agnes chat between model tiers from July 2026 until the Vertex
-cutover (see *Prior art* below).
+cutover (see *Prior art*).
 **Picks up:** the open half of RFC #683 ("model selection per task"), closed
 on 2026-07-07 with the routing policy undecided.
 
@@ -31,7 +37,9 @@ The same "put this model over the `ai:` block" helper exists five times
 place answers "which model does session analysis use on this instance, and
 why". Every task also has to go through the one `ai:` provider, so an admin
 cannot send bulk extraction to a cheap model and builder turns to a strong
-one without editing several unrelated keys.
+one without editing several unrelated keys. `resolve_model_tier` accepts
+only `claude-*` ids, and its `haiku`/`sonnet`/`opus` tiers still point at
+4.x models.
 
 The parts needed to fix this already exist:
 
@@ -42,6 +50,32 @@ The parts needed to fix this already exist:
   and Vertex serves Gemini as well as Claude by model id.
 - The broker already holds an agent to its pinned model.
 
+## Production numbers and the POC
+
+From Adam's analysis: the `llm_calls` ledger on agnes.keboola.systems
+(windows ending 2026-10-27, cost as recorded at call time), and a POC on
+2026-10-29 with 48 agent tasks over a synthetic DuckDB shop, 1,248 agent
+runs and $17.86 in total.
+
+| Finding | Consequence here |
+|---|---|
+| **Single-shot calls were 57% of 30-day spend.** Over 30 days the total was $2,494. Two purposes on Sonnet 5 without caching cost $1,419: `contradiction` (corporate memory, 6,937 calls) and `detector` (verification, 2,672 calls). The same tokens on Haiku 5.5 would cost about $47. Output was 56–67% of their cost. | Both purposes are gone. The code that made those calls (the legacy memory collector and the transcript verification detector) was deleted on main on 2026-10-09 in `4ae99ab478`, which is why the analysis sees zero calls in the last 7 days. That saving is already banked. What stays is the lesson: a single-shot batch on a standard model without caching can outspend everything else, so purpose matching is in v1 (ruling 3 is settled). In steady state, though, single-shot work is small: corporate memory and session analysis were 16% of the last 7 days ($38 of $234). |
+| **The call site already knows the task,** and a structured verdict can be checked without an LLM judge. | Single-shot routes are static per purpose. They get a *cascade*: the light tier first, the next tier up when the result fails a mechanical check. Before a purpose moves to the light tier, a shadow comparison measures agreement with today's model on a sample. |
+| **Today's `haiku` tier does almost nothing:** Haiku 4.5 cost $0.67 in 30 days. | Refreshing `MODEL_TIERS` (slice 0) is hygiene, not a saving. The money is in Sonnet 5 and Opus 5.5. |
+| **In steady state, chat and agent runs dominate:** of $234 over 7 days, chat was 45% and the agent API 39%, both on Opus 5.5. 56 agent profiles had spend; the top 8 together were 19%. | Chat stays unrouted. Agent runs need a general mechanism per profile, not hand-tuning (slice 3). |
+| **POC: a router at run start is no-go.** With Haiku as judge and an a-priori policy, it sent 92% of decisions to a pricier model, for 2.6 points more success at 19 times Haiku's cost. Tuned on the outcomes, the best policy was "always Haiku". It added about 3 s and picked the same tier on repeat for only 77% of tasks. | No per-request router in this design (non-goal). Model choice per agent stays the pin, `agents.model`. |
+| **POC: an advisor is no-go,** whether the worker calls it or harness triggers do. Haiku called its advisor 0 times in 144 runs; the harness triggers fired 6 times, never on a wrong run. Wrong answers are confident (about 0.85), not floundering. | No advisor tool. |
+| **POC: a mandatory review of the result before the final answer is go.** Haiku 5.5 alone solved 97.4%; Haiku with an Opus 5.5 review 100%, with a Sonnet 5.5 review 99.3%. Opus flagged 18 of 18 wrong answers, and all were fixed after a revise. A review costs about $0.03 (Opus) or $0.014 (Sonnet) per run whatever the run's length, so it pays on longer runs. For an eight-call production-sized run, Haiku with a review comes out an estimated 4–8 times cheaper than Opus. That is modelled, not measured. | Slice 3 is a mandatory end-of-run review for agent runs on the tools runtime, with a shadow comparison on real read-only runs first. |
+| **Within an agent run, 81% of the cost is cache writes;** single-shot calls cache nothing, even at 17k input tokens. | The cache rule below. Caching the shared prefix of single-shot batches is a saving that needs no routing; record it as separate work, not a slice of this design. |
+| **1,111 ledger calls had no tokens:** 579 on `claude-haiku-5.5` (likely a typo) and 532 on `claude-sonnet-4-5@20250929`. The cost view ignores `status` and `error_type`, so failed calls look free (#5760, open). | Routes are validated when saved (an unknown model id is refused), and outcomes next to cost (#5760) are a prerequisite for measuring routes (slice 2). |
+| **A model not in the price table is priced as Opus 5** ($5 / $25), so a router would never pick it and budgets stop early. A SaaS-only model is a new subprocessor for customer data. | Admin-set prices for routed models (slice 2). A route to a provider the instance does not already use needs explicit acknowledgement (slice 2). |
+
+The POC's limits, as Adam states them: the tasks are synthetic, over one
+database with three tools, and Haiku 5.5 failed on only 2 of 48 baseline
+tasks, so there were few failures to measure the router and advisor on.
+The POC code is on `claude/llm-routing-poc-a4413b` (commit `ae55008fee`),
+not yet pushed.
+
 ## Prior art: token-arbitrage
 
 `keboola/token-arbitrage` (private, July–August 2026) is a thin dispatcher.
@@ -49,65 +83,68 @@ It accepts requests on an Anthropic-compatible `POST /v1/messages`, routes
 them by YAML policy through LiteLLM to Anthropic, Vertex, Bedrock, OpenAI or
 Hugging Face, and records every request in a Postgres cost ledger with an
 admin console and OTLP traces. Its *cost-aware* mode works like this: a
-classifier (a heuristic first, then a small model) puts each request into a
-fast, standard or frontier tier, and a mechanical quality check (refusal
-text, empty output, illegal tool calls) escalates a weak cheap answer one
-tier up.
+classifier puts each request into a fast, standard or frontier tier, and a
+mechanical quality check (refusal text, empty output, illegal tool calls)
+escalates a weak cheap answer one tier up.
 
 It ran inside Agnes as an opt-in for **chat completions only**.
-Agnes 0.74.108 added `LLM_DISPATCHER_URL` to the chat broker, which then
-sends `POST /v1/messages` to the dispatcher instead of Anthropic.
-Agnes 0.74.112 let the `customer-instance` module deploy the dispatcher next
-to Agnes (`dispatcher_enabled`). It has since been retired from every
-Keboola VM. App 0.91.0 runs Claude on Vertex natively at the broker, and boot
-refuses `chat.llm.provider: vertex` together with `LLM_DISPATCHER_URL`
+Agnes 0.74.108 added `LLM_DISPATCHER_URL` to the chat broker, and
+Agnes 0.74.112 let the `customer-instance` module deploy the dispatcher
+(`dispatcher_enabled`). It has since been retired from every Keboola VM.
+App 0.91.0 runs Claude on Vertex natively at the broker, and boot refuses
+`chat.llm.provider: vertex` together with `LLM_DISPATCHER_URL`
 (`app/main.py`). The broker code path, the env-template entry and the
-Terraform arguments are still there, unused. The server-side calls this
-design covers never went through the dispatcher.
+Terraform arguments are still there, unused.
 
-What it measured, and what this design takes from it
-(`FINDINGS.md`, the README's *Limitations*, and
-`docs/research/2026-07-30-self-learning-agent-router.md` in that repo):
+What it measured (`FINDINGS.md`, the README's *Limitations*, and
+`docs/research/2026-07-30-self-learning-agent-router.md` in that repo), and
+what this design takes from it:
 
 | Finding | Consequence here |
 |---|---|
-| **Switching models loses the prompt cache.** A turn routed to a different tier pays the whole system-and-tools prefix cold on the new model, so on long sessions the saving shrinks or turns negative. The research doc's conclusion: route at the boundaries of tasks and sub-tasks, not per turn, and keep each branch on its model. | A route is resolved once per unit of work and held for its duration (see *Cache rule*). Fallback and escalation (slice 4) happen only at a task boundary or after a failed call. |
-| **Per-request classifier routing saved about 10%** compared with sending everything to the frontier model, on a four-prompt test. A request that escalates pays twice, and the classifier is an extra call. With only two tiers nothing routes at all: the heuristic treats any `tools` array as a frontier signal, and every Agent SDK request carries one. | Per-request routing by content stays a non-goal until a workload has a benchmark showing it pays. |
-| **The quality check needs the whole answer first,** so a cheap tier cannot stream. The `stream_gated: false` workaround streams, but gives up escalation on those turns. | Escalation is only for single-shot server-side calls, which do not stream. Chat is not routed per turn. |
-| **A translating proxy drops content without an error.** Image and document blocks, and extended-thinking blocks, did not survive the Anthropic-to-LiteLLM translation. | Routes go only through native providers: the Anthropic SDK or the in-process runtime, never a translating hop. A workload that sends images or documents refuses a route to a model that cannot take them. |
-| **Policy matching on model ids is brittle.** It matches on exact strings (`claude-opus-4-8[1m]` never matched what the CLI actually sends), and LiteLLM's cost map had no price for dated Vertex ids. | Routes match on Agnes's own `workload` and `purpose` labels, never on model strings. Dated ids are compared canonically, as the broker already does, and pricing stays in `src/llm_pricing.py`. |
-| **The decision goes on a parent span** built from the same ledger row as the request, so the span and the ledger cannot disagree. | `agnes.llm.route_source` is set from the same `RouteDecision` that picks the model. |
-| **It kept a second ledger, a second admin console and a second config store**, all configured through environment variables. | None of that is rebuilt. Agnes's `llm_calls`, `/admin/server-config` and `instance.yaml` already do it, and rule 5 rules out the environment variables. |
+| **Switching models loses the prompt cache;** route at task boundaries, not per turn. | The cache rule below. |
+| **Per-request classification saved about 10%** on a four-prompt test. With two tiers nothing routed, because any `tools` array counted as frontier. | Together with Adam's POC: no per-request router. |
+| **The quality check needs the whole answer first,** so a cheap tier cannot stream. | The cascade applies to single-shot calls, which do not stream. Chat is not routed. |
+| **A translating proxy dropped image, document and thinking blocks** without an error. | Routes go only through native providers (the Anthropic SDK or the in-process runtime). A workload that sends images or documents refuses a model that cannot take them. |
+| **Matching on model strings was brittle,** and LiteLLM had no prices for dated Vertex ids. | Routes match on `workload` and `purpose`, never on model strings. Ids compare canonically, and pricing stays in `src/llm_pricing.py`. |
+| **The routing decision went on a parent span** built from the ledger row. | `agnes.llm.route_source` comes from the same `RouteDecision` that picks the model. |
+| **It kept a second ledger, console and config store,** configured through environment variables. | None of that is rebuilt; rule 5 rules out the environment variables. |
 
 ## Goal
 
 **One function decides the model for each server-side LLM call.** Its input
-is the label the call already carries (workload, optionally purpose). It
-reads its rules from `instance.yaml`, so an admin can change a route without
-a restart, and it can explain every answer it gives.
+is the label the call already carries (workload and purpose). It reads its
+rules from `instance.yaml`, so an admin can change a route without a
+restart, and it can explain every answer it gives. Single-shot calls can
+start on a cheaper tier and escalate on a failed check.
 
-## Non-goals (v1)
+## Non-goals
 
-- Routing chat turns or sandboxed agent runs. Chat keeps `chat.llm.model`;
-  a sandboxed agent keeps its pin. token-arbitrage showed per-turn chat
-  routing fighting the prompt cache, the quality check and streaming at
-  once. Whether the chat broker gets a supported routed upstream is open
-  ruling 5.
-- Classifier- or bandit-based routing, which picks a model for each request
-  from its content. Per the table above, it waits for evidence per workload
-  (slice 4).
+- Routing chat turns. The first message often does not reveal the intent,
+  and switching models between turns throws away the cache. Chat keeps
+  `chat.llm.model`. Whether the chat broker gets a supported routed upstream
+  is open ruling 5.
+- A router that picks a model for each request or run from its content.
+  Adam's POC and token-arbitrage both measured it as not paying. Reconsider
+  only once outcome data shows tasks where the cheap model fails and the
+  request reveals it.
+- An advisor tool for agent runs (POC: no-go).
 - An external gateway. OpenRouter or LiteLLM can still be the `ai:` provider,
   and the router then picks model ids that the gateway serves.
 - Routing per user or per group.
 
 ## Design
 
-### Term
+### Terms
 
-**Model Route**: a rule that sends one kind of LLM work (a workload,
-optionally narrowed to a purpose) to one model. It goes into `GLOSSARY.md`
-under a new *LLM* heading, with *Avoid: model policy, model mapping, tier
-policy*.
+- **Model Tier**: a named slot (`light`, `standard`, `heavy`) that an
+  instance fills with one model. Call sites and routes name a tier, so a
+  model upgrade is one edit.
+- **Model Route**: a rule that sends one kind of LLM work (a workload,
+  optionally narrowed to a purpose) to a tier or a model.
+
+Both go into `GLOSSARY.md` under a new *LLM* heading, with *Avoid: model
+policy, model mapping, tier policy*.
 
 ### Configuration (`instance.yaml`, read live)
 
@@ -115,27 +152,40 @@ policy*.
 ai:
   provider: vertex
   model: claude-haiku-5-5          # the default route, as today
+  tiers:                           # defaults come from MODEL_TIERS
+    light: claude-haiku-5-5
+    standard: claude-sonnet-5-5
+    heavy: claude-opus-5-5
   routes:
-    - workload: builder
-      model: sonnet                # tier names resolve through MODEL_TIERS
     - workload: session_analysis
-      model: gemini-2.5-flash      # served by the same Vertex provider
+      purpose: session_facets
+      tier: light
+      cascade: standard            # rerun on standard when the check fails
     - workload: corporate_memory
-      purpose: personal_signal_pass  # a purpose from PERSONAL_PURPOSES
-      model: claude-haiku-5-5
+      purpose: memory_check_draft
+      tier: light
+      cascade: standard
+    - workload: builder
+      tier: standard
+    - workload: knowledge
+      model: gemini-2.5-flash      # a concrete id; served by the same Vertex provider
 ```
 
+- `ai.tiers` replaces the Claude-only `MODEL_TIERS` as the place a tier
+  resolves. The old names `haiku`, `sonnet` and `opus` stay accepted as
+  aliases of `light`, `standard` and `heavy`, so `guardrails.review_model:
+  haiku` keeps working.
 - `workload` must be in `WORKLOADS`. Saving an unknown workload is refused.
 - `purpose` is optional and free text. Server config warns when the ledger
   has seen no call with that purpose in the last 30 days, because a typo
   would otherwise do nothing, silently.
-- `model` is a tier name or a concrete id, resolved as `resolve_model_tier`
-  does today. A non-Claude id is refused while `inprocess_llm_runtime` is
-  off, because the legacy extractors cannot serve it.
-- In v1 there is no `provider` field: a route picks a model that the
-  instance's `ai:` provider serves. This already covers Claude and Gemini on
-  Vertex, and any model behind an OpenAI-compatible gateway. Slice 2 adds
-  named providers.
+- A route names a `tier` or a concrete `model`, not both. A concrete id must
+  be one the provider serves; saving refuses an id the provider does not
+  list (the ledger's 579 zero-token calls on `claude-haiku-5.5`). A
+  non-Claude id is refused while `inprocess_llm_runtime` is off.
+- In v1 a tier or route names a model the instance's `ai:` provider serves.
+  This already covers Claude and Gemini on Vertex, and any model behind an
+  OpenAI-compatible gateway. Slice 2 adds named providers.
 - A route is checked against what its workload needs. The `ocr` and
   `vision` workloads, and any call site that sends image or document blocks,
   refuse a model their provider cannot serve images to. Calls that use the
@@ -157,21 +207,41 @@ ai:
 4. **`ai.model`.**
 5. **`DEFAULT_MODEL`.**
 
-`RouteDecision` holds the resolved model id and its `source`: `agent_pin`,
-`route:<index>`, `legacy:<key>`, `ai.model` or `default`. The source goes
-onto the LLM span as `agnes.llm.route_source`, so "why did this call use
-Opus" is answered from the trace with no extra ledger column.
+`RouteDecision` holds the resolved model id, the cascade model if any, and
+its `source`: `agent_pin`, `route:<index>`, `legacy:<key>`, `ai.model` or
+`default`. The source goes onto the LLM span as `agnes.llm.route_source`,
+so "why did this call use Opus" is answered from the trace.
+
+### Cascade (single-shot calls)
+
+A route with `cascade:` runs each call on its tier first. When the result
+fails a mechanical check, the call runs once more on the cascade model.
+The checks are the ones the extractor already raises: `LLMFormatError`
+(schema), `LLMTruncatedError` and `LLMRefusalError`. It lives in
+`PydanticAIExtractor._attempt_extraction`, next to today's output-mode
+fallbacks, so it needs the runtime switch on. There is one hop, and the
+cascade result is not checked again.
+
+A cascade catches a malformed answer, not a wrong one. So before a purpose
+moves to `light`, a shadow run compares its verdicts on a sample with
+today's model. A structured verdict can be compared directly, without an
+LLM judge. The escalation rate is then tracked per purpose, and a purpose
+whose rate stays high goes back to `standard`. A failed single-shot attempt
+leaves no cache worth keeping, so a cascade does not break the cache rule.
 
 ### Cache rule
 
 A route is resolved **once per unit of work** and held until that unit ends.
 A unit of work is a worker job (a session-facets batch, a corporate-memory
-pass, a digest run), one builder or editor-assistant conversation, or one
-personal-agent wake. Each of these sends the same system prompt and tool
-definitions many times. Switching models partway through pays that prefix
-cold again, which is the cost token-arbitrage measured. A config change
-applies from the next unit of work. Server config says so next to the
-routes table, so an admin does not expect a running job to switch.
+pass, a digest run), one builder or editor-assistant conversation, one agent
+run or one personal-agent wake. Each of these sends the same system prompt
+and tool definitions many times. Switching models partway through pays that
+prefix cold again, and 81% of an agent run's cost is already cache writes.
+A config change applies from the next unit of work. Server config says so
+next to the routes table, so an admin does not expect a running job to
+switch. Between runs of a scheduled agent the cache has usually expired
+anyway (a 5-minute TTL, at most an hour), so a different model for the next
+run costs nothing.
 
 ### Call sites
 
@@ -182,84 +252,109 @@ create_routed_extractor(workload, *, purpose=None, agent=None)
 ```
 
 It resolves the route once, overlays the model on the `ai:` block (or on
-the env fallback chain), and pushes `llm_context(workload=..., purpose=...)`
-around the extractor's calls. The value that picks the route and the value
-the ledger records are then one value and cannot drift. That matters,
-because four modules build an extractor without labelling the workload
-themselves, relying on a caller to label it (or on no label at all):
-`src/workflows/approvals.py`, `src/corporate_memory/llm_client.py`,
-`services/session_processors/facets.py` and `cli/commands/admin_autodoc.py`.
+the env fallback chain), carries the cascade model, and pushes
+`llm_context(workload=..., purpose=...)` around the extractor's calls. The
+value that picks the route and the value the ledger records are then one
+value and cannot drift. That matters, because four modules build an
+extractor without labelling the workload themselves, relying on a caller to
+label it (or on no label at all): `src/workflows/approvals.py`,
+`src/corporate_memory/llm_client.py`, `services/session_processors/facets.py`
+and `cli/commands/admin_autodoc.py`.
 
 Some calls use the Anthropic SDK directly: auto-titles, fact extraction
 (Batches API), OCR, image transcription, anonymization and avatars. They
-call `resolve_route` for the model id only and accept only Claude routes. A
-non-Claude route for their workload is refused when it is saved, with a
-message that names the workload. When the runtime later covers them, the
-restriction goes away.
+call `resolve_route` for the model id only, accept only Claude routes and
+get no cascade. A non-Claude route for their workload is refused when it is
+saved, with a message that names the workload.
 
-### The per-agent pin
+### Agent runs
 
-v1 does not change the pin. Slice 3 is the follow-up #5659 names: "choosing
-a runtime per agent". An agent that needs no sandbox (schedules, triggers,
-the agent API without tools that need a sandbox) can then be pinned to a
-non-Claude model and run on the in-process runtime. Today such a run ends
-with `model_unavailable`. The broker's allowlist check stays the guard for
-sandboxed runs.
+The pin (`agents.model`) stays the per-profile model choice; this design
+adds no router for agents. Slice 3 adds a **mandatory result review** for
+agent runs on the tools runtime (#5666):
+
+- The executor runs on the agent's pinned model.
+- Before the final answer, a reviewer on a stronger tier (`standard` or
+  `heavy`, built through `ModelSpec`) checks the result and may send it back
+  for one revise.
+- There are at most two reviews per run. The verdict and the reviewer's
+  tokens are recorded in `llm_calls` under their own purpose.
+
+The reviewer is a separate call with its own prefix, so the executor's loop
+keeps its cache. This also lets a pin name a non-Claude model for agents
+that need no sandbox. Today such a run ends with `model_unavailable`; the
+broker's allowlist check stays the guard for sandboxed runs.
 
 ### Surfaces (rule 8, rule 10)
 
 - `GET /api/admin/llm/routes`, gated by `require_admin`, read-only: one row
-  per workload (and per configured purpose) with the effective model, its
-  source and the last 30 days of calls and cost for it from `llm_calls`.
+  per workload and configured purpose with the effective model, its source,
+  the cascade model, and the last 30 days of calls, cost and escalation rate
+  from `llm_calls`.
 - `agnes admin llm routes`, the same data.
-- `/admin/server-config` → *AI*: the same table, with routes edited through
-  the existing config apply path. Since `config apply` replaces whole
-  sections, the editor sends the full `ai` section.
+- `/admin/server-config` → *AI*: the same table, with tiers and routes
+  edited through the existing config apply path. Since `config apply`
+  replaces whole sections, the editor sends the full `ai` section.
 - MCP: a read tool only if the tool-parity test asks for one; to be decided
   at build time.
 
 ### Rollout switch (rule 19)
 
-`model_routes`, `purpose="rollout"`, `default=False`; the `issue` field is
-filled in once the issue is filed. While the switch is off, `ai.routes` is
-ignored and steps 3 to 5 are what every call site does today, so turning
-the switch on with no routes configured changes nothing.
+`llm_model_routing` (the name Adam's analysis proposes, so there is one
+switch for both), `purpose="rollout"`, `default=False`. The `issue` field
+is filled in once the issue is filed. While the switch is off, `ai.tiers`
+and `ai.routes` are ignored, and steps 3 to 5 are what every call site does
+today. Turning the switch on with no routes configured changes nothing.
 
 ### On-prem parity (rule 1)
 
-No new dependency and no cloud service. Routes name model ids that the
-instance's own provider serves, so an on-prem instance on vLLM or LiteLLM
-routes between its own models the same way.
+No new dependency and no cloud service. Tiers and routes name model ids that
+the instance's own provider serves, so an on-prem instance on vLLM or
+LiteLLM routes between its own models the same way. With one configured
+model, every tier resolves to it and routing is a no-op.
 
 ## Slices
 
-0. **Refresh `MODEL_TIERS`** to the 5.x family. Today `haiku`, `sonnet` and
-   `opus` resolve to the 4.x models, while `CURRENT_CLAUDE_MODELS` already
-   lists the 5.x ones. This stands alone and needs no switch beyond a
-   changelog fragment, because it changes what `guardrails.review_model:
-   haiku` means.
-1. **Router, config, switch, read surfaces.** Move every call site to
-   `create_routed_extractor` and delete the five overlay helpers.
-2. **Named providers.** Add `ai.providers.<name>`, each with its key as a
-   vault row, plus a `provider:` field on a route. This lets an Anthropic-key
-   instance send one workload to Gemini or OpenAI. Server config previews
-   what a route change would cost, using the last 30 days of that workload's
-   tokens at the new model's price (`src/llm_pricing.py`, `external_rates`).
-   That is the same repricing token-arbitrage's ledger dashboard labelled
-   an estimate, and it is labelled as one here too.
-3. **Runtime per agent.** Agents that need no sandbox can be pinned to
-   non-Claude models (the #5659 follow-up).
-4. **Fallback and escalation, at task boundaries only.**
-   - `fallback: [model, ...]` on a route, used after a failed call:
-     `LLMUpstreamError`, `LLMModelNotFoundError`, `LLMRateLimitError` or
-     `LLMQuotaExhaustedError`, or when a workload's budget is used up.
-   - Escalation, which reruns one task on a stronger model when a mechanical
-     check fails. It generalizes what guardrails already does (Haiku →
-     Sonnet → Opus, `docs/STORE_GUARDRAILS.md`) and token-arbitrage's
-     one-hop check, applied to whole single-shot calls and never within a
-     conversation.
-   - Routing by content waits until a workload has a benchmark that shows
-     it beats a fixed route by more than token-arbitrage's ~10%.
+0. **Refresh `MODEL_TIERS`** to the 5.x family. This is hygiene: by the
+   ledger it saves almost nothing, because Haiku 4.5 cost $0.67 in 30 days.
+   It needs a changelog fragment, because it changes what
+   `guardrails.review_model: haiku` means.
+1. **Router, tiers and cascade for single-shot calls.**
+   - Add `ai.tiers`, `ai.routes`, `resolve_route` and
+     `create_routed_extractor`, behind `llm_model_routing`, plus the read
+     surfaces.
+   - Move every call site over and delete the five overlay helpers.
+   - The first routes go to the live single-shot purposes with the most
+     spend: `session_facets` and the corporate-memory check purposes
+     (`memory_check_draft`, `memory_check_grade`). Each moves only after a shadow
+     comparison of the light tier's verdicts against today's model on a
+     sample.
+   - The analysis's first targets, `contradiction` and `detector`, no longer
+     exist (see *Production numbers*). Slice 1 is therefore mostly about
+     having one place to decide models before the next large batch appears,
+     not about a large immediate saving. The larger lever in steady state is
+     agent runs (slice 3).
+2. **Outcomes, prices and providers.**
+   - Show failed calls as failures in the cost views (#5760), and add the
+     escalation rate per purpose.
+   - Admin-set prices for routed models the price table does not know, so
+     an unknown model is not priced as Opus.
+   - Named providers (`ai.providers.<name>`, each with its key as a vault
+     row) and a `provider:` field on a tier or route. A provider the
+     instance does not already use is a new subprocessor for customer data,
+     so saving it needs explicit acknowledgement.
+   - A preview of what a route change would cost, from the last 30 days of
+     that workload's tokens at the new price, labelled an estimate.
+3. **Mandatory result review for agent runs.** First a shadow comparison on
+   real read-only agent runs: Haiku 5.5 with a review against today's
+   Opus 5.5, and against Sonnet 5.5 without a review. Then the review in the
+   tools runtime, as described under *Agent runs*, including non-Claude pins
+   for agents that need no sandbox.
+4. **Fallback.** `fallback: [model, ...]` on a route, used after a failed
+   call: `LLMUpstreamError`, `LLMModelNotFoundError`, `LLMRateLimitError` or
+   `LLMQuotaExhaustedError`, or when a workload's budget is used up. Used
+   only at a task boundary or after a failed call, never within a
+   conversation.
 
 ## Open rulings
 
@@ -270,9 +365,7 @@ routes between its own models the same way.
 2. **Should legacy keys be deprecated?** One option: server config shows
    each one as a route, and a later release folds them into `ai.routes`.
    The other: keep both indefinitely.
-3. **Purpose in v1.** Workload-only routing is simpler. The case for
-   purpose: corporate memory and session analysis each have a cheap
-   high-volume step and an expensive judgement step under one workload.
+3. **Purpose in v1** — settled by the production numbers: yes.
 4. **Per-agent routes.** Should an agent override routes for the
    server-side calls it triggers (for example, the approval step that judges
    it), or does only its own pin count?
@@ -283,21 +376,23 @@ routes between its own models the same way.
    chat at an endpoint the customer owns. The options:
    - **(a) Remove it.** Delete the broker branch, the boot check, the
      `.env.template` entry and the `customer-instance` `dispatcher_*`
-     arguments, and correct the on-prem doc. Simplest, but on-prem chat then
-     has no way to reach an endpoint the customer owns.
+     arguments, and correct the on-prem doc. On-prem chat then has no way
+     to reach an endpoint the customer owns.
    - **(b) Replace it with a supported chat upstream.** Add
      `chat.llm.provider: gateway`, with a `base_url` in `instance.yaml`
      checked against the existing base-URL allowlist, and its key as a vault
      row. It serves every Messages subpath, `count_tokens` included, and is
      refused next to Vertex as today. The env var stays for one release
      with a startup warning, then goes away, as do the Terraform arguments.
-     This keeps the on-prem path and makes it live-configurable, without
-     bringing back per-turn routing.
    - **(c) Keep it as is.**
 
    **Recommendation: (b).** It keeps the one on-prem capability the path
-   provides and leaves token-arbitrage, or any successor, available as an
-   endpoint an operator can point at. It also stops Agnes carrying an
-   unsupported proof of concept inside its broker. (a) is the fallback if
-   no on-prem customer depends on it, which needs checking with the
-   operators of each on-prem install before choosing.
+   provides, without bringing back per-turn routing, and stops Agnes
+   carrying an unsupported proof of concept inside its broker. (a) is the
+   fallback if no on-prem install depends on the path, which needs checking
+   with the operators of each on-prem install first.
+6. **One plan, one owner.** This spec and Adam's analysis cover the same
+   ground. Proposed split: this spec is the code-level design for the
+   analysis's steps 1–2 (tiers, cascade, prices, outcomes) and the config
+   and resolution underneath them. Adam's POC branch carries step 3 (the
+   review). Who builds which slice is Adam's and Jordan's call.
