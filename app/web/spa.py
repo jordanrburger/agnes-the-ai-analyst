@@ -73,6 +73,7 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_named_browse_destinations_enabled,
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
@@ -321,6 +322,10 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    return "/agents?view=templates" if request.query_params.get("type") == "agent" else None
+
+
 def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     from app.web.router import _is_default_agent
 
@@ -563,6 +568,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "password_setup": _password_setup_redirect,
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
+    "skill_builder": _skill_builder_redirect,
     "agent_builder": _agent_builder_redirect,
     "chat_conversation": _chat_conversation_redirect,
     "library_named": _library_named_redirect,
@@ -1651,6 +1657,7 @@ def build_bootstrap(
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "named_browse_destinations": get_named_browse_destinations_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -1667,7 +1674,7 @@ def build_bootstrap(
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/dashboard":
         bootstrap["home"] = _home_features()
-    if route.path == "/me/personal-agent" and conversations_enabled():
+    if (route.path == "/me/personal-agent" or route.guard == "chat") and conversations_enabled():
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
@@ -1877,9 +1884,7 @@ def render_shell(
     dev_server = dev_server_from_env()
     siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-    react_chrome = (
-        user is not None and route.chrome != "bare" and ctx.get("nav_style") != "topbar" and client_navigation_enabled()
-    )
+    react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
     admin_inbox = request.url.path == "/inbox" and request.query_params.get("from") == "admin"
     nav = rail_model(ctx, admin_attention=route.chrome == "admin" or admin_inbox) if react_chrome else None
     ctx.update(

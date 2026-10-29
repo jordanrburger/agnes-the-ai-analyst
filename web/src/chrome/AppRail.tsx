@@ -1,5 +1,6 @@
 import { useLocation } from '@tanstack/react-router'
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import { railPlaceOf } from './history/model'
 import { RailHistory } from './history/RailHistory'
 import { attention, useStatusVersion } from './history/sessionStatus'
 import { RailAccount } from './RailAccount'
+import { RailFootCards, useRailCards, usePopover } from './RailCards'
 import {
   activeRows,
   holderActiveHref,
@@ -147,6 +149,30 @@ export function AppRail({ nav }: { nav: Nav }) {
   const [agentUnread, setAgentUnread] = useState(false)
   useStatusVersion()
   const chatsAttention = attention()
+  const topbar = nav.style === 'topbar'
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1025px)').matches)
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1025px)')
+    const apply = () => setWide(query.matches)
+    query.addEventListener('change', apply)
+    return () => query.removeEventListener('change', apply)
+  }, [])
+  const tucked = topbar && wide
+  const setMenuOpen = menus.setOpen
+  const closeMenus = useCallback(() => setMenuOpen(null), [setMenuOpen])
+  const cards = useRailCards(nav, pathname, adminPage, closeMenus)
+  const overflowPanel = useRef<HTMLDivElement>(null)
+  const placeOverflow = useCallback(() => {
+    closeMenus()
+    const panel = overflowPanel.current
+    const toggle = document.getElementById('rail-overflow-toggle')
+    const rail = navRef.current
+    if (!panel || !toggle || !rail) return
+    const r = toggle.getBoundingClientRect()
+    panel.style.top = `${Math.round(rail.getBoundingClientRect().bottom + 6)}px`
+    panel.style.right = `${Math.round(Math.max(12, window.innerWidth - r.right))}px`
+  }, [closeMenus])
+  const overflow = usePopover(placeOverflow)
 
   const toggleCollapsed = () => {
     setHeld(false)
@@ -280,10 +306,12 @@ export function AppRail({ nav }: { nav: Nav }) {
     panel.style.top = `${Math.max(16, Math.min(top, window.innerHeight - 16 - maxH))}px`
   }, [chats.isOpen])
 
-  const iconMode = !adminMode && (collapsed || held)
+  const overflowRows = !!can.can_chat || !!can.can_agent_profiles
+  const iconMode = !adminMode && !topbar && (collapsed || held)
   const navClass = [
     'rail',
     adminMode ? 'rail-admin-mode' : '',
+    topbar ? 'rail-topbar' : '',
     named ? 'rail-flat' : '',
     iconMode ? 'rail-icon-mode' : '',
     navOpen ? 'is-nav-open' : '',
@@ -303,6 +331,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       label="Agents"
       hint={agentsHint}
       ariaLabel={agentsHint ? `Agents — ${agentsHint}` : undefined}
+      extra={tucked ? { role: 'menuitem' } : undefined}
     >
       {nav.agent_attention ? (
         <span className="rail-i-attn" aria-hidden="true" title={agentsHint}>
@@ -322,6 +351,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       linkRef={chats.trigger.ref}
       extra={{
         'data-chats-flyout-trigger': '',
+        role: tucked ? 'menuitem' : undefined,
         'data-attention': chatsAttention > 0 ? String(chatsAttention) : undefined,
         ...(history
           ? {
@@ -536,11 +566,11 @@ export function AppRail({ nav }: { nav: Nav }) {
                 />
               ) : null}
               {lookNext ? inboxRow : null}
-              {named || !lookNext ? chatsRow : null}
-              {named && can.can_agent_profiles ? agentsRow : null}
+              {!tucked && (named || !lookNext) ? chatsRow : null}
+              {!tucked && named && can.can_agent_profiles ? agentsRow : null}
             </div>
             <div className="rail-nav rail-nav-browse">
-              {lookNext && can.can_agent_profiles && !named ? agentsRow : null}
+              {!tucked && lookNext && can.can_agent_profiles && !named ? agentsRow : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -593,7 +623,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Workflows"
                 />
               ) : null}
-              {!lookNext && can.can_agent_profiles && !named ? agentsRow : null}
+              {!tucked && !lookNext && can.can_agent_profiles && !named ? agentsRow : null}
               {named ? (
                 <>
                   <Row
@@ -669,7 +699,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Plugins"
                 />
               ) : null}
-              {lookNext && !named ? chatsRow : null}
+              {!tucked && lookNext && !named ? chatsRow : null}
               {named ? (
                 <>
                   <div className="rail-divider" aria-hidden="true" />
@@ -743,9 +773,45 @@ export function AppRail({ nav }: { nav: Nav }) {
             ))}
           </>
         )}
+        <div
+          className={`rail-overflow${overflow.className}`}
+          id="rail-overflow"
+          ref={overflow.wrap}
+          hidden={topbar && !overflowRows}
+          onMouseLeave={overflow.onMouseLeave}
+        >
+          <button
+            type="button"
+            className={`rail-i rail-overflow-toggle${is('chats') || is('agents') ? ' on' : ''}`}
+            id="rail-overflow-toggle"
+            ref={overflow.toggle}
+            aria-expanded={overflow.isOpen}
+            aria-label="More navigation items"
+            {...(topbar && overflowRows
+              ? { 'aria-haspopup': 'true' as const, 'aria-controls': 'rail-overflow-panel' }
+              : {})}
+            onClick={topbar ? overflow.onToggle : undefined}
+          >
+            <Glyphs.dots />
+          </button>
+          <div
+            className="rail-overflow-panel"
+            id="rail-overflow-panel"
+            role="menu"
+            ref={overflowPanel}
+          >
+            {tucked ? (
+              <>
+                {chatsRow}
+                {can.can_agent_profiles ? agentsRow : null}
+              </>
+            ) : null}
+          </div>
+        </div>
       </div>
       <div className="rail-foot">
-        <RailAccount nav={nav} path={pathname} adminPage={adminPage} menus={menus} />
+        <RailFootCards nav={nav} cards={cards} />
+        <RailAccount nav={nav} path={pathname} adminPage={adminPage} menus={menus} cards={cards} />
       </div>
       <span className="rail-tab" ref={tabRef} aria-hidden="true" hidden />
     </nav>

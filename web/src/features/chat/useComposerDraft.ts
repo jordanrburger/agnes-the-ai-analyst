@@ -68,9 +68,11 @@ export const useComposerDraft = (email: string, chatId: string | null) => {
   const claim = useCallback(
     (createdId: string) => {
       const from = draftKey(email, null)
+      const to = draftKey(email, createdId)
+      if (read(to).trim()) return
       const text = read(from)
       write(from, '')
-      if (text.trim()) write(draftKey(email, createdId), text)
+      if (text.trim()) write(to, text)
     },
     [email],
   )

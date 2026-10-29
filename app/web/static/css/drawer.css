@@ -11,9 +11,7 @@
  * body / foot frame so "where am I and how do I get out" never moves.
  *
  * Used by:
- *   - js/components/group_drawer.js    (create/edit a group end to end)
  *   - js/components/package_drawer.js  (create a data package, from any lens)
- *   - admin_data_sources.html          (the Add-data wizard)
  *   - admin_users.html                 (invite a person → their groups)
  *
  * Every value is a `--ds-*` token, so the drawer follows whatever theme

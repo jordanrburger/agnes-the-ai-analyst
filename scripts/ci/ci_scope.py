@@ -349,6 +349,10 @@ def selected_selector(value: str) -> str:
     return COVERAGE if value == COVERAGE else IMPACTED
 
 
+def queue_selected(value: str) -> bool:
+    return value == "selected"
+
+
 def coverage_scope(
     repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None, sample_hot_scopes: bool = False
 ) -> tuple[str, list[str], str]:
@@ -633,6 +637,17 @@ def plan(
     return Plan(scope, tests, main_groups, pg_groups, web, reason, lane, summary)
 
 
+def in_cq_plus(head_sha: str, percent: int) -> bool:
+    return int(hashlib.sha256(f"cq-plus:{head_sha}".encode()).hexdigest(), 16) % 100 < percent
+
+
+def _percent(value: str) -> int:
+    number = int(value)
+    if not 0 <= number <= 100:
+        raise argparse.ArgumentTypeError(f"{value} is not a percentage between 0 and 100")
+    return number
+
+
 def _positive(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -656,6 +671,16 @@ def main(argv: list[str] | None = None) -> int:
         "--coverage-map", type=Path, help="gzipped coverage map for --selector coverage; without it only the rules run"
     )
     parser.add_argument(
+        "--cq-plus-percent",
+        type=_percent,
+        default=0,
+        help="share of selected-scope heads that also run the full suite in a non-blocking job",
+    )
+    parser.add_argument(
+        "--queue-scope",
+        help="merge queue only: 'selected' runs the coverage selector and CQ+; any other value, empty included, plans the full suite",
+    )
+    parser.add_argument(
         "--sample-hot-scopes",
         action="store_true",
         help="pull requests only: the coverage selector runs a hot scope's close tests and a seeded sample of the rest",
@@ -669,15 +694,21 @@ def main(argv: list[str] | None = None) -> int:
     if len(args.shas) not in (0, 2):
         print("usage: ci_scope.py --main-shards N --pg-shards N [--impacted] [<base_sha> <head_sha>]", file=sys.stderr)
         return 2
+    selector = selected_selector(args.selector)
+    impacted, cq_plus_percent = args.impacted, args.cq_plus_percent
+    if args.queue_scope is not None:
+        impacted = queue_selected(args.queue_scope)
+        selector = COVERAGE if impacted else IMPACTED
+        cq_plus_percent = cq_plus_percent if impacted else 0
     if args.shas:
         result = plan(
             Path.cwd(),
             *args.shas,
-            impacted=args.impacted,
+            impacted=impacted,
             main_shards=args.main_shards,
             pg_shards=args.pg_shards,
             also=also,
-            selector=selected_selector(args.selector),
+            selector=selector,
             coverage_map=args.coverage_map,
             sample_hot_scopes=args.sample_hot_scopes,
         )
@@ -697,6 +728,14 @@ def main(argv: list[str] | None = None) -> int:
     print(f"# reason: {result.reason}")
     print(f"# selector: {result.selector}")
     print(f"# selection: {result.summary}")
+    cq_plus = bool(args.shas) and result.scope in (IMPACTED, SAMPLE) and in_cq_plus(args.shas[1], cq_plus_percent)
+    print(f"cq_plus={'true' if cq_plus else 'false'}")
+    print(
+        f"cq_plus_main_groups={json.dumps(list(range(1, args.main_shards + 1)) if cq_plus else [], separators=(',', ':'))}"
+    )
+    print(
+        f"cq_plus_pg_groups={json.dumps(list(range(1, args.pg_shards + 1)) if cq_plus else [], separators=(',', ':'))}"
+    )
     return 0
 
 
