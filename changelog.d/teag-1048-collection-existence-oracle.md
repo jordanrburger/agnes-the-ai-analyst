@@ -9,3 +9,8 @@
   owner nor admin still gets `403 collection_not_owned`); and adding a
   collection to your stack answers `404 artefact_not_found` for both instead
   of `403 no_access`.
+- **An agent or co-session token gets the same answer for a missing
+  collection and an existing one.** Deleting a collection, and the Library's
+  folder peek and matching-files rows, used to fail with a server error for
+  an existing collection and answer 404 for a missing one. They now refuse
+  both alike.
