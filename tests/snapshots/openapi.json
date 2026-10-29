@@ -47006,6 +47006,281 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FleaViewerBack": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "label"
+        ],
+        "title": "FleaViewerBack",
+        "type": "object"
+      },
+      "FleaViewerResponse": {
+        "properties": {
+          "back": {
+            "$ref": "#/components/schemas/FleaViewerBack"
+          },
+          "edit_in_flight": {
+            "default": false,
+            "title": "Edit In Flight",
+            "type": "boolean"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_owner": {
+            "title": "Is Owner",
+            "type": "boolean"
+          },
+          "marketplace_tab": {
+            "enum": [
+              "verified",
+              "community"
+            ],
+            "title": "Marketplace Tab",
+            "type": "string"
+          },
+          "own_private": {
+            "default": false,
+            "title": "Own Private",
+            "type": "boolean"
+          },
+          "owner_label": {
+            "title": "Owner Label",
+            "type": "string"
+          },
+          "owner_may_withdraw": {
+            "default": false,
+            "title": "Owner May Withdraw",
+            "type": "boolean"
+          },
+          "publisher_kind": {
+            "title": "Publisher Kind",
+            "type": "string"
+          },
+          "store_verification_enabled": {
+            "title": "Store Verification Enabled",
+            "type": "boolean"
+          },
+          "submission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleaViewerSubmission"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "org",
+                  "verified",
+                  "community"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust Level"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "verification_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Note"
+          },
+          "verification_state": {
+            "title": "Verification State",
+            "type": "string"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version No"
+          },
+          "versions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FleaViewerVersion"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "visibility_status": {
+            "title": "Visibility Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id",
+          "type",
+          "visibility_status",
+          "publisher_kind",
+          "verification_state",
+          "owner_label",
+          "marketplace_tab",
+          "back",
+          "is_owner",
+          "is_admin",
+          "store_verification_enabled"
+        ],
+        "title": "FleaViewerResponse",
+        "type": "object"
+      },
+      "FleaViewerSubmission": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inline_checks": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inline Checks"
+          },
+          "llm_findings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Findings"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "FleaViewerSubmission",
+        "type": "object"
+      },
+      "FleaViewerVersion": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "restorable": {
+            "title": "Restorable",
+            "type": "boolean"
+          },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "blocked",
+                  "review_error",
+                  "in_review"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          }
+        },
+        "required": [
+          "n",
+          "restorable"
+        ],
+        "title": "FleaViewerVersion",
+        "type": "object"
+      },
       "FleetExtractionRunsResponse": {
         "properties": {
           "as_of": {
@@ -53605,6 +53880,51 @@
           "name"
         ],
         "title": "KnowledgeSource",
+        "type": "object"
+      },
+      "LabellingReport": {
+        "properties": {
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "ran": {
+            "title": "Ran",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "notes",
+          "ran",
+          "failed"
+        ],
+        "title": "LabellingReport",
         "type": "object"
       },
       "LandingAdminNotice": {
@@ -82976,6 +83296,111 @@
           "collection_kept"
         ],
         "title": "ScopeRemovalOut",
+        "type": "object"
+      },
+      "ScreenReport": {
+        "description": "Counts only: the text of a note is never returned.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "integer"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "categories": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Categories",
+            "type": "object"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "flagged": {
+            "title": "Flagged",
+            "type": "integer"
+          },
+          "labelling": {
+            "$ref": "#/components/schemas/LabellingReport"
+          },
+          "notified_owners": {
+            "title": "Notified Owners",
+            "type": "integer"
+          },
+          "owners": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Owners",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "screened": {
+            "title": "Screened",
+            "type": "integer"
+          },
+          "term_hits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Term Hits",
+            "type": "object"
+          }
+        },
+        "required": [
+          "run_id",
+          "before",
+          "screened",
+          "term_hits",
+          "flagged",
+          "categories",
+          "owners",
+          "labelling",
+          "archived",
+          "notified_owners",
+          "dry_run"
+        ],
+        "title": "ScreenReport",
+        "type": "object"
+      },
+      "ScreenRequest": {
+        "properties": {
+          "archive": {
+            "default": false,
+            "description": "Take every note the model labelled sensitive out of use; needs label.",
+            "title": "Archive",
+            "type": "boolean"
+          },
+          "before": {
+            "description": "Screen notes captured automatically before this time (ISO 8601, with zone).",
+            "format": "date-time",
+            "title": "Before",
+            "type": "string"
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Archive nothing, even with archive set.",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "label": {
+            "default": false,
+            "description": "Label every screened note with the model; spends model calls.",
+            "title": "Label",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "before"
+        ],
+        "title": "ScreenRequest",
         "type": "object"
       },
       "SecretValueBody": {
@@ -128346,6 +128771,72 @@
         "summary": "Restore Memory Domain",
         "tags": [
           "memory-domains"
+        ]
+      }
+    },
+    "/api/admin/memory/notes/screen": {
+      "post": {
+        "description": "Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the ones the model labels sensitive out of use. Notes people typed themselves are never screened. The term screens' hits are counted but never archive a note on their own. Answers counts by category and by owner, never a note's text.",
+        "operationId": "screen_sensitive_notes_api_admin_memory_notes_screen_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Screen Sensitive Notes",
+        "tags": [
+          "admin-user-memory"
         ]
       }
     },
@@ -177162,6 +177653,71 @@
           }
         },
         "summary": "Flea Skill Detail",
+        "tags": [
+          "marketplace"
+        ]
+      }
+    },
+    "/api/marketplace/flea/{entity_id}/viewer": {
+      "get": {
+        "description": "What the caller may do with a flea entity on its detail page: the\nowner/admin ladder, the review state, the version history and the\npublisher row the page renders around the shared detail payload.",
+        "operationId": "flea_viewer_api_marketplace_flea__entity_id__viewer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleaViewerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Flea Viewer",
         "tags": [
           "marketplace"
         ]

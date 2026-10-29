@@ -175,7 +175,6 @@ export interface BuilderSectionProps {
   number: number
   title: string
   note?: string
-  name?: string
   summary?: ReactNode
   defaultOpen?: boolean
   open?: boolean
@@ -188,7 +187,6 @@ export function BuilderSection({
   number,
   title,
   note,
-  name,
   summary,
   defaultOpen = true,
   open: controlled,
@@ -203,7 +201,7 @@ export function BuilderSection({
     onOpenChange?.(next)
   }
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="builder-section" data-section={name}>
+    <Collapsible open={open} onOpenChange={setOpen} className="builder-section">
       <div className="builder-section__head">
         <Collapsible.Trigger className="builder-section__toggle">
           <span className="builder-section__number">{number}</span>

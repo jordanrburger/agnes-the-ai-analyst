@@ -38,7 +38,6 @@ export function AccessSection({
     <BuilderSection
       number={3}
       title="Access"
-      name="access"
       summary={accessSummary(draft)}
       open={open.access}
       onOpenChange={(access) => setOpen((now) => ({ ...now, access }))}

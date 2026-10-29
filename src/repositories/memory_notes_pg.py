@@ -359,10 +359,15 @@ class MemoryNotesPgRepository:
             self._archive(conn, id)
         return True
 
-    def archive(self, id: str, *, reader: MemoryReader) -> None:
+    def archive(self, id: str, *, reader: MemoryReader, revision: int | None = None) -> bool:
         with self._engine.begin() as conn:
-            if self._target(conn, id, reader) is not None:
-                self._archive(conn, id)
+            item = self._target(conn, id, reader, for_update=revision is not None)
+            if item is None:
+                return False
+            if revision is not None and (item.current_revision != revision or item.status != "active"):
+                return False
+            self._archive(conn, id)
+        return True
 
     def restore(self, id: str, *, reader: MemoryReader) -> bool:
         with self._engine.begin() as conn:
@@ -500,6 +505,38 @@ class MemoryNotesPgRepository:
             "retired": int(retired or 0),
             "last_write": last_write.isoformat() if last_write is not None else None,
         }
+
+    def auto_captured_personal_before(self, cutoff: datetime, *, reader: MemoryReader) -> Rows:
+        reader.require_personal_dispatch()
+        current = _revisions.alias("r")
+        first = _revisions.alias("f")
+        stmt = (
+            sa.select(
+                _items.c.id,
+                _items.c.scope_kind,
+                _items.c.scope_user_id.label("owner_user_id"),
+                _items.c.scope_agent_id,
+                _items.c.current_revision.label("revision"),
+                current.c.statement.label("content"),
+            )
+            .select_from(
+                _items.join(
+                    current, sa.and_(current.c.item_id == _items.c.id, current.c.revision == _items.c.current_revision)
+                )
+                .join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1))
+                .join(_signals, _signals.c.id == first.c.captured_signal_id)
+            )
+            .where(
+                _items.c.scope_kind.in_((KIND_USER, KIND_AGENT_USER)),
+                _items.c.status == "active",
+                _items.c.created_at < cutoff,
+                first.c.origin == "observed",
+                _signals.c.origin == "personal_capture",
+            )
+            .order_by(_items.c.created_at, _items.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(row._mapping) for row in conn.execute(stmt)]
 
     def _erase_items(self, conn: Connection, ids: Ids) -> None:
         if not ids:

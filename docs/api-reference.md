@@ -1490,6 +1490,24 @@ routes `POST /api/admin/memory-domains/{domain_id}/items` and `DELETE
 legacy store. `GET /api/admin/memory-domains/{domain_id}` lists the
 domain's active items as `{id, title, status, revision, disputed}`.
 
+### `/api/admin/memory/notes` — Sensitive note screen (admin)
+
+- /api/admin/memory/notes/screen
+
+`POST /api/admin/memory/notes/screen` with `{before, label, archive, dry_run}`
+walks the active personal notes capture saved automatically before `before` (notes a
+person typed are never included) and runs personal capture's term screens on
+them; their hits are only counted (`term_hits`), never flagged on their own.
+The answer reports the model and the estimated cost of labelling every
+screened note; only with `label: true` does the model label them, one category
+each, and only a note it labels sensitive is flagged. `archive: true` needs
+`label: true` (422 otherwise) and takes every flagged note out of use (the
+owner can restore it), writes one `memory.sensitive_note_archive` audit
+row per note with its category, and sends each owner one notice per run. The
+answer is counts by category and by owner, never a note's text. Behind the
+`personal_notes_sensitive_screen` switch (404 while off); 409 `no_label_model`
+when labelling is asked for and no model is configured.
+
 ### `/api/admin/memory-domain-suggestions` — Domain suggestion review (admin)
 
 - /api/admin/memory-domain-suggestions
@@ -8624,6 +8642,7 @@ credential, never the agent's.
 - /api/marketplace/flea/{entity_id}/agent/{agent_name}
 - /api/marketplace/flea/{entity_id}/detail
 - /api/marketplace/flea/{entity_id}/skill/{skill_name}
+- /api/marketplace/flea/{entity_id}/viewer
 - /api/marketplace/format-guide
 - /api/marketplace/items
 - /api/marketplaces
