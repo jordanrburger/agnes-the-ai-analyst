@@ -58,7 +58,7 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 - [x] Fixed description "A self-contained document at a stable link, with numbered versions and comments." — `detail.hero(description=…)` — all
 - [x] Owner line "Owned by **{owner_label}**" (owner name, else email, else user id) — `detail.hero(owner_name=…)` — all
 - [ ] Head keywords as tags under the header; link to `/artifacts?topic=<json-escaped>` only when `web-editor` (`tags_link_to_list`), else plain — `detail.hero(tags=head_keywords, tag_href=…)` — all
-- [x] Meta item (key icon) reach label: "Public link" / "Everyone signed in" / "Only the shared groups" ("Only the shared groups" when `public-off` and visibility public) — `_meta`, `_reach_label` — all (decided: the meta items join the subtitle line)
+- [x] Meta item (key icon) reach label: "Public link" / "Everyone signed in" / "Only the shared groups" ("Only the shared groups" when `public-off` and visibility public) — `_meta`, `_reach_label` — all (decided: the meta items join the subtitle line; the reach words are D46's Public link / Everyone / Groups)
 - [x] Meta item (history icon) "Current version v{n}" when a head exists — `_meta` — all
 - [x] Meta item (chat icon) "{n} open comment(s)" when `threads_open` > 0 — `_meta` from `svc.list_comments` counts — all
 - [x] Primary "Open ↗" to `pub.url`, new tab — `#pd-open` — all, not `no-host`

@@ -1,3 +1,4 @@
+import { SHARING_LABEL } from '../../patterns'
 import type { ArtifactDetail, ArtifactVersion, PageContext } from './api'
 
 export type Level = PageContext['level']
@@ -28,15 +29,9 @@ export const reachChoice = (artifact: ArtifactDetail): Reach =>
       ? 'everyone'
       : 'groups'
 
-const REACH_LABEL: Record<Reach, string> = {
-  public: 'Public link',
-  everyone: 'Everyone signed in',
-  groups: 'Only the shared groups',
-}
-
 export const reachLabel = (artifact: ArtifactDetail, publicLinks: boolean): string => {
   const choice = reachChoice(artifact)
-  return choice === 'public' && !publicLinks ? REACH_LABEL.groups : REACH_LABEL[choice]
+  return SHARING_LABEL[choice === 'public' && !publicLinks ? 'groups' : choice]
 }
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
