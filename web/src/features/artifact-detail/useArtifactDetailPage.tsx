@@ -74,6 +74,10 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
+  const pageTitle = page.data?.artifact.title
+  useEffect(() => {
+    if (pageTitle) document.title = `${pageTitle} — Artifacts — ${instanceName}`
+  }, [pageTitle, instanceName])
   const versions = useQuery({
     queryKey: KEYS.versions(artifactId),
     queryFn: () => client.versions(artifactId),
