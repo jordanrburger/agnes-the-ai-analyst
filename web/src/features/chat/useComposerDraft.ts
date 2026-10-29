@@ -69,7 +69,11 @@ export const useComposerDraft = (email: string, chatId: string | null) => {
     (createdId: string) => {
       const from = draftKey(email, null)
       const to = draftKey(email, createdId)
-      if (read(to).trim()) return
+      const kept = read(to).trim()
+      if (kept) {
+        if (kept === read(from).trim()) write(from, '')
+        return
+      }
       const text = read(from)
       write(from, '')
       if (text.trim()) write(to, text)
