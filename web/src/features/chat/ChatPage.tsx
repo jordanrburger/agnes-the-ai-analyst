@@ -722,6 +722,14 @@ export const ChatPage = ({
       cancelled = true
     }
   }, [lookingForMain, embeddedAgent, client])
+  const wasLookingForMain = useRef(false)
+  useEffect(() => {
+    const finished = wasLookingForMain.current && !lookingForMain
+    wasLookingForMain.current = lookingForMain
+    if (!finished) return
+    const active = document.activeElement
+    if (active === null || active === document.body) textareaRef.current?.focus()
+  }, [lookingForMain])
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''
@@ -971,7 +979,9 @@ export const ChatPage = ({
       canArtifacts={canArtifacts.data === true}
       dragActive={drop.isDragActive}
       idlePlaceholder={
-        topicClosed
+        lookingForMain
+          ? 'Opening your conversation…'
+          : topicClosed
           ? 'This topic is done'
           : mode === 'designer'
             ? 'Describe the change you want…'
