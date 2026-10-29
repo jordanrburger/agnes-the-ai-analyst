@@ -87,7 +87,7 @@ The rules that matter most:
   run starts, before any step runs, and its readiness shows the definition as
   invalid until you fix it in the workflow designer.
 
-A fuller starting point is the `campaign-with-partner-email` example in the workflow designer skill: two analyst agents fed by a query and a collection search, a compliance check that can end the run, a rework block with a reviewer or owner hand-off, a human step, a Jira issue and an email sent in the sender's name with a reply check. It needs the data, Jira, email, rework and shared-agent features to be turned on; the designer agent can start from it and you change the placeholders.
+A fuller starting point is the `campaign-with-partner-email` example in the workflow designer skill: a form where the owner names the campaign (so one campaign never blocks another, and a campaign whose email was not sent can be started again), two analyst agents fed by a query and a collection search, a compliance check that can end the run, a rework block with a reviewer or owner hand-off, a human step, a Jira issue and an email sent in the sender's name with a reply check. It needs the data, Jira, email, rework and shared-agent features to be turned on; the designer agent can start from it and you change the placeholders.
 
 ## Agent steps
 
