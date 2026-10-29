@@ -476,6 +476,34 @@ describe('AgentsPage', () => {
     )
   })
 
+  it('hands focus back into the conversation when the panel closes', async () => {
+    mount({}, '/agents?open=a2', true)
+    const frame = (await screen.findByTitle(
+      'Conversation with Pipeline digest',
+    )) as HTMLIFrameElement
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+    const fromFrame = (data: Record<string, unknown>) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data,
+            origin: window.location.origin,
+            source: frame.contentWindow,
+          }),
+        )
+      })
+    fromFrame({ type: 'agnes:agent-panel-ready' })
+    fromFrame({ type: 'agnes:agent-panel', open: true })
+    frame.focus()
+    fromFrame({ type: 'agnes:agent-panel', open: false })
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        { type: 'agnes:agent-panel-focus' },
+        window.location.origin,
+      ),
+    )
+  })
+
   it('selects an agent on a row click instead of leaving the page', async () => {
     mount({}, PAGE, true)
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))
