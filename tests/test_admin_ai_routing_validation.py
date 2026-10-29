@@ -108,6 +108,15 @@ def test_valid_routing_config_saves(seeded_app):
     assert stored["cascades"] == ai["cascades"]
 
 
+@pytest.mark.parametrize(
+    "workload", ["builder", "semantic_layer", "home", "knowledge", "wallet", "artifacts", "voice_summary"]
+)
+def test_every_call_site_workload_can_be_routed(seeded_app, workload):
+    with patch(RUNTIME, return_value=False):
+        resp = _save(seeded_app, {"routes": {workload: "light"}})
+    assert resp.status_code == 200, resp.text
+
+
 def test_unrelated_save_is_not_checked(seeded_app):
     resp = _save(seeded_app, {"model": "claude-haiku-4-5"})
     assert resp.status_code == 200, resp.text

@@ -50,6 +50,8 @@ WORKLOADS: frozenset[str] = frozenset(
         "wallet",
         "personal_agent",
         "issue_triage",
+        "home",
+        "voice_summary",
     }
 )
 
