@@ -213,6 +213,18 @@ def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():
     assert result.normalized["do"][0]["read"]["retry"] == {"max_attempts": 3, "backoff_seconds": 0}
 
 
+@pytest.fixture(autouse=True)
+def _data_reads_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, *a, **k: True if name == "workflow_data_reads" else real(name, *a, **k),
+    )
+
+
 def _comment_workflow(body: str, issue: str = "$bindings.result_issue") -> dict:
     return {
         "workflow": "count-report",
@@ -316,7 +328,7 @@ def test_an_action_input_must_have_the_type_its_contract_declares():
     raw = _base()
     _notify(raw)["input"]["text"] = {"channel": "C456"}
     assert "input_field_type" in _codes(raw)
-    _notify(raw)["input"]["text"] = "$assess.output"
+    _notify(raw)["input"]["text"] = "Found: $assess.output"
     assert validate_definition(raw).valid
 
 
