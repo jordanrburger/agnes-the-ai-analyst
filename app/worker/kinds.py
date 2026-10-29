@@ -1175,7 +1175,22 @@ def _dispatch_refused_error(exc: Any) -> str:
     return f"{TURN_FAILED_ERROR_PREFIX}{json.dumps({'code': exc.code, 'message': str(exc), 'session_id': None})}"
 
 
-def _agent_response_job_timeout_seconds() -> int:
+def _agent_run_minutes(agent_id: str | None) -> int | None:
+    if not agent_id:
+        return None
+    from app.agent_execution_policy import load_effective_profile
+    from app.switches import switch_value
+
+    if not switch_value("scout_runtime"):
+        return None
+    minutes = (load_effective_profile(agent_id) or {}).get("max_run_minutes")
+    return int(minutes) if minutes else None
+
+
+def _agent_response_job_timeout_seconds(agent_id: str | None = None) -> int:
+    minutes = _agent_run_minutes(agent_id)
+    if minutes:
+        return minutes * 60
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
     if raw is None:
         return _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S
@@ -1230,7 +1245,7 @@ def _run_agent_response(payload: dict) -> dict:
     from src.repositories.agent_runs_pg import RunDispatchRefused
     from src.wallet.mandates import MandateRefused
 
-    timeout_s = _agent_response_job_timeout_seconds()
+    timeout_s = _agent_response_job_timeout_seconds(payload.get("agent_id"))
     mode = payload.get("mode", "fresh")
     if mode == "continue" and payload.get("runtime") == "tools":
         from app.chat import tool_runtime

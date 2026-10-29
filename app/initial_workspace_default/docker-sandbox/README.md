@@ -67,3 +67,20 @@ safe here.
 
 When `pyproject.toml` bumps `claude-agent-sdk` or another CLI runtime dep, edit
 the `pip install` block here and rebuild.
+
+## The `scout` template
+
+`Dockerfile.scout` builds a second image on top of this one for Scout Runs:
+the Scout engine's runtime dependencies, `uv` and `gh`, no Scout code. Build it
+after the base image and map it as a template:
+
+```bash
+docker build -f app/initial_workspace_default/docker-sandbox/Dockerfile.scout \
+  --build-arg BASE_IMAGE=agnes-chat-sandbox:latest \
+  -t agnes-chat-sandbox:scout app/initial_workspace_default/docker-sandbox
+```
+
+`chat.docker_images: {scout: "agnes-chat-sandbox:scout"}` plus `scout` in
+`agents.execution.allowed_templates`. Rebuild it whenever the base image is
+rebuilt. See [`docs/cloud-chat.md`](../../../docs/cloud-chat.md) →
+*Sandbox templates*.

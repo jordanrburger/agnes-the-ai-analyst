@@ -57,6 +57,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from src.repositories import resource_grants_repo, semantic_model_repo
+from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
 from src.semantic.projection import ProjectionReport, _model_key, project_document
 from src.semantic.document_validation import validate_document
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
@@ -79,6 +80,7 @@ class ImportReport:
     #: `src/semantic/legacy_migration.py` — has to ask the same question, and
     #: `invalid` alone answers only half of it.
     detached_excluded: bool = False
+    prune_skipped: Optional[str] = None
 
 
 def _content_hash(text: str) -> str:
@@ -290,7 +292,17 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         else:
             repo.mark_source_missing(existing["id"])
 
-    if safe_prune and not keep_slugs and existing_rows:
+    if report.invalid:
+        report.prune_skipped = f"{len(report.invalid)} document(s) failed validation."
+        logger.warning(
+            "Semantic import (%s/%s): %d document(s) failed validation this run; "
+            "skipping the prune so the stored models keep their rows, package links and grants.",
+            src_name,
+            src_ref,
+            len(report.invalid),
+        )
+    elif safe_prune and not keep_slugs and existing_rows:
+        report.prune_skipped = "The source returned no valid documents."
         # Full-wipe guard, the document-level twin of ``project_document``'s
         # own (see the module docstring): this run carried no valid document
         # at all while rows for this scope exist. Deleting them here would
@@ -305,8 +317,10 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         )
     else:
         report.models_pruned = repo.delete_missing(source=src_name, source_ref=src_ref, keep_slugs=keep_slugs)
-        if not report.invalid:
-            prune_orphan_model_grants(src_name, src_ref)
+        prune_orphan_model_grants(src_name, src_ref)
+
+    if report.prune_skipped:
+        notify_prune_skipped(src_name, src_ref, reason=report.prune_skipped, name=source.get("name"))
 
     if not report.invalid:
         orphan_pruned(src_name, src_ref)
@@ -327,5 +341,8 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
             partial=bool(report.invalid) or report.detached_excluded,
             safe_prune=safe_prune,
         )
+
+    if not report.prune_skipped:
+        resolve_prune_skipped(src_name, src_ref)
 
     return report
