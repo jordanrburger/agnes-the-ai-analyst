@@ -41821,6 +41821,11 @@ export interface components {
         };
         /** BuilderSwitches */
         BuilderSwitches: {
+            /**
+             * Agent Panel
+             * @default false
+             */
+            agent_panel: boolean;
             /** Artifact Reach */
             artifact_reach: boolean;
             /** Inbound Triggers */

@@ -9,10 +9,12 @@ import { standingApi } from '../personal-agent/standing'
 export const AgentPane = ({
   api,
   agentId,
+  sheet = false,
   onClose,
 }: {
   api: ApiClient
   agentId: string
+  sheet?: boolean
   onClose: () => void
 }) => {
   const phone = useNarrow()
@@ -25,6 +27,12 @@ export const AgentPane = ({
     [api],
   )
   return (
-    <PanelBody key={agentId} api={apis} target={{ agentId }} docked={!phone} onClose={onClose} />
+    <PanelBody
+      key={agentId}
+      api={apis}
+      target={{ agentId }}
+      docked={!sheet && !phone}
+      onClose={onClose}
+    />
   )
 }

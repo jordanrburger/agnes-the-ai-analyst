@@ -20549,6 +20549,11 @@
       },
       "BuilderSwitches": {
         "properties": {
+          "agent_panel": {
+            "default": false,
+            "title": "Agent Panel",
+            "type": "boolean"
+          },
           "artifact_reach": {
             "title": "Artifact Reach",
             "type": "boolean"

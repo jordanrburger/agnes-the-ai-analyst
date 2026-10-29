@@ -33,13 +33,13 @@ deletes the template.
 - [x] Builder-only mode hides the list head, list notices and list view (`.idx-head, #ag-list-notice, #ag-list-view { display: none }`) (decided: the React route has no list) — `agents.html` `<style>` `{% if builder_only %}`
 - [x] Builder view mounts in `#ag-builder-view` (starts `hidden`); list view `#ag-list-view` empty container — `block page_surface` (decided: Jinja mount points; the React route renders the shell itself)
 - [x] Hidden file input for the builder conversation's paperclip lives outside the view so a re-render never drops an open picker — `#ag-chat-file-input` (decided: React `pickFile` makes the input on demand and a re-render cannot drop it; `ab/BuildPane.tsx:344-348`)
-- [ ] Opening a builder in builder-only mode collapses the app rail (`data-rail-hold="collapsed"` on `<html>`); closing removes it — `openBuilder`, `closeBuilder`
+- [x] Opening a builder in builder-only mode collapses the app rail (`data-rail-hold="collapsed"` on `<html>`); closing removes it — `openBuilder`, `closeBuilder`
 - [x] Body class `ag-building` toggled while the builder is shown (drives full-bleed white surface, header padding) — `setPageHead` (decided: a body class drove the Jinja full-bleed; the BuilderShell pattern owns its surface)
 - [x] Page head band, page notice and `.idx-head` band hidden together while building — `setPageHead`, `pageHeadBand` (decided: the React route has no list head band to hide)
 - [x] Phone width (≤600px): builder header actions wrap to a full row, status pill pushed left, "unsaved" marker and share chip hidden, buttons don't wrap text — `<style>` `@media (max-width: 600px)` `#ag-builder-view .ag-build-actions` (decided: header wrapping at phone width is the PageHeader pattern's job; `pat/PageHeader.tsx`)
 - [x] Phone width: recipient "About" view header stacks (title row full width, actions right) and reach rows go single column — `@media (max-width: 600px)` `.ag-abt-*` (decided: the About view is a `DetailPage`, and that archetype handles the narrow layout)
 - [x] Builder's own notice copy (`.pnote`) sits after the columns with 18px top margin — `#ag-builder-view .pnote` (decided: agents.html styles `.pnote` but its builder JS never renders one, so nothing visible is lost)
-- [ ] Agent panel island mounted (sheet placement) when `can_agent_panel` — `block scripts` `data-agnes-island="agent-panel"`
+- [x] Agent panel island mounted (sheet placement) when `can_agent_panel` — `block scripts` `data-agnes-island="agent-panel"` (decided: no island; the builder renders the same panel body as a sheet from its ⋯ menu, gated by the page context's `switches.agent_panel`)
 - [x] Share dialog island mounted — `spa_island_tags('src/islands/share-dialog/main.tsx')`
 - [x] Voice call assets loaded (`voice_call.css`, `voice_call.js`) — `block head_extra`
 
@@ -83,7 +83,7 @@ deletes the template.
 - [x] New agent defaults: empty name/role/instructions, tone "concise", greeting "Hi! How can I help?", no knowledge/plugins/connections, surfaces web only, status "draft", empty sign-in modes — `makeAgent`, `STOCK_GREETING`
 - [x] Unsaved = editable fields (name, role, instructions, tone, greeting, knowledge, plugins, connections, surfaces, status, sign_in_modes) differ from the baseline taken on open and after each save — `EDITABLE`, `snapshot`, `setBaseline`, `isDirty`
 - [x] Section work (autonomy, action policy, voice pending edits) also counts as unsaved for existing agents — `sectionWork`, `hasUnsaved`
-- [ ] Pending work = creating in flight, unsaved changes, or (new agent) composer has a file or a draft other than the prefilled one — `hasPendingWork`, `composerHasWork`
+- [x] Pending work = creating in flight, unsaved changes, or (new agent) composer has a file or a draft other than the prefilled one — `hasPendingWork`, `composerHasWork`
 - [x] Every edit updates `updated`, syncs header Save/unsaved marker, the stale mirror, and withdraws a turn card's proposal/undo about the changed field — `touch`
 - [x] Instruction history restore: applies the restored text only if instructions weren't touched since, and moves the baseline's instructions to it — `historyHooks.onRestored`
 
@@ -107,7 +107,7 @@ deletes the template.
 - [x] Concurrent create calls share one request — `createOnServer` `creating`
 - [x] Toast "Saved and marked ready." (status ready) or "Saved as a draft." — `createOnServer`
 - [x] Create failure toast "Could not save: {message}" that does not auto-dismiss (`timeout: 0`) — `createOnServer`
-- [ ] On create: adopt server fields, URL replaced with `?open=<new id>`, "More" open state kept, autonomy/spending/voice sections open, standing instructions section added after first save — `adoptCreated`, `replaceBuilderUrl`, `addStandingSectionAfterFirstSave`
+- [x] On create: adopt server fields, URL replaced with `?open=<new id>`, "More" open state kept, autonomy/spending/voice sections open, standing instructions section added after first save — `adoptCreated`, `replaceBuilderUrl`, `addStandingSectionAfterFirstSave`
 - [x] Agent created from a template creates its suggested schedule, then schedules load — `adoptCreated`, `createTemplateSchedule`
 
 #### Edit permission
@@ -126,7 +126,7 @@ deletes the template.
 
 #### Ownership lines
 
-- [ ] "Owned by {owner}" / "Shared with you" with tooltip "Shared with you — only the owner can edit or delete it" — `ownedByHtml`
+- [x] "Owned by {owner}" / "Shared with you" with tooltip "Shared with you — only the owner can edit or delete it" — `ownedByHtml`
 - [x] Owner label adds " (deactivated)" — `ownerLabel`
 - [x] Owner first name fallback "the owner" — `ownerFirstName`
 - [x] Via text: "via {group}", "via {A} and {B}", "via {A} +{n}", or "shared with everyone" — `viaGroupsText`, `viaCardText` (decided: `viaCardText` is card meta on the list; the About view uses its own via line, `ab/aboutModel.ts:83-111`)
@@ -137,7 +137,7 @@ deletes the template.
 
 - [x] Sharing summary: "Shared with everyone" / "Shared with {group}" / "Shared with {n} groups"; "{group|n groups} waiting for approval"; "{group|n groups} declined" — `sharingSummary`
 - [x] Sharing tooltip: "{shared}." or "Only you can use it." + "Waiting for approval: …." + "Declined: …. Open Share to see why." — `sharingTip`
-- [ ] Share chips: "Everyone" / group / "{n} groups"; "{x}: declined by an admin" (stopped mark); "{x}: waiting for approval" (draft mark); "Not shared" — `sharingChips`, `sharingChipHtml`
+- [x] Share chips: "Everyone" / group / "{n} groups"; "{x}: declined by an admin" (stopped mark); "{x}: waiting for approval" (draft mark); "Not shared" — `sharingChips`, `sharingChipHtml` (React: `sharingChips`, declined and waiting chips as `StatusMark` stopped/draft)
 - [x] Share opens the shared Share dialog (resource "agent", title = agent name, `approvalRequired`, `draft` when not ready, `isAdmin`); on save or declines seen, re-reads sharing via `GET /api/v1/agents` — `shareAgent`, `refreshSharing`
 
 ### URL, history and leaving
@@ -157,8 +157,8 @@ deletes the template.
 - [x] Local draft placeholder dropped when opening a real agent — `openBuilder`, `LOCAL_DRAFT_ID` (decided: React has no local-draft placeholder row; a new agent is `NEW_AGENT_ID` state)
 - [x] Opening flavour: edit / from template (name) / new — `openBuilder` `opening`
 - [x] `opts.tab` opens straight on a pane (draft card's Preview) — `openBuilder`, `builderTab` (decided: `?tab=preview` in the URL; creating a new agent keeps it)
-- [ ] Default collapse: Identity open; Knowledge, Capabilities, Surfaces, Schedules, Boundaries, autonomy, spending, voice, action policy, channels, instruction history, standing all collapsed — `openBuilder` `collapsed`
-- [ ] `opts.section` opens that section (Identity collapses; non-core section opens "More"), scrolls it into view after load with re-tries at 600ms/1500ms unless the reader scrolled; smooth unless reduced motion — `openBuilder`, `pendingSection`, `CORE_SECTIONS`
+- [x] Default collapse: Identity open; Knowledge, Capabilities, Surfaces, Schedules, Boundaries, autonomy, spending, voice, action policy, channels, instruction history, standing all collapsed — `openBuilder` `collapsed`
+- [x] `opts.section` opens that section (Identity collapses; non-core section opens "More"), scrolls it into view after load with re-tries at 600ms/1500ms unless the reader scrolled; smooth unless reduced motion — `openBuilder`, `pendingSection`, `CORE_SECTIONS`
 - [x] `opts.section === 'identity'` or `opts.focus === 'instructions'` focuses Instructions — `openBuilder`, `focusInstructions`
 - [x] `opts.schedule` opens that schedule's edit form; `opts.newSchedule` focuses the add form (after plugins render) — `openBuilder`, `startScheduleEdit`, `focusScheduleForm`
 - [x] `opts.tool` focuses a tool in autonomy sections — `openBuilder` `AgentAutonomy.open({focusTool})`
@@ -171,7 +171,7 @@ deletes the template.
 #### Builder-only exit to /agents
 
 - [x] In builder-only mode, any return to the list instead navigates (`location.replace`) to `/agents` — `renderList`, `listAddress`
-- [ ] Exit address keeps `open` + `share=1` when arrived with both, `from_template=1`, else restores the list's last search from `sessionStorage['agnes.agents.listSearch']`; adds `open=<last agent>` — `listAddress`
+- [x] Exit address keeps `open` + `share=1` when arrived with both, `from_template=1`, else restores the list's last search from `sessionStorage['agnes.agents.listSearch']`; adds `open=<last agent>` — `listAddress`
 - [x] A toast shown just before exit is carried to `/agents` via `sessionStorage['agnes.flash.toast']` — `watchBounceToasts`, `renderList`
 
 ### Identity
@@ -230,7 +230,7 @@ deletes the template.
 #### Builder ⋯ menu
 
 - [x] "Save as template…" for the owner's saved, non-default agent — `builderMenuActions`
-- [ ] "Agent panel" when the agent-panel island is on the page (not new, not default); opens via `agnes:agent-panel-open`, waits up to 3 s, falls back to `/agents?open={id}` — `builderMenuActions`, `openAgentPanel`, `AGENT_PANEL_ON`
+- [x] "Agent panel" when the agent-panel island is on the page (not new, not default); opens via `agnes:agent-panel-open`, waits up to 3 s, falls back to `/agents?open={id}` — `builderMenuActions`, `openAgentPanel`, `AGENT_PANEL_ON` (decided: opens the panel sheet in place, `AgentPane sheet`; shown when `switches.agent_panel` is on, so no 3 s fallback is needed)
 - [x] "Revert to draft" for a ready agent that isn't shared or waiting on a share — `builderMenuActions`
 - [x] "Delete" (danger, with confirmation) for any non-default agent — `builderMenuActions`, `deleteAgent`
 - [x] Menu trigger labelled with the agent name, wired once the row menu is ready — `wireBuilderMenu`, `chatRowMenu.trigger`
@@ -238,7 +238,7 @@ deletes the template.
 #### Share button
 
 - [x] Shown only to the owner, and only when ready or already shared/pending — `shareButtonHtml`, `isSharedOrWaiting`
-- [ ] "Share" with icon, sharing chip and tooltip from the sharing summary; aria-label "Share. {chip}. {tip}" — `shareButtonHtml`, `sharingTip`, `sharingChipHtml`
+- [x] "Share" with icon, sharing chip and tooltip from the sharing summary; aria-label "Share. {chip}. {tip}" — `shareButtonHtml`, `sharingTip`, `sharingChipHtml`
 
 #### Shared agent (recipient)
 
@@ -246,9 +246,9 @@ deletes the template.
 
 ### Save as template
 
-- [ ] Dialog "Save “{name}” as a template" with sub "Colleagues who use it get their own agent with this role and instructions, and choose what it can reach themselves. Data, connections, schedules and sharing aren't copied." — `openSaveTemplate`
+- [x] Dialog "Save “{name}” as a template" with sub "Colleagues who use it get their own agent with this role and instructions, and choose what it can reach themselves. Data, connections, schedules and sharing aren't copied." — `openSaveTemplate` (decided: the dialog is the shared React `SaveTemplateDialog` already shipped on `/agents`; it lists what is left out instead of the sentence)
 - [x] Fields "Template name" (prefilled name, max 100, focused) and "Description what it does and when to use it" (prefilled role, max 500) (React: the agents list's `SaveTemplateDialog`) — `openSaveTemplate`
-- [ ] Hint "Your unsaved changes are saved first." when dirty; "Only you can use it until you share it from Templates." — `openSaveTemplate`
+- [x] Hint "Your unsaved changes are saved first." when dirty; "Only you can use it until you share it from Templates." — `openSaveTemplate`
 - [x] Cancel, backdrop click and Escape close it — `openSaveTemplate`
 - [x] Client checks "Give the template a name." / "Say what it does and when to use it." (decided: Save template stays disabled until both are filled, as in the agents list) — `submitSaveTemplate`
 - [x] "Saving…" while busy; unsaved changes saved first, failure "Your changes could not be saved, so the template wasn't made. Try again." — `submitSaveTemplate`
@@ -297,10 +297,10 @@ deletes the template.
 #### Query parameters
 
 - [x] `?open=<id>` opens that agent's builder — `routeFromQuery`
-- [ ] `&section=<key>` opens with that section expanded; `&focus=prompt`; `&tool=<name>` — `routeFromQuery`
+- [x] `&section=<key>` opens with that section expanded; `&focus=prompt`; `&tool=<name>` — `routeFromQuery`
 - [x] `&schedule=<id>` / `&new_schedule=1` open Schedules with that edit or the add form — `routeFromQuery`
-- [ ] `&share=1` (owner only) shows the list with the Share dialog — `routeFromQuery`
-- [ ] `?new=1` blank draft; `?template=<id>` draft from template; `?from_template=1` list + picker — `routeFromQuery`
+- [x] `&share=1` (owner only) shows the list with the Share dialog — `routeFromQuery`
+- [x] `?new=1` blank draft; `?template=<id>` draft from template; `?from_template=1` list + picker — `routeFromQuery`
 - [x] `?from_template=1` with no templates: toast "No agent templates are available to you yet." — `routeFromQuery` (decided: list-side behaviour, owned by React `/agents`, `routes/agents/index.tsx:402-406`, once line 303 forwards the param)
 - [x] Unknown `open` id: admin redirected to `/admin/agents#agent-<id>`; others get info toast "That agent isn't shared with you." — `routeFromQuery`, `IS_ADMIN`
 - [x] All intent params stripped with `history.replaceState` (one-shot) — `routeFromQuery` (decided: the React URL is the view state; `?open` stays so reloads re-open the same agent, and `new`/`template` are replaced by `?open=<id>` after create)
@@ -342,7 +342,7 @@ deletes the template.
 - [x] Full re-render keeps the configuration column's scroll position — `BuilderShell.keepCfgScroll('ag-cfg-body', …)`, `renderBuilder` (decided: React keeps scroll natively)
 - [x] Full re-render keeps focus and caret in the composer / field being typed (identity by `data-ag-comp` / `data-ag-field`, or the `.ag-conv` region) — `BuilderShell.keepFocus` (decided: controlled inputs keep focus and caret)
 - [x] Below 900px the panes stack, each its own scroll region (pane max-height 70vh, config gets a top border) and the page scrolls again (React: `BuilderShell` stacks below 960px) — `builder.css` `@media (max-width: 900px)` (`.ag-work`, `.ag-pane`, `body.ag-building .idx`)
-- [ ] Conversation and composer keep a readable 780px measure, centred — `builder.css` `.ag-conv-in`, `.ag-comp-in`
+- [x] Conversation and composer keep a readable 780px measure, centred — `builder.css` `.ag-conv-in`, `.ag-comp-in`
 - [x] Picker container `#ag-picker` under the workspace — `renderBuilder`, `renderPicker` (decided: pickers are DialogShell portals, `ab/IngredientPicker.tsx:52`)
 
 #### Build | Preview tabs
@@ -360,10 +360,10 @@ deletes the template.
 
 #### Picker modal (knowledge / capabilities)
 
-- [ ] Modal over the app backdrop, `role="dialog"` `aria-modal`, title + sub, "✕" close (aria "Close") and "Done" — `BuilderShell.picker`, `data-ag-pick-close`
-- [ ] Fixed height when the pool has more than 8 rows so filtering does not resize the card — `BuilderShell.picker` (`ag-pick--fill`)
+- [x] Modal over the app backdrop, `role="dialog"` `aria-modal`, title + sub, "✕" close (aria "Close") and "Done" — `BuilderShell.picker`, `data-ag-pick-close`
+- [x] Fixed height when the pool has more than 8 rows so filtering does not resize the card — `BuilderShell.picker` (`ag-pick--fill`)
 - [x] Search box + live "{shown} of {total}" count; count repaints without losing the caret — `BuilderShell.toolbar`, `renderPickerRows`
-- [ ] Click anywhere on a picker row toggles that row (not when the click hits a real control) — `builder_shell.js` document click listener (`.ag-pick-rows .ag-row`)
+- [x] Click anywhere on a picker row toggles that row (not when the click hits a real control) — `builder_shell.js` document click listener (`.ag-pick-rows .ag-row`)
 - [x] Escape closes the picker — page `keydown` (`closePicker`)
 - [x] Knowledge picker uses the shared filter toolbar: search, Filter menu "Filter the pool" with facets "Kind" (multi) and "Already added" (toggle), applied chips, count noun "item", empty "Nothing here matches that." — `initPickerFilter` (`FilterToolbar.init`), `#ag-kn-filter-btn`, `#ag-kn-filter-menu`, `#ag-kn-chips`, `#ag-kn-noresults`, `js/filter_toolbar.js`
 - [x] Toggling a row updates its button in place ("✓ Added" / "Add") and re-applies the "Already added" facet — `syncPickerRow`
@@ -376,7 +376,7 @@ deletes the template.
 - [x] Menu opens under the trigger (flips above near the bottom), first item focused; ↑/↓ wrap, Home/End, Escape closes and refocuses trigger; outside click, scroll or resize closes; re-click toggles (React: `OverflowMenu`) — `chat_row_menu.js` `open`, document `keydown`/`click`
 - [x] Menu wires itself after the deferred script loads — `whenRowMenuReady` (decided: no deferred script)
 - [x] Save as template dialog: "Save “{name}” as a template", sub copy, "Template name", "Description what it does and when to use it", hints "Your unsaved changes are saved first." / "Only you can use it until you share it from Templates.", Cancel / "Save template" ("Saving…") — `openSaveTemplate`, `submitSaveTemplate`
-- [ ] Save as template errors: "Give the template a name.", "Say what it does and when to use it.", "Your changes could not be saved, so the template wasn’t made. Try again.", server codes mapped (`SAVE_TPL_ERR`), fallback "The template could not be saved. Try again in a moment." — `submitSaveTemplate`
+- [x] Save as template errors: "Give the template a name.", "Say what it does and when to use it.", "Your changes could not be saved, so the template wasn’t made. Try again.", server codes mapped (`SAVE_TPL_ERR`), fallback "The template could not be saved. Try again in a moment." — `submitSaveTemplate` (decided: shared `SaveTemplateDialog` / `saveTemplateProblem` from `/agents` map the same server codes; field-level messages replace the generic ones)
 - [x] Save as template success toast "Saved “{name}” as a template. Only you can use it until you share it from Templates." — `submitSaveTemplate` (`appToast`)
 - [x] Escape closes the Save-as-template dialog — `openSaveTemplate` keydown
 - [x] Share button in the header (`data-ag-share`) with sharing tooltip; aria "Share. {state}. {tip}" — `headActionsHtml` (`.ag-share-btn`), `shareAgent`

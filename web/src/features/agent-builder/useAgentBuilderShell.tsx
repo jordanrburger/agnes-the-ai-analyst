@@ -6,15 +6,18 @@ import type { ApiClient } from '../../api/client'
 import {
   ConfirmAction,
   StateView,
+  StatusMark,
   type DetailPageProps,
   type OverflowMenuItem,
 } from '../../patterns'
+import { Share2 } from '@keboola/design/icons'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { BuilderShellProps } from '../../patterns/BuilderShell'
 import type { LeaveCopy } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
+import { AgentPane } from '../chat/AgentPane'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import type { AboutInfo } from './aboutModel'
 import { agentBuilderApi } from './api'
@@ -31,6 +34,8 @@ import {
   displayName,
   isSharedOrWaiting,
   sharingChip,
+  sharingChips,
+  type ShareChip,
   sharingTip,
   type BuilderAgent,
   type IndexRow,
@@ -79,14 +84,30 @@ function headerStatus(row: IndexRow | null, agent: BuilderAgent) {
   return { label: agentStatusLabel(row), tone: agentStatus(row).tone }
 }
 
+const CHIP_MARK = { declined: 'stopped', waiting: 'draft' } as const
+
+function ShareChipView({ chip }: { chip: ShareChip }) {
+  if (chip.tone === 'declined' || chip.tone === 'waiting')
+    return <StatusMark tone={CHIP_MARK[chip.tone]} label={chip.label} />
+  return <span className="tw:text-muted-foreground">{chip.label}</span>
+}
+
 function ShareButton({ row, onClick }: { row: IndexRow | null; onClick: () => void }) {
-  const chip = sharingChip(row ?? undefined)
+  const chips = sharingChips(row ?? undefined)
   const tip = sharingTip(row ?? undefined)
   return (
     <TooltipProvider>
       <Tooltip tooltip={tip} placement="bottom">
-        <Button variant="secondary" aria-label={`Share. ${chip}. ${tip}`} onClick={onClick}>
-          Share · {chip}
+        <Button
+          variant="secondary"
+          aria-label={`Share. ${sharingChip(row ?? undefined)}. ${tip}`}
+          onClick={onClick}
+        >
+          <Share2 aria-hidden />
+          Share
+          {chips.map((chip) => (
+            <ShareChipView key={chip.label} chip={chip} />
+          ))}
         </Button>
       </Tooltip>
     </TooltipProvider>
@@ -109,6 +130,7 @@ export function useAgentBuilderShell(
   isAdmin: boolean,
 ): AgentBuilderView {
   const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
+  const moreOpenNow = useRef(false)
   const builder = useAgentBuilder(api, search, {
     onCreated: (created) => afterCreate.current(created),
   })
@@ -118,7 +140,10 @@ export function useAgentBuilderShell(
     builder.isNew,
   )
   useEffect(() => {
-    afterCreate.current = scheduleTemplate.onCreated
+    afterCreate.current = (created) => {
+      setMoreChoice({ id: created.id, open: moreOpenNow.current })
+      return scheduleTemplate.onCreated(created)
+    }
   })
   const queryClient = useQueryClient()
   const [sharing, setSharing] = useState(false)
@@ -226,6 +251,8 @@ export function useAgentBuilderShell(
   })
   const [moreChoice, setMoreChoice] = useState<{ id: string; open: boolean } | null>(null)
   const [committing, setCommitting] = useState(false)
+  const [composerWork, setComposerWork] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(false)
   const [scrollTo, setScrollTo] = useState<string | null>(null)
   const agentId = ready?.agent.id ?? ''
   const linked = linkedSection(search.section)
@@ -248,6 +275,7 @@ export function useAgentBuilderShell(
         !!search.tool ||
         (!!linked && !isCoreSection(linked))
   const setMoreOpen = (open: boolean) => setMoreChoice({ id: agentId, open })
+  moreOpenNow.current = moreOpen
   useEffect(() => {
     if (!scrollTo) return
     document
@@ -335,6 +363,7 @@ export function useAgentBuilderShell(
   const { isNew, editable } = builder
   const saving = builder.saving || committing
   const dirty = builder.dirty || sectionWork.length > 0
+  const pendingWork = dirty || (builder.isNew && composerWork)
   const name = displayName(agent, isNew ? 'New agent' : 'Untitled')
   const owner = isNew || row?.ownership.kind === 'mine'
   const canShare =
@@ -369,6 +398,7 @@ export function useAgentBuilderShell(
     </Button>
   )
   const draftShared = agent.status === 'draft' && canShare
+  const sharedEditor = !isNew && row?.ownership.kind === 'shared'
 
   const menu: OverflowMenuItem[] = isNew
     ? []
@@ -376,7 +406,9 @@ export function useAgentBuilderShell(
         ...(owner && !agent.is_default
           ? [{ label: 'Save as template…', onSelect: () => setTemplating(true) }]
           : []),
-        { label: 'Agent panel', href: `/agents?open=${encodeURIComponent(agent.id)}` },
+        ...(context.switches.agent_panel && !agent.is_default
+          ? [{ label: 'Agent panel', onSelect: () => setPanelOpen(true) }]
+          : []),
         ...(draftShared && !blocker
           ? [{ label: 'Mark ready', onSelect: builder.toggleStatus }]
           : []),
@@ -393,14 +425,15 @@ export function useAgentBuilderShell(
     back: { href: builder.exit, label: BACK.label },
     mark: isNew ? undefined : <AgentAvatar seed={agent.id} size={32} kind="named" />,
     status: headerStatus(row, agent),
-    subtitle: !editable
-      ? row?.ownership.owner_name
-        ? `Owned by ${row.ownership.owner_name}`
-        : 'Shared with you'
-      : dirty && !isNew
-        ? 'Unsaved changes'
-        : undefined,
-    ...(editable
+    subtitle:
+      !editable || sharedEditor ? (
+        <span title="Shared with you — only the owner can edit or delete it">
+          {row?.ownership.owner_name ? `Owned by ${row.ownership.owner_name}` : 'Shared with you'}
+        </span>
+      ) : dirty && !isNew ? (
+        'Unsaved changes'
+      ) : undefined,
+    ...(editable && !sharedEditor
       ? isNew
         ? { secondaryAction: saveButton, primaryAction: markReady }
         : {
@@ -418,6 +451,9 @@ export function useAgentBuilderShell(
 
   const dialogs = (
     <>
+      {panelOpen && (
+        <AgentPane api={api} agentId={agent.id} sheet onClose={() => setPanelOpen(false)} />
+      )}
       {sharing && (
         <ShareDialog
           api={api}
@@ -618,7 +654,7 @@ export function useAgentBuilderShell(
         </ConfigPane>
       </SectionLinkContext.Provider>
     ),
-    dirty,
+    dirty: pendingWork,
     leave: leaveCopy(isNew, agent.name.trim()),
     chatLabel: 'Conversation',
     chat: (
@@ -635,6 +671,7 @@ export function useAgentBuilderShell(
             templateId={search.template}
             save={builder.save}
             apply={builder.apply}
+            onComposerWork={setComposerWork}
           />
         }
         preview={

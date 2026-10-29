@@ -35,6 +35,7 @@ export interface BuildPaneProps {
   templateId?: string
   save: () => Promise<BuilderAgent | null>
   apply: (writes: AgentPatch) => void
+  onComposerWork?: (pending: boolean) => void
 }
 
 const ASSISTANT = 'The assistant'
@@ -172,7 +173,11 @@ const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? [
 
 export function BuildPane(props: BuildPaneProps) {
   const conv = useBuildConversation(props)
-  const { isNew } = props
+  const { isNew, onComposerWork } = props
+  const composerWork = !!conv.file || (!!conv.draft.trim() && conv.draft !== conv.prefilled)
+  useEffect(() => {
+    onComposerWork?.(composerWork)
+  }, [composerWork, onComposerWork])
   const textarea = useRef<HTMLTextAreaElement | null>(null)
   const zone = useRef<HTMLDivElement | null>(null)
   const state = conv.busy ? 'busy' : conv.noModel ? 'readonly' : 'idle'
