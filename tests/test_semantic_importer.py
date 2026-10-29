@@ -190,6 +190,71 @@ def test_a_duplicate_name_with_a_stable_upstream_id_is_keyed_on_that_id(system_d
     assert slugs == ["retail", "retail-m-2"]
 
 
+def _doc_with_upstream_id(model_id, metric="revenue"):
+    import json
+
+    return (
+        "version: '0.2.0.dev0'\n"
+        "semantic_model:\n"
+        "  - name: retail\n"
+        "    custom_extensions:\n"
+        "      - vendor_name: AGNES\n"
+        f"        data: '{json.dumps({'metastore_id': model_id})}'\n"
+        "    datasets:\n"
+        "      - name: orders\n"
+        "        source: db.public.orders\n"
+        "    metrics:\n"
+        f"      - name: {metric}\n"
+        "        expression:\n"
+        "          dialects:\n"
+        "            - dialect: ANSI_SQL\n"
+        "              expression: SUM(amount)\n"
+    )
+
+
+def _grant_to_new_group(model_id, group_name):
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=group_name, description="", created_by="test")
+    gid = group["id"] if isinstance(group, dict) else group
+    resource_grants_repo().create(
+        group_id=gid, resource_type="semantic_model", resource_id=model_id, assigned_by="test"
+    )
+
+
+def _granted_ids():
+    from src.repositories import resource_grants_repo
+
+    return {g["resource_id"] for g in resource_grants_repo().list_all(resource_type="semantic_model")}
+
+
+def test_a_same_named_model_keeps_its_id_when_the_one_before_it_is_removed(system_db):
+    """Two models named `retail` are stored as `retail` and `retail-m-2`. When
+    the first leaves the source, the second must stay at `retail-m-2`: moving
+    it onto `retail` would hand it the grants set on the removed model."""
+    import_documents(SOURCE, [_doc_with_upstream_id("m-1"), _doc_with_upstream_id("m-2", "cost")])
+    _grant_to_new_group("git/repo-a/retail", "Team X")
+
+    import_documents(SOURCE, [_doc_with_upstream_id("m-2", "cost")])
+
+    assert [r["slug"] for r in semantic_model_repo().list_all()] == ["retail-m-2"]
+    assert "git/repo-a/retail" not in _granted_ids()
+
+
+def test_a_new_model_taking_a_freed_id_does_not_inherit_the_previous_models_access(system_db):
+    """The clean `retail` row is overwritten by a different upstream model in
+    the same run that keeps `retail-m-2`; the grants on that id belonged to the
+    model that was replaced."""
+    import_documents(SOURCE, [_doc_with_upstream_id("m-1"), _doc_with_upstream_id("m-2", "cost")])
+    _grant_to_new_group("git/repo-a/retail", "Team X")
+    _grant_to_new_group("git/repo-a/retail-m-2", "Team Y")
+
+    import_documents(SOURCE, [_doc_with_upstream_id("m-3", "margin"), _doc_with_upstream_id("m-2", "cost")])
+
+    assert sorted(r["slug"] for r in semantic_model_repo().list_all()) == ["retail", "retail-m-2"]
+    assert _granted_ids() == {"git/repo-a/retail-m-2"}
+
+
 def test_null_source_ref_does_not_read_across_other_refs(system_db):
     """The read scope must match the prune scope.
 
