@@ -52,41 +52,43 @@ export function PreviewPane({
         ref={log}
         role="log"
         aria-live="polite"
-        className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-3 tw:overflow-auto tw:p-4"
+        className="tw:min-h-0 tw:flex-1 tw:overflow-auto tw:p-4"
       >
-        {locked || empty ? (
-          <StateView state="empty" icon={<Box aria-hidden />} message={locked ?? emptyText} />
-        ) : (
-          <>
-            {greeting.trim() && (
-              <MessageBubble variant="assistant">
-                <ProseBlock source={greeting} />
-              </MessageBubble>
-            )}
-            {state.msgs.map((message, index) => (
-              <MessageBubble
-                key={index}
-                variant={message.role}
-                status={message.pending ? 'sending' : undefined}
-              >
-                {message.role === 'user' ? message.text : <ProseBlock source={message.text} />}
-              </MessageBubble>
-            ))}
-            {busy && <PreviewBusyRow state={state} parked={parked} />}
-            <BuilderCards
-              question={state.question}
-              approval={state.approval}
-              brand={brand}
-              onAnswer={answerQuestion}
-              onDecide={decideApproval}
-            />
-            {state.error && (
-              <Note tone="warn" role="alert">
-                {state.error}
-              </Note>
-            )}
-          </>
-        )}
+        <div className="tw:flex tw:min-h-full tw:flex-col tw:gap-3">
+          {locked || empty ? (
+            <StateView state="empty" icon={<Box aria-hidden />} message={locked ?? emptyText} />
+          ) : (
+            <>
+              {greeting.trim() && (
+                <MessageBubble variant="assistant">
+                  <ProseBlock source={greeting} />
+                </MessageBubble>
+              )}
+              {state.msgs.map((message, index) => (
+                <MessageBubble
+                  key={index}
+                  variant={message.role}
+                  status={message.pending ? 'sending' : undefined}
+                >
+                  {message.role === 'user' ? message.text : <ProseBlock source={message.text} />}
+                </MessageBubble>
+              ))}
+              {busy && <PreviewBusyRow state={state} parked={parked} />}
+              <BuilderCards
+                question={state.question}
+                approval={state.approval}
+                brand={brand}
+                onAnswer={answerQuestion}
+                onDecide={decideApproval}
+              />
+              {state.error && (
+                <Note tone="warn" role="alert">
+                  {state.error}
+                </Note>
+              )}
+            </>
+          )}
+        </div>
       </div>
       <div className="tw:flex tw:flex-col tw:gap-2 tw:px-4 tw:pb-4">
         {!locked && <PreviewNoteLine controller={controller} note={note} stale={stale} />}
