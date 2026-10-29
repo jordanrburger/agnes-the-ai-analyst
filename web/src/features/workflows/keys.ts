@@ -6,6 +6,8 @@ export const ALL_OF = (id: string) => ['workflows', id] as const
 export const SHOW_KEY = (id: string) => ['workflows', id, 'show'] as const
 export const VERSION_KEY = (id: string, version: number | null) =>
   ['workflows', id, 'version', version] as const
+export const ACTIVATION_VERSION_KEY = (id: string, version: number | null) =>
+  ['workflows', id, 'activation-version', version] as const
 export const DEFINITION_KEY = (id: string, version: number | null) =>
   ['workflows', id, 'definition', version] as const
 export const OLDER_KEY = (id: string, before: number | null) =>

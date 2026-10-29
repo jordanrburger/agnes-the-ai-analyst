@@ -1,6 +1,9 @@
 import { AppLink, dateTime, FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { agentSchedulesPath, type ScheduleProposal } from './api'
 
+export const conversationPath = (sessionId: string) =>
+  `/chat?session=${encodeURIComponent(sessionId)}`
+
 export function ProposalNotes({ row }: { row: ScheduleProposal }) {
   if (row.status === 'pending') {
     return (
@@ -50,6 +53,12 @@ export function ProposalFacts({ row }: { row: ScheduleProposal }) {
     facts.push({
       label: row.status === 'declined' ? 'Declined' : 'Decided',
       value: <Timestamp value={row.decided_at} />,
+    })
+  }
+  if (row.session_id) {
+    facts.push({
+      label: 'Conversation',
+      value: <AppLink href={conversationPath(row.session_id)}>Back to the conversation</AppLink>,
     })
   }
   if (row.status === 'created') {

@@ -6,35 +6,26 @@ from src.voice.provider import END_CALL_TOOL
 
 LANGUAGE_NAMES = {"cs": "Czech", "en": "English"}
 DISCLOSURE = {
-    "en": (
-        "Hello, this is {agent}, an AI assistant calling on behalf of {owner}. "
-        "This call is transcribed in writing and the written transcript is kept. I have a few questions for you."
-    ),
-    "cs": (
-        "Dobrý den, tady {agent}, asistent s umělou inteligencí, volám jménem {owner}. "
-        "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Mám pro vás několik otázek."
-    ),
+    "en": ("Hello, this is {agent}, an AI assistant calling on behalf of {owner}. I have a few questions for you."),
+    "cs": ("Dobrý den, tady {agent}, asistent s umělou inteligencí, volám jménem {owner}. Mám pro vás několik otázek."),
 }
 CHECK_DISCLOSURE = {
     "en": {
         "any": (
-            "Hello, this is {agent}, an AI assistant calling on behalf of {owner}. "
-            "This call is transcribed in writing and the written transcript is kept. "
-            "Is now a good time for a short call?"
+            "Hello, this is {agent}, an AI assistant calling on behalf of {owner}. Is now a good time for a short call?"
         ),
     },
     "cs": {
         "female": (
             "Dobrý den, tady {agent}, asistentka s umělou inteligencí. Volám jménem {owner}. "
-            "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Hodí se vám teď krátce mluvit?"
+            "Hodí se vám teď krátce mluvit?"
         ),
         "male": (
             "Dobrý den, tady {agent}, asistent s umělou inteligencí. Volám jménem {owner}. "
-            "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Hodí se vám teď krátce mluvit?"
+            "Hodí se vám teď krátce mluvit?"
         ),
         "neutral": (
-            "Dobrý den, tady {agent}, systém s umělou inteligencí. Volám jménem {owner}. "
-            "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. Hodí se vám teď krátce mluvit?"
+            "Dobrý den, tady {agent}, systém s umělou inteligencí. Volám jménem {owner}. Hodí se vám teď krátce mluvit?"
         ),
     },
 }
@@ -86,14 +77,32 @@ def clean_name(value: str) -> str:
     return " ".join(text.split())[:MAX_NAME_CHARS]
 
 
-def disclosure_text(language: str, agent_name: str, owner_name: str) -> str:
-    return DISCLOSURE[language_of(language)].format(agent=clean_name(agent_name), owner=clean_name(owner_name))
+LEGACY_TRANSCRIPT_SENTENCE = {
+    "en": "This call is transcribed in writing and the written transcript is kept. ",
+    "cs": "Z tohoto hovoru se pořizuje písemný přepis a ten se uchovává. ",
+}
+_PLAIN_TAIL = {"en": "I have a few questions", "cs": "Mám pro vás"}
+_CHECK_TAIL = {"en": "Is now a good time", "cs": "Hodí se vám"}
 
 
-def disclosure_with_check(language: str, gender: str, agent_name: str, owner_name: str) -> str:
+def _with_legacy_sentence(template: str, lang: str, tail: str) -> str:
+    return template.replace(tail, LEGACY_TRANSCRIPT_SENTENCE[lang] + tail, 1)
+
+
+def disclosure_text(language: str, agent_name: str, owner_name: str, *, legacy: bool = False) -> str:
+    lang = language_of(language)
+    template = DISCLOSURE[lang]
+    if legacy:
+        template = _with_legacy_sentence(template, lang, _PLAIN_TAIL[lang])
+    return template.format(agent=clean_name(agent_name), owner=clean_name(owner_name))
+
+
+def disclosure_with_check(language: str, gender: str, agent_name: str, owner_name: str, *, legacy: bool = False) -> str:
     lang = language_of(language)
     variants = CHECK_DISCLOSURE[lang]
     template = variants.get(gender) or variants.get("neutral") or variants["any"]
+    if legacy:
+        template = _with_legacy_sentence(template, lang, _CHECK_TAIL[lang])
     return template.format(agent=clean_name(agent_name), owner=clean_name(owner_name))
 
 

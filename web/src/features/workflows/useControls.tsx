@@ -6,7 +6,8 @@ import { ConfirmAction, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
-import { ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
+import { ACTIVATION_VERSION_KEY, ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
+import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
 import { canResume, pauseReasonText, type WorkflowState } from './present'
 import { CheckFix } from './ReadinessFix'
 import { checksNeedAttention, isBlocking } from './readiness'
@@ -37,7 +38,7 @@ export function changesSummary(changes: WorkflowReadiness['changes']): string | 
   if (changes.against_version == null) return 'Nothing is active yet.'
   if (changes.steps.length === 0 && changes.other.length === 0)
     return 'Same as the active version: no step changes.'
-  return `Compared with active version ${changes.against_version}`
+  return `What changes compared with the active version ${changes.against_version}`
 }
 
 interface ActivationRequest {
@@ -102,6 +103,25 @@ export function useWorkflowControls(
     queryFn: () => client.readiness(id, false, target),
     enabled: activating && id !== '' && target !== null,
   })
+  const targetShown = target !== null && show?.version?.version_number === target
+  const targetFetched = useQuery({
+    queryKey: ACTIVATION_VERSION_KEY(id, target),
+    queryFn: () => client.show(id, target),
+    enabled: activating && id !== '' && target !== null && !targetShown,
+  })
+  const targetDefinition = targetShown
+    ? show?.version?.definition
+    : targetFetched.data?.version?.definition
+  const activeNumber = show?.active_version ?? null
+  const activeShown = activeNumber !== null && show?.version?.version_number === activeNumber
+  const activeFetched = useQuery({
+    queryKey: ACTIVATION_VERSION_KEY(id, activeNumber),
+    queryFn: () => client.show(id, activeNumber),
+    enabled: activating && id !== '' && activeNumber !== null && !activeShown,
+  })
+  const activeDefinition = activeShown
+    ? show?.version?.definition
+    : activeFetched.data?.version?.definition
   const baseline = dialogReadiness.data
     ? (dialogReadiness.data.current_activation_id ?? null)
     : undefined
@@ -279,6 +299,12 @@ export function useWorkflowControls(
         setRechecking(false)
       })
   }
+  const targetPending = !targetShown && targetFetched.isPending
+  const activePending = activeNumber !== null && !activeShown && activeFetched.isPending
+  const consequencesLoading = target !== null && (targetPending || activePending)
+  const consequencesFailed = targetFetched.isError || activeFetched.isError
+  const failedVersion = targetFetched.isError ? target : activeNumber
+  const consequences = activationConsequences(activeNumber, targetDefinition, activeDefinition)
   const noteId = `workflow-activation-note-${id}`
   const dialogs = (
     <>
@@ -287,8 +313,8 @@ export function useWorkflowControls(
         title={`${targetLabel}?`}
         body={
           returning
-            ? 'Newer versions stay saved. Returning records that you, as the owner, allow this earlier version to run with your rights.'
-            : 'Activating records that you, as the owner, allow this version to run with your rights. A new version needs its own activation.'
+            ? 'Newer versions stay saved. This earlier version will run with your rights.'
+            : 'This version will run with your rights. A later version has to be activated again.'
         }
         confirmLabel={targetLabel}
         busyLabel="Activating…"
@@ -360,33 +386,40 @@ export function useWorkflowControls(
             {(changes.steps.length > 0 || changes.other.length > 0) && (
               <ul className="tw:m-0 tw:pl-5">
                 {changes.steps.map((item) => (
-                  <li key={item.name}>{`${item.name}: ${item.change}`}</li>
+                  <li key={item.name}>{stepChangeText(item)}</li>
                 ))}
-                {changes.other.length > 0 && (
-                  <li>{`Other settings changed: ${changes.other.join(', ')}`}</li>
-                )}
+                {changes.other.length > 0 && <li>{otherChangesText(changes.other)}</li>}
               </ul>
             )}
           </div>
         )}
-        <ul className="tw:m-0 tw:pl-5 tw:text-sm">
-          <li>
-            Runs still in progress on the current activation stop; they are refused as replaced.
-          </li>
-          <li>What already happened is not undone.</li>
-          <li>An armed webhook keeps calling and will now start this version.</li>
-          <li>A schedule restarts from now.</li>
-        </ul>
+        {consequencesLoading ? (
+          <p className="tw:m-0 tw:text-sm">Checking what changes…</p>
+        ) : consequencesFailed ? (
+          <p className="tw:m-0 tw:text-sm">{`Could not load version ${failedVersion} to list what changes.`}</p>
+        ) : (
+          consequences.length > 0 && (
+            <ul className="tw:m-0 tw:pl-5 tw:text-sm">
+              {consequences.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )
+        )}
         <FormGroup>
-          <Label htmlFor={noteId}>Why? Everyone who can open this workflow sees this note.</Label>
+          <Label htmlFor={noteId}>Why are you activating it? (required)</Label>
+          <FormGroup.Help>Everyone who can open this workflow sees this note.</FormGroup.Help>
           <Textarea id={noteId} minRows={2} maxRows={5} value={note} onValueChange={setNote} />
           <span className="tw:text-sm">{`${noteChars} / ${NOTE_LIMIT}`}</span>
         </FormGroup>
         {required.length > 0 && (
           <fieldset className="tw:m-0 tw:flex tw:flex-col tw:gap-2 tw:border-0 tw:p-0">
             <legend className="tw:mb-1 tw:text-sm tw:font-semibold">
-              Acknowledge where information goes
+              Where data goes (required)
             </legend>
+            <FormGroup.Help>
+              Tick each item to confirm. Activate stays off until all are ticked.
+            </FormGroup.Help>
             {required.map((pair) => (
               <Checkbox
                 key={pair.pair_id}

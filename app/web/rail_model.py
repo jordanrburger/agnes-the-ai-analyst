@@ -40,6 +40,9 @@ CAPABILITIES: tuple[str, ...] = (
     "named_browse_destinations",
     "rail_library_bands",
     "can_workflows",
+    "can_agent_conversations",
+    "can_agent_topics",
+    "can_chat_channels",
 )
 
 
