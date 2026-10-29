@@ -22,7 +22,7 @@ MACRO = ROOT / "app/web/templates/macros/_catalog_card.html"
 JS = ROOT / "app/web/static/js/kind_glyph.js"
 ROUTER = ROOT / "app/web/router.py"
 SKILLS = ROOT / "app/web/templates/skills.html"
-DETAIL = ROOT / "app/web/templates/marketplace_item_detail.html"
+DETAIL = ROOT / "web/src/features/marketplace-detail/page.tsx"
 
 # The sheet (folded corner) and the face inside it — the two strokes that make
 # the drawing a template rather than either of its parents ('doc', 'agent').
@@ -67,5 +67,4 @@ def test_the_builder_type_card_and_the_detail_hero_agree():
     skills = SKILLS.read_text(encoding="utf-8")
     assert re.search(rf"^    agent: '<svg[^\n]*{re.escape(SHEET)}[^\n]*{re.escape(FACE)}", skills, re.MULTILINE)
     detail = DETAIL.read_text(encoding="utf-8")
-    assert "glyph=('agent_template' if kind == 'agent' else None)" in detail
-    assert "type_label=('Agent template' if kind == 'agent' else kind|capitalize)" in detail
+    assert "view.kind === 'agent' ? 'agent_template'" in detail
