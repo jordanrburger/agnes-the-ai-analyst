@@ -71,9 +71,7 @@ def test_a_planned_action_over_the_cap_keeps_its_size_in_bytes_and_the_full_hash
 
 
 def _call(monkeypatch, mode):
-    contract = SimpleNamespace(
-        name="slack.post_message", effect="write", retry="once", fingerprint=lambda: "f"
-    )
+    contract = SimpleNamespace(name="slack.post_message", effect="write", retry="once", fingerprint=lambda: "f")
     monkeypatch.setattr(contract_registry, "get_contract", lambda tool: contract)
     walk, repo = _walk()
     walk.run["mode"] = mode
@@ -82,20 +80,23 @@ def _call(monkeypatch, mode):
     walk.co.registry = SimpleNamespace(action_executor=lambda name: _Executor())
     _Executor.plan = lambda self, sctx: _plan("hello")
     dispatched = []
+    simulated = []
+    real_simulate = Walk.simulate
+    monkeypatch.setattr(Walk, "simulate", lambda self, *a, **k: simulated.append(1) or real_simulate(self, *a, **k))
     monkeypatch.setattr(Walk, "context", lambda self, *a, **k: None)
     monkeypatch.setattr(Walk, "dispatch", lambda self, *a, **k: dispatched.append(1) or S.DONE)
     sr = {"id": "s1", "step_path": "notify"}
     walk.do_call("notify", {"call": "slack.post_message"}, Ctx(), sr, SimpleNamespace(steps={}))
-    return repo.finished, dispatched
+    return repo.finished, dispatched, simulated
 
 
 def test_a_test_run_call_stores_the_plan_and_never_dispatches(monkeypatch):
-    finished, dispatched = _call(monkeypatch, "test")
-    assert dispatched == []
+    finished, dispatched, simulated = _call(monkeypatch, "test")
+    assert dispatched == [] and simulated == [1]
     assert "planned" in finished[0][1]
 
 
 def test_a_live_run_call_dispatches_and_stores_no_planned_action(monkeypatch):
-    finished, dispatched = _call(monkeypatch, "live")
-    assert dispatched == [1]
-    assert not any("planned" in (decision or {}) for _, decision, _ in finished)
+    finished, dispatched, simulated = _call(monkeypatch, "live")
+    assert dispatched == [1] and simulated == []
+    assert finished == []
