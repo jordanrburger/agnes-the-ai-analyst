@@ -1,7 +1,8 @@
 {
   "apply": [
     "0430_workflow_replay",
-    "0431_source_modified_at"
+    "0431_source_modified_at",
+    "0432_table_retirement"
   ],
-  "stamp": "0432_issue_triage"
+  "stamp": "0433_issue_triage"
 }

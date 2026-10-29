@@ -1,7 +1,7 @@
 """Issue triage: a responder and triage state per issue report, the assignment history, the rubric
 
-Revision ID: 0432_issue_triage
-Revises: 0431_source_modified_at
+Revision ID: 0433_issue_triage
+Revises: 0432_table_retirement
 Create Date: 2026-10-28
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0432_issue_triage"
-down_revision: str | Sequence[str] | None = "0431_source_modified_at"
+revision: str = "0433_issue_triage"
+down_revision: str | Sequence[str] | None = "0432_table_retirement"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
