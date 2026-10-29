@@ -767,11 +767,13 @@ within about 5 minutes:
 - the connection's notification subscriptions are deleted and created again
   with permission changes included; a notification that arrives in those
   seconds is picked up by the 5-minute check. A connection that has no
-  subscriptions yet gets none from the switch: create its webhook secret
-  (`agnes admin sharepoint webhook-secret rotate <connection-id>`) and then its
-  subscriptions (`POST /api/admin/sharepoint/connections/<connection-id>/subscriptions/ensure`)
-  before or right after the switch, or its permission changes
-  arrive only through the 5-minute check;
+  subscriptions yet gets its webhook secret and its subscriptions from the same
+  5-minute check, as long as the SharePoint receiver is on and the instance has
+  a public HTTPS URL; without them a warning is logged and the next check
+  tries again, and permission changes arrive only through the 5-minute check
+  meanwhile. A connection whose secret an admin deleted
+  (`agnes admin sharepoint webhook-secret delete <connection-id>`) is left
+  alone until a new secret is rotated in;
 - the connection's webhook secret moves into the vault; rotating it
   afterwards no longer shows the new value.
 
