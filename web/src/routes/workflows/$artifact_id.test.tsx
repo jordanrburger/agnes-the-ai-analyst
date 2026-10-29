@@ -854,7 +854,12 @@ describe('Workflow detail', () => {
   it('heads the readiness tab by the readiness state', async () => {
     renderAt(`${PAGE}?tab=readiness`, {
       [`GET /api/workflows/${WF_ID}/readiness`]: () =>
-        json({ ...READINESS_RED, readiness_state: 'active_ok', to_confirm_count: 0, blocking_count: 0 }),
+        json({
+          ...READINESS_RED,
+          readiness_state: 'active_ok',
+          to_confirm_count: 0,
+          blocking_count: 0,
+        }),
     })
     expect(await screen.findByText('Active')).toBeInTheDocument()
     expect(screen.queryByText('Ready to activate')).toBeNull()
