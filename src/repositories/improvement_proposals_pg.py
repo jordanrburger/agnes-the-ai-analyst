@@ -188,6 +188,17 @@ def _promotion_live(conn: Connection, item: dict[str, Any]) -> bool:
     return row is not None and row.withdrawn_at is None
 
 
+def _lock_live_promotions(conn: Connection, evidence: Sequence[dict]) -> None:
+    promoted = {
+        (str(item.get("source") or ""), str(item.get("thread_id") or "")): item
+        for item in evidence
+        if item.get("evidence_kind") == EVIDENCE_KIND_PROMOTION and item.get("withdrawn_at") is None
+    }
+    for key in sorted(promoted):
+        if not _promotion_live(conn, promoted[key]):
+            raise ValueError(PROMOTION_WITHDRAWN)
+
+
 def statement_fingerprint(text: Any) -> str:
     return hashlib.sha256(normalise_statement(text).encode()).hexdigest()[:16]
 
@@ -230,8 +241,6 @@ class ImprovementProposalsPgRepository:
             kind = item.get("evidence_kind")
             if kind not in EVIDENCE_KINDS:
                 raise ValueError(f"unknown_evidence_kind:{kind}")
-            if kind == EVIDENCE_KIND_PROMOTION and item.get("withdrawn_at") is None and not _promotion_live(conn, item):
-                raise ValueError(PROMOTION_WITHDRAWN)
             values = {field: item.get(field) for field in _EVIDENCE_FIELDS}
             values["statement"] = values["statement"] or ""
             values["evidence_quote"] = values["evidence_quote"] or ""
@@ -295,6 +304,7 @@ class ImprovementProposalsPgRepository:
         payload = {**payload, "scope": str(payload.get("scope") or ALL)}
         proposal_id = _proposal_id()
         with self._conn(conn) as c:
+            _lock_live_promotions(c, evidence)
             c.execute(
                 sa.insert(self._proposals).values(
                     id=proposal_id,
@@ -314,10 +324,7 @@ class ImprovementProposalsPgRepository:
 
     def add_evidence(self, proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
         with self._conn(conn) as c:
-            for item in evidence:
-                promoted = item.get("evidence_kind") == EVIDENCE_KIND_PROMOTION and item.get("withdrawn_at") is None
-                if promoted and not _promotion_live(c, item):
-                    raise ValueError(PROMOTION_WITHDRAWN)
+            _lock_live_promotions(c, evidence)
             proposal = self.lock(proposal_id, conn=c)
             if proposal is None or proposal["status"] not in OPEN_STATUSES:
                 raise ValueError("proposal_not_open")
@@ -660,6 +667,7 @@ class ImprovementProposalsPgRepository:
 
     def record_reteaching(self, proposal_id: str, evidence: dict[str, Any], *, reopen_at: int) -> int | None:
         with self._engine.begin() as conn:
+            _lock_live_promotions(conn, [evidence])
             proposal = self.lock(proposal_id, conn=conn)
             if proposal is None or proposal["status"] != STATUS_REJECTED or proposal["decided_at"] is None:
                 return None

@@ -222,6 +222,69 @@ def test_a_withdrawn_suggestion_leaves_review_even_when_the_pipeline_holds_it(wo
     assert _status("claimed", U1) == "withdrawn"
 
 
+def test_withdrawing_while_the_pipeline_attaches_evidence_waits_instead_of_deadlocking(world):
+    import threading
+    import time
+
+    from sqlalchemy.exc import DBAPIError
+
+    from src.corporate_memory.improvement_agent import _evidence
+    from src.corporate_memory.scope_moves import ScopeMoveRefused, withdraw
+    from src.db_pg import get_engine
+    from src.repositories import improvement_proposals_repo, memory_signals_repo
+
+    proposals = improvement_proposals_repo()
+    payload = {
+        "title": "revenue",
+        "statement": STATEMENT,
+        "entities": [],
+        "scope": "all",
+        "domain_ids": ["md_finance"],
+        "conflict_item_ids": [],
+    }
+    _note("raced", "user:u1", written_by="u1")
+    _promote("raced", "u1", U1)
+    [signal] = memory_signals_repo().claim_direct(limit=10, lease_seconds=60, max_attempts=3)
+    held = proposals.create(
+        action="create", subject="revenue", payload=payload, evidence=[_evidence(signal)], status="verified"
+    )
+    attached = {**_evidence(signal), "statement": "Revenue is recognised when invoiced."}
+
+    engine = get_engine()
+    outcome: dict = {}
+
+    def owner_withdraws() -> None:
+        try:
+            outcome["withdrawn"] = withdraw("raced", reader=U1)
+        except (DBAPIError, ScopeMoveRefused) as exc:
+            outcome["error"] = exc
+
+    with engine.begin() as pipeline:
+        pid = pipeline.execute(sa.text("select pg_backend_pid()")).scalar()
+        pipeline.execute(sa.text("set local lock_timeout = '10s'"))
+        pipeline.execute(sa.text("select id from memory_signals where id = :id for update"), {"id": signal["id"]})
+        owner = threading.Thread(target=owner_withdraws)
+        owner.start()
+        blocked = 0
+        with engine.connect() as probe:
+            for _ in range(200):
+                blocked = probe.execute(
+                    sa.text("select count(*) from pg_locks where not granted and :pid = any(pg_blocking_pids(pid))"),
+                    {"pid": pid},
+                ).scalar()
+                if blocked:
+                    break
+                time.sleep(0.05)
+            assert blocked
+        proposals.add_evidence(held["id"], [attached], conn=pipeline)
+    owner.join(timeout=30)
+
+    assert "error" not in outcome, outcome.get("error")
+    assert outcome["withdrawn"] is True
+    closed = proposals.get(held["id"], reader=MemoryReader.organisation())
+    assert (closed["status"], closed["policy_decision"]) == ("rejected", "withdrawn")
+
+
 def test_erasing_a_note_withdraws_its_suggestion_and_a_decided_one_cannot_be_withdrawn(world, monkeypatch):
     from src.corporate_memory import promotion
     from src.corporate_memory.improvement_agent import _evidence

@@ -146,14 +146,11 @@ def _close_unsupported(proposal_ids: Sequence[str], conn: Any) -> None:
 def _retract(thread_id: str, signal_id: str | None, conn: Any) -> list[str]:
     from src.repositories import improvement_proposals_repo, memory_signals_repo
 
-    signals = memory_signals_repo()
-    if signal_id is not None:
-        signals.lock_signal(signal_id, conn=conn)
     touched = improvement_proposals_repo().withdraw_evidence_rows(
         source=PROMOTION_SOURCE, thread_id=thread_id, conn=conn
     )
     if signal_id is not None:
-        signals.withdraw_signal(signal_id, conn=conn)
+        memory_signals_repo().withdraw_signal(signal_id, conn=conn)
     return touched
 
 
@@ -162,7 +159,7 @@ def _decided(holders: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def withdraw(note: Mapping[str, Any], *, reader: MemoryReader) -> None:
-    from src.repositories import memory_item_links_repo, memory_items_repo
+    from src.repositories import memory_item_links_repo, memory_items_repo, memory_signals_repo
 
     settle_promotions_quietly()
     links = memory_item_links_repo()
@@ -173,6 +170,7 @@ def withdraw(note: Mapping[str, Any], *, reader: MemoryReader) -> None:
                 latest = links.latest_for_items([str(note["id"])], reader=reader).get(str(note["id"]))
                 settled = latest is not None and latest["status"] in (STATUS_APPLIED, STATUS_NOT_APPLIED)
                 raise ScopeMoveRefused(409, PROMOTION_SETTLED if settled else PROMOTION_NOT_SUBMITTED)
+            memory_signals_repo().lock_signal(str(link["signal_id"]), conn=conn)
             if _decided(links.lock_holders(str(link["id"]), conn=conn)):
                 raise ScopeMoveRefused(409, PROMOTION_SETTLED)
             touched = _retract(promotion_thread(str(link["id"])), str(link["signal_id"]), conn)
@@ -184,10 +182,13 @@ def withdraw(note: Mapping[str, Any], *, reader: MemoryReader) -> None:
 
 
 def retract_undecided(note_ids: Sequence[str], conn: Any) -> None:
-    from src.repositories import memory_item_links_repo
+    from src.repositories import memory_item_links_repo, memory_signals_repo
 
     links = memory_item_links_repo()
-    for link in links.lock_submitted_for(note_ids, conn=conn):
+    submitted = links.lock_submitted_for(note_ids, conn=conn)
+    for link in submitted:
+        memory_signals_repo().lock_signal(str(link["signal_id"]), conn=conn)
+    for link in submitted:
         if _decided(links.lock_holders(str(link["id"]), conn=conn)):
             continue
         touched = _retract(promotion_thread(str(link["id"])), str(link["signal_id"]), conn)
