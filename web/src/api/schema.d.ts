@@ -69412,6 +69412,11 @@ export interface components {
             conversation_start?: string | null;
             /** Distance */
             distance?: number | null;
+            /**
+             * Is Medoid
+             * @default false
+             */
+            is_medoid: boolean;
             /** Source */
             source: string;
             /** Task Label */
