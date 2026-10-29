@@ -21,6 +21,7 @@ from src.corporate_memory.conflict_owner import (
 )
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
+    MAX_STATEMENT_CHARS,
     Decision,
     decide_signal,
     fallback_decision,
@@ -69,7 +70,7 @@ from src.repositories.improvement_proposals_pg import (
     normalise_statement,
 )
 from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
-from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_EXPLICIT_CAPTURE
 from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
@@ -340,6 +341,28 @@ class _Run:
         else:
             self.stats["held_findings"] += 1
 
+    def _in_owner_words(self, decision: Decision, signal: dict) -> Decision:
+        if signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+            return decision
+        statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
+        author = authored_by(signal, statement)
+        if author is None or decision.fallback or decision.action != RESOLVE_CONFLICT:
+            return decision
+        if decision.statement_kind != STATEMENT_RULE:
+            return decision
+        candidate = {
+            "action": decision.action,
+            "target_id": decision.target_id,
+            "target_kind": _target_kind(signal),
+            "payload": {
+                "domain_ids": _domain_ids(decision, signal),
+                "audience_hint": signal.get("audience_hint"),
+                "scope": _proposed_scope(decision),
+                "conflict_item_ids": list(decision.conflict_item_ids),
+            },
+        }
+        return replace(decision, statement=statement) if could_settle(author["user_id"], candidate) else decision
+
     def _withholds_owner_path(self, proposal_id: str, signal: dict) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         if not is_conflict(proposal):
@@ -434,7 +457,7 @@ class _Run:
                 return candidate.id
             if new_users is not None:
                 reopen = self._reopening(candidate.id, new_users, deliberate)
-        decision = self._decide(signal, _with_reported_item(ranked, signal, self.index))
+        decision = self._in_owner_words(self._decide(signal, _with_reported_item(ranked, signal, self.index)), signal)
         if decision.statement_kind == STATEMENT_FINDING:
             self._write_unless_finding(decision, signal, reopen)
         elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
