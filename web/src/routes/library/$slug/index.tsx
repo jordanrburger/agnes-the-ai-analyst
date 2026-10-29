@@ -193,7 +193,7 @@ function CollectionRoute() {
           onDelete: () => setDeleting(true),
         })
       }
-      wide
+      stickyAside
       loading="Loading collection…"
       failed={<StateView state="failed" message="Failed to load this collection." />}
       notFound={<StateView state="not_found" message="This collection no longer exists." />}

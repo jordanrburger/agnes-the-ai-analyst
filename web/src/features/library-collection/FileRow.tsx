@@ -74,10 +74,8 @@ export const FileRow = ({
       }
       note={file.reason ?? undefined}
       trailing={
-        <StatusMark tone={statusTone(file.processing_status)} label={statusWord(file.processing_status)} />
-      }
-      action={
         <>
+          <StatusMark tone={statusTone(file.processing_status)} label={statusWord(file.processing_status)} />
           {file.download_href && (
             <IconButton label={`Download ${file.filename}`} variant="invisible" asChild>
               <AppLink href={file.download_href} download={file.filename}>
