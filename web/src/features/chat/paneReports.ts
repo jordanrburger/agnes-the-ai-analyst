@@ -26,14 +26,24 @@ export const shownSession = (input: ShownSessionInput): ShownSession | null => {
   return { sessionId: input.chatId, pinned: input.readOnly || earlier }
 }
 
+const PAINT_FALLBACK_MS = 250
+
 const afterNextPaint = (run: () => void) => {
+  let done = false
+  const once = () => {
+    if (done) return
+    done = true
+    run()
+  }
   let timer = 0
   const frame = window.requestAnimationFrame(() => {
-    timer = window.setTimeout(run, 0)
+    timer = window.setTimeout(once, 0)
   })
+  const fallback = window.setTimeout(once, PAINT_FALLBACK_MS)
   return () => {
     window.cancelAnimationFrame(frame)
     window.clearTimeout(timer)
+    window.clearTimeout(fallback)
   }
 }
 
