@@ -3154,6 +3154,7 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return None
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/skills", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/skills", response_class=HTMLResponse)
 async def skills_page(
     request: Request,
