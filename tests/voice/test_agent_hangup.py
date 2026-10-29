@@ -29,6 +29,8 @@ class VirtualClock:
             await self.real_sleep(0)
 
     async def advance(self, seconds):
+        for _ in range(8):
+            await self.real_sleep(0)
         self.now += seconds
         for _ in range(8):
             await self.real_sleep(0)
