@@ -44,7 +44,7 @@ def test_library_detail_shows_needs_review_reason(seeded_app, tmp_path):
         detail={"reason": "extraction produced empty table"},
     )
 
-    r = seeded_app["client"].get("/library/needs-review-ui", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/needs-review-ui", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "needs_review" in r.text
     assert "extraction produced empty table" in r.text
@@ -65,7 +65,7 @@ def test_library_detail_shows_rejected_reason(seeded_app, tmp_path):
         detail={"reason": "unsupported or corrupt file"},
     )
 
-    r = seeded_app["client"].get("/library/rejected-ui", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/rejected-ui", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "rejected" in r.text
     assert "unsupported or corrupt file" in r.text
@@ -86,7 +86,7 @@ def test_library_detail_admin_sees_reingest_button(seeded_app, tmp_path):
         detail={"reason": "extraction produced empty table"},
     )
 
-    r = seeded_app["client"].get("/library/reingest-ui", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/reingest-ui", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "data-reingest" in r.text
 
@@ -118,7 +118,7 @@ def test_owner_is_offered_edit_and_delete(seeded_app, tmp_path):
     corpus_id = _new_corpus("owner-manages")
     _add_file(corpus_id, "a.csv", "csv", str(doc))
 
-    r = seeded_app["client"].get("/library/owner-manages", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/owner-manages", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     # `aria-controls="lib-edit"` / `data-…>` / `data-delete-file="` are markup
     # only a rendered control carries — the JS selectors are `[data-…]`.
@@ -143,7 +143,7 @@ def test_the_legacy_theme_offers_the_same_actions_in_the_hero_menu(seeded_app, t
 
     assert get_instance_theme() == "blue", "precondition: the legacy chrome is what we are rendering"
 
-    r = seeded_app["client"].get("/library/legacy-manages", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/legacy-manages", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "data-delete-collection>" in r.text
     assert 'aria-controls="lib-edit"' in r.text
@@ -159,7 +159,7 @@ def test_a_reader_with_only_a_grant_is_offered_neither(seeded_app, tmp_path):
     _add_file(corpus_id, "b.csv", "csv", str(doc))
     _seed_grant(corpus_id, "analyst1")
 
-    r = seeded_app["client"].get("/library/reader-cannot-manage", headers=_auth(seeded_app["analyst_token"]))
+    r = seeded_app["client"].get("/_legacy/library/reader-cannot-manage", headers=_auth(seeded_app["analyst_token"]))
     assert r.status_code == 200, r.text
     assert 'aria-controls="lib-edit"' not in r.text
     assert "data-delete-collection>" not in r.text
@@ -183,7 +183,7 @@ def test_a_source_managed_collection_offers_no_editor(seeded_app, tmp_path):
         config={"scopes": [{"source_scope_id": "site,a,b", "collection_id": corpus_id}]},
     )
 
-    r = seeded_app["client"].get("/library/source-managed-ui", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/source-managed-ui", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert 'aria-controls="lib-edit"' not in r.text
     assert 'id="lib-edit-form"' not in r.text
@@ -219,7 +219,7 @@ def test_source_managed_collection_acl_snapshot_degrades_clean_on_duckdb(seeded_
         },
     )
 
-    r = seeded_app["client"].get("/library/source-managed-acl-ui", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/source-managed-acl-ui", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "In SharePoint, this folder is visible to" not in r.text
 
@@ -289,7 +289,7 @@ def test_a_split_collection_page_names_every_sibling_part(seeded_app, tmp_path):
             },
         )
 
-    r = seeded_app["client"].get("/library/split-shared-ui", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/split-shared-ui", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     assert "SharePoint · Corp (2 parts) · Clients/Acme, Clients/Beta" in r.text
 
@@ -310,7 +310,7 @@ def test_library_pages_still_render_when_the_connections_table_is_unreadable(see
 
     monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _BrokenRepo())
     headers = _auth(seeded_app["admin_token"])
-    page = seeded_app["client"].get("/library/unreadable-conns-ui", headers=headers)
+    page = seeded_app["client"].get("/_legacy/library/unreadable-conns-ui", headers=headers)
     assert page.status_code == 200, page.text
     assert "SharePoint ·" not in page.text
     file_page = seeded_app["client"].get(f"/library/unreadable-conns-ui/f/{file_id}", headers=headers)

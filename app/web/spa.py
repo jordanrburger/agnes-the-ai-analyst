@@ -741,6 +741,23 @@ def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
     return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
 
 
+def _collection_readable(slug: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.auth.read_scope import read_scope_for_request
+    from app.web.router import readable_collection_by_slug
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            readable_collection_by_slug(slug, user, conn, read_scope_for_request(user))
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
 def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -> bool:
     from contextlib import contextmanager
 
@@ -1227,6 +1244,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
+    "collection_by_slug": EntityLookup(exists=_collection_readable, not_found="collection_not_found"),
     "collection_file": EntityLookup(
         exists=lambda value, user: False,
         not_found="file_not_found",
