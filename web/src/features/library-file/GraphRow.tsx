@@ -1,6 +1,5 @@
-import { AlertTriangle } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
-import { AppLink, ListRow } from '../../patterns'
+import { AppLink, ListRow, StatusMark } from '../../patterns'
 import type { FileGraphNode, FileGraphQuote } from './types'
 
 const quoteLabel = (quotes: FileGraphQuote[]) =>
@@ -32,13 +31,13 @@ export const GraphRow = ({ title, sub, quotes, node }: GraphRowProps) => {
       {row}
       {open &&
         quotes.map((q, i) => (
-          <blockquote key={i} className="tw:my-1 tw:ml-4 tw:text-sm tw:text-muted-foreground">
+          <blockquote key={i} className="tw:my-1 tw:pl-5 tw:text-sm tw:text-muted-foreground">
             {q.quote}
           </blockquote>
         ))}
       {node?.disagreements.map((a) => (
         <p key={a.label} className="tw:m-0 tw:flex tw:gap-1 tw:text-xs tw:text-muted-foreground">
-          <AlertTriangle aria-hidden size={12} />
+          <StatusMark tone="needs-you" bare />
           <span>
             {a.label} differs elsewhere:{' '}
             {a.elsewhere.map((other, i) => (
