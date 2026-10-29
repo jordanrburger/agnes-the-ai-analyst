@@ -80,3 +80,7 @@ def format_group_name(source_name: str, index: int, n: int) -> str:
 #: SUBSCRIPTION_SERVER_WRITTEN_CONFIG_KEYS`` already are, for the same
 #: reason (see that endpoint's own comment for the full explanation).
 SPLIT_SERVER_WRITTEN_CONFIG_KEYS = ("split",)
+
+
+def bulk_scope_id(drive_id: str, path: str, item_id: str) -> str:
+    return item_id if any(path.split("/")) else drive_id

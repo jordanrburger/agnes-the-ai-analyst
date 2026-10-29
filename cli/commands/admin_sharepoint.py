@@ -607,7 +607,9 @@ def scope_bulk_add(
         help='JSON file: a list of folder paths, or {"paths": [...]}. Combined with any --path.',
     ),
     path: List[str] = typer.Option(
-        [], "--path", help="One folder path to add, admin-typed (e.g. 'Folder A/Sub') — repeatable"
+        [],
+        "--path",
+        help="One folder path to add, admin-typed (e.g. 'Folder A/Sub'; '/' adds the whole library) — repeatable",
     ),
     drive_id: Optional[str] = typer.Option(
         None,

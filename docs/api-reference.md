@@ -2410,7 +2410,8 @@ call: the fast path for splitting one large SharePoint site across several
 connections, each with its own crawl and facts jobs, so they run in
 parallel. Body `{"paths": [...], "drive_id"?}`; each path is resolved to a
 Graph drive item (`/drives/{drive_id}/root:/{path}`) and written as a scope
-with the same defaults a single manual confirm gets
+(the path `/` adds the whole library: a drive scope whose `source_scope_id` is the
+`drive_id`) with the same defaults a single manual confirm gets
 (`access_mode="manual"`, `include_excluded_subtrees=false` — #2032's
 round-trip contract). `drive_id` is required unless the connection already
 has a scope with one set (reused from the first match) — `400
