@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { flashToast, toast } from '../../patterns/toast'
 import { agentBuilderApi } from './api'
+import { toolsetKey } from './useIngredients'
 import {
   NEW_AGENT_ID,
   displayName,
@@ -26,6 +27,12 @@ export interface BuilderSearch {
   template?: string
   section?: string
   focus?: string
+  schedule?: string
+  newSchedule?: boolean
+}
+
+export interface BuilderOptions {
+  onCreated?: (created: BuilderAgent) => Promise<unknown>
 }
 
 export type BuilderLoad =
@@ -47,7 +54,11 @@ function refusedName(context: PageContext | undefined) {
     context?.knowledge.find((source) => source.id === id)?.name ?? ''
 }
 
-export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
+export function useAgentBuilder(
+  api: ApiClient,
+  search: BuilderSearch,
+  { onCreated }: BuilderOptions = {},
+) {
   const client = useMemo(() => agentBuilderApi(api), [api])
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -153,6 +164,9 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
         )
         setBaseline(sent)
         toast.success(draft.status === 'ready' ? 'Saved and marked ready.' : 'Saved as a draft.')
+        return Promise.resolve(onCreated?.(created)).then(() => created)
+      })
+      .then((created) => {
         setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
         return created
       })
@@ -181,6 +195,7 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
         setBaseline(sent)
         document.dispatchEvent(new CustomEvent('agnes:agent-looks-stale'))
         void refresh()
+        void queryClient.invalidateQueries({ queryKey: toolsetKey(draft.id) })
         if (!quiet) toast.success(savedToastText(row.data ?? undefined))
         return updated
       })
@@ -215,6 +230,13 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
       })
       .catch((failure: unknown) => toast.error(`Could not delete the agent: ${failText(failure)}`))
       .finally(() => setDeleting(false))
+  }
+
+  const adoptInstructions = (text: string) => {
+    if (!agent) return
+    const restored = { ...agent, instructions: text }
+    setAgent(restored)
+    setBaseline(snapshot(restored))
   }
 
   const deleteBody = (() => {
@@ -253,6 +275,7 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     toggleStatus,
     remove,
     refreshSharing: refresh,
+    adoptInstructions,
     exit: exitAddress(openId),
   }
 }

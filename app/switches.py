@@ -446,7 +446,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
-            "a calendar card) and its rail item above New chat. Off: /dashboard keeps "
+            "a calendar card) and its rail item. On, the sidebar also leads with one 'Ask or "
+            "search' field in place of New chat and Search (⌘K and ⇧⌘O open it), groups its rows "
+            "and moves Wallet into the account menu. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
         ),
     ),
@@ -635,6 +637,27 @@ SWITCHES: tuple[Switch, ...] = (
             "Requires corporate memory, session "
             "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
             "proposed; notes already saved stay."
+        ),
+    ),
+    Switch(
+        name="personal_notes_sensitive_screen",
+        purpose="rollout",
+        issue=4846,
+        introduced="2026-10-29",
+        config_keys=("features", "personal_notes_sensitive_screen"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admins can screen the notes personal capture saved automatically before a given time for sensitive "
+            "topics (`agnes admin memory notes screen`): the term screens personal capture uses now are counted, "
+            "and only when asked a model labels each note with one category. The answer is counts by category "
+            "and by owner, never a note's text. With --archive the notes the model labelled sensitive are taken "
+            "out of use, each owner is told once and can restore them. Requires a Postgres-backed instance. Off: "
+            "the command is refused."
         ),
     ),
     Switch(

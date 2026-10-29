@@ -1,38 +1,19 @@
 {
   "path": "/skills",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Builder",
     "chrome": "app",
     "admin": false,
-    "redirect": "skill_builder"
+    "redirect": "skill_builder",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
     "seed": "skill-builder"
-  },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/skills.html",
-        "app/web/static/css/builder.css",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/markdown.css",
-        "app/web/static/js/components/builder_preview.js",
-        "app/web/static/js/components/builder_shell.js",
-        "app/web/static/js/components/ds_dropdown.js",
-        "app/web/static/js/components/markdown_safe.js"
-      ],
-      "react": [
-        "web/src/routes/skills.tsx",
-        "web/src/features/skill-builder/"
-      ]
-    },
-    "shared": []
   }
 }

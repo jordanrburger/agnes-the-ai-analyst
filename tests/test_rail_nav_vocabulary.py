@@ -30,7 +30,7 @@ import pytest
 
 ITEMS = (
     ("Marketplace", "/library?scope=available", "nav-marketplace"),
-    ("Data Packages", "/library?section=data_package", "nav-data-packages"),
+    ("Data packages", "/library?section=data_package", "nav-data-packages"),
     ("Memory", "/library?section=memory_domain", "nav-memory"),
 )
 

@@ -114,7 +114,6 @@ GET /api/sync/table-subscriptions
 GET /api/v1/agent-runs/attention
 GET /api/v1/agents
 GET /api/v1/agents/{agent_id}
-GET /api/v1/agents/{slug}/schedules
 GET /api/v1/agents/{slug}/usage
 GET /api/v1/agents/{slug}/webhooks
 GET /api/v1/jobs/{job_id}
@@ -264,7 +263,6 @@ POST /api/v1/agents/run-due
 POST /api/v1/agents/{agent_id}/tokens
 POST /api/v1/agents/{slug}/delegate
 POST /api/v1/agents/{slug}/responses
-POST /api/v1/agents/{slug}/schedules
 POST /api/v1/agents/{slug}/sessions
 POST /api/v1/agents/{slug}/webhooks
 POST /api/v1/sessions/{session_id}/approvals/{request_id}

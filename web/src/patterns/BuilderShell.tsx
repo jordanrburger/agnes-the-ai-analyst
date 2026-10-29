@@ -38,6 +38,7 @@ interface BuilderShellBase {
   config: ReactNode
   configLabel: string
   configHint?: string
+  configAside?: ReactNode
   dirty?: boolean
   leave?: LeaveCopy
   tabParam?: string
@@ -173,6 +174,7 @@ function Conversation({
 export interface BuilderSectionProps {
   number: number
   title: string
+  note?: string
   summary?: ReactNode
   defaultOpen?: boolean
   open?: boolean
@@ -184,6 +186,7 @@ export interface BuilderSectionProps {
 export function BuilderSection({
   number,
   title,
+  note,
   summary,
   defaultOpen = true,
   open: controlled,
@@ -201,10 +204,11 @@ export function BuilderSection({
     <Collapsible open={open} onOpenChange={setOpen} className="builder-section">
       <div className="builder-section__head">
         <Collapsible.Trigger className="builder-section__toggle">
-          <span className="builder-section__number" aria-hidden>
-            {number}
-          </span>
-          <h3>{title}</h3>
+          <span className="builder-section__number">{number}</span>
+          <h3>
+            {title}
+            {note && <span className="builder-section__note"> {note}</span>}
+          </h3>
           {summary && <span className="builder-section__summary">{summary}</span>}
           <ChevronRight className="builder-section__chevron" aria-hidden />
         </Collapsible.Trigger>
@@ -381,7 +385,17 @@ function Pane({
 }
 
 export function BuilderShell(props: BuilderShellProps) {
-  const { header, config, configLabel, configHint, dirty = false, leave, tabParam, blocked } = props
+  const {
+    header,
+    config,
+    configLabel,
+    configHint,
+    configAside,
+    dirty = false,
+    leave,
+    tabParam,
+    blocked,
+  } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
   if (blocked)
     return (
@@ -416,7 +430,7 @@ export function BuilderShell(props: BuilderShellProps) {
     <Pane
       label={configLabel}
       hint={configHint}
-      progress={props.conversation && <Progress conversation={props.conversation} />}
+      progress={props.conversation ? <Progress conversation={props.conversation} /> : configAside}
     >
       {config}
     </Pane>

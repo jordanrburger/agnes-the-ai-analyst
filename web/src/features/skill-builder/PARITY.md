@@ -187,7 +187,7 @@ with the reason.
 
 ## Flip
 
-- [ ] `spa: true`, `/_legacy/skills` twin and audit posture row
-- [ ] Server tests re-pointed at `/_legacy/skills`, shell test added
-- [ ] Structural parity, a11y and role parity gates green; Playwright gate spec
-- [ ] Template, handler and page-only assets deleted (D57)
+- [x] `spa: true` — `legacy: false`: the twin is deleted in the flip PR (D57), so no `/_legacy/skills` route or mirror record remains
+- [x] Server tests: the template-grep tests are deleted (their behavior is the React head's, covered by the vitest suites and this checklist); API tests kept; `tests/test_skills_builder_page.py` covers the shell, the `?type=agent` redirect and sign-in; the slot and cap mirrors point at `model.ts` and `conversation.ts`
+- [x] Gates: a11y, layout and parity selftest green on `/skills`; Playwright flow spec `web/gates/skill-builder.spec.ts`; structural parity does not apply once the twin is gone
+- [x] `skills.html`, its handler and the router helpers only it used are deleted (D57); `builder_shell.js`, `builder_preview.js` and `builder.css` stay for `/agents`
