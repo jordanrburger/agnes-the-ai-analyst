@@ -870,9 +870,8 @@ def test_what_changes_while_a_call_waits_for_a_worker_stops_the_call_inside_the_
         )
 
     monkeypatch.setattr(connected._Base, "authorize", decide)
-    monkeypatch.setattr(
-        A, "approver_problem", lambda c, i: "the approver agent is paused" if change == "approver" else None
-    )
+    if change == "approver":
+        monkeypatch.setattr(A, "approver_problem", lambda c, i, p=None: "the approver agent is paused")
     monkeypatch.setattr(
         A,
         "pin_problem",
