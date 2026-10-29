@@ -1,3 +1,4 @@
+import { sharingLabel } from '../../patterns/sharing'
 import { TYPES, type BuilderType } from './types'
 
 export const NAME_RE = /^[a-z][a-z0-9-]{0,63}$/
@@ -218,10 +219,7 @@ export function accessTier(draft: Draft): AccessTier {
 }
 
 export function accessSummary(draft: Draft): string {
-  const tier = accessTier(draft)
-  if (tier === 'everyone') return 'Everyone'
-  if (tier === 'groups') return plural(draft.share_groups.length, 'group')
-  return 'Only you'
+  return sharingLabel(accessTier(draft), { count: draft.share_groups.length })
 }
 
 export function invocationName(name: string, owner: string): string {
@@ -346,9 +344,9 @@ export function progress(subject: Subject, stage: ProgressStage): Progress {
   const known = required.length - open.length
   const blocker = ready ? '' : publishBlocker(subject)
   let text: string
-  if (!ready)
-    text = blocker ? `needs ${blocker}` : `next: ${open[0]?.label ?? 'finish this item'}`
-  else if (optionalOpen.length) text = `ready to save · you could still add ${optionalOpen.join(', ')}`
+  if (!ready) text = blocker ? `needs ${blocker}` : `next: ${open[0]?.label ?? 'finish this item'}`
+  else if (optionalOpen.length)
+    text = `ready to save · you could still add ${optionalOpen.join(', ')}`
   else text = 'ready to save'
   return { done, lead: `${known} of ${required.length}`, text, title }
 }

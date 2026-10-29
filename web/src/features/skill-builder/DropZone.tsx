@@ -12,6 +12,7 @@ export function DropZone({
 }) {
   return (
     <FileUpload
+      data-skb-drop
       maxFiles={1}
       onFilesChange={(files) => {
         const file = files[0]

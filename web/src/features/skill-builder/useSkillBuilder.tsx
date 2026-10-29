@@ -36,12 +36,7 @@ import {
   type ShareGroup,
   type Subject,
 } from './model'
-import {
-  SKILL_ZIP_HINT,
-  failureText,
-  type ProblemField,
-  type Problems,
-} from './problems'
+import { SKILL_ZIP_HINT, failureText, type ProblemField, type Problems } from './problems'
 import { TYPES, TYPE_ORDER, type BuilderType, type Home } from './types'
 import { useSaveFlow } from './useSaveFlow'
 
@@ -83,10 +78,7 @@ export interface SkillBuilderOptions {
   editId?: string
 }
 
-export function initialTypeFor(
-  slots: DraftSlots,
-  initialType?: BuilderType,
-): BuilderType | null {
+export function initialTypeFor(slots: DraftSlots, initialType?: BuilderType): BuilderType | null {
   if (initialType) return initialType
   const resumable = TYPE_ORDER.filter((type) => slots[type])
   return resumable.length === 1 ? (resumable[0] ?? null) : null
@@ -288,7 +280,11 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
         words.push('name')
       }
     }
-    commit(filledDraft, ['body', ...filled, ...(words.includes('name') ? ['name' as const] : [])], true)
+    commit(
+      filledDraft,
+      ['body', ...filled, ...(words.includes('name') ? ['name' as const] : [])],
+      true,
+    )
     toast.success(
       `Loaded ${file.name}${words.length ? ` — filled in ${listWords(words)} from the file.` : '.'}`,
       { timeout: 6000 },
@@ -357,8 +353,7 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
         description: item.description ?? '',
       }))
     const room = MAX_COMPONENTS - now.components.length
-    if (fresh.length > room)
-      toast.warning(`A plugin can hold at most ${MAX_COMPONENTS} items.`)
+    if (fresh.length > room) toast.warning(`A plugin can hold at most ${MAX_COMPONENTS} items.`)
     if (room <= 0) return
     commit({ ...now, components: [...now.components, ...fresh.slice(0, room)] }, ['bundle'], true)
   }
@@ -482,6 +477,19 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
     target?.focus({ preventScroll: true })
   })
 
+  useEffect(() => {
+    const guard = (event: DragEvent) => {
+      const target = event.target
+      if (!(target instanceof Element && target.closest('[data-skb-drop]'))) event.preventDefault()
+    }
+    window.addEventListener('dragover', guard)
+    window.addEventListener('drop', guard)
+    return () => {
+      window.removeEventListener('dragover', guard)
+      window.removeEventListener('drop', guard)
+    }
+  }, [])
+
   function dismissNoReview() {
     markNoReviewSeen(userId)
     setNoReviewDismissed(true)
@@ -537,9 +545,7 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
           type: loaded,
           name: body.name,
           blockedReason:
-            body.editable === false
-              ? body.blocked_reason || 'This item is with the reviewer.'
-              : '',
+            body.editable === false ? body.blocked_reason || 'This item is with the reviewer.' : '',
         }
         latest.current.editing = next
         setEditing(next)

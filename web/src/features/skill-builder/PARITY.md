@@ -13,137 +13,137 @@ with the reason.
 
 ### Route and boot
 
-- [ ] Browser title "Builder — {instance}" — `block title`
-- [ ] Signed-in users only; anonymous goes to sign-in — `skills_page` `get_current_user`
-- [ ] `?type=agent` answers `302 /agents?view=templates` — `skills_page`
-- [ ] `?type=skill|plugin|agent` opens that type's builder, resuming its draft — Boot, `chooseType`
-- [ ] `?edit=<id>` opens a saved item for editing — Boot, `openEdit`
-- [ ] No `?type`/`?edit` and exactly one stored draft: resume it — Boot `resumable`
-- [ ] No `?type`/`?edit` and zero or several drafts: `location.replace(HOME)` — Boot
-- [ ] HOME is Marketplace (`named_browse_destinations`), else Plugins (`plugins_destination`), else Library — `_sk_home`
-- [ ] "Opening…" while an edit loads — `openEdit`
-- [ ] Edit load failure: advisory alert "Could not open it for editing" + message + "Open it from the Library…", and a "Back to the {HOME}" link — `openEdit` catch, `render` (no type)
+- [x] Browser title "Builder — {instance}" — `block title`
+- [x] Signed-in users only; anonymous goes to sign-in — `skills_page` `get_current_user`
+- [x] `?type=agent` answers `302 /agents?view=templates` — `skills_page`
+- [x] `?type=skill|plugin|agent` opens that type's builder, resuming its draft — Boot, `chooseType`
+- [x] `?edit=<id>` opens a saved item for editing — Boot, `openEdit`
+- [x] No `?type`/`?edit` and exactly one stored draft: resume it — Boot `resumable`
+- [x] No `?type`/`?edit` and zero or several drafts: `location.replace(HOME)` — Boot
+- [x] HOME is Marketplace (`named_browse_destinations`), else Plugins (`plugins_destination`), else Library — `_sk_home`
+- [x] "Opening…" while an edit loads — `openEdit`
+- [x] Edit load failure: advisory alert "Could not open it for editing" + message + "Open it from the Library…", and a "Back to the {HOME}" link — `openEdit` catch, `render` (no type)
 
 ### Header
 
-- [ ] Back link "{HOME label}" to HOME, straight out with no confirmation (drafts persist) — `BuilderShell.head`, `data-ag-back`
-- [ ] Title = draft name, else "New skill" / "New plugin" / "New agent template"; follows typing — `titleMenuHtml`, `syncPreview`
-- [ ] Title is the type switch: menu "Build something else", three types with icon, label and one-line "what", current marked, foot "Your {type} draft is kept — switch back any time." — `titleMenuHtml`
-- [ ] Type menu closes on outside click and Escape; opening it parks the draft first — `typeMenuOpen` handlers
-- [ ] Editing: title reads "{name} — editing", no type menu — `titleMenuHtml`
-- [ ] Actions (new): "Discard draft" (only when a stored draft exists), "Save draft", Check ("Check" / "Check bundle"), primary "Save to Library" — `headActionsHtml`
-- [ ] Actions (editing): "Cancel" → `/library?new=<id>`, Check, primary "Save changes" — `headActionsHtml`
-- [ ] Actions (just saved): "Open in {HOME}" → `/library?new=<id>`, primary "Build another {type}" — `headActionsHtml`
-- [ ] Disabled Check/Save carry the reason ("Add … first." / "This item is with the reviewer." / edit `blockedReason`) as title and aria-label — `headActionsHtml`
-- [ ] Busy labels on the button that started the work: "Checking…", "Saving…", "Reviewing with AI…" with aria-busy — `busy`
-- [ ] Save draft toasts by outcome: saved / cleared ("Nothing to save — the empty draft was cleared.") / failed (browser refused) / skipped ("Not saved — this item is with the reviewer.") — `#sk-draft`
-- [ ] Discard draft: confirm "Discard this {type} draft? It is only saved in this browser and cannot be recovered.", clears draft, transcript and review state, toast "Draft discarded.", `location.replace(HOME)` — `#sk-discard`
-- [ ] Build another: discards the stored draft, clears banner and transcript, fresh draft of the same type — `#sk-again`
+- [x] Back link "{HOME label}" to HOME, straight out with no confirmation (drafts persist) — `BuilderShell.head`, `data-ag-back`
+- [x] Title = draft name, else "New skill" / "New plugin" / "New agent template"; follows typing — `titleMenuHtml`, `syncPreview`
+- [x] Title is the type switch: menu "Build something else", three types with icon, label and one-line "what", current marked, foot "Your {type} draft is kept — switch back any time." — `titleMenuHtml` (decided: `PageHeader` titles are text, so the switch is a dropdown badge beside the title with the same items, descriptions, head and foot)
+- [x] Type menu closes on outside click and Escape; opening it parks the draft first — `typeMenuOpen` handlers (DS `DropdownMenu`)
+- [x] Editing: title reads "{name} — editing", no type menu — `titleMenuHtml`
+- [x] Actions (new): "Discard draft" (only when a stored draft exists), "Save draft", Check ("Check" / "Check bundle"), primary "Save to Library" — `headActionsHtml` (decided: the header rule allows one secondary, one primary and the ⋯ menu, so Save draft and Discard draft live in the ⋯ menu)
+- [x] Actions (editing): "Cancel" → `/library?new=<id>`, Check, primary "Save changes" — `headActionsHtml` (decided: Cancel is in the ⋯ menu)
+- [x] Actions (just saved): "Open in {HOME}" → `/library?new=<id>`, primary "Build another {type}" — `headActionsHtml` (decided: Open in {HOME} is in the ⋯ menu)
+- [x] Disabled Check/Save carry the reason ("Add … first." / "This item is with the reviewer." / edit `blockedReason`) as title and aria-label — `headActionsHtml`
+- [x] Busy labels on the button that started the work: "Checking…", "Saving…", "Reviewing with AI…" with aria-busy — `busy`
+- [x] Save draft toasts by outcome: saved / cleared ("Nothing to save — the empty draft was cleared.") / failed (browser refused) / skipped ("Not saved — this item is with the reviewer.") — `#sk-draft`
+- [x] Discard draft: confirm "Discard this {type} draft? It is only saved in this browser and cannot be recovered.", clears draft, transcript and review state, toast "Draft discarded.", `location.replace(HOME)` — `#sk-discard` (`ConfirmAction` instead of `window.confirm`)
+- [x] Build another: discards the stored draft, clears banner and transcript, fresh draft of the same type — `#sk-again` (the transcript reset lands with slice 2)
 
 ### No-review notice
 
-- [ ] Guardrails on but no review model: banner "Automated review is not available on this instance. …" with "Got it" — `noReviewHtml`
-- [ ] "Got it" is remembered per reader (`agnes_sk_no_review_seen_v1_<user>`) and turns the banner into a warning mark in the action row with the sentence as tooltip (focusable, aria-label) — `noReviewMarkHtml`, `markNoReviewSeen`
+- [x] Guardrails on but no review model: banner "Automated review is not available on this instance. …" with "Got it" — `noReviewHtml` (`Note` at the top of the configuration pane)
+- [x] "Got it" is remembered per reader (`agnes_sk_no_review_seen_v1_<user>`) and turns the banner into a warning mark in the action row with the sentence as tooltip (focusable, aria-label) — `noReviewMarkHtml`, `markNoReviewSeen` (the header status "No automated review" with the sentence as its hint)
 
 ### Progress line (configuration pane aside)
 
-- [ ] "{known} of {required}" + "needs {blocker}" / "next: {slot}" from the per-type slot rules (skill, agent, plugin), optional category not counted — `progressHtml`, `SLOT_RULES`, `localSlots`
-- [ ] "Ready" with tick: "nothing left to settle" / "you could still add a category" — `progressHtml`
-- [ ] Not-done line's tooltip lists every open slot ("Still open: …") — `progressHtml`
-- [ ] "With the reviewer · saving is closed until the verdict lands" while a review runs — `progressHtml`
-- [ ] "Saved · it is in your {Plugins|Library} — start typing to edit it" after a save — `progressHtml`
-- [ ] "Held · {blockedReason}" when an edit is held back — `progressHtml`
-- [ ] Blocker sentence names description floor, content (instructions / role definition / a .zip / at least one Library item, with counts), then the name last — `publishBlocker`
+- [x] "{known} of {required}" + "needs {blocker}" / "next: {slot}" from the per-type slot rules (skill, agent, plugin), optional category not counted — `progressHtml`, `SLOT_RULES`, `localSlots` (shown as the configuration pane's hint line)
+- [x] "Ready" with tick: "nothing left to settle" / "you could still add a category" — `progressHtml`
+- [x] Not-done line's tooltip lists every open slot ("Still open: …") — `progressHtml`
+- [x] "With the reviewer · saving is closed until the verdict lands" while a review runs — `progressHtml`
+- [x] "Saved · it is in your {Plugins|Library} — start typing to edit it" after a save — `progressHtml`
+- [x] "Held · {blockedReason}" when an edit is held back — `progressHtml`
+- [x] Blocker sentence names description floor, content (instructions / role definition / a .zip / at least one Library item, with counts), then the name last — `publishBlocker`
 
 ### Problems alert
 
-- [ ] Alert under the actions: "{lead} — one thing to fix / N things to fix" (count derived), or the lead alone when advisory — `alertsHtml`
-- [ ] Each row: field label, headline, "Take me there" (opens the section, scrolls and focuses the field) — `alertsHtml`, `jumpTo`
-- [ ] Dismiss ✕ — `data-sk-dismiss`
-- [ ] Full hint restated under the field, field marked invalid — `fieldErrHtml`, `syncProblems`
-- [ ] Editing a field retires its rows (and its stale Check field rows) — `dropProblem`
-- [ ] Focus moves to the alert on a refused save — `fail`
-- [ ] Error shapes flattened: string codes (ERROR_MESSAGES), compose codes (COMPOSE_MESSAGES with specifics), validation lists, guardrail `checks` (blocking phases only, security findings by reason+file, field attribution, off-surface sentences trimmed, dedupe on field+code) — `errMessage`, `problemsFrom`, `issueField`, `trimHint`, `headline`
+- [x] Alert under the actions: "{lead} — one thing to fix / N things to fix" (count derived), or the lead alone when advisory — `alertsHtml` (`Note` list at the top of the configuration pane)
+- [x] Each row: field label, headline, "Take me there" (opens the section, scrolls and focuses the field) — `alertsHtml`, `jumpTo`
+- [x] Dismiss ✕ — `data-sk-dismiss` (every row's × clears the alert, as the single ✕ did)
+- [x] Full hint restated under the field, field marked invalid — `fieldErrHtml`, `syncProblems`
+- [x] Editing a field retires its rows (and its stale Check field rows) — `dropProblem`
+- [x] Focus moves to the alert on a refused save — `fail`
+- [x] Error shapes flattened: string codes (ERROR_MESSAGES), compose codes (COMPOSE_MESSAGES with specifics), validation lists, guardrail `checks` (blocking phases only, security findings by reason+file, field attribution, off-surface sentences trimmed, dedupe on field+code) — `errMessage`, `problemsFrom`, `issueField`, `trimHint`, `headline`
 
 ### Section 1 — Identity
 
-- [ ] Numbered collapsible section "Identity", sub "When someone should reach for it — and, last, what to call it.", summary = name or "Unnamed"; open by default — `stepsHtml`
-- [ ] Description (required) with per-type label note and placeholder; live count hint ("Needs about N…", "n of about N… refused at save", "n characters.") — `descCountHtml`
-- [ ] Skill only: "What it does" (optional, max 120) and "Try asking" (optional, max 200) with hints — `pitchFieldsHtml`
-- [ ] Category (optional) from the store taxonomy, "— none —" first — `catOptions`
-- [ ] Name (required, max 64, lowercase-hyphenated) with shape hint: example / error "Must start with a letter…" / "Shape looks right — availability is checked when you save." (silent while a name problem is shown) — `nameState`
-- [ ] Required / optional marks on labels — `REQ`, `OPT`
+- [x] Numbered collapsible section "Identity", sub "When someone should reach for it — and, last, what to call it.", summary = name or "Unnamed"; open by default — `stepsHtml`
+- [x] Description (required) with per-type label note and placeholder; live count hint ("Needs about N…", "n of about N… refused at save", "n characters.") — `descCountHtml`
+- [x] Skill only: "What it does" (optional, max 120) and "Try asking" (optional, max 200) with hints — `pitchFieldsHtml`
+- [x] Category (optional) from the store taxonomy, "— none —" first — `catOptions`
+- [x] Name (required, max 64, lowercase-hyphenated) with shape hint: example / error "Must start with a letter…" / "Shape looks right — availability is checked when you save." (silent while a name problem is shown) — `nameState`
+- [x] Required / optional marks on labels — `REQ`, `OPT`
 
 ### Section 2 — Content (skill, agent template)
 
-- [ ] Title "Instructions" / "Role & instructions", note and sub per type, summary = words · lines — `TYPES`, `bodyStats`
-- [ ] Mode switch "Write it here" / "Upload a .md file" (pressed state) — never touches the body — `modeSwitchHtml`, `data-sk-mode`
-- [ ] Write: textarea with per-type placeholder, live count hint with "Drafted from {file}." — `bodyCountHtml`
-- [ ] Write: "From {file}. Editing here does not touch the file on your computer." when uploaded — `bodySectionHtml`
-- [ ] Write: note "Explain what it does… Under N characters is refused at save." — `bodySectionHtml`
-- [ ] Upload empty: drop zone ("Drop your .md file here", "Choose a file", frontmatter note, ".md, .markdown or .txt · up to 512 KB") — `dropZoneHtml`
-- [ ] Upload with text already written: "Your {body} is still here — n characters, untouched. … go back to writing." — `bodySectionHtml`
-- [ ] Skill upload: note pointing at Upload to Store (`/store/new?type=skill`) for a folder with supporting files — `bodySectionHtml`
-- [ ] Upload filled: file card (name, size, lines, "· edited here"), 14-line preview, Replace, Remove; note with "Edit as text" — `fileCardHtml`
-- [ ] File intake: refuses non-markdown, >512 KB, a .zip on a skill (SKILL_ZIP_HINT); confirm before replacing written work; fills blank name/description/category from frontmatter, name from the filename; toast "Loaded {file} — filled in …" — `takeFile`, `applyFrontmatter`, `slugFromFilename`
-- [ ] Remove file: confirm, clears body — `data-sk-removefile`
-- [ ] Drop a file on the content section — `dropZoneAt`, drop handler
-- [ ] Dropping a file elsewhere on the page never navigates away — window drag guard
+- [x] Title "Instructions" / "Role & instructions", note and sub per type, summary = words · lines — `TYPES`, `bodyStats`
+- [x] Mode switch "Write it here" / "Upload a .md file" (pressed state) — never touches the body — `modeSwitchHtml`, `data-sk-mode`
+- [x] Write: textarea with per-type placeholder, live count hint with "Drafted from {file}." — `bodyCountHtml`
+- [x] Write: "From {file}. Editing here does not touch the file on your computer." when uploaded — `bodySectionHtml`
+- [x] Write: note "Explain what it does… Under N characters is refused at save." — `bodySectionHtml`
+- [x] Upload empty: drop zone ("Drop your .md file here", "Choose a file", frontmatter note, ".md, .markdown or .txt · up to 512 KB") — `dropZoneHtml`
+- [x] Upload with text already written: "Your {body} is still here — n characters, untouched. … go back to writing." — `bodySectionHtml`
+- [x] Skill upload: note pointing at Upload to Store (`/store/new?type=skill`) for a folder with supporting files — `bodySectionHtml`
+- [x] Upload filled: file card (name, size, lines, "· edited here"), 14-line preview, Replace, Remove; note with "Edit as text" — `fileCardHtml` (decided: Replace is a drop zone under the card, since the DS has no bare file button)
+- [x] File intake: refuses non-markdown, >512 KB, a .zip on a skill (SKILL_ZIP_HINT); confirm before replacing written work; fills blank name/description/category from frontmatter, name from the filename; toast "Loaded {file} — filled in …" — `takeFile`, `applyFrontmatter`, `slugFromFilename` (the replace confirmation is a `ConfirmAction`)
+- [x] Remove file: confirm, clears body — `data-sk-removefile` (`ConfirmAction`)
+- [x] Drop a file on the content section — `dropZoneAt`, drop handler
+- [x] Dropping a file elsewhere on the page never navigates away — window drag guard
 
 ### Section 2 — Contents (plugin)
 
-- [ ] Mode switch "Pick from the Library" / "Upload a .zip"; switching keeps both sides, drops the stale Check — `pluginModeSwitchHtml`, `data-sk-psrc`
-- [ ] Library: picked rows (title, kind badge, description, Remove with toast), empty state "Nothing in it yet.", "+ Add from the Library", note "Each item you save … already installs on its own" — `contentsPanelHtml`
-- [ ] Picker modal "Add to this plugin": search across title/name/description/category, "n of N" count, rows with "+ Add"/"✓ Added", loading/error/empty copy, foot hint, closes on ✕, backdrop, Escape — `pickerHtml`, `loadPool`, `poolMatches`
-- [ ] Max 25 items, toast at the cap — `togglePick`
-- [ ] Upload: zip drop zone / file card ("ready to check"), note about `.claude-plugin/plugin.json`; refuses non-zip and >10 MB; fills a blank name from the filename; toast "Attached … — run Check bundle before saving." — `bundlePanelHtml`, `takeFile`
-- [ ] Restored upload draft toasts "Draft restored — re-attach the .zip to save it." — `chooseType`
+- [x] Mode switch "Pick from the Library" / "Upload a .zip"; switching keeps both sides, drops the stale Check — `pluginModeSwitchHtml`, `data-sk-psrc`
+- [x] Library: picked rows (title, kind badge, description, Remove with toast), empty state "Nothing in it yet.", "+ Add from the Library", note "Each item you save … already installs on its own" — `contentsPanelHtml`
+- [x] Picker modal "Add to this plugin": search across title/name/description/category, "n of N" count, rows with "+ Add"/"✓ Added", loading/error/empty copy, foot hint, closes on ✕, backdrop, Escape — `pickerHtml`, `loadPool`, `poolMatches` (decided: the shared `ResourcePicker` — tick items, then "Add N items"; items already in the plugin show as unavailable)
+- [x] Max 25 items, toast at the cap — `togglePick`
+- [x] Upload: zip drop zone / file card ("ready to check"), note about `.claude-plugin/plugin.json`; refuses non-zip and >10 MB; fills a blank name from the filename; toast "Attached … — run Check bundle before saving." — `bundlePanelHtml`, `takeFile`
+- [x] Restored upload draft toasts "Draft restored — re-attach the .zip to save it." — `chooseType`
 
 ### Section 3 — Access
 
-- [ ] Collapsed by default; summary "Only you" / "N groups" / "Everyone" — `accessSummary`
-- [ ] Three tiers: Only me / These groups / Everyone in the organization, each with hint — `accessBody`
-- [ ] Groups tier: chips with remove, empty hint, "+ Choose groups", auto-opens the group picker when no group yet — `accessBody`, change handler
-- [ ] Group picker "Share with": groups from `/api/sharing/groups` minus Everyone, search, Add/✓ Added, loading/error/empty copy, foot — `pickerHtml` groups
-- [ ] Editing: read-only summary, group chips, note "Sharing is changed from this item's page in the Library…" — `accessReadOnlyBody`
-- [ ] Persistence note under the sections (new vs editing wording) — `stepsHtml`
+- [x] Collapsed by default; summary "Only you" / "N groups" / "Everyone" — `accessSummary` (decided: the shared sharing words, D46 — "Private" / "N groups" / "Everyone")
+- [x] Three tiers: Only me / These groups / Everyone in the organization, each with hint — `accessBody`
+- [x] Groups tier: chips with remove, empty hint, "+ Choose groups", auto-opens the group picker when no group yet — `accessBody`, change handler (`ResourceChip` plus a remove button)
+- [x] Group picker "Share with": groups from `/api/sharing/groups` minus Everyone, search, Add/✓ Added, loading/error/empty copy, foot — `pickerHtml` groups (decided: `ResourcePicker`, as above)
+- [x] Editing: read-only summary, group chips, note "Sharing is changed from this item's page in the Library…" — `accessReadOnlyBody`
+- [x] Persistence note under the sections (new vs editing wording) — `stepsHtml`
 
 ### Drafts
 
-- [ ] Per-type drafts in localStorage `agnes_builder_draft_v1_<user>`, written on every change; legacy `agnes_skill_draft_v1_<user>` read for a skill — `loadDrafts`, `persist`
-- [ ] Blank draft is not stored (and clears a stored one) — `isBlank`, `persist`
-- [ ] Not stored while reviewing, after a save, or while editing — `persist`
-- [ ] Switching type parks the outgoing draft and loads the incoming one; toasts "Restored your saved {type} draft." / "Your {type} draft is saved — switch back any time." — `chooseType`
-- [ ] Old drafts normalised (`skill_md` → body, missing source mode) — `chooseType`
-- [ ] Editing after a save turns the page into an edit of the saved item with toast "Now editing {name} — Save changes to update what you published."; held-back reason when reviewing / no review — `touchDraft`
+- [x] Per-type drafts in localStorage `agnes_builder_draft_v1_<user>`, written on every change; legacy `agnes_skill_draft_v1_<user>` read for a skill — `loadDrafts`, `persist`
+- [x] Blank draft is not stored (and clears a stored one) — `isBlank`, `persist`
+- [x] Not stored while reviewing, after a save, or while editing — `persist`
+- [x] Switching type parks the outgoing draft and loads the incoming one; toasts "Restored your saved {type} draft." / "Your {type} draft is saved — switch back any time." — `chooseType`
+- [x] Old drafts normalised (`skill_md` → body, missing source mode) — `chooseType`
+- [x] Editing after a save turns the page into an edit of the saved item with toast "Now editing {name} — Save changes to update what you published."; held-back reason when reviewing / no review — `touchDraft`
 
 ### Check
 
-- [ ] Skill / agent: dry-run `from-markdown`; lint findings + inline checks — `doCheck`, `checkRows`
-- [ ] Plugin library: dry-run `from-components`; plugin zip: `/entities/preview`; components + field issues; fills blank name/description from the manifest — `doCheck`, `applyPreviewMeta`
-- [ ] Panel at the top of the configuration: "Advisory check — doesn't block publishing" / "Bundle contents — advisory", rows with severity, docs link, clean row "✓ No findings — looks good.", bundle sub line — `checkHtml`
-- [ ] Field issues go to the problems alert "Won't save yet" — `doCheck`
-- [ ] Toast "Checked — n notes in the panel." / "Checked — no findings." (prefixed "Filled in … from the bundle.") — `doCheck`
-- [ ] Failure: bundle → rejected row + toast; markdown → "Advisory check unavailable (…) — you can still save." — `doCheck`
-- [ ] Any content/name/source change clears a stale verdict — `syncCheck`
+- [x] Skill / agent: dry-run `from-markdown`; lint findings + inline checks — `doCheck`, `checkRows`
+- [x] Plugin library: dry-run `from-components`; plugin zip: `/entities/preview`; components + field issues; fills blank name/description from the manifest — `doCheck`, `applyPreviewMeta`
+- [x] Panel at the top of the configuration: "Advisory check — doesn't block publishing" / "Bundle contents — advisory", rows with severity, docs link, clean row "✓ No findings — looks good.", bundle sub line — `checkHtml`
+- [x] Field issues go to the problems alert "Won't save yet" — `doCheck`
+- [x] Toast "Checked — n notes in the panel." / "Checked — no findings." (prefixed "Filled in … from the bundle.") — `doCheck`
+- [x] Failure: bundle → rejected row + toast; markdown → "Advisory check unavailable (…) — you can still save." — `doCheck`
+- [x] Any content/name/source change clears a stale verdict — `syncCheck`
 
 ### Save
 
-- [ ] Gate: valid name, description ≥ floor, content (body ≥ floor / ≥1 component / a zip) — `canPublish`
-- [ ] Publisher kind: organization only for an admin saving to everyone — `publisherKind`
-- [ ] Plugin: `from-components` or multipart `/entities`, share groups, flash toast, redirect `/library?new=<id>` — `doSave`, `flashToast`
-- [ ] Markdown, everyone + review model: AI pre-check (dry run, include_llm); rejection → "AI review did not pass" rows; pass/size-only/error → save with verdict token — `doSave`
-- [ ] Markdown save → share groups → review banner — `commitSave`, `showReviewPanel`
-- [ ] Banner private: "Saved to your private Library." / "Saved to your Plugins." / "Saved, and on for you." with hint — `showReviewPanel`
-- [ ] Banner guardrails off: "Published immediately." / "Published, and on for you." — `showReviewPanel`
-- [ ] Banner no review model: "Saved — waiting for admin review." — `showReviewPanel`
-- [ ] Banner pending with pulse, polling `/status` every 4 s up to 75 times; approved / blocked (summary + hint, "Back to editing", "See it in {HOME}") / review error / "Still under review." — `showReviewPanel` poll
-- [ ] "Open in {HOME} →" on a passed banner — `updateBanner`
-- [ ] Settled verdict discards the draft and sets the just-saved state; a blocked verdict gives the form back and keeps the draft — `settle`
-- [ ] Type switch stops a running poll — `chooseType`
-- [ ] Sharing failure: advisory "Saved, but not shared" — `shareAfterSave`
-- [ ] Editing: `PUT /entities/{id}/from-markdown`, toast "Saved." / "Saved — the new version is with the automated review.", redirect `/library?new=<id>` — `doSave`
-- [ ] Edit held back (`editable: false` / pending review): advisory "Saving is closed for now", Save disabled with the reason — `openEdit`
+- [x] Gate: valid name, description ≥ floor, content (body ≥ floor / ≥1 component / a zip) — `canPublish`
+- [x] Publisher kind: organization only for an admin saving to everyone — `publisherKind`
+- [x] Plugin: `from-components` or multipart `/entities`, share groups, flash toast, redirect `/library?new=<id>` — `doSave`, `flashToast`
+- [x] Markdown, everyone + review model: AI pre-check (dry run, include_llm); rejection → "AI review did not pass" rows; pass/size-only/error → save with verdict token — `doSave`
+- [x] Markdown save → share groups → review banner — `commitSave`, `showReviewPanel`
+- [x] Banner private: "Saved to your private Library." / "Saved to your Plugins." / "Saved, and on for you." with hint — `showReviewPanel`
+- [x] Banner guardrails off: "Published immediately." / "Published, and on for you." — `showReviewPanel`
+- [x] Banner no review model: "Saved — waiting for admin review." — `showReviewPanel`
+- [x] Banner pending with pulse, polling `/status` every 4 s up to 75 times; approved / blocked (summary + hint, "Back to editing", "See it in {HOME}") / review error / "Still under review." — `showReviewPanel` poll (decided: a `Note`; no animated pulse)
+- [x] "Open in {HOME} →" on a passed banner — `updateBanner`
+- [x] Settled verdict discards the draft and sets the just-saved state; a blocked verdict gives the form back and keeps the draft — `settle`
+- [x] Type switch stops a running poll — `chooseType`
+- [x] Sharing failure: advisory "Saved, but not shared" — `shareAfterSave`
+- [x] Editing: `PUT /entities/{id}/from-markdown`, toast "Saved." / "Saved — the new version is with the automated review.", redirect `/library?new=<id>` — `doSave` (the toast is handed over the redirect as a flash toast, so it is not lost)
+- [x] Edit held back (`editable: false` / pending review): advisory "Saving is closed for now", Save disabled with the reason — `openEdit`
 
 ## Slice 2 — Create conversation
 

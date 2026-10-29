@@ -43,9 +43,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_category: 'Pick a category from your own groups, or leave it blank.',
   entity_not_found: 'That item no longer exists.',
   not_owner: 'You don’t own this item, so you can’t change it.',
-  prior_version_pending: 'A previous edit is still under review. Wait for the verdict before saving.',
-  type_locked:
-    'Cannot change the type. Publish a new item if you need a different form factor.',
+  prior_version_pending:
+    'A previous edit is still under review. Wait for the verdict before saving.',
+  type_locked: 'Cannot change the type. Publish a new item if you need a different form factor.',
   zip_invalid: 'That file isn’t a valid ZIP archive.',
   zip_unsafe_path: 'The ZIP contains a path that escapes the archive, so it was not extracted.',
   zip_missing_claude_plugin_json:
@@ -154,7 +154,11 @@ function issueField(issue: Detail, bundle: boolean): ProblemField | null {
   const file = str(issue.file)
   if (str(issue.code) === 'body_too_short') return 'body'
   if (bundle) return 'bundle'
-  if (file === '<submission>' || /\.(md|markdown)$/i.test(file) || file.startsWith('.claude-plugin'))
+  if (
+    file === '<submission>' ||
+    /\.(md|markdown)$/i.test(file) ||
+    file.startsWith('.claude-plugin')
+  )
     return 'description'
   return null
 }

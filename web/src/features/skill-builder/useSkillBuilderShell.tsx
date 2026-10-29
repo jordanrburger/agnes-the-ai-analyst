@@ -5,9 +5,8 @@ import { ConfigPane } from './ConfigPane'
 import { HeaderButton } from './HeaderButton'
 import { LeadPane } from './LeadPane'
 import { publishBlocker, progress, type ProgressStage } from './model'
-import { NoReviewMark } from './NoReviewMark'
 import { TypeMenu } from './TypeMenu'
-import { TYPES, type Home } from './types'
+import { NO_REVIEW_TEXT, TYPES, type Home } from './types'
 import { libraryHref } from './useSaveFlow'
 import type { SkillBuilder } from './useSkillBuilder'
 
@@ -81,12 +80,11 @@ export function useSkillBuilderShell(
     header: {
       title,
       back: { href: home.href, label: home.label },
-      badges: type ? (
-        <>
-          {!editing && <TypeMenu type={type} onChoose={builder.chooseType} />}
-          {builder.noReview && builder.noReviewDismissed && <NoReviewMark />}
-        </>
-      ) : undefined,
+      badges: type && !editing ? <TypeMenu type={type} onChoose={builder.chooseType} /> : undefined,
+      status:
+        builder.noReview && builder.noReviewDismissed
+          ? { label: 'No automated review', tone: 'unavailable', hint: NO_REVIEW_TEXT }
+          : undefined,
       secondaryAction: check || undefined,
       primaryAction: primary,
       menu,
