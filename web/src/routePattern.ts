@@ -22,6 +22,34 @@ export function matchesTemplate(serverOrRouterTemplate: string, pathname: string
   return new RegExp(pattern).test(pathname)
 }
 
+export function templateParams(
+  serverTemplate: string,
+  pathname: string,
+): Record<string, string> | null {
+  const template = serverTemplate.replace(TRAILING_PATH_PARAM, '/$')
+  const hasSplat = TRAILING_SPLAT.test(template)
+  const parts = (hasSplat ? template.slice(0, -2) : template).split(PARAM)
+  const names = parts.filter((_part, i) => i % 2 === 1)
+  const source = parts
+    .map((part, i) => (i % 2 === 1 ? '([^/]+)' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .join('')
+  const match = new RegExp(hasSplat ? `^${source}/(.+)$` : `^${source}$`).exec(pathname)
+  if (!match) return null
+  const values = match.slice(1).map((value) => {
+    try {
+      return decodeURIComponent(value)
+    } catch {
+      return value
+    }
+  })
+  const params: Record<string, string> = {}
+  names.forEach((name, i) => {
+    params[name] = values[i] ?? ''
+  })
+  if (hasSplat) params._splat = values[names.length] ?? ''
+  return params
+}
+
 export type ServerRoute = { path: string; spa: boolean; literal_siblings?: string[] }
 
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a

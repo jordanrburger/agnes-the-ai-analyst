@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { flashToast, toast } from '../../patterns/toast'
 import { agentBuilderApi } from './api'
+import { toolsetKey } from './useIngredients'
 import {
   NEW_AGENT_ID,
   displayName,
@@ -181,6 +182,7 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
         setBaseline(sent)
         document.dispatchEvent(new CustomEvent('agnes:agent-looks-stale'))
         void refresh()
+        void queryClient.invalidateQueries({ queryKey: toolsetKey(draft.id) })
         if (!quiet) toast.success(savedToastText(row.data ?? undefined))
         return updated
       })

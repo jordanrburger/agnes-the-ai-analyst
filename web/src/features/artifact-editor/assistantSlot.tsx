@@ -32,7 +32,7 @@ function useDocumentLimit(): void {
   const limit = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.editor_assistant
     ?.max_document_chars
   useEffect(() => {
-    if (limit !== undefined) setDocumentCharLimit(limit)
+    if (limit != null) setDocumentCharLimit(limit)
   }, [limit])
 }
 

@@ -4835,7 +4835,8 @@ def register_foundation_tools(
         `agnes collections`).
 
         Omit an argument to leave that field alone; pass ``description=""`` to
-        clear the description. Answers 403 unless you OWN the collection (a
+        clear the description. Answers 404 when the collection does not exist
+        or you cannot open it, 403 when you can open it but do not OWN it (a
         group grant conveys reading, not renaming), 409 when the collection is
         fed by a source connection, and 400 when neither field is given.
 
@@ -5944,8 +5945,8 @@ def register_foundation_tools(
         """Add a Collection (file corpus) to your Stack.
 
         Makes the default agent able to use it. 404 if the collection
-        doesn't exist; 403 if you don't have access to it (not owned, not
-        shared with you/your team, not workspace-published). Idempotent.
+        doesn't exist or you don't have access to it (not owned, not shared
+        with you/your team, not workspace-published). Idempotent.
 
         Args:
             corpus_id: The collection id, from ``stack_artefacts_candidates``.

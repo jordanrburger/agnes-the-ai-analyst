@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from './api/client'
+import type { Bootstrap } from './bootstrap'
+import { routeRecords } from '../gates/lib/pageRegistry'
+import { clientGate, createGateMemory, ENTITY_CHECKS } from './routeGate'
+
+function boot(extra: Partial<Bootstrap> = {}, isAdmin = false): Bootstrap {
+  return {
+    user: { id: '1', email: 'u@example.com', name: 'U', is_admin: isAdmin },
+    csrf_token: 'tok',
+    instance: { name: 'Agnes', brand: 'Agnes' },
+    route: '/',
+    client_navigation: true,
+    routes: [
+      { path: '/admin/knowledge-digests', spa: true, guard: 'knowledge_digests' },
+      { path: '/whats-new', spa: true, guard: 'agnes_features' },
+      { path: '/wallet', spa: true, access: 'wallet' },
+      { path: '/admin/improvement/items/{item_id}', spa: true, entity: 'memory_item' },
+      { path: '/metric-catalog/$', spa: true, entity: 'metric' },
+      { path: '/admin/server-config/{area}', spa: true, entity: 'server_config_area' },
+      { path: '/agents', spa: true, redirect: 'agents_builder' },
+      { path: '/library', spa: true, redirect: 'library_named' },
+    ],
+    flags: {
+      guards: { knowledge_digests: false, agnes_features: false },
+      not_found: ['agnes_features'],
+      access: { wallet: false },
+      off: {
+        knowledge_digests: { name: 'Knowledge digests', what: 'Summaries.', setting_href: null },
+        wallet: { name: 'Wallet', what: 'Budgets.', setting_href: null },
+      },
+    },
+    ...extra,
+  }
+}
+
+async function gate(bootstrap: Bootstrap, pathname: string, search = '') {
+  const memory = createGateMemory()
+  memory.firstLoad = false
+  return clientGate(bootstrap, createApiClient('tok', 'http://localhost'), memory, pathname, search)
+}
+
+function answer(status: number, body: unknown = {}) {
+  const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status }))
+  vi.stubGlobal('fetch', fetch)
+  return fetch
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('clientGate', () => {
+  it('leaves the first load to the server and stays open with the switch off', async () => {
+    const fetch = answer(404)
+    const memory = createGateMemory()
+    const api = createApiClient('tok', 'http://localhost')
+    expect(await clientGate(boot(), api, memory, '/admin/improvement/items/x', '')).toEqual({
+      state: 'open',
+    })
+    expect(await gate(boot({ client_navigation: false }), '/whats-new')).toEqual({ state: 'open' })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('maps a switched-off guard to the off page, the not-found state or home', async () => {
+    expect((await gate(boot({}, true), '/admin/knowledge-digests')).state).toBe('off')
+    expect(await gate(boot(), '/admin/knowledge-digests')).toEqual({ state: 'leave', href: '/' })
+    expect(await gate(boot(), '/whats-new')).toEqual({ state: 'not_found' })
+  })
+
+  it('shows the wallet off page in place of a refused wallet check', async () => {
+    expect((await gate(boot(), '/wallet')).state).toBe('off')
+    const flags = { ...boot().flags!, off: {} }
+    expect(await gate(boot({ flags }), '/wallet')).toEqual({ state: 'forbidden' })
+  })
+
+  it('maps the detail GET to not-found, forbidden or login', async () => {
+    answer(404)
+    expect(await gate(boot(), '/admin/improvement/items/x')).toEqual({ state: 'not_found' })
+    answer(403)
+    expect(await gate(boot(), '/admin/improvement/items/x')).toEqual({ state: 'forbidden' })
+    answer(403)
+    expect(await gate(boot(), '/metric-catalog/m1')).toEqual({ state: 'not_found' })
+    answer(401)
+    expect(await gate(boot(), '/admin/improvement/items/x', '?tab=a')).toEqual({
+      state: 'leave',
+      href: '/login?next=%2Fadmin%2Fimprovement%2Fitems%2Fx%3Ftab%3Da',
+    })
+  })
+
+  it('finds a server-config area in the settings list', async () => {
+    answer(200, { areas: [{ id: 'ai' }], settings: [], cards: [] })
+    expect(await gate(boot(), '/admin/server-config/ai')).toEqual({ state: 'open' })
+    answer(200, { areas: [{ id: 'ai' }], settings: [], cards: [] })
+    expect(await gate(boot(), '/admin/server-config/nope')).toEqual({ state: 'not_found' })
+  })
+
+  it('sends an agents link that opens the builder to the builder', async () => {
+    expect(await gate(boot(), '/agents', '?new=1')).toEqual({
+      state: 'leave',
+      href: '/agents/build?new=1',
+    })
+    expect(await gate(boot(), '/agents', '?view=mine')).toEqual({ state: 'open' })
+  })
+})
+
+describe('ENTITY_CHECKS', () => {
+  it('has a client check for every entity a served route names', () => {
+    const missing = routeRecords()
+      .filter((r) => r.spa && typeof r.entity === 'string' && !(r.entity in ENTITY_CHECKS))
+      .map((r) => `${r.path}: ${r.entity}`)
+    expect(missing).toEqual([])
+  })
+})
+
+describe('the library redirect', () => {
+  const switches = (named: boolean, plugins: boolean) =>
+    boot({
+      switches: {
+        plugins_destination: plugins,
+        agents_inbox_next: false,
+        named_browse_destinations: named,
+      },
+    })
+
+  it('hands the server only a query its redirect acts on, per switch', async () => {
+    const leaves = async (b: Bootstrap, search: string) =>
+      (await gate(b, '/library', search)).state === 'leave'
+    expect(await leaves(switches(false, false), '?section=agent')).toBe(true)
+    expect(await leaves(switches(false, false), '?view=apps')).toBe(false)
+    expect(await leaves(switches(false, true), '?view=apps')).toBe(true)
+    expect(await leaves(switches(true, true), '?view=apps')).toBe(false)
+    expect(await leaves(switches(true, false), '?view=connections')).toBe(true)
+    expect(await leaves(switches(false, true), '?view=connections')).toBe(true)
+    expect(await leaves(switches(false, false), '?view=connections')).toBe(false)
+    expect(await leaves(switches(true, false), '?q=sales')).toBe(false)
+  })
+})

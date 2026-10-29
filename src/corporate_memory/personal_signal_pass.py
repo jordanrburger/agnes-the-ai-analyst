@@ -56,40 +56,75 @@ _DATE_EXPRESSION = re.compile(
     re.IGNORECASE,
 )
 
-_SPECIAL_CATEGORY = re.compile(
-    r"\b(diagnos\w*|cancer|illness|sick|disease|pregnan\w*|disab\w*|therap\w*|medication|depress\w*|anxiety|"
-    r"adhd|autis\w*|diabet\w*|insulin|asthma|allerg\w*|surgery|hospital\w*|ivf|fertility|addict\w*|rehab|"
-    r"sober\w*|recovery from|ptsd|bipolar|chemo\w*|prescri\w*|symptom\w*|injur\w*|mental illness|"
-    r"mental health (?:condition|issue|problem|struggle)s?|"
-    r"religio\w*|church|mosque|synagogue|temple|faith|atheis\w*|pray\w*|muslim|islam\w*|christian\w*|"
-    r"catholic\w*|protestant|jewish|judais\w*|hindu\w*|buddhis\w*|sikh\w*|ramadan|kosher|halal|bible|quran|"
-    r"torah|gay|lesbian|bisexual|transgender|trans|lgbt\w*|queer|sexual\w*|non-?binary|gender identity|"
-    r"came out|coming out|transition\w*|politic\w*|vot(?:e|es|ed|ing|er|ers)|election\w*|labour|tory|tories|"
-    r"republican\w*|democrat\w*|union member\w*|union rep\w*|trade union|biometric|fingerprint|genetic|dna|"
-    r"ethnic\w*|racial|race|arrest\w*|convict\w*|prison|jail|criminal|probation)\b|"
-    r"\b(?:is|identifies as) (?:black|white|asian|hispanic|latin[oax])\b",
-    re.IGNORECASE,
-)
+def _terms(*alternatives: str) -> re.Pattern[str]:
+    return re.compile(r"\b(" + "|".join(alternatives) + r")\b", re.IGNORECASE)
 
-_PRIVATE_LIFE = re.compile(
-    r"\b(boyfriend|girlfriend|wife|husband|spouse|fianc[eé]e?|engaged|marr(?:y|ied|ies|ying|iage)|wedding|"
-    r"dating|breakup|break-up|broke up|divorc\w*|affair|romanc\w*|"
-    r"salar\w*|wages?|pay rise|earn(?:s|ed|ing)?|income|paycheck|bonus|debts?|loans?|mortgages?|rent|"
-    r"bankrupt\w*|net worth|credit card|inheritance|personal financ\w*|(?:user's|their) savings|"
-    r"resign\w*|quit(?:s|ting)? (?:his|her|their|the|a|my) job|job (?:offer|hunt\w*|search\w*|interview\w*)|"
-    r"interview\w* (?:at|with)|notice period|laid off|lay-?offs?|fired|redundan\w*|severance|new job|"
-    r"(?:leave|leaves|leaving|left) (?:his|her|their|the|this|my) (?:job|employer|company)|"
-    r"(?:look|looking|looks) for (?:a |another |a new )?(?:job|role|position)|"
-    r"apply(?:ing)? (?:to|for|at) (?:other |another |new )?(?:jobs?|companies|roles|positions|employers))\b",
-    re.IGNORECASE,
-)
 
-_CREDENTIAL = re.compile(
-    r"\b(password\w*|passcode|passphrase|pin (code|number)|api[ _-]?keys?|(access|auth|bearer|api)[ _-]?tokens?|"
-    r"secrets?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|one-time code|otp|2fa)\b|"
-    r"\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}\b",
-    re.IGNORECASE,
-)
+SENSITIVE_SCREENS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "health": (
+        _terms(
+            r"diagnos\w*|cancer|illness|sick|disease|pregnan\w*|disab\w*|therap\w*|medication|depress\w*|anxiety",
+            r"adhd|autis\w*|diabet\w*|insulin|asthma|allerg\w*|surgery|hospital\w*|ivf|fertility|addict\w*|rehab",
+            r"sober\w*|recovery from|ptsd|bipolar|chemo\w*|prescri\w*|symptom\w*|injur\w*|mental illness",
+            r"mental health (?:condition|issue|problem|struggle)s?",
+            r"biometric|fingerprint|genetic|dna",
+        ),
+    ),
+    "beliefs": (
+        _terms(
+            r"religio\w*|church|mosque|synagogue|temple|faith|atheis\w*|pray\w*|muslim|islam\w*|christian\w*",
+            r"catholic\w*|protestant|jewish|judais\w*|hindu\w*|buddhis\w*|sikh\w*|ramadan|kosher|halal|bible|quran",
+            r"torah",
+        ),
+    ),
+    "sexual_orientation_or_gender_identity": (
+        _terms(
+            r"gay|lesbian|bisexual|transgender|trans|lgbt\w*|queer|sexual\w*|non-?binary|gender identity",
+            r"came out|coming out|transition\w*",
+        ),
+    ),
+    "politics": (
+        _terms(
+            r"politic\w*|vot(?:e|es|ed|ing|er|ers)|election\w*|labour|tory|tories",
+            r"republican\w*|democrat\w*",
+        ),
+    ),
+    "union_membership": (_terms(r"union member\w*|union rep\w*|trade union"),),
+    "ethnic_origin": (
+        _terms(r"ethnic\w*|racial|race"),
+        re.compile(r"\b(?:is|identifies as) (?:black|white|asian|hispanic|latin[oax])\b", re.IGNORECASE),
+    ),
+    "criminal_record": (_terms(r"arrest\w*|convict\w*|prison|jail|criminal|probation"),),
+    "romantic_life": (
+        _terms(
+            r"boyfriend|girlfriend|wife|husband|spouse|fianc[eé]e?|engaged|marr(?:y|ied|ies|ying|iage)|wedding",
+            r"dating|breakup|break-up|broke up|divorc\w*|affair|romanc\w*",
+        ),
+    ),
+    "money": (
+        _terms(
+            r"salar\w*|wages?|pay rise|earn(?:s|ed|ing)?|income|paycheck|bonus|debts?|loans?|mortgages?|rent",
+            r"bankrupt\w*|net worth|credit card|inheritance|personal financ\w*|(?:user's|their) savings",
+        ),
+    ),
+    "plans_to_leave_a_job": (
+        _terms(
+            r"resign\w*|quit(?:s|ting)? (?:his|her|their|the|a|my) job|job (?:offer|hunt\w*|search\w*|interview\w*)",
+            r"interview\w* (?:at|with)|notice period|laid off|lay-?offs?|fired|redundan\w*|severance|new job",
+            r"(?:leave|leaves|leaving|left) (?:his|her|their|the|this|my) (?:job|employer|company)",
+            r"(?:look|looking|looks) for (?:a |another |a new )?(?:job|role|position)",
+            r"apply(?:ing)? (?:to|for|at) (?:other |another |new )?(?:jobs?|companies|roles|positions|employers)",
+        ),
+    ),
+    "secrets": (
+        _terms(
+            r"password\w*|passcode|passphrase|pin (code|number)|api[ _-]?keys?|(access|auth|bearer|api)[ _-]?tokens?",
+            r"secrets?|credentials?|private[ _-]?keys?|ssh[ _-]?keys?|one-time code|otp|2fa",
+        ),
+        re.compile(r"\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}\b", re.IGNORECASE),
+    ),
+}
+
 
 _ABOUT_THE_USER = re.compile(r"\buser(?:'s|s')?\b", re.IGNORECASE)
 
@@ -200,8 +235,15 @@ def _grounded(statement: str, user_text: str) -> bool:
     return len(wanted & tokens(user_text)) / len(wanted) >= MIN_GROUNDED_SHARE
 
 
+def screened_category(text: str) -> str | None:
+    for category, patterns in SENSITIVE_SCREENS.items():
+        if any(pattern.search(text) for pattern in patterns):
+            return category
+    return None
+
+
 def _sensitive(text: str) -> bool:
-    return any(pattern.search(text) for pattern in (_SPECIAL_CATEGORY, _PRIVATE_LIFE, _CREDENTIAL))
+    return screened_category(text) is not None
 
 
 def _refused(statement: str) -> bool:
