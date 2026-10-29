@@ -42,6 +42,7 @@ export interface BuilderSchedulesInput {
 
 const RUN_POLL = { firstDelayMs: 3000, delayMs: 3000, maxTries: 200 }
 const FOCUS_RETRIES_MS = [400, 1200]
+const NO_ROWS: AgentSchedule[] = []
 const SKILLS_KEY = ['agent-builder', 'skills'] as const
 
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -128,7 +129,7 @@ export function useBuilderSchedules({ api, agentId, slug, enabled, link }: Build
     )
   }, [runsAvailable])
 
-  const rows = enabled ? (list.data?.data ?? null) : []
+  const rows = enabled ? (list.data?.data ?? null) : NO_ROWS
   const setRows = (update: (rows: AgentSchedule[]) => AgentSchedule[]) =>
     queryClient.setQueryData<AgentSchedules>(key, (current) =>
       current ? { ...current, data: update(current.data) } : current,
