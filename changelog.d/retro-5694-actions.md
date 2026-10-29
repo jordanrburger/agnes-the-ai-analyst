@@ -4,3 +4,4 @@
 - Workflow actions: a published artifact version is no longer lost from the step result when the confirmation was lost; the result is restored without publishing again.
 - Workflow actions: pausing a workflow right before an action is sent now holds the action until it is resumed instead of failing the run.
 - Workflow actions: a Linear answer that is an error or not understood is now reported as a failed read instead of an empty list.
+- Workflow actions: a Jira issue is no longer created after its permission was removed while the call waited, and pausing the workflow right before the send holds the action instead of failing the run.

@@ -148,7 +148,7 @@ def _send(monkeypatch, behaviour, plan=None):
 
     seen: dict = {}
 
-    def call(source, tool, arguments, *, subject_user_id):
+    def call(source, tool, arguments, *, subject_user_id, recheck=None):
         seen.update(tool=tool, arguments=arguments, subject=subject_user_id)
         if isinstance(behaviour, BaseException):
             raise behaviour

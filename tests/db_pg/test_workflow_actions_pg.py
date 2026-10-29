@@ -8,7 +8,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.workflows import approvals as A
-from src.workflows.actions import connected
+from src.workflows.actions import connected, jira
 from src.workflows.actions.common import digest_of, verify_destinations
 from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.engine.executors import ApprovalSpec, AttemptRef, EffectPlan, StepContext
@@ -797,6 +797,7 @@ _ALL_CONNECTED = [
     connected.LinearReadComments,
     connected.LinearCreateComment,
     connected.SlackPostMessage,
+    jira.JiraCreateIssue,
 ]
 
 
@@ -807,7 +808,15 @@ def _connected_plan() -> EffectPlan:
         retry="once",
         payload={
             "contract": CONTRACT,
-            "input": {"channel": "#alerts", "text": "hi", "project": "Desk", "issue": "i1", "body": "b"},
+            "input": {
+                "channel": "#alerts",
+                "text": "hi",
+                "project": "Desk",
+                "issue": "i1",
+                "body": "b",
+                "summary": "s",
+                "description": "d",
+            },
         },
         destination={"channel": "#alerts", "connection": "slack", "tool": connected.SLACK_POST_MESSAGE},
     )
@@ -846,7 +855,7 @@ def test_authority_revoked_while_a_call_waits_for_a_worker_stops_the_call_inside
         recheck()
         reached.append(tool)
         return SimpleNamespace(
-            data={"issues": [], "ok": True, "ts": "1.2", "id": "c1"},
+            data={"issues": [], "ok": True, "ts": "1.2", "id": "c1", "key": "SUP-1"},
             text="",
             is_error=False,
             error_text=None,
@@ -854,6 +863,7 @@ def test_authority_revoked_while_a_call_waits_for_a_worker_stops_the_call_inside
         )
 
     monkeypatch.setattr(connected, "call_connected_tool", worker)
+    monkeypatch.setattr(jira, "call_connected_tool", worker)
     attempt = AttemptRef("inv", "att", 1, False)
     if revoked:
         with pytest.raises(ActionBlocked):

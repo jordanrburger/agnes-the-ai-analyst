@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
 from src.workflows.actions.common import digest_of
 from src.workflows.actions.connected import JIRA_CREATE_ISSUE, _Base, _reply_error
-from src.workflows.actions.errors import ActionRefused
+from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.actions.mcp import NotSent, as_list, call_connected_tool, first_value
 from src.workflows.dsl import JIRA_PROJECT_PATTERN
 from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, StepContext
@@ -87,12 +88,18 @@ def _pages(
     page_size: int,
     items_of: Any,
     found: Any = None,
+    recheck: Callable[[], None] | None = None,
 ) -> tuple[list[Any], bool]:
+    extra: dict[str, Any] = {"recheck": recheck} if recheck is not None else {}
     items: list[Any] = []
     start = 0
     for _ in range(MAX_PAGES):
         reply = call_connected_tool(
-            source, tool, {**arguments, "startAt": start, "maxResults": page_size}, subject_user_id=subject
+            source,
+            tool,
+            {**arguments, "startAt": start, "maxResults": page_size},
+            subject_user_id=subject,
+            **extra,
         )
         if reply.is_error:
             raise RuntimeError(_reply_error(reply))
@@ -114,7 +121,12 @@ def _pages(
 
 
 def fetch_required_fields(
-    source: dict[str, Any], subject: str, site: str, project: str, issue_type: str
+    source: dict[str, Any],
+    subject: str,
+    site: str,
+    project: str,
+    issue_type: str,
+    recheck: Callable[[], None] | None = None,
 ) -> tuple[list[str], bool] | None:
     def matches(batch: list[Any]) -> bool:
         return any(first_value(item, "name") == issue_type for item in batch)
@@ -127,6 +139,7 @@ def fetch_required_fields(
         ISSUE_TYPES_PAGE,
         lambda data: as_list(data, "issueTypes"),
         matches,
+        recheck,
     )
     type_id = next((first_value(item, "id") for item in types if first_value(item, "name") == issue_type), None)
     if type_id is None:
@@ -140,6 +153,8 @@ def fetch_required_fields(
         {"cloudId": site, "projectIdOrKey": project, "issueTypeId": str(type_id)},
         FIELDS_PAGE,
         _field_entries,
+        None,
+        recheck,
     )
     if not complete:
         return None
@@ -158,13 +173,18 @@ class JiraCreateIssue(_Base):
             source, subject = self._prepare(ctx, plan)
             content = plan.payload["input"]
             site, project, issue_type = parse_project(content["project"])
+        except ActionBlocked:
+            raise
         except ActionRefused as exc:
             return SendResult("rejected", error=exc.message)
         except ValueError as exc:
             return SendResult("rejected", error=str(exc))
+        recheck = self._recheck(ctx, plan, subject)
         if "description" not in content:
             try:
-                needed = fetch_required_fields(source, subject, site, project, issue_type)
+                needed = fetch_required_fields(source, subject, site, project, issue_type, recheck)
+            except ActionBlocked:
+                raise
             except NotSent as exc:
                 return SendResult("rejected", error=str(exc))
             except Exception:  # noqa: BLE001
@@ -182,7 +202,9 @@ class JiraCreateIssue(_Base):
         if "description" in content:
             arguments["description"] = content["description"]
         try:
-            reply = call_connected_tool(source, JIRA_CREATE_ISSUE, arguments, subject_user_id=subject)
+            reply = call_connected_tool(
+                source, JIRA_CREATE_ISSUE, arguments, subject_user_id=subject, recheck=recheck
+            )
         except NotSent as exc:
             return SendResult("rejected", error=str(exc))
         if reply.is_error:
