@@ -45,6 +45,11 @@ def _language_code(language: str) -> str:
     return _LANGUAGE_CODES.get(language.lower(), language)
 
 
+def _input_transcription(language: str) -> dict[str, Any]:
+    code = _LANGUAGE_CODES.get(language.lower())
+    return {"languageCodes": [code]} if code else {}
+
+
 def build_setup_message(cfg: ProviderSessionConfig) -> dict[str, Any]:
     resumption: dict[str, Any] = {}
     if cfg.resumption_handle:
@@ -60,7 +65,7 @@ def build_setup_message(cfg: ProviderSessionConfig) -> dict[str, Any]:
                 },
             },
             "systemInstruction": {"parts": [{"text": cfg.system_instruction}]},
-            "inputAudioTranscription": {},
+            "inputAudioTranscription": _input_transcription(cfg.language),
             "outputAudioTranscription": {},
             "contextWindowCompression": {"slidingWindow": {}},
             "sessionResumption": resumption,

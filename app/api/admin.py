@@ -6274,6 +6274,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "Kore",
             "hint": "Voice an agent speaks with unless its own voice settings name another.",
         },
+        "say_voice_follow_agent": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Google offers it for the phone line.",
+        },
         "enrolment_from_number": {
             "kind": "string",
             "default": "",

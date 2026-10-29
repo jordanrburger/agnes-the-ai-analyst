@@ -1,0 +1,6 @@
+### Fixed
+
+- A workflow phone call now hangs up a few seconds after the agent says goodbye, instead of staying open until the call time runs out.
+- Czech phone calls are now transcribed as Czech, so the written transcript and the call result no longer garble what the person said.
+- The assistant starts answering a little sooner after the person says hello on a workflow call.
+- An admin can turn on `voice.say_voice_follow_agent` so the opening lines of a workflow call are spoken in the same voice as the rest of the conversation.

@@ -118,6 +118,15 @@ class _Turn:
             return False
         return bool(CALLER_FAREWELL.search(caller) and AGENT_FAREWELL.search(agent))
 
+    def agent_text(self) -> str:
+        return " ".join(text for speaker, text in self.segments if speaker == "agent").strip()
+
+    def is_agent_goodbye(self) -> bool:
+        agent = self.agent_text()
+        if not agent or "?" in agent or len(agent.split()) >= FAREWELL_REPLY_MAX_WORDS:
+            return False
+        return bool(AGENT_FAREWELL.search(agent))
+
     def strip_spoken_hangup_call(self) -> bool:
         agent_positions = [index for index, segment in enumerate(self.segments) if segment[0] == "agent"]
         if not agent_positions:
@@ -163,6 +172,7 @@ class VoiceSession:
     SILENCE_REPEAT_S = 6.0
     OPENING_FACTS_ATTEMPTS = 2
     SILENCE_GOODBYE_S = 8.0
+    AGENT_HANGUP_GRACE_S = 2.5
 
     def __init__(
         self,
@@ -214,6 +224,8 @@ class VoiceSession:
         self._caller_heard = False
         self._opening_reply_pending = False
         self._hanging_up = False
+        self._question_turns = 0
+        self._hangup_task: asyncio.Task[None] | None = None
         self._writes: set[asyncio.Future[None]] = set()
 
     @property
@@ -459,10 +471,12 @@ class VoiceSession:
             self._next_mark += 1
             self._turn.marks.add(mark)
             self._pending_marks.add(mark)
+            self._cancel_agent_hangup()
             await self.transport.play(event.pcm24k, mark)
         elif isinstance(event, InputTranscript):
             if event.text.strip():
                 self._caller_heard = True
+                self._cancel_agent_hangup()
             self._turn.add("caller", event.text)
         elif isinstance(event, OutputTranscript):
             self._turn.add("agent", event.text)
@@ -471,6 +485,14 @@ class VoiceSession:
         elif isinstance(event, TurnComplete):
             spoken_hangup = self._turn.strip_spoken_hangup()
             farewell = self._completed_turns > 0 and self._turn.is_farewell_exchange()
+            agent_goodbye = (
+                bool(self._snapshot.get("outbound"))
+                and self._question_turns > 0
+                and not (spoken_hangup or farewell)
+                and self._turn.is_agent_goodbye()
+            )
+            if "?" in self._turn.agent_text():
+                self._question_turns += 1
             self._completed_turns += 1
             await self.transport.end_turn()
             await self._persist(self._write_turn(interrupted=False))
@@ -478,7 +500,11 @@ class VoiceSession:
             if spoken_hangup or farewell:
                 await self._wait_played(self.PLAYBACK_DRAIN_S)
                 self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
+            elif agent_goodbye and not self._done.is_set():
+                self._cancel_agent_hangup()
+                self._hangup_task = asyncio.create_task(self._hang_up_after_goodbye())
         elif isinstance(event, Interrupted):
+            self._cancel_agent_hangup()
             await self.transport.flush()
             await self._persist(self._settle_interrupted())
             self._pending_marks.clear()
@@ -489,6 +515,19 @@ class VoiceSession:
                 self._usage[key] = self._usage.get(key, 0) + int(value)
         elif isinstance(event, ToolCall):
             await self._on_tool_call(event)
+
+    def _cancel_agent_hangup(self) -> None:
+        task = self._hangup_task
+        self._hangup_task = None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    async def _hang_up_after_goodbye(self) -> None:
+        await self._wait_played(self.PLAYBACK_DRAIN_S)
+        await asyncio.sleep(self.AGENT_HANGUP_GRACE_S)
+        if self._done.is_set():
+            return
+        self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
 
     async def _hang_up_on_spoken_marker(self) -> None:
         self._hanging_up = True
@@ -727,6 +766,7 @@ class VoiceSession:
         if self._ended:
             return
         self._ended = True
+        self._cancel_agent_hangup()
         await asyncio.gather(*self._writes, return_exceptions=True)
         try:
             await self._write_turn(interrupted=True)
