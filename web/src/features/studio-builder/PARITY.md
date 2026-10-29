@@ -29,7 +29,7 @@ The React head (`web/src/routes/admin/studio/$domain.tsx`) is staged behind `spa
 - [x] Replies from `token` frames; `error` frames shown as the turn's error
 - [x] Session refused 401/403 → "isn't available on your account … cloud-chat feature"; other failures → "could not be reached (the server answered N) — not about your permissions"; both add that the form still works
 - [x] Placeholder "e.g. a finance package for controlling"; empty-state hint about tables, metrics, starting point; profile slug shown
-- [ ] Token-by-token streaming (decided: `BuilderShell`'s conversation shows a thinking indicator and the whole reply when the turn is done, D11)
+- [x] Token-by-token streaming (React: `token` frames feed `useBuilderConversation`'s `stream`, shown as the assistant's bubble while the reply arrives; TEAG-1058)
 
 ## Actions
 
