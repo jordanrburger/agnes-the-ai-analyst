@@ -205,9 +205,12 @@ code running on the event loop. A synchronous database call on the loop
 blocks every request until it gets a connection, so without the reserve a
 burst of threads that drains the pool froze the whole process for up to
 `pool_timeout` (live finding, 2026-10-28: about 90 memory-check sessions in
-20 minutes on the default 5 + 10 pool). A thread that finds its share taken
-waits up to `pool_timeout` and then fails with the pool's usual
-`TimeoutError`. New code still keeps database calls off the loop.
+20 minutes on the default 5 + 10 pool). Threads queue for their share first
+come, first served. A thread waits up to `pool_timeout` for its turn and
+then fails with the pool's usual `TimeoutError`. If the event loop is
+holding more than its two connections at that moment, the thread can wait up
+to `pool_timeout` once more for a connection. New code still keeps database
+calls off the loop.
 
 ## Running migrations
 
