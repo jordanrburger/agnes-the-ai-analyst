@@ -1130,8 +1130,10 @@ _AGENT_SCHEDULE_PROPOSALS_REASON = (
     "schedule proposals (ADR docs/adr/0014-agent-proposed-schedules.md) — "
     "an agent proposes a recurring run from the owner's live web chat "
     "(`agent_schedule_propose` mirrors `POST /api/v1/agent-schedule-"
-    "proposals`, which the session credential reaches and only a live "
-    "owner turn is admitted by). Reading, confirming and declining a "
+    "proposals` and `agent_schedule_list` mirrors `GET /api/v1/agent-"
+    "schedule-proposals/schedules`, which the session credential reaches "
+    "and only a live owner turn is admitted by; the proposal covers "
+    "create, update, pause, resume and delete). Reading, confirming and declining a "
     "proposal are browser-only on purpose: confirm and decline refuse every "
     "chat-sandbox credential, PAT and MCP connector token, because a CLI or "
     "MCP confirm would let the agent grant itself unattended runs. No CLI "
@@ -1589,6 +1591,22 @@ _EXEMPT: dict[str, str] = {
     "/api/library/page": (
         "the React Library page's render model: interactive-session only (a token is refused) and made of "
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"
+    ),
+    "/api/library/collections/{slug}": (
+        "the collection page's render model (files page, counts, sharing, the caller's rights, the folder reindex "
+        "panel); a CLI or MCP caller reads the same collection with `agnes collections show` / `collection_get`"
+    ),
+    "/api/library/collections/{slug}/facts": (
+        "the collection page's Facts section, labelled for display; a CLI or MCP caller reads the fact graph with "
+        "`graph_search` / `graph_neighbors`"
+    ),
+    "/api/library/collections/{slug}/files/{file_id}": (
+        "the file page's render model (indexing state, its own sharing, the caller's rights); a CLI or MCP caller "
+        "reads the file with `agnes collections show` / `collection_file_read`"
+    ),
+    "/api/library/collections/{slug}/files/{file_id}/graph": (
+        "the file page's Knowledge graph card, labelled for display; a CLI or MCP caller reads the graph with "
+        "`graph_search` / `graph_neighbors`"
     ),
     "/api/library/folders/{collection_id}/files": (
         "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / `collection_get` rows"
@@ -3164,6 +3182,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
     "/api/v1/agent-schedule-proposals": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/agent-schedule-proposals/schedules": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,

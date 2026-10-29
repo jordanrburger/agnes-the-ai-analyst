@@ -1,0 +1,186 @@
+import { ButtonInline } from '@keboola/design'
+import { useState, type ReactNode } from 'react'
+import { CodeBlock, FactList, Note, type Fact } from '../../patterns'
+import {
+  envelopeInput,
+  escapeHidden,
+  hasHiddenChars,
+  hasHiddenDeep,
+  isPlainLine,
+  originPath,
+  PREVIEW_CHARS,
+  prettyJson,
+  previewOf,
+} from './approvalContent'
+import { humanize, isObj, originText } from './present'
+import type { FieldOrigin } from './types'
+
+function Text({
+  text,
+  label,
+  transform,
+}: {
+  text: string
+  label: string
+  transform?: (text: string) => string
+}) {
+  const [all, setAll] = useState(false)
+  const partial = !all && text.length > PREVIEW_CHARS
+  const total = text.length.toLocaleString()
+  const shown = partial ? previewOf(text) : text
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1">
+      <CodeBlock code={transform ? transform(shown) : shown} label={label} wrap />
+      {text.length > PREVIEW_CHARS && (
+        <div className="tw:flex tw:items-center tw:gap-2">
+          {partial && (
+            <span className="tw:text-muted-foreground tw:text-xs">
+              Partial preview: {previewOf(text).length.toLocaleString()} of {total} characters.
+            </span>
+          )}
+          <ButtonInline color="muted" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? 'Show the preview only' : `Expand to read all ${total} characters`}
+          </ButtonInline>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Flagged({
+  hidden,
+  codes,
+  children,
+}: {
+  hidden: boolean
+  codes: ReactNode
+  children: ReactNode
+}) {
+  if (!hidden) return <>{children}</>
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <Note
+        tone="warn"
+        heading="Contains invisible characters"
+        details={{ summary: 'Show the text with codes', body: codes }}
+      >
+        This has characters that do not show on screen, such as zero-width or text-direction marks.
+        The codes view writes each as a \u code and each backslash as two.
+      </Note>
+      {children}
+    </div>
+  )
+}
+
+function StringValue({ name, text }: { name: string; text: string }) {
+  const hidden = hasHiddenChars(text)
+  const label = humanize(name)
+  return (
+    <Flagged
+      hidden={hidden}
+      codes={<Text text={text} label={`${label} with codes`} transform={escapeHidden} />}
+    >
+      {isPlainLine(text) && !hidden ? <span>{text}</span> : <Text text={text} label={label} />}
+    </Flagged>
+  )
+}
+
+function JsonValue({ value, label }: { value: unknown; label: string }) {
+  const text = prettyJson(value)
+  return (
+    <Flagged
+      hidden={hasHiddenDeep(value)}
+      codes={
+        <Text
+          text={text}
+          label={`${label} with codes`}
+          transform={(part) => escapeHidden(part, false)}
+        />
+      }
+    >
+      <Text text={text} label={label} />
+    </Flagged>
+  )
+}
+
+function ValueView({ name, value }: { name: string; value: unknown }) {
+  if (typeof value === 'string') return <StringValue name={name} text={value} />
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+    return <span>{String(value)}</span>
+  }
+  return <JsonValue value={value} label={humanize(name)} />
+}
+
+export function ValueRows({
+  entries,
+  label,
+}: {
+  entries: readonly [string, unknown][]
+  label: string
+}) {
+  if (entries.length === 0) return <span>Nothing is sent: this action has no fields</span>
+  const facts: Fact[] = entries.map(([name, value]) => ({
+    label: humanize(name),
+    title: name,
+    key: name,
+    value: <ValueView name={name} value={value} />,
+  }))
+  return <FactList facts={facts} layout="properties" label={label} />
+}
+
+export function DestinationView({ destination }: { destination: unknown }) {
+  if (isObj(destination)) {
+    return <ValueRows entries={Object.entries(destination)} label="Where it goes" />
+  }
+  return <JsonValue value={destination} label="Where it goes" />
+}
+
+export function SentView({ content }: { content: Record<string, unknown> }) {
+  const entries = envelopeInput(content.payload)
+  if (!entries) return <JsonValue value={content.payload} label="Exactly what is sent" />
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <ValueRows entries={entries} label="Exactly what is sent" />
+      <Note
+        tone="neutral"
+        details={{
+          summary: 'Show full action (JSON)',
+          body: <JsonValue value={content} label="Full action (JSON)" />,
+        }}
+      >
+        The action exactly as Agnes stored it.
+      </Note>
+    </div>
+  )
+}
+
+export function approvalOriginFacts(entries: readonly FieldOrigin[]): Fact[] {
+  return entries.map((entry) => {
+    if (entry.sent === false) {
+      return {
+        label: entry.field ? humanize(entry.field) : 'More',
+        value: 'Not sent: it was left empty',
+      }
+    }
+    const tail = entry.truncated ? '; and more' : ''
+    const plain = [...new Set(entry.sources.map((source) => originText(source, true)))].join('; ')
+    const full = entry.sources
+      .map((source) => {
+        const path = originPath(source)
+        return path ? `${originText(source, true)} (${path})` : originText(source, true)
+      })
+      .join('; ')
+    return {
+      label: entry.field ? humanize(entry.field) : 'More',
+      value:
+        full === plain ? (
+          `${plain}${tail}`
+        ) : (
+          <>
+            <span title={full}>{`${plain}${tail}`}</span>
+            <span className="tw:sr-only">{` Full path: ${full}${tail}`}</span>
+          </>
+        ),
+    }
+  })
+}

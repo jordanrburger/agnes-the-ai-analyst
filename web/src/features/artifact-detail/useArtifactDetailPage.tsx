@@ -88,11 +88,13 @@ export function useArtifactDetailPage(
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
+  const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.versions(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.decisions(artifactId) })
+    void queryClient.invalidateQueries({ queryKey: KEYS.graph(artifactId) })
   }
 
   const run = useMutation({
@@ -362,6 +364,7 @@ export function useArtifactDetailPage(
                     aiAvailable={context.summary_ai_available}
                     head={head}
                     liveVersions={liveVersions}
+                    focus={decisionFocus}
                     onChanged={refresh}
                   />
                 ),
@@ -397,9 +400,7 @@ export function useArtifactDetailPage(
               client={client}
               artifactId={artifactId}
               canEdit={can.manage && !can.trashed}
-              onShowDecision={() =>
-                document.getElementById('pd-decisions')?.scrollIntoView({ behavior: 'smooth' })
-              }
+              onShowDecision={(id) => setDecisionFocus({ id, at: Date.now() })}
             />
           ),
         },

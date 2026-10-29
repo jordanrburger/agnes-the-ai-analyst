@@ -1717,6 +1717,7 @@ READ_POSTURE: dict[str, str] = {
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
+    "GET /api/v1/agent-schedule-proposals/schedules": "exempt:self",
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}/transcript": "agent_run.transcript_view",
@@ -2040,6 +2041,10 @@ READ_POSTURE: dict[str, str] = {
     # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     "GET /api/library/page": "exempt:ui_support",
+    "GET /api/library/collections/{slug}": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/facts": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/files/{file_id}": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/files/{file_id}/graph": "exempt:ui_support",
     "GET /api/library/folders/{collection_id}/files": "exempt:ui_support",
     "GET /api/library/facets/{facet}": "exempt:ui_support",
     # -- app.api.marketplace --
@@ -2463,7 +2468,9 @@ READ_POSTURE: dict[str, str] = {
     # posture as the index it extends.
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
+    "GET /_legacy/library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    "GET /_legacy/library/{slug}/f/{file_id}": "exempt:ui_support",
     # The file page's graph card (TEAG-237), split out like the collection
     # Facts section below and gated on the same file access as the page.
     "GET /library/{slug}/f/{file_id}/facts": "exempt:ui_support",
@@ -3361,6 +3368,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
     "agent_schedule_propose": "agent_schedule_proposals.create",
+    "agent_schedule_list": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

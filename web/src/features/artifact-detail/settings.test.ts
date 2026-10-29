@@ -7,7 +7,6 @@ import {
   lifecycleBody,
   lifecycleValues,
   readersBody,
-  readersStatus,
 } from './settings'
 
 const artifact = (over: Partial<ArtifactDetail> = {}): ArtifactDetail => ({ id: 'a1', ...over })
@@ -59,9 +58,9 @@ describe('artifact settings', () => {
         items,
       ).reader_menu_hidden,
     ).toEqual(['versions'])
-    expect(readersStatus(artifact({ presentation: 'start' }), 4, 1)).toBe(
-      "Opens as a presentation · author's slides · 1 shortcut hidden",
-    )
+    expect(
+      readersBody({ presentation: 'available', reader_menu: false }, items),
+    ).not.toHaveProperty('reader_menu_hidden')
   })
 
   it('sends only the chat settings that changed', () => {

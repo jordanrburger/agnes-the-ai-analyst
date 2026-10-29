@@ -30,7 +30,7 @@ def collection(seeded_app):
 
 
 def _page(seeded_app, slug, query=""):
-    return seeded_app["client"].get(f"/library/{slug}{query}", headers=_auth(seeded_app["admin_token"])).text
+    return seeded_app["client"].get(f"/_legacy/library/{slug}{query}", headers=_auth(seeded_app["admin_token"])).text
 
 
 def test_the_size_counts_only_files_under_the_folder_not_every_search_match(seeded_app, collection, feed, monkeypatch):

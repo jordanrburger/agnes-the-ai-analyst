@@ -39,6 +39,11 @@ class WorkflowCheckOut(BaseModel):
         default=None,
         description="An internal Agnes path where it can be done; only given to someone who may open that page.",
     )
+    fix_url: str = Field(
+        default="",
+        description="fix_link as an absolute URL on this instance's public address; empty when the link is hidden "
+        "from the caller or the public address is not configured.",
+    )
     fix_actor: str | None = Field(
         default=None, description="Who has to act: owner, admin, operator, person:<name> or none."
     )
@@ -336,6 +341,7 @@ def _reduced_readiness(report: dict) -> dict:
                 "subject": None,
                 "fix_text": None,
                 "fix_link": None,
+                "fix_url": "",
                 "fix_actor": None,
                 "steps": [],
             }
