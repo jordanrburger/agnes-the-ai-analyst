@@ -14,6 +14,7 @@ from src.repositories import (
 logger = logging.getLogger(__name__)
 
 _LEGACY_CONFIG_KEY = "webhook_secret"
+_DELETED_CONFIG_KEY = "webhook_secret_deleted"
 _skip_logged: set[str] = set()
 
 
@@ -48,14 +49,18 @@ def _clear_legacy(connection_id: str) -> None:
     source_connections_repo().config_patch(connection_id, {_LEGACY_CONFIG_KEY: None})
 
 
+def webhook_secret_deleted(connection: dict[str, Any]) -> bool:
+    return bool((connection.get("config") or {}).get(_DELETED_CONFIG_KEY))
+
+
 def set_webhook_secret(connection_id: str, value: str) -> None:
     system_secrets_repo().upsert(vault_name(connection_id), value)
-    _clear_legacy(connection_id)
+    source_connections_repo().config_patch(connection_id, {_LEGACY_CONFIG_KEY: None, _DELETED_CONFIG_KEY: None})
 
 
 def delete_webhook_secret(connection_id: str) -> None:
     system_secrets_repo().delete(vault_name(connection_id))
-    _clear_legacy(connection_id)
+    source_connections_repo().config_patch(connection_id, {_LEGACY_CONFIG_KEY: None, _DELETED_CONFIG_KEY: True})
 
 
 def move_to_vault(connection_id: str) -> bool:

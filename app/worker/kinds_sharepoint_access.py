@@ -109,7 +109,12 @@ def _has_security_subscription(config: dict) -> bool:
 def sync_webhook_plumbing(connection_ids: list[str], *, document_mode: bool) -> None:
     from connectors.sharepoint.graph_subscriptions import SubscriptionError
     from connectors.sharepoint.subscriptions import connection_needs_renewal, ensure_subscriptions
-    from connectors.sharepoint.webhook_secret import move_to_vault, set_webhook_secret, webhook_secret
+    from connectors.sharepoint.webhook_secret import (
+        move_to_vault,
+        set_webhook_secret,
+        webhook_secret,
+        webhook_secret_deleted,
+    )
     from src.repositories import source_connections_repo
 
     for connection_id in connection_ids:
@@ -120,14 +125,12 @@ def sync_webhook_plumbing(connection_ids: list[str], *, document_mode: bool) -> 
         try:
             connection = source_connections_repo().get(connection_id)
             config = (connection or {}).get("config") or {}
-            if document_mode and connection and not webhook_secret(connection_id):
+            if not connection or webhook_secret_deleted(connection):
+                continue
+            if document_mode and not webhook_secret(connection_id):
                 set_webhook_secret(connection_id, secrets.token_hex(32))
             upgrades_security = bool(config.get("webhook_subscriptions")) and _has_security_subscription(config)
-            if (
-                connection
-                and (document_mode or upgrades_security)
-                and connection_needs_renewal(connection, datetime.now(UTC))
-            ):
+            if (document_mode or upgrades_security) and connection_needs_renewal(connection, datetime.now(UTC)):
                 asyncio.run(ensure_subscriptions(connection))
         except SubscriptionError as exc:
             logger.warning(

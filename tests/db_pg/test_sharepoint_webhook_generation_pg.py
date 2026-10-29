@@ -247,7 +247,7 @@ def test_switching_to_document_recreates_with_security_and_moves_the_secret_then
     conn_id = world["conn_id"]
     _mark_managed(world, "drive-managed")
     delete_webhook_secret(conn_id)
-    _patch_config(conn_id, {"webhook_secret": SECRET})
+    _patch_config(conn_id, {"webhook_secret": SECRET, "webhook_secret_deleted": None})
     _set_read_model(world, "collection")
     sync_webhook_plumbing([conn_id], document_mode=False)
     assert not has_vault_secret(conn_id) and world["recorder"].creates == []
@@ -274,7 +274,7 @@ def test_switching_to_document_creates_the_secret_and_subscriptions_of_a_connect
     conn_id = world["conn_id"]
     _mark_managed(world, "drive-managed")
     delete_webhook_secret(conn_id)
-    _patch_config(conn_id, {"webhook_subscriptions": []})
+    _patch_config(conn_id, {"webhook_subscriptions": [], "webhook_secret_deleted": None})
     _set_read_model(world, "collection")
     sync_webhook_plumbing([conn_id], document_mode=False)
     assert not has_vault_secret(conn_id) and world["recorder"].creates == []
@@ -286,6 +286,20 @@ def test_switching_to_document_creates_the_secret_and_subscriptions_of_a_connect
     records = _config(conn_id)["webhook_subscriptions"]
     assert {r["drive_id"]: r.get("security") for r in records} == {"drive-managed": True, "drive-legacy": None}
     assert len(world["recorder"].creates) == 2
+
+
+def test_a_deleted_webhook_secret_stays_deleted_until_a_new_one_is_rotated_in(world):
+    from app.worker.kinds_sharepoint_access import sync_webhook_plumbing
+    from connectors.sharepoint.webhook_secret import delete_webhook_secret, has_vault_secret, set_webhook_secret
+
+    conn_id = world["conn_id"]
+    _mark_managed(world, "drive-managed")
+    delete_webhook_secret(conn_id)
+    sync_webhook_plumbing([conn_id], document_mode=True)
+    assert not has_vault_secret(conn_id) and world["recorder"].creates == []
+
+    set_webhook_secret(conn_id, SECRET)
+    assert not _config(conn_id).get("webhook_secret_deleted")
 
 
 def test_rotating_after_a_rollback_to_collection_stays_in_the_vault(world):
