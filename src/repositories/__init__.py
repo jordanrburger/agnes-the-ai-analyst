@@ -233,6 +233,7 @@ __all__ = [
     "semantic_annotations_repo",
     "memory_items_repo",
     "memory_notes_repo",
+    "memory_item_links_repo",
     "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
@@ -997,6 +998,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_notes": {
         PG: ("src.repositories.memory_notes_pg", "MemoryNotesPgRepository"),
+    },
+    "memory_item_links": {
+        PG: ("src.repositories.memory_item_links_pg", "MemoryItemLinksPgRepository"),
     },
     "user_memory_settings": {
         PG: ("src.repositories.user_memory_settings_pg", "UserMemorySettingsPgRepository"),
@@ -2002,6 +2006,10 @@ def memory_items_repo() -> Any:
 
 def memory_notes_repo() -> Any:
     return _build("memory_notes")
+
+
+def memory_item_links_repo() -> Any:
+    return _build("memory_item_links")
 
 
 def user_memory_settings_repo() -> Any:

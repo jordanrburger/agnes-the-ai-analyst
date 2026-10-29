@@ -1181,7 +1181,6 @@ function AgentsRoute() {
         agentName={agentDisplayName(openAgent, brand)}
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
-        sessionIsTopic={openTopicId !== null}
         context={{
           agent: openAgent,
           schedules: schedulesByAgent.get(openAgent.id) ?? [],

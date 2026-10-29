@@ -7341,144 +7341,6 @@
         "title": "AgentRunTranscriptOut",
         "type": "object"
       },
-      "AgentScheduleListItemOut": {
-        "properties": {
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "last_run_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Run At"
-          },
-          "last_status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Status"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "next_run_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Run At"
-          },
-          "next_run_local": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Run Local"
-          },
-          "prompt": {
-            "title": "Prompt",
-            "type": "string"
-          },
-          "schedule": {
-            "title": "Schedule",
-            "type": "string"
-          },
-          "schedule_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schedule Label"
-          },
-          "timezone": {
-            "title": "Timezone",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "schedule",
-          "timezone",
-          "prompt",
-          "enabled"
-        ],
-        "title": "AgentScheduleListItemOut",
-        "type": "object"
-      },
-      "AgentScheduleListOut": {
-        "properties": {
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "string"
-          },
-          "agent_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent Name"
-          },
-          "owner_timezone": {
-            "title": "Owner Timezone",
-            "type": "string"
-          },
-          "proposals": {
-            "items": {
-              "$ref": "#/components/schemas/ScheduleProposalOut"
-            },
-            "title": "Proposals",
-            "type": "array"
-          },
-          "schedules": {
-            "items": {
-              "$ref": "#/components/schemas/AgentScheduleListItemOut"
-            },
-            "title": "Schedules",
-            "type": "array"
-          }
-        },
-        "required": [
-          "agent_id",
-          "owner_timezone",
-          "schedules",
-          "proposals"
-        ],
-        "title": "AgentScheduleListOut",
-        "type": "object"
-      },
       "AgentScheduleRowOut": {
         "properties": {
           "agent_id": {
@@ -28766,8 +28628,8 @@
       },
       "ConfirmScheduleProposalOut": {
         "properties": {
-          "applied": {
-            "title": "Applied",
+          "created": {
+            "title": "Created",
             "type": "boolean"
           },
           "proposal": {
@@ -28786,7 +28648,7 @@
         },
         "required": [
           "proposal",
-          "applied"
+          "created"
         ],
         "title": "ConfirmScheduleProposalOut",
         "type": "object"
@@ -50675,6 +50537,10 @@
             "title": "Capability",
             "type": "string"
           },
+          "connect_guide": {
+            "title": "Connect Guide",
+            "type": "boolean"
+          },
           "hint": {
             "title": "Hint",
             "type": "string"
@@ -50704,7 +50570,8 @@
           "label",
           "capability",
           "hint",
-          "icon_url"
+          "icon_url",
+          "connect_guide"
         ],
         "title": "HomeAgent",
         "type": "object"
@@ -50781,6 +50648,10 @@
             "title": "Automode",
             "type": "boolean"
           },
+          "cli_profile_name": {
+            "title": "Cli Profile Name",
+            "type": "string"
+          },
           "example_prompts": {
             "items": {
               "type": "string"
@@ -50790,6 +50661,25 @@
           },
           "is_admin": {
             "title": "Is Admin",
+            "type": "boolean"
+          },
+          "macos_app_connect_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macos App Connect Url"
+          },
+          "macos_app_download": {
+            "title": "Macos App Download",
+            "type": "boolean"
+          },
+          "mcp_connector_ui": {
+            "title": "Mcp Connector Ui",
             "type": "boolean"
           },
           "news_intro_html": {
@@ -50832,7 +50722,11 @@
           "news_intro_html",
           "agents",
           "example_prompts",
-          "setup_script"
+          "setup_script",
+          "mcp_connector_ui",
+          "cli_profile_name",
+          "macos_app_download",
+          "macos_app_connect_url"
         ],
         "title": "HomePage",
         "type": "object"
@@ -62580,6 +62474,17 @@
       },
       "MemoryListResponse": {
         "properties": {
+          "can_suggest": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Suggest"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/MemoryRow"
@@ -62729,6 +62634,69 @@
           "stack_entries"
         ],
         "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
+      "MemoryPromotion": {
+        "properties": {
+          "mark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Kind"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "MemoryPromotion",
+        "type": "object"
+      },
+      "MemoryPromotionDraft": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          }
+        },
+        "title": "MemoryPromotionDraft",
         "type": "object"
       },
       "MemoryProposalDecisionIn": {
@@ -64380,6 +64348,16 @@
               }
             ],
             "title": "Origin"
+          },
+          "promotion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryPromotion"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reason": {
             "anyOf": [
@@ -75784,61 +75762,17 @@
       },
       "ProposeScheduleRequest": {
         "properties": {
-          "action": {
-            "default": "create",
-            "enum": [
-              "create",
-              "update",
-              "pause",
-              "resume",
-              "delete"
-            ],
-            "title": "Action",
+          "name": {
+            "title": "Name",
             "type": "string"
           },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
           "prompt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prompt"
+            "title": "Prompt",
+            "type": "string"
           },
           "schedule": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schedule"
-          },
-          "schedule_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schedule Id"
+            "title": "Schedule",
+            "type": "string"
           },
           "timezone": {
             "anyOf": [
@@ -75852,6 +75786,11 @@
             "title": "Timezone"
           }
         },
+        "required": [
+          "name",
+          "schedule",
+          "prompt"
+        ],
         "title": "ProposeScheduleRequest",
         "type": "object"
       },
@@ -83435,21 +83374,6 @@
       },
       "ScheduleProposalOut": {
         "properties": {
-          "action": {
-            "default": "create",
-            "title": "Action",
-            "type": "string"
-          },
-          "after": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ScheduleTermsOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
@@ -83475,24 +83399,6 @@
               }
             ],
             "title": "Agent Slug"
-          },
-          "before": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ScheduleTermsOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "changed_fields": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Changed Fields",
-            "type": "array"
           },
           "confirm_url": {
             "anyOf": [
@@ -83581,25 +83487,9 @@
             ],
             "title": "Session Id"
           },
-          "stale": {
-            "default": false,
-            "title": "Stale",
-            "type": "boolean"
-          },
           "status": {
             "title": "Status",
             "type": "string"
-          },
-          "target_schedule_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Schedule Id"
           },
           "timezone": {
             "title": "Timezone",
@@ -84005,50 +83895,6 @@
           "needs_attention"
         ],
         "title": "ScheduleRunOut",
-        "type": "object"
-      },
-      "ScheduleTermsOut": {
-        "properties": {
-          "enabled": {
-            "default": true,
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "prompt": {
-            "title": "Prompt",
-            "type": "string"
-          },
-          "schedule": {
-            "title": "Schedule",
-            "type": "string"
-          },
-          "schedule_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schedule Label"
-          },
-          "timezone": {
-            "title": "Timezone",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "schedule",
-          "timezone",
-          "prompt"
-        ],
-        "title": "ScheduleTermsOut",
         "type": "object"
       },
       "ScopeCollectionRef": {
@@ -107000,6 +106846,19 @@
         "title": "UsageWindow",
         "type": "object"
       },
+      "UseAnywhereResponse": {
+        "properties": {
+          "use_anywhere": {
+            "title": "Use Anywhere",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "use_anywhere"
+        ],
+        "title": "UseAnywhereResponse",
+        "type": "object"
+      },
       "UseCase": {
         "description": "One \"When to use it\" example from marketplace-metadata.json.\nCurator-authored: friendly title + 1-2-sentence description + the\nliteral prompt the user would paste into Claude Code.",
         "properties": {
@@ -114564,7 +114423,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -175366,7 +175225,7 @@
     },
     "/api/home": {
       "get": {
-        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML.",
+        "description": "What the `/home` page shows the caller: whether they finished setup,\nthe agents the setup prompt can target, example prompts built from the\ndata they can query, the setup script for Claude Code, and the operator's\noverview and news intro as sanitized HTML, and what the connect and CLI\nsetup needs: whether the MCP connector is offered, the CLI profile name\nfor a second instance, and whether the macOS app is offered with its\nsign-in link.",
         "operationId": "get_home_api_home_get",
         "parameters": [
           {
@@ -182462,6 +182321,62 @@
         "summary": "Tile Candidates",
         "tags": [
           "me-home"
+        ]
+      }
+    },
+    "/api/me/journey/use-anywhere": {
+      "post": {
+        "description": "Record that the caller opened the connect and CLI setup on ``/home``.\n\nTicks the onboarding step ``use_anywhere`` (taking the workspace to your tools)\nand retires the chat landing's one-time tools offer. True-only and\nbest-effort, like every other journey milestone.",
+        "operationId": "post_use_anywhere_api_me_journey_use_anywhere_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseAnywhereResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Use Anywhere",
+        "tags": [
+          "me"
         ]
       }
     },
@@ -199415,7 +199330,7 @@
     },
     "/api/v1/agent-schedule-proposals": {
       "post": {
-        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
+        "description": "Record a recurring run the agent proposes for its owner, from inside the owner's live web chat. Nothing is scheduled: the proposal is inert until the owner opens `confirm_url` in a browser and presses Create schedule. The agent and the owner come from the session, never from the body. The time zone is the one given, else the owner's, else the instance default, and is frozen into the proposal. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent`, `429 too_many_pending_proposals`.",
         "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
         "parameters": [
           {
@@ -199474,62 +199389,6 @@
           }
         },
         "summary": "Propose Schedule",
-        "tags": [
-          "agent-schedule-proposals"
-        ]
-      }
-    },
-    "/api/v1/agent-schedule-proposals/schedules": {
-      "get": {
-        "description": "This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off.",
-        "operationId": "list_agent_schedules_api_v1_agent_schedule_proposals_schedules_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentScheduleListOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Agent Schedules",
         "tags": [
           "agent-schedule-proposals"
         ]
@@ -202776,6 +202635,80 @@
           }
         },
         "summary": "Update Agent Memory",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": {
+      "post": {
+        "description": "Draft a generalised statement from an active note, for its owner to edit before suggesting it for everyone.\n\n`statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never\noffered in its place. Needs an interactive sign-in and the `memory_promotion` switch.",
+        "operationId": "draft_agent_memory_promotion_api_v1_agents__agent_id__memories__memory_id__promotion_draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "title": "Memory Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPromotionDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draft Agent Memory Promotion",
         "tags": [
           "agents"
         ]
@@ -208586,7 +208519,7 @@
     },
     "/api/v1/schedule-proposals/{proposal_id}": {
       "get": {
-        "description": "One schedule proposal an agent made for the caller: its `action` (`create`, `update`, `pause`, `resume`, `delete`), the exact terms before and after, the next run times after the change in its time zone, whether the schedule `stale`d since the proposal and its state (`pending`, `applied`, `declined`, `expired` or `superseded`). Anyone but the owner gets `404 proposal_not_found`.",
+        "description": "One schedule proposal an agent made for the caller, with its exact terms, the next run times in its time zone and its state (`pending`, `created`, `declined` or `expired`). Anyone but the owner gets `404 proposal_not_found`.",
         "operationId": "get_schedule_proposal_api_v1_schedule_proposals__proposal_id__get",
         "parameters": [
           {
@@ -208651,7 +208584,7 @@
     },
     "/api/v1/schedule-proposals/{proposal_id}/confirm": {
       "post": {
-        "description": "Apply the change a proposal describes (create, update, pause, resume or delete a schedule), running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the recorded outcome and changes nothing more. `409 schedule_changed` when the schedule was edited or deleted after the proposal, `409 proposal_expired` / `proposal_declined` / `proposal_superseded` / `schedule_name_taken` / `schedule_management_disabled`, `400 schedule_limit`.",
+        "description": "Create the schedule a proposal describes, running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the same schedule without creating another. `409 proposal_expired` / `proposal_declined` / `schedule_name_taken`, `400 schedule_limit`.",
         "operationId": "confirm_schedule_proposal_api_v1_schedule_proposals__proposal_id__confirm_post",
         "parameters": [
           {
@@ -208716,7 +208649,7 @@
     },
     "/api/v1/schedule-proposals/{proposal_id}/decline": {
       "post": {
-        "description": "Decline a schedule proposal; nothing changes. Only the owner's own browser session can do this. Declining twice is harmless; `409 proposal_already_applied` once it was applied.",
+        "description": "Decline a schedule proposal; nothing is scheduled. Only the owner's own browser session can do this. Declining twice is harmless; `409 proposal_already_created` once the schedule exists.",
         "operationId": "decline_schedule_proposal_api_v1_schedule_proposals__proposal_id__decline_post",
         "parameters": [
           {
@@ -221666,9 +221599,25 @@
     },
     "/how-it-works": {
       "get": {
-        "description": "The single orientation page: what {brand} is, what it knows for you,\nwhere you can use it, how to connect each surface, and where your data\ngoes \u2014 one scroll with a sticky table of contents.\n\nConsolidates what used to be split across /home's \"Four places, one\nworkspace\" + first-session narrative and the standalone AI Connector\npage. The connector content is not summarized here, it LIVES here\n(``#connect`` / ``#cli`` / ``#reference``), so there is exactly one\nsource of truth for \"how do I connect\" \u2014 the two pages had already\ndrifted (\"four places\" vs. six tool tabs). ``#connect`` is one section\nwith two large tabs, the MCP connector and the CLI; ``#cli`` is the\nanchor of the second tab, which the page's script opens on arrival.\n``/me/ai-connector`` and its legacy aliases redirect to ``#connect``.\n\nAny authenticated user; nothing on the page is admin-gated.",
+        "description": "Retired: folded into ``/home`` (connect and CLI setup) and the\ndocumentation (the prose). Answers 302 to ``/home``; the browser keeps the\n``#connect`` / ``#cli`` fragment, and a known ``?tool=<agent id>`` carries\nover so ``/home`` opens that tool's connector guide.",
         "operationId": "how_it_works_page_how_it_works_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "tool",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tool"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -223157,7 +223106,7 @@
     },
     "/me/ai-connector": {
       "get": {
-        "description": "AI Connector \u2014 consolidated into /how-it-works#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).\n\nChecked first (#1024): with the MCP connector UI hidden\n(``mcp.connector_ui_enabled: false`` \u2014 a VPN/intranet-only instance whose\ncloud-side MCP clients can never reach the endpoint), this whole page IS\nthe surface being hidden, so it bounces home instead.",
+        "description": "AI Connector \u2014 consolidated into /home#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).\n\nChecked first (#1024): with the MCP connector UI hidden\n(``mcp.connector_ui_enabled: false`` \u2014 a VPN/intranet-only instance whose\ncloud-side MCP clients can never reach the endpoint), this whole page IS\nthe surface being hidden, so it bounces home instead.",
         "operationId": "me_ai_connector_page_me_ai_connector_get",
         "parameters": [
           {

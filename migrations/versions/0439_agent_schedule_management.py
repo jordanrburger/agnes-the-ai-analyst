@@ -1,7 +1,7 @@
 """agent schedule management: configuration revision on schedules, action and target on proposals
 
-Revision ID: 0438_agent_schedule_management
-Revises: 0437_grants_access_level
+Revision ID: 0439_agent_schedule_management
+Revises: 0438_memory_item_links
 Create Date: 2026-10-29
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0438_agent_schedule_management"
-down_revision: str | Sequence[str] | None = "0437_grants_access_level"
+revision: str = "0439_agent_schedule_management"
+down_revision: str | Sequence[str] | None = "0438_memory_item_links"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
