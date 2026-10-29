@@ -2557,6 +2557,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/page-context": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/diff/{spec}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",

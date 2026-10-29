@@ -42,6 +42,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
 from app.api.artifacts_models import (
+    ArtifactPageContext,
     ArtifactCodeReview,
     ArtifactContentResponse,
     ArtifactContextResponse,
@@ -848,6 +849,16 @@ def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
     return out
+
+
+@router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
+async def get_artifact_page_context(
+    request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
+    from app.artifacts.page_context import page_context
+
+    user, pub, level = ctx
+    return await page_context(request, user, pub, level, svc)
 
 
 @router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})

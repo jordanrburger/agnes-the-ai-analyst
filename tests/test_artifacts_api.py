@@ -661,6 +661,15 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
 
 
+def test_page_context_describes_the_detail_page(client: TestClient, auth_headers, created_pub):
+    r = client.get(f"/api/artifacts/{created_pub['id']}/page-context", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["level"] == "owner" and body["is_owner"] is True and body["threads_open"] == 0
+    assert body["owner_label"] and body["reach"]["who"]["text"]
+    assert body["can_edit_summary"] is True
+
+
 def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
     r = client.post(
         "/api/artifacts",
