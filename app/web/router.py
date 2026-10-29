@@ -4008,7 +4008,7 @@ async def corporate_memory(
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/memory/d/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/memory/d/{slug}", response_class=HTMLResponse)
-async def memory_domain_detail(
+def memory_domain_detail(
     slug: str,
     request: Request,
     user: dict = Depends(get_current_user),
