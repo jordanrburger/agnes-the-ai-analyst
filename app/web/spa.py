@@ -1667,7 +1667,7 @@ def build_bootstrap(
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/dashboard":
         bootstrap["home"] = _home_features()
-    if route.path == "/me/personal-agent" and conversations_enabled():
+    if (route.path == "/me/personal-agent" or route.guard == "chat") and conversations_enabled():
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
