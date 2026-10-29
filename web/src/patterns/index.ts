@@ -135,6 +135,8 @@ export {
   KnowledgeMap,
   KnowledgeMapExcerpt,
   KnowledgeMapExplorer,
+  rankKnowledgeMatches,
+  type KnowledgeMapCommand,
   knowledgeMapColor,
   type KnowledgeMapExplorerProps,
   type KnowledgeMapPanel,

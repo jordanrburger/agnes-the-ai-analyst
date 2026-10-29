@@ -19,6 +19,7 @@ export interface GraphEdge {
   src: string
   dst: string
   type: string
+  attrs?: Record<string, GraphAttr | unknown>
 }
 
 export interface GraphClaim {
@@ -68,10 +69,12 @@ export const KNOWLEDGE_KEYS = {
   overview: ['library', 'knowledge', 'overview'] as const,
   entity: (id: string) => ['library', 'knowledge', 'entity', id] as const,
   claims: (id: string) => ['library', 'knowledge', 'claims', id] as const,
+  search: (term: string) => ['library', 'knowledge', 'search', term] as const,
   preview: (corpusId: string, fileId: string) =>
     ['library', 'knowledge', 'preview', corpusId, fileId] as const,
 }
 
+const SEARCH_LIMIT = 12
 const EDGE_TYPES_SHOWN = 8
 const EDGES_PER_TYPE = 100
 const STANDALONE_TYPES_SHOWN = 4
@@ -109,12 +112,67 @@ export function subjectName(subject: GraphSubject): string {
   return typeLabel(tail)
 }
 
-export function subjectFacts(subject: GraphSubject): { label: string; value: string }[] {
+const PROSE_ATTRS = ['summary', 'description']
+
+export function subjectProse(subject: GraphSubject): string | null {
+  for (const key of PROSE_ATTRS) {
+    const value = attrValue(subject.attrs?.[key])
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return null
+}
+
+export function edgeRole(edge: GraphEdge): string | null {
+  const role = attrValue(edge.attrs?.role)
+  return typeof role === 'string' && role.trim() ? role.trim() : null
+}
+
+const textAttr = (subject: GraphSubject, key: string): string | null => {
+  const value = attrValue(subject.attrs?.[key])
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function summaryAttrs(subject: GraphSubject): {
+  title: string | null
+  org: string | null
+  keys: string[]
+} {
+  const titleKey = ['title', 'role'].find((key) => textAttr(subject, key))
+  const title = titleKey ? textAttr(subject, titleKey) : null
+  const orgKey = title ? ['org', 'organization'].find((key) => textAttr(subject, key)) : undefined
+  return {
+    title,
+    org: orgKey ? textAttr(subject, orgKey) : null,
+    keys: [titleKey, orgKey].filter((k): k is string => k !== undefined),
+  }
+}
+
+const UNIT = /_(eur|usd|gbp|czk|chf|pct|percent)(?:_(k|m|bn))?$/i
+
+export function factLabel(key: string): string {
+  const unit = UNIT.exec(key)
+  if (!unit) return typeLabel(key)
+  const base = typeLabel(key.slice(0, unit.index))
+  const currency = unit[1]!.toLowerCase()
+  if (currency === 'pct' || currency === 'percent') return `${base} (%)`
+  return `${base} (${currency.toUpperCase()}${unit[2] ? ` ${unit[2]}` : ''})`
+}
+
+export function subjectFacts(
+  subject: GraphSubject,
+  { inSummary = false }: { inSummary?: boolean } = {},
+): { label: string; value: string }[] {
+  const used = inSummary && subjectProse(subject) === null ? summaryAttrs(subject).keys : []
   return Object.entries(subject.attrs ?? {})
-    .filter(([key]) => key !== 'name')
+    .filter(([key]) => key !== 'name' && !used.includes(key))
+    .filter(([key]) => !(inSummary && PROSE_ATTRS.includes(key)))
     .map(([key, attr]) => ({ key, value: attrValue(attr) }))
     .filter(({ value }) => typeof value === 'string' || typeof value === 'number')
-    .map(({ key, value }) => ({ label: typeLabel(key), value: String(value) }))
+    .map(({ key, value }) => ({ label: factLabel(key), value: String(value) }))
+}
+
+export function documentLabel(name: string): string {
+  return name.replace(/(\.[a-z0-9]{2,5})\.md$/i, '$1')
 }
 
 export function knowledgeApi(api: ApiClient) {
@@ -208,6 +266,14 @@ export function knowledgeApi(api: ApiClient) {
         edges: body.edges ?? [],
       }
     },
+    search: async (term: string): Promise<GraphSubject[]> =>
+      (
+        (await unwrap(
+          api.POST('/api/graph/search', {
+            body: { q: term, limit: SEARCH_LIMIT, include_claims: 0 },
+          }),
+        )) as { subjects?: GraphSubject[] }
+      ).subjects ?? [],
     claims: async (id: string): Promise<GraphClaim[]> => {
       const body = (await unwrap(
         api.GET('/api/graph/{subject_id}/claims', {
@@ -232,3 +298,172 @@ export function knowledgeApi(api: ApiClient) {
 }
 
 export type KnowledgeClient = ReturnType<typeof knowledgeApi>
+
+export interface KnowledgeConnection {
+  other: GraphSubject
+  relations: string[]
+  outgoing: boolean
+  role: string | null
+}
+
+export interface KnowledgeConnectionGroup {
+  type: string
+  connections: KnowledgeConnection[]
+}
+
+export function groupConnections(
+  entityId: string,
+  neighbourhood: KnowledgeNeighbourhood,
+  keepDocuments: boolean,
+): KnowledgeConnectionGroup[] {
+  const byOther = new Map<string, KnowledgeConnection>()
+  for (const edge of neighbourhood.edges) {
+    if (edge.src !== entityId && edge.dst !== entityId) continue
+    const otherId = edge.src === entityId ? edge.dst : edge.src
+    const other = neighbourhood.subjects.get(otherId)
+    if (!other || otherId === entityId) continue
+    if (other.type === 'document' && !keepDocuments) continue
+    const relation = relationLabel(edge.type)
+    const known = byOther.get(otherId)
+    if (known) {
+      if (!known.relations.includes(relation)) known.relations.push(relation)
+      known.role ??= edgeRole(edge)
+      continue
+    }
+    byOther.set(otherId, {
+      other,
+      relations: [relation],
+      outgoing: edge.src === entityId,
+      role: edgeRole(edge),
+    })
+  }
+  const groups = new Map<string, KnowledgeConnection[]>()
+  for (const connection of byOther.values()) {
+    const list = groups.get(connection.other.type) ?? []
+    list.push(connection)
+    groups.set(connection.other.type, list)
+  }
+  return [...groups.entries()]
+    .map(([type, connections]) => ({
+      type,
+      connections: connections.sort((a, b) =>
+        subjectName(a.other).localeCompare(subjectName(b.other)),
+      ),
+    }))
+    .sort(
+      (a, b) =>
+        b.connections.length - a.connections.length ||
+        typeLabel(a.type).localeCompare(typeLabel(b.type)),
+    )
+}
+
+export function sharedRelation(group: KnowledgeConnectionGroup): string | null {
+  const first = group.connections[0]
+  if (!first || first.relations.length !== 1) return null
+  const relation = first.relations[0]!
+  return group.connections.every(
+    (c) => c.outgoing === first.outgoing && c.relations.length === 1 && c.relations[0] === relation,
+  )
+    ? relation
+    : null
+}
+
+const SUMMARY_NAMES = 3
+const SUMMARY_GROUPS = 2
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names.join('')
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+const BARE_WORDS = new Set(['for', 'in', 'at', 'of', 'with', 'by', 'to', 'on', 'from'])
+
+function groupClause(group: KnowledgeConnectionGroup): string {
+  const count = group.connections.length
+  const kind = (count === 1 ? typeLabel(group.type) : pluralLabel(group.type, count)).toLowerCase()
+  const named = count <= SUMMARY_NAMES
+  const things = named
+    ? joinNames(group.connections.map((c) => subjectName(c.other)))
+    : `${count} ${kind}`
+  const relation = sharedRelation(group)
+  const outgoing = group.connections[0]?.outgoing ?? false
+  if (relation && outgoing) {
+    const typeWord = typeLabel(group.type).toLowerCase()
+    const verb = relation.endsWith(` ${typeWord}`)
+      ? relation.slice(0, -typeWord.length - 1)
+      : relation
+    if (!BARE_WORDS.has(verb)) return `${capitalise(verb)} ${things}`
+  }
+  return named ? `${capitalise(kind)}: ${things}` : `Linked to ${things}`
+}
+
+function withoutTypeWord(relation: string, type: string): string | null {
+  const word = typeLabel(type).toLowerCase()
+  return relation.endsWith(` ${word}`) ? relation.slice(0, -word.length - 1) : null
+}
+
+export function relationNote(group: KnowledgeConnectionGroup, subjectType: string): string | null {
+  const relation = sharedRelation(group)
+  if (!relation) return null
+  if (group.connections[0]?.outgoing) {
+    const stem = withoutTypeWord(relation, group.type)
+    return stem !== null && BARE_WORDS.has(stem) ? null : capitalise(relation)
+  }
+  const stem = withoutTypeWord(relation, subjectType)
+  return stem !== null
+    ? capitalise(`${stem} this ${typeLabel(subjectType).toLowerCase()}`)
+    : `Linked here as “${relation}”`
+}
+
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
+
+export function entitySummary(
+  subject: GraphSubject,
+  groups: readonly KnowledgeConnectionGroup[],
+  documentCount: number | null,
+): string | null {
+  const prose = subjectProse(subject)
+  if (prose) return prose
+  const sentences: string[] = []
+  const { title, org } = summaryAttrs(subject)
+  if (title) sentences.push(org ? `${title} at ${org}` : title)
+  for (const group of groups.slice(0, SUMMARY_GROUPS)) sentences.push(groupClause(group))
+  const rest = groups.slice(SUMMARY_GROUPS).reduce((sum, g) => sum + g.connections.length, 0)
+  if (rest > 0) sentences.push(`Plus ${rest} more ${rest === 1 ? 'connection' : 'connections'}`)
+  if (documentCount !== null && documentCount > 0) {
+    sentences.push(
+      `Mentioned in ${documentCount} ${documentCount === 1 ? 'document' : 'documents'} you can read`,
+    )
+  }
+  return sentences.length > 0 ? sentences.map(sentence).join(' ') : null
+}
+
+export interface ClaimsByDocument {
+  key: string
+  name: string
+  corpusId: string
+  claims: GraphClaim[]
+}
+
+export function claimsByDocument(claims: readonly GraphClaim[]): ClaimsByDocument[] {
+  const groups = new Map<string, ClaimsByDocument>()
+  for (const claim of claims) {
+    const key = `${claim.corpus_id}:${claim.corpus_file_id}`
+    const group = groups.get(key)
+    if (group) {
+      if (!group.claims.some((c) => c.quote === claim.quote)) group.claims.push(claim)
+      continue
+    }
+    groups.set(key, {
+      key,
+      name: claim.document?.name || claim.document?.path || 'Document',
+      corpusId: claim.corpus_id,
+      claims: [claim],
+    })
+  }
+  return [...groups.values()]
+}
