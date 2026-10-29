@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { Note } from '../../patterns'
@@ -129,6 +129,10 @@ export function useStudioBuilder(
     retry: false,
   })
   const domain = query.data
+  const title = domain?.title
+  useEffect(() => {
+    if (title) document.title = `${title} — ${brand} Studio`
+  }, [title, brand])
   const mode = domain ? studioMode(domain, isAdmin) : 'create'
   const [values, setValues] = useState<DraftValues>({})
   const [touched, setTouched] = useState(false)

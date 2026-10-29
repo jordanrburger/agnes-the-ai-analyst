@@ -17,7 +17,7 @@
       ".st-eyebrow",
       ".st-rail",
       ".st-grid",
-      ".builder-shell__body"
+      ".builder-shell__panes"
     ],
     "seed": "studio-domain",
     "reason": "The React head is a redesign on the shared BuilderShell: the conversation and the draft sit side by side in one two-pane layout instead of the twin's hero rail, field cards and assistant card, so the content panes are masked on both sides and only the page title is compared."
