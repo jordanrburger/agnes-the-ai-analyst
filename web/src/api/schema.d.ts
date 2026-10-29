@@ -21450,6 +21450,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/marketplace/flea/{entity_id}/viewer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Flea Viewer
+         * @description What the caller may do with a flea entity on its detail page: the
+         *     owner/admin ladder, the review state, the version history and the
+         *     publisher row the page renders around the shared detail payload.
+         */
+        get: operations["flea_viewer_api_marketplace_flea__entity_id__viewer_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/marketplace/format-guide": {
         parameters: {
             query?: never;
@@ -50490,6 +50512,99 @@ export interface components {
             reason?: string | null;
             /** Sharing */
             sharing: string[];
+        };
+        /** FleaViewerBack */
+        FleaViewerBack: {
+            /** Href */
+            href: string;
+            /** Label */
+            label: string;
+        };
+        /** FleaViewerResponse */
+        FleaViewerResponse: {
+            back: components["schemas"]["FleaViewerBack"];
+            /**
+             * Edit In Flight
+             * @default false
+             */
+            edit_in_flight: boolean;
+            /** Entity Id */
+            entity_id: string;
+            /** Is Admin */
+            is_admin: boolean;
+            /** Is Owner */
+            is_owner: boolean;
+            /**
+             * Marketplace Tab
+             * @enum {string}
+             */
+            marketplace_tab: "verified" | "community";
+            /**
+             * Own Private
+             * @default false
+             */
+            own_private: boolean;
+            /** Owner Label */
+            owner_label: string;
+            /**
+             * Owner May Withdraw
+             * @default false
+             */
+            owner_may_withdraw: boolean;
+            /** Publisher Kind */
+            publisher_kind: string;
+            /** Store Verification Enabled */
+            store_verification_enabled: boolean;
+            submission?: components["schemas"]["FleaViewerSubmission"] | null;
+            /** Trust Level */
+            trust_level?: ("org" | "verified" | "community") | null;
+            /** Type */
+            type: string;
+            /** Verification Note */
+            verification_note?: string | null;
+            /** Verification State */
+            verification_state: string;
+            /** Version No */
+            version_no?: number | null;
+            /**
+             * Versions
+             * @default []
+             */
+            versions: components["schemas"]["FleaViewerVersion"][];
+            /** Visibility Status */
+            visibility_status: string;
+        };
+        /** FleaViewerSubmission */
+        FleaViewerSubmission: {
+            /** Id */
+            id: string;
+            /** Inline Checks */
+            inline_checks?: {
+                [key: string]: unknown;
+            } | null;
+            /** Llm Findings */
+            llm_findings?: {
+                [key: string]: unknown;
+            } | null;
+            /** Override Reason */
+            override_reason?: string | null;
+            /** Status */
+            status: string;
+        };
+        /** FleaViewerVersion */
+        FleaViewerVersion: {
+            /** Created At */
+            created_at?: string | null;
+            /** Hash */
+            hash?: string | null;
+            /** N */
+            n: number;
+            /** Restorable */
+            restorable: boolean;
+            /** Review State */
+            review_state?: ("blocked" | "review_error" | "in_review") | null;
+            /** Size */
+            size?: number | null;
         };
         /** FleetExtractionRunsResponse */
         FleetExtractionRunsResponse: {
@@ -116819,6 +116934,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InnerDetailResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    flea_viewer_api_marketplace_flea__entity_id__viewer_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleaViewerResponse"];
                 };
             };
             /** @description Not authenticated */
