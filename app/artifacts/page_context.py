@@ -193,4 +193,45 @@ def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bo
             {k: item[k] for k in ("key", "group", "group_label", "label", "hint", "checked")}
             for item in _reader_menu_items_context(decorated, brand)
         ],
+        "data_panel": _data_panel(svc, user, pub),
+    }
+
+
+def _data_panel(svc: Any, user: Any, pub: dict) -> dict:
+    from app.auth.elevation import admin_reach
+    from app.web.router import (
+        _ARTIFACT_CADENCE_CHOICES,
+        _any_remote_table_registered,
+        _artifact_backing_accounts,
+        _artifact_unoffered_service_accounts,
+        _mark_unreadable_tables,
+    )
+    from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
+
+    try:
+        settings = svc.data_settings(pub["id"])
+    except Exception:
+        settings = None
+    accounts = _artifact_backing_accounts()
+    _mark_unreadable_tables(accounts, svc, pub)
+    page_admin = admin_reach(user, rolling_out=True)
+    return {
+        "settings": settings,
+        "backing_accounts": [
+            {
+                "id": a["id"],
+                "label": a.get("name") or a.get("email") or a["id"],
+                "audience_names": a.get("audience_names") or [],
+                "unreadable_tables": a.get("unreadable_tables"),
+            }
+            for a in accounts
+        ],
+        "other_service_accounts": _artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
+        "remote_tables_available": _any_remote_table_registered(),
+        "viewer_authors": {
+            "approved": is_approved_author(human_id(user)),
+            "group": AUTHORS_GROUP,
+            "group_id": authors_group_id() if page_admin else None,
+        },
+        "cadence_choices": [{"seconds": s, "label": label} for s, label in _ARTIFACT_CADENCE_CHOICES],
     }

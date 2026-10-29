@@ -38733,6 +38733,17 @@ export interface components {
             /** Service Account Id */
             service_account_id: string;
         };
+        /** ArtifactBackingAccount */
+        ArtifactBackingAccount: {
+            /** Audience Names */
+            audience_names?: string[];
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Unreadable Tables */
+            unreadable_tables?: string[] | null;
+        };
         /** ArtifactByShareResponse */
         ArtifactByShareResponse: {
             /** Head Version */
@@ -38747,6 +38758,13 @@ export interface components {
             title?: string | null;
             /** Url */
             url?: string | null;
+        };
+        /** ArtifactCadenceChoice */
+        ArtifactCadenceChoice: {
+            /** Label */
+            label: string;
+            /** Seconds */
+            seconds: number;
         };
         /** ArtifactCapabilities */
         ArtifactCapabilities: {
@@ -39101,6 +39119,25 @@ export interface components {
              * @description The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or '<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. Must be a writing style; a document type goes in content_system.
              */
             writing_style?: string | null;
+        };
+        /** ArtifactDataPanel */
+        ArtifactDataPanel: {
+            /** Backing Accounts */
+            backing_accounts?: components["schemas"]["ArtifactBackingAccount"][];
+            /** Cadence Choices */
+            cadence_choices?: components["schemas"]["ArtifactCadenceChoice"][];
+            /**
+             * Other Service Accounts
+             * @default 0
+             */
+            other_service_accounts: number;
+            /**
+             * Remote Tables Available
+             * @default false
+             */
+            remote_tables_available: boolean;
+            settings?: components["schemas"]["ArtifactDataSettings"] | null;
+            viewer_authors: components["schemas"]["ArtifactViewerAuthors"];
         };
         /** ArtifactDataQuery */
         ArtifactDataQuery: {
@@ -40135,6 +40172,7 @@ export interface components {
              * @default false
              */
             chat_switch: boolean;
+            data_panel?: components["schemas"]["ArtifactDataPanel"] | null;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /**
              * Fold Url
@@ -40722,6 +40760,15 @@ export interface components {
             head_version?: number | null;
             /** May Publish */
             may_publish: boolean;
+        };
+        /** ArtifactViewerAuthors */
+        ArtifactViewerAuthors: {
+            /** Approved */
+            approved: boolean;
+            /** Group */
+            group: string;
+            /** Group Id */
+            group_id?: string | null;
         };
         /**
          * ArtifactWatch

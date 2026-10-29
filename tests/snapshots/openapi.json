@@ -9694,6 +9694,45 @@
         "title": "ArtifactAudienceResponse",
         "type": "object"
       },
+      "ArtifactBackingAccount": {
+        "properties": {
+          "audience_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Audience Names",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "unreadable_tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreadable Tables"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ArtifactBackingAccount",
+        "type": "object"
+      },
       "ArtifactByShareResponse": {
         "properties": {
           "head_version": {
@@ -9754,6 +9793,24 @@
           "share_id"
         ],
         "title": "ArtifactByShareResponse",
+        "type": "object"
+      },
+      "ArtifactCadenceChoice": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seconds",
+          "label"
+        ],
+        "title": "ArtifactCadenceChoice",
         "type": "object"
       },
       "ArtifactCapabilities": {
@@ -10965,6 +11022,52 @@
           }
         },
         "title": "ArtifactCreate",
+        "type": "object"
+      },
+      "ArtifactDataPanel": {
+        "properties": {
+          "backing_accounts": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactBackingAccount"
+            },
+            "title": "Backing Accounts",
+            "type": "array"
+          },
+          "cadence_choices": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactCadenceChoice"
+            },
+            "title": "Cadence Choices",
+            "type": "array"
+          },
+          "other_service_accounts": {
+            "default": 0,
+            "title": "Other Service Accounts",
+            "type": "integer"
+          },
+          "remote_tables_available": {
+            "default": false,
+            "title": "Remote Tables Available",
+            "type": "boolean"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "viewer_authors": {
+            "$ref": "#/components/schemas/ArtifactViewerAuthors"
+          }
+        },
+        "required": [
+          "viewer_authors"
+        ],
+        "title": "ArtifactDataPanel",
         "type": "object"
       },
       "ArtifactDataQuery": {
@@ -15191,6 +15294,16 @@
             "title": "Chat Switch",
             "type": "boolean"
           },
+          "data_panel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataPanel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "edit": {
             "anyOf": [
               {
@@ -17574,6 +17687,35 @@
           "may_publish"
         ],
         "title": "ArtifactVersionsResponse",
+        "type": "object"
+      },
+      "ArtifactViewerAuthors": {
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          }
+        },
+        "required": [
+          "approved",
+          "group"
+        ],
+        "title": "ArtifactViewerAuthors",
         "type": "object"
       },
       "ArtifactWatch": {
