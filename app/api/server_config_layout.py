@@ -4353,6 +4353,25 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
     },
+    "features.scout_runtime": {
+        "label": "Scout Runs in the sandbox",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "A person's own agent can clone and push their repository from its sandbox, with no password in "
+        "the sandbox; Agnes holds the writer lease for the run. Needs Personal Knowledge Repositories and the "
+        "docker chat provider. Off by default.",
+        "control": "toggle",
+    },
+    "agents.execution.max_run_minutes_ceiling": {
+        "label": "Longest run an agent may ask for",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "The most minutes an agent's execution profile may set as its run length (Scout Runs). "
+        "A lower value shortens saved profiles at their next run.",
+    },
     "knowledge_repository.include_groups": {
         "label": "Offer a repository to these groups",
         "area": "knowledge",

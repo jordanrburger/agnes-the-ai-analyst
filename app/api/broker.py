@@ -2732,3 +2732,7 @@ def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:
 from app.api.broker_git import build_router as _build_git_router  # noqa: E402
 
 router.include_router(_build_git_router(require_broker_ticket))
+
+from app.api.broker_knowledge_repository import build_router as _build_knowledge_repository_router  # noqa: E402
+
+router.include_router(_build_knowledge_repository_router(require_broker_ticket))
