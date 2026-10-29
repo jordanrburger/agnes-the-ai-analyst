@@ -377,7 +377,10 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
                   }
                 />
                 {expanded && (
-                  <div className="tw:flex tw:flex-col tw:gap-3 tw:pb-3">
+                  <div
+                    className="tw:flex tw:flex-col tw:gap-3"
+                    style={{ paddingBottom: 'var(--space-3)' }}
+                  >
                     {d.statement && <ProseInline source={d.statement} />}
                     <FactList
                       layout="properties"

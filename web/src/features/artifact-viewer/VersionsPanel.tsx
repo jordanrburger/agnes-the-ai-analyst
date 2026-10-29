@@ -348,7 +348,7 @@ export function CompareDialog({
           </Checkbox>
           <div className="tw:grid tw:gap-3 tw:md:grid-cols-2">
             {[a, b].map((n, i) => (
-              <div key={n} className="tw:flex tw:h-128 tw:flex-col">
+              <div key={n} className="tw:flex tw:flex-col" style={{ height: '32rem' }}>
                 <ArtifactFrame
                   title={`Version ${n}`}
                   note={`v${n}`}

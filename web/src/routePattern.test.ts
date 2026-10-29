@@ -67,4 +67,16 @@ describe('routePattern', () => {
     expect(leavesShell(routes, from, '/me/personal-agent', true)).toBe(false)
     expect(leavesShell(routes, from, 'https://example.com/docs', false)).toBe(true)
   })
+  it('loads the page when a link crosses between a full-screen page and a regular one', () => {
+    const routes = [
+      { path: '/artifacts', spa: true },
+      { path: '/artifacts/{artifact_id}', spa: true, app_screen: true },
+      { path: '/artifacts/edit/{working_copy_id}', spa: true, app_screen: true },
+    ]
+    const viewer = '/artifacts/{artifact_id}'
+    expect(leavesShell(routes, viewer, '/artifacts?topic=%22q3%22', false)).toBe(true)
+    expect(leavesShell(routes, viewer, '/artifacts/edit/wc1', false)).toBe(false)
+    expect(leavesShell(routes, '/artifacts', '/artifacts/a1', false)).toBe(true)
+    expect(leavesShell(routes, viewer, '/artifacts', true)).toBe(false)
+  })
 })

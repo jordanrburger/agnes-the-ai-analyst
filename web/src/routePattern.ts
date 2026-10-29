@@ -22,20 +22,32 @@ export function matchesTemplate(serverOrRouterTemplate: string, pathname: string
   return new RegExp(pattern).test(pathname)
 }
 
-export type ServerRoute = { path: string; spa: boolean; literal_siblings?: string[] }
+export type ServerRoute = {
+  path: string
+  spa: boolean
+  literal_siblings?: string[]
+  app_screen?: boolean
+}
 
 // Whether the server answers `pathname` with the SPA shell, with the server's own precedence: a
 // literal sibling the template would also match (`/admin/data-packages/new` under
 // `/admin/data-packages/{package_id}`) is a different page, and the server serves it first. A
 // client-side transition never reaches the server's router, so the bootstrap names those siblings
 // and this is the one place both the gate and the handoff ask.
-export function servedAsSpa(routes: ServerRoute[], pathname: string): boolean {
-  return routes.some(
-    (r) =>
-      r.spa &&
-      (r.path === pathname ||
-        (matchesTemplate(r.path, pathname) && !(r.literal_siblings ?? []).includes(pathname))),
+function answers(r: ServerRoute, pathname: string): boolean {
+  return (
+    r.path === pathname ||
+    (matchesTemplate(r.path, pathname) && !(r.literal_siblings ?? []).includes(pathname))
   )
+}
+
+export function servedAsSpa(routes: ServerRoute[], pathname: string): boolean {
+  return routes.some((r) => r.spa && answers(r, pathname))
+}
+
+function fullScreen(routes: ServerRoute[], pathname: string): boolean {
+  const route = routes.find((r) => r.path === pathname) ?? routes.find((r) => answers(r, pathname))
+  return route?.app_screen === true
 }
 
 export function shellSection(path: string): string {
@@ -52,5 +64,9 @@ export function leavesShell(
   if (!href.startsWith('/') || href.startsWith('//')) return true
   const pathname = href.split(/[?#]/)[0] ?? href
   if (!servedAsSpa(routes, pathname)) return true
-  return !embedded && shellSection(pathname) !== shellSection(currentRoute)
+  if (embedded) return false
+  return (
+    shellSection(pathname) !== shellSection(currentRoute) ||
+    fullScreen(routes, pathname) !== fullScreen(routes, currentRoute)
+  )
 }
