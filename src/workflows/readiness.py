@@ -925,6 +925,17 @@ def _reactivate_fix(artifact_id: str, version: int | None, text: str, others: st
     return fixes.Fix(text=text, actor="owner", link=link, owner_only=True, others_text=others)
 
 
+def _rebind_fix(artifact_id: str, provider: str) -> fixes.Fix:
+    what = f"point the {provider} binding at an existing connection, then activate this version again"
+    return fixes.Fix(
+        text=f"In the workflow designer, {what}. This blocked run keeps its old connection and ends as replaced",
+        actor="owner",
+        link=fixes.DESIGNER.format(wf=quote(artifact_id, safe="")),
+        designer=True,
+        manage_ask_text=fixes.ask_owner_to_change(what),
+    )
+
+
 def pinned_connection_problems(
     artifact_id: str, definition: dict[str, Any], owner: str, activation: dict[str, Any]
 ) -> list[Check]:
@@ -960,11 +971,14 @@ def pinned_connection_problems(
                     c.code == "connection_pin_gone" and c.message.startswith(f"the {provider} ") for c in run.checks
                 ):
                     continue
+                bound = isinstance(((definition.get("bindings") or {}).get(provider) or {}).get("connection"), str)
                 run.red(
                     "connection_pin_gone",
                     f"the {provider} connection this version was activated with no longer exists",
                     subject=provider,
-                    fix=_reactivate_fix(
+                    fix=_rebind_fix(artifact_id, provider)
+                    if bound
+                    else _reactivate_fix(
                         artifact_id,
                         version,
                         f"Set up a {provider} connection, then activate this version again. "

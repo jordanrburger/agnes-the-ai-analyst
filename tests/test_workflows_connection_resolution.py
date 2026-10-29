@@ -167,7 +167,7 @@ def test_a_blocked_run_is_diagnosed_through_its_pinned_connections_lenders_and_m
             return rights.RightsResult(False, "connection_not_connected", "not connected", source_id)
         return rights.RightsResult(True, "ok", "")
 
-    monkeypatch.setattr("src.workflows.contracts._available", lambda name: True)
+    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True)
     monkeypatch.setattr(rights, "source_rights", fake_rights)
     monkeypatch.setattr(readiness, "person_name", lambda user_id: {"lender-1": "Lena", "lender-2": "Karel"}[user_id])
     pins = {
@@ -201,3 +201,23 @@ def test_a_blocked_run_is_diagnosed_through_its_pinned_connections_lenders_and_m
     [unpinned] = by_code["connection_not_pinned"]
     assert unpinned.subject == "jira"
     assert unpinned.public(admin=False, owner=True)["fix_link"] == "/workflows/wf-1?activate=3"
+
+
+def test_a_pin_whose_bound_connection_was_deleted_asks_to_change_the_binding(sources, monkeypatch):
+    from src.workflows import readiness
+
+    monkeypatch.setattr(
+        rights,
+        "source_rights",
+        lambda user_id, source_id, label=None: rights.RightsResult(False, "connection_unknown", "gone"),
+    )
+    definition = {
+        "bindings": {"linear": {"connection": "lin-deleted"}},
+        "do": [{"a": {"call": "linear.create_comment", "input": {"issue": "x"}}}],
+    }
+    activation = {"version_number": 2, "pins": {"connections": {"linear": "lin-deleted"}}}
+    [gone] = readiness.pinned_connection_problems("wf-1", definition, "owner-1", activation)
+    owner = gone.public(admin=False, owner=True, manage=True)
+    reader = gone.public(admin=False, owner=False, manage=False)
+    assert owner["fix_link"] == "/workflows/wf-1?designer=1" and "binding" in owner["fix_text"]
+    assert reader["fix_link"] is None and "binding" in reader["fix_text"]
