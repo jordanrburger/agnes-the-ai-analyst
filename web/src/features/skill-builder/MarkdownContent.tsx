@@ -1,4 +1,4 @@
-import { FormGroup, Label, Textarea } from '@keboola/design'
+import { FormGroup, Textarea } from '@keboola/design'
 import { AppLink, Note } from '../../patterns'
 import { Segmented } from '../../patterns/Segmented'
 import { DropZone } from './DropZone'
