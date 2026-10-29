@@ -3246,6 +3246,7 @@ async def library_file_detail(
     404 for missing AND for no-access, matching the collection contract, so the
     URL space can't be probed.
     """
+    from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3277,13 +3278,8 @@ async def library_file_detail(
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
         # An owner (or admin) may change this one file's sharing from here.
         can_share=is_admin or col.get("created_by") == user["id"],
-        # …and remove the file. `DELETE /api/collections/{id}/files/{fid}`
-        # gates on collection ACCESS, which is wider than this: a page that
-        # offered the control to every grant-holder would invite one reader to
-        # delete another's upload, so the CONTROL is owner-or-admin even where
-        # the endpoint is more permissive. (Narrowing the endpoint itself is a
-        # separate change with its own callers — the producer path included.)
         can_manage=is_admin or col.get("created_by") == user["id"],
+        can_edit=can_user_edit_collection(user, col["id"], conn),
         source_managed_by=managing_name,
         # The graph card (TEAG-237) is fetched after paint, like the
         # collection page's Facts section; unset when the graph is off or the
@@ -3660,6 +3656,7 @@ def collection_page_state(
     status: str | None = None,
 ) -> dict[str, Any]:
     from app.api.store import _resolve_owner_display
+    from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3840,6 +3837,7 @@ def collection_page_state(
         # `can_share` would silently follow sharing if that predicate ever
         # widens — e.g. to a group an admin delegated re-sharing to.
         can_manage=is_admin or owner_id == user["id"],
+        can_edit=can_user_edit_collection(user, col["id"], conn),
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
         # The same descriptor the API and the agent see (`source` on
@@ -4419,6 +4417,7 @@ async def me_artifact_watches_page(
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/studio/{{domain}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/studio/{domain}", response_class=HTMLResponse)
 async def studio(
     domain: str,
@@ -4438,7 +4437,7 @@ async def studio(
     own guardrail/review pipeline instead.
     """
     if not get_studio_enabled():
-        return _feature_off_page(request, user, "studio") or RedirectResponse("/")
+        return _feature_off_page(request, user, "studio") or RedirectResponse("/", status_code=302)
     spec = get_studio_domain(domain)
     if spec is None:
         raise HTTPException(status_code=404, detail="unknown studio domain")

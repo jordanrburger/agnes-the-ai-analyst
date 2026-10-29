@@ -69,6 +69,7 @@ class CollectionPageResponse(BaseModel):
     visibility: str
     can_share: bool
     can_manage: bool
+    can_edit: bool
     is_admin: bool
     source_managed_by: str | None = None
     source_label: str | None = None
@@ -191,6 +192,7 @@ def _page_out(state: dict[str, Any]) -> CollectionPageResponse:
         visibility=state["collection_visibility"],
         can_share=bool(state["can_share"]),
         can_manage=bool(state["can_manage"]),
+        can_edit=bool(state["can_edit"]),
         is_admin=bool(state["is_admin"]),
         source_managed_by=state.get("source_managed_by"),
         source_label=source.get("label"),

@@ -56,6 +56,7 @@ const pageBody = (over: Record<string, unknown> = {}) => ({
   visibility: 'private',
   can_share: true,
   can_manage: true,
+  can_edit: true,
   is_admin: true,
   source_managed_by: null,
   source_label: null,

@@ -46,6 +46,7 @@ export const mainSections = (page: CollectionPage, ctx: MainSectionsContext): De
       ),
     })
   }
+  if (!page.source_managed_by && !page.can_edit) return sections
   sections.push({
     id: 'add-files',
     title: 'Add files',

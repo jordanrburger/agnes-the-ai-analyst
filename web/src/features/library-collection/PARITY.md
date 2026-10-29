@@ -34,8 +34,8 @@ React head covers it; a deliberate difference says "(decided: …)".
 - [x] Reason for rejected / needs review; note for indexed / pending — `.file__reason`
 - [x] Status mark: Indexed ready, Pending/Processing running, Rejected failed, Needs review needs you — `ds.status_mark`
 - [x] Download link when the file is stored — `.file__dl`
-- [x] Re-ingest for admins on rejected, needs review and indexed files — `[data-reingest]` (decided: a toast reports the outcome, mutation-feedback principle)
-- [x] Delete a file for owner/admin on a collection no source manages, confirmed "Delete “name”?" / "It stops being searchable immediately…" — `[data-delete-file]` (decided: `ConfirmAction` and a toast instead of a reload)
+- [x] Re-ingest for callers who may edit the collection (`can_edit`) on rejected, needs review and indexed files — `[data-reingest]` (decided: a toast reports the outcome, mutation-feedback principle)
+- [x] Delete a file for callers who may edit the collection (`can_edit`) on a collection no source manages, confirmed "Delete “name”?" / "It stops being searchable immediately…" — `[data-delete-file]` (decided: `ConfirmAction` and a toast instead of a reload)
 - [x] Pager, 25 per page, keeping the search — `detail.pager` (decided: the shared `Pager` pattern)
 
 ## In the documents (search band 2)
@@ -56,7 +56,7 @@ React head covers it; a deliberate difference says "(decided: …)".
 
 ## Add files
 
-- [x] Drop zone, "Drop files here or click to choose", "PDF, Office, CSV/Excel, images — indexed automatically", Upload — `#lib-drop` (decided: design-system `FileUpload`; a toast reports the outcome)
+- [x] Drop zone only for callers who may edit the collection (`can_edit`), "Drop files here or click to choose", "PDF, Office, CSV/Excel, images — indexed automatically", Upload — `#lib-drop` (decided: design-system `FileUpload`; a toast reports the outcome)
 - [x] One file: "Adding more files turns this file into a collection…" — `_single`
 - [x] Source-managed: "Content here is managed by the {name} source connection…" instead of the drop zone — `source_managed_by`
 - [x] Admins: "In SharePoint, this folder is visible to: …" — `sharepoint_permissions_visible_to`

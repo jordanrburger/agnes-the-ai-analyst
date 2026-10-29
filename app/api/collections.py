@@ -6,23 +6,11 @@ Endpoints:
   GET    /api/collections                         auth (RBAC-filtered list)
   GET    /api/collections/{collection_id}         require_collection_access("{collection_id}")
   DELETE /api/collections/{collection_id}         owner or admin
-  POST   /api/collections/{collection_id}/files   require_collection_access("{collection_id}")
   GET    /api/collections/{collection_id}/files   require_collection_access("{collection_id}")
-  DELETE /api/collections/{collection_id}/files/{file_id}
-                                                  require_collection_access("{collection_id}")
-  POST   /api/collections/{collection_id}/files/{file_id}/reingest
-                                                  require_collection_access("{collection_id}")
   GET    /api/collections/{collection_id}/files/{file_id}/preview
                                                   collection access OR corpus_file grant
   GET    /api/collections/{collection_id}/files/{file_id}/raw
                                                   collection access OR corpus_file grant
-
-RBAC model: **create** = any authenticated user (the corpus is owned by its
-creator and private to them); **delete** = owner or admin; file
-**upload/list/delete** and collection **read** = admin, owner
-(``created_by``), or any user whose groups hold an explicit
-``resource_grants`` row for ``(collection, <collection_id>)`` (see
-``can_access_collection``). Admins short-circuit every grant check.
 
 Fail-closed: the GET list returns only collections the caller can access
 (granted + owned).
@@ -57,9 +45,11 @@ from pydantic import BaseModel, Field
 from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
     can_user_access_collection,
+    can_user_edit_collection,
+    collection_edit_refusal,
     is_unrestricted_admin,
     is_user_admin,
-    require_collection_access,
+    require_collection_edit,
 )
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope, require_collection_read
@@ -1785,7 +1775,7 @@ async def upload_files(
     source_doc_ids: list[str] | None = Form(None),
     source_sha256s: list[str] | None = Form(None),
     document_dates: list[str] | None = Form(None),
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Upload one or more files into a collection.
 
@@ -2274,7 +2264,7 @@ async def move_file(
     collection_id: str,
     file_id: str,
     payload: MoveFileBody,
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Move a file into another collection — the Library's drag-and-drop.
 
@@ -2315,6 +2305,8 @@ async def move_file(
         # 404, not 403 — same reason as everywhere else here: never confirm the
         # existence of a collection the caller can't reach.
         raise HTTPException(status_code=404, detail="target_not_found")
+    if not can_user_edit_collection(user, target_id):
+        raise collection_edit_refusal(target_id)
 
     # Moving INTO a source-managed collection is the same pollution as
     # uploading into it — refused for every interactive caller (a producer
@@ -2442,7 +2434,7 @@ async def move_file(
 async def delete_file(
     collection_id: str,
     file_id: str,
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Delete a file from a collection.
 
@@ -2498,7 +2490,7 @@ async def reingest_file(
     collection_id: str,
     file_id: str,
     background_tasks: BackgroundTasks,
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Re-run ingestion for one file (after a fix, a new extractor, or a
     pre-status-honesty backfill).

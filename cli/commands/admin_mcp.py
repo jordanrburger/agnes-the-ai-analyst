@@ -28,6 +28,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.lib.user_input import decode_user_text
 from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem
@@ -1196,7 +1197,7 @@ def _parse_input_schema(value: str) -> dict:
     text = value
     if value.startswith("@"):
         try:
-            text = Path(value[1:]).expanduser().read_text(encoding="utf-8")
+            text = decode_user_text(Path(value[1:]).expanduser())
         except (OSError, UnicodeError) as exc:
             typer.echo(f"--input-schema: cannot read {value[1:]!r}: {exc}", err=True)
             raise typer.Exit(2) from exc
@@ -1379,7 +1380,7 @@ def tool_update(
         payload["description"] = description
     if description_file is not None:
         try:
-            payload["description"] = description_file.expanduser().read_text(encoding="utf-8")
+            payload["description"] = decode_user_text(description_file.expanduser())
         except (OSError, UnicodeError) as exc:
             typer.echo(f"--description-file: cannot read {str(description_file)!r}: {exc}", err=True)
             raise typer.Exit(2) from exc

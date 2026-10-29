@@ -48,7 +48,7 @@ export const FilesBody = ({
     })),
   ]
   const filtered = page.q !== '' || page.status !== ''
-  const canDelete = page.can_manage && !page.source_managed_by
+  const canDelete = page.can_edit && !page.source_managed_by
   const folderHref = (path: string) => searchHref({ q: path })
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
@@ -117,7 +117,7 @@ export const FilesBody = ({
                   slug={page.slug}
                   canDelete={canDelete}
                   canReingest={
-                    page.is_admin &&
+                    page.can_edit &&
                     ['rejected', 'needs_review', 'indexed'].includes(file.processing_status)
                   }
                   busy={busyFileId === file.id}
