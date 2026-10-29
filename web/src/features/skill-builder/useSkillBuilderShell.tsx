@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import type { BuilderShellProps } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { ConfigPane } from './ConfigPane'
+import { ConfigProgress } from './ConfigProgress'
 import { HeaderButton } from './HeaderButton'
 import { ConversationPane } from './ConversationPane'
 import { publishBlocker, progress, type ProgressStage } from './model'
@@ -93,9 +94,10 @@ export function useSkillBuilderShell(
       menuLabel: `More actions for ${title}`,
     },
     configLabel: 'Configuration',
-    configHint: line
-      ? `${config ? `Everything this ${config.label.toLowerCase()} is, editable by hand. ` : ''}${line.lead} · ${line.text}`
+    configHint: config
+      ? `everything this ${config.label.toLowerCase()} is, editable by hand`
       : undefined,
+    configAside: line && <ConfigProgress lead={line.lead} text={line.text} />,
     config: <ConfigPane builder={builder} home={home} destination={destination} />,
     chatLabel: 'Builder conversation',
     chat: (

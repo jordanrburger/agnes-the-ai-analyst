@@ -13,6 +13,11 @@ function validateSearch(raw: Record<string, unknown>): BuilderSearch {
     template: text(raw.template),
     section: text(raw.section),
     focus: text(raw.focus),
+    schedule: text(raw.schedule),
+    newSchedule:
+      raw.new_schedule === true || raw.new_schedule === '1' || raw.new_schedule === 1
+        ? true
+        : undefined,
   }
 }
 

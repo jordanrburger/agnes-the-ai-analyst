@@ -27,6 +27,12 @@ export interface BuilderSearch {
   template?: string
   section?: string
   focus?: string
+  schedule?: string
+  newSchedule?: boolean
+}
+
+export interface BuilderOptions {
+  onCreated?: (created: BuilderAgent) => Promise<unknown>
 }
 
 export type BuilderLoad =
@@ -48,7 +54,11 @@ function refusedName(context: PageContext | undefined) {
     context?.knowledge.find((source) => source.id === id)?.name ?? ''
 }
 
-export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
+export function useAgentBuilder(
+  api: ApiClient,
+  search: BuilderSearch,
+  { onCreated }: BuilderOptions = {},
+) {
   const client = useMemo(() => agentBuilderApi(api), [api])
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -78,6 +88,8 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const [deleting, setDeleting] = useState(false)
   const [exitTo, setExitTo] = useState<string | null>(null)
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
+  const createdId = useRef<string | null>(null)
+  const handoff = useRef<string | null>(null)
 
   const latest = useRef({ agent, baseline })
   latest.current = { agent, baseline }
@@ -87,6 +99,10 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     const fetched = loaded.data
     const { agent: held, baseline: agreed } = latest.current
     const editing = held?.id === fetched.id && agreed !== null && snapshot(held) !== agreed
+    if (handoff.current === fetched.id && held?.id === fetched.id) {
+      handoff.current = null
+      return
+    }
     if (editing) return
     setAgent(fetched)
     setBaseline(snapshot(fetched))
@@ -98,8 +114,12 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     const fresh = newAgent(prefill?.fields)
     setAgent(fresh)
     setBaseline(snapshot(fresh))
-    if (prefill?.error) toast.error(`That template can't be used: ${prefill.error}`)
-  }, [creatingNew, context.data])
+    if (search.template && !prefill?.fields)
+      toast.error(
+        `Could not open that template: ${prefill?.error || 'it is not available to you.'}`,
+        { timeout: 0 },
+      )
+  }, [creatingNew, context.data, search.template])
 
   useEffect(() => {
     if (openId || creatingNew) return
@@ -130,6 +150,9 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const dirty = !!agent && baseline !== null && snapshot(agent) !== baseline
   const editable = isNew || (row.data?.editable ?? true)
 
+  const apply = (writes: Partial<WorkingCopy>) =>
+    setAgent((current) => (current ? { ...current, ...writes } : current))
+
   const edit = <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) =>
     setAgent((current) => (current ? { ...current, [field]: value } : current))
 
@@ -154,6 +177,11 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
         )
         setBaseline(sent)
         toast.success(draft.status === 'ready' ? 'Saved and marked ready.' : 'Saved as a draft.')
+        return Promise.resolve(onCreated?.(created)).then(() => created)
+      })
+      .then((created) => {
+        createdId.current = created.id
+        handoff.current = created.id
         setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
         return created
       })
@@ -219,6 +247,13 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
       .finally(() => setDeleting(false))
   }
 
+  const adoptInstructions = (text: string) => {
+    if (!agent) return
+    const restored = { ...agent, instructions: text }
+    setAgent(restored)
+    setBaseline(snapshot(restored))
+  }
+
   const deleteBody = (() => {
     const sharing = row.data?.sharing
     const lose = !sharing ? [] : sharing.visibility === 'workspace' ? ['Everyone'] : sharing.groups
@@ -236,7 +271,9 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const load: BuilderLoad =
     context.error || loaded.error
       ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
-      : agent && context.data && (!openId || (agent.id === openId && row.isFetched))
+      : agent &&
+          context.data &&
+          (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
         ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
         : { kind: 'loading' }
 
@@ -251,10 +288,12 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     readyBlocker: agent ? readyBlocker(agent) : null,
     deleteBody,
     edit,
+    apply,
     save: () => (agent ? save(agent) : Promise.resolve(null)),
     toggleStatus,
     remove,
     refreshSharing: refresh,
+    adoptInstructions,
     exit: exitAddress(openId),
   }
 }
