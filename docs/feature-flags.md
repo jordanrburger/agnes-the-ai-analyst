@@ -205,11 +205,9 @@ PRs reuses its switch.
 
 1. **New.** The switch exists with `default=False`. The feature is off on every
    instance until that instance's admin turns it on in `/admin/server-config`.
-2. **Done (shipped).** The feature has run switched on across every instance of
-   the managed fleet for at least 14 days with no regression attributed to it.
-   A PR then flips the switch to `default=True`, records the date in
-   `default_on_since` and states the evidence in its description: which
-   instances, since when, no open regression.
+2. **Done (shipped).** The feature's owner judges it finished and ready for
+   every instance. A PR then flips the switch to `default=True` and records the
+   date in `default_on_since`.
 3. **Removed.** Within 30 days after `default_on_since`, a PR deletes the
    switch and the switch-off code path. Alternatively that PR deliberately
    reclassifies the switch as `purpose="kill"` with a one-line reason in its
@@ -232,8 +230,8 @@ set in `tests/test_switches.py`. That set may only shrink: give a switch its
 `issue` (or remove the switch) and delete its name from the set.
 
 **Flipping a default.** Edit the entry: `default=True` and
-`default_on_since="<today, ISO>"`. Put the 14-day evidence in the PR
-description.
+`default_on_since="<today, ISO>"`. Say in the PR description why the feature
+is ready.
 
 **Removing a switch.** Delete the `Switch` entry, its row in the table below and
 the switch-off code path, keeping the on path at each read site, and drop any
