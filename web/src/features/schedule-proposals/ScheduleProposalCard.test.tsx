@@ -115,7 +115,7 @@ describe('ScheduleProposalCard', () => {
       stale: true,
       before: terms('daily 09:00', 'Every day at 09:00'),
     })
-    await screen.findByText('Daily report')
+    await screen.findAllByText('Daily report')
     expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
 
