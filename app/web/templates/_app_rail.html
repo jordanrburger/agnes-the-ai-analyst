@@ -423,8 +423,9 @@
             <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-shortcut-key="new-chat">⇧⌘O</kbd>
         </a>
         {% endif %}
+        {% if _ask_unified %}{{ _search_row }}{% endif %}
         {% if not _rail_next %}{{ _inbox_row }}{% endif %}
-        {{ _search_row }}
+        {% if not _ask_unified %}{{ _search_row }}{% endif %}
         {% if home_dashboard_enabled() %}
         <a class="rail-i {% if _path == '/dashboard' %}on{% endif %}" id="nav-home" href="/dashboard"{% if _path == '/dashboard' %} aria-current="page"{% endif %}>
             {{ agnes.icon('home') }}

@@ -452,8 +452,9 @@ export function AppRail({ nav }: { nav: Nav }) {
                   </kbd>
                 </Row>
               ) : null}
+              {askUnified ? searchRow : null}
               {lookNext ? null : inboxRow}
-              {searchRow}
+              {askUnified ? null : searchRow}
               {can.home_dashboard ? (
                 <Row
                   id="nav-home"

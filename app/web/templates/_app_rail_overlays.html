@@ -89,7 +89,7 @@
 {{ _sq('How do I give a group access to data?', 'admin') }}
 {% endif %}
 {% endif %}
-{% set _search_unified = can_chat and home_dashboard_enabled() %}
+{% set _search_unified = can_chat and home_dashboard_enabled() and not _admin_mode and not (request.url.path == '/admin' or request.url.path.startswith('/admin/')) %}
 <dialog class="agnes-search" id="agnes-search" aria-label="{{ 'Ask or search' if _search_unified else 'Search' }}"
         data-can-chat="{{ '1' if can_chat else '0' }}"
         data-unified="{{ '1' if _search_unified else '0' }}"
