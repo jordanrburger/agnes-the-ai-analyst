@@ -1497,10 +1497,12 @@ domain's active items as `{id, title, status, revision, disputed}`.
 `POST /api/admin/memory/notes/screen` with `{before, label, archive, dry_run}`
 walks the personal notes capture saved automatically before `before` (notes a
 person typed are never included) and runs personal capture's term screens on
-them. The answer reports how many notes the screens left for the model, the
-model and the estimated cost; only with `label: true` does the model label
-them, one category each. `archive: true` takes every flagged note out of use
-(the owner can restore it), writes one `memory.sensitive_note_archive` audit
+them; their hits are only counted (`term_hits`), never flagged on their own.
+The answer reports the model and the estimated cost of labelling every
+screened note; only with `label: true` does the model label them, one category
+each, and only a note it labels sensitive is flagged. `archive: true` needs
+`label: true` (422 otherwise) and takes every flagged note out of use (the
+owner can restore it), writes one `memory.sensitive_note_archive` audit
 row per note with its category, and sends each owner one notice per run. The
 answer is counts by category and by owner, never a note's text. Behind the
 `personal_notes_sensitive_screen` switch (404 while off); 409 `no_label_model`

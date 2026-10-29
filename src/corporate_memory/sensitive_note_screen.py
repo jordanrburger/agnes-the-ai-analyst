@@ -37,6 +37,10 @@ class NoLabelModel(Exception):
     pass
 
 
+class NotLabelled(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class ScreenedNote:
     id: str
@@ -60,8 +64,8 @@ class FlaggedNote:
 class ScreenResult:
     before: datetime
     screened: int
+    term_hits: Counter[str]
     flagged: list[FlaggedNote]
-    unlabelled: int
     model: str | None
     estimated_usd: float | None
     labelled: bool = False
@@ -75,11 +79,12 @@ class ScreenResult:
             "run_id": self.run_id,
             "before": self.before.isoformat(),
             "screened": self.screened,
+            "term_hits": dict(sorted(self.term_hits.items())),
             "flagged": len(self.flagged),
             "categories": dict(sorted(Counter(f.category for f in self.flagged).items())),
             "owners": dict(sorted(Counter(f.note.owner_user_id for f in self.flagged).items())),
             "labelling": {
-                "notes": self.unlabelled,
+                "notes": self.screened,
                 "model": self.model,
                 "estimated_usd": self.estimated_usd,
                 "ran": self.labelled,
@@ -116,7 +121,7 @@ def _label_model() -> StructuredExtractor | None:
 
 
 def _label_all(
-    pending: list[tuple[ScreenedNote, str]], extractor: StructuredExtractor
+    notes: list[tuple[ScreenedNote, str]], extractor: StructuredExtractor
 ) -> tuple[list[FlaggedNote], int]:
     def one(item: tuple[ScreenedNote, str]) -> str | None:
         note, content = item
@@ -126,10 +131,10 @@ def _label_all(
             return None
 
     with ThreadPoolExecutor(max_workers=LABEL_WORKERS) as pool:
-        labels = list(pool.map(one, pending))
+        labels = list(pool.map(one, notes))
     flagged = [
         FlaggedNote(note, label)
-        for (note, _), label in zip(pending, labels, strict=True)
+        for (note, _), label in zip(notes, labels, strict=True)
         if label not in (None, NOT_SENSITIVE)
     ]
     return flagged, sum(1 for label in labels if label is None)
@@ -144,38 +149,34 @@ def screen(
     from src.repositories import memory_notes_repo
 
     rows = memory_notes_repo().auto_captured_personal_before(before, reader=MemoryReader.personal_dispatcher())
-    flagged: list[FlaggedNote] = []
-    pending: list[tuple[ScreenedNote, str]] = []
-    for row in rows:
-        note = ScreenedNote(
-            id=str(row["id"]),
-            owner_user_id=str(row["owner_user_id"]),
-            scope_kind=str(row["scope_kind"]),
-            scope_agent_id=row["scope_agent_id"],
+    notes = [
+        (
+            ScreenedNote(
+                id=str(row["id"]),
+                owner_user_id=str(row["owner_user_id"]),
+                scope_kind=str(row["scope_kind"]),
+                scope_agent_id=row["scope_agent_id"],
+            ),
+            str(row["content"] or ""),
         )
-        content = str(row["content"] or "")
-        category = screened_category(content)
-        if category is not None:
-            flagged.append(FlaggedNote(note, category))
-        else:
-            pending.append((note, content))
-    extractor = (extractor_factory or _label_model)() if pending else None
+        for row in rows
+    ]
+    term_hits = Counter(category for _, content in notes if (category := screened_category(content)) is not None)
+    extractor = (extractor_factory or _label_model)() if notes else None
     model = extractor_model(extractor) if extractor is not None else None
     result = ScreenResult(
         before=before,
-        screened=len(rows),
-        flagged=flagged,
-        unlabelled=len(pending),
+        screened=len(notes),
+        term_hits=term_hits,
+        flagged=[],
         model=model or None,
-        estimated_usd=label_estimate((content for _, content in pending), model),
+        estimated_usd=label_estimate((content for _, content in notes), model),
     )
-    if label and pending:
+    if label and notes:
         if extractor is None:
             raise NoLabelModel
-        labelled, failed = _label_all(pending, extractor)
-        result.flagged.extend(labelled)
+        result.flagged, result.label_failed = _label_all(notes, extractor)
         result.labelled = True
-        result.label_failed = failed
     return result
 
 
@@ -189,6 +190,8 @@ def archive_flagged(
     from src.audit_helpers import log_safe
     from src.repositories import memory_notes_repo
 
+    if result.screened and not result.labelled:
+        raise NotLabelled
     send = notify or notify_sensitive_archive
     notes = memory_notes_repo()
     archived_per_owner: Counter[str] = Counter()

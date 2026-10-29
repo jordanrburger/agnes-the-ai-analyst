@@ -651,10 +651,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Admins can screen the notes personal capture saved automatically before a given time for sensitive "
-            "topics (`agnes admin memory notes screen`): the same term screens personal capture uses now, then, "
-            "only when asked, a model labels the rest with one category. The answer is counts by category and by "
-            "owner, never a note's text. With --archive the flagged notes are taken out of use, each owner is told "
-            "once and can restore them. Requires a Postgres-backed instance. Off: the command is refused."
+            "topics (`agnes admin memory notes screen`): the term screens personal capture uses now are counted, "
+            "and only when asked a model labels each note with one category. The answer is counts by category "
+            "and by owner, never a note's text. With --archive the notes the model labelled sensitive are taken "
+            "out of use, each owner is told once and can restore them. Requires a Postgres-backed instance. Off: "
+            "the command is refused."
         ),
     ),
     Switch(

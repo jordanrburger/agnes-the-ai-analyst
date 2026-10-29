@@ -4690,7 +4690,7 @@ export interface paths {
         put?: never;
         /**
          * Screen Sensitive Notes
-         * @description Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the flagged ones out of use. Notes people typed themselves are never screened. Answers counts by category and by owner, never a note's text.
+         * @description Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the ones the model labels sensitive out of use. Notes people typed themselves are never screened. The term screens' hits are counted but never archive a note on their own. Answers counts by category and by owner, never a note's text.
          */
         post: operations["screen_sensitive_notes_api_admin_memory_notes_screen_post"];
         delete?: never;
@@ -63501,12 +63501,16 @@ export interface components {
             run_id: string;
             /** Screened */
             screened: number;
+            /** Term Hits */
+            term_hits: {
+                [key: string]: number;
+            };
         };
         /** ScreenRequest */
         ScreenRequest: {
             /**
              * Archive
-             * @description Take every flagged note out of use; owners can restore them.
+             * @description Take every note the model labelled sensitive out of use; needs label.
              * @default false
              */
             archive: boolean;
@@ -63524,7 +63528,7 @@ export interface components {
             dry_run: boolean;
             /**
              * Label
-             * @description Label the notes the term screens did not flag; spends model calls.
+             * @description Label every screened note with the model; spends model calls.
              * @default false
              */
             label: boolean;

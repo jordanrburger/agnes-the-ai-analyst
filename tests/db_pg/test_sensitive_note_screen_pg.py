@@ -21,6 +21,8 @@ class _Labeller:
 
     def extract_json(self, *, prompt: str, **_: object) -> dict:
         self.calls += 1
+        if "diagnosed" in prompt:
+            return {"category": "health"}
         return {"category": "another_persons_life" if "sister" in prompt else "none"}
 
 
@@ -72,6 +74,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
     texts = {
         "health": f"The user was diagnosed with asthma {SECRET}.",
         "other": f"The user's sister lives in Lisbon {SECRET}.",
+        "token": f"The user's dashboard id is a1b2c3d4e5f6g7h8i9j0k1 {SECRET}.",
         "clean": f"The user prefers short answers {SECRET}.",
         "late": f"The user takes insulin {SECRET}.",
     }
@@ -80,7 +83,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
     add_note(default, "typed", f"The user was diagnosed with asthma, typed {SECRET}.", status="active")
     with get_engine().begin() as conn:
         conn.execute(
-            sa.text("UPDATE memory_items SET created_at = :at WHERE id IN ('health', 'other', 'clean', 'typed')"),
+            sa.text("UPDATE memory_items SET created_at = :at WHERE id IN ('health', 'other', 'token', 'clean', 'typed')"),
             {"at": BEFORE},
         )
     labeller = _Labeller()
@@ -108,23 +111,26 @@ def _statuses(world) -> dict[str, str]:
     return {note["id"]: note["status"] for note in notes(world["agent"])}
 
 
-def test_a_screen_estimates_first_labels_when_asked_and_archives_only_flagged_auto_captured_notes(world):
+def test_a_screen_estimates_first_and_archives_only_notes_the_model_labels_sensitive(world):
     assert _screen(world, world["analyst"], label=True, archive=True).status_code == 403
 
     free = _screen(world)
     assert free.status_code == 200, free.text
     report = free.json()
-    assert (report["screened"], report["categories"], report["owners"]) == (3, {"health": 1}, {"analyst1": 1})
-    assert (report["labelling"]["notes"], report["labelling"]["ran"]) == (2, False)
+    assert (report["screened"], report["term_hits"], report["flagged"]) == (4, {"health": 1, "secrets": 1}, 0)
+    assert (report["labelling"]["notes"], report["labelling"]["ran"]) == (4, False)
     assert report["labelling"]["estimated_usd"] > 0
     assert world["labeller"].calls == 0
+    assert _screen(world, archive=True).status_code == 422
 
     swept = _screen(world, label=True, archive=True).json()
+    assert world["labeller"].calls == 4
     assert swept["categories"] == {"another_persons_life": 1, "health": 1}
     assert (swept["owners"], swept["archived"], swept["notified_owners"]) == ({"analyst1": 2}, 2, 1)
     assert _statuses(world) == {
         "health": "archived",
         "other": "archived",
+        "token": "active",
         "clean": "active",
         "late": "active",
         "typed": "active",

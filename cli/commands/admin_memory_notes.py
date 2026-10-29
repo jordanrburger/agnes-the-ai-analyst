@@ -45,18 +45,24 @@ def _counts(title: str, counts: dict[str, int]) -> None:
 @notes_app.command("screen")
 def screen(
     before: str = typer.Option(..., "--before", help="ISO 8601 time with zone, e.g. 2026-10-28T22:40:49Z"),
-    label: bool = typer.Option(False, "--label", help="Label the notes the term screens did not flag (spends)"),
-    archive: bool = typer.Option(False, "--archive", help="Take the flagged notes out of use; owners can restore"),
+    label: bool = typer.Option(False, "--label", help="Label every screened note with the model (spends)"),
+    archive: bool = typer.Option(
+        False, "--archive", help="Take notes the model labelled sensitive out of use; needs --label"
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Archive nothing, even with --archive"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Screen automatically saved personal notes for sensitive topics.
 
     Walks the notes personal capture saved before --before; notes people typed
-    themselves are never screened. Without --label only the free term screens run,
-    and the answer says how many notes the model would label and what that would
-    cost. Shows counts by category and by owner, never a note's text.
+    themselves are never screened. Without --label only the free term screens run:
+    their hits are counted, and the answer says what labelling every note would
+    cost. Only a note the model labels sensitive is flagged and can be archived.
+    Shows counts by category and by owner, never a note's text.
     """
+    if archive and not label:
+        typer.echo("--archive needs --label: only a note the model labels sensitive is archived.", err=True)
+        raise typer.Exit(2)
     resp = api_post(
         "/api/admin/memory/notes/screen",
         json={"before": before, "label": label, "archive": archive, "dry_run": dry_run},
@@ -70,15 +76,16 @@ def screen(
         return
     labelling = data["labelling"]
     typer.echo(f"Screened {data['screened']} notes saved automatically before {data['before']}.")
-    typer.echo(f"Flagged {data['flagged']}.")
-    _counts("By category", data["categories"])
-    _counts("By owner", data["owners"])
+    _counts("Term screen hits (counted only, never archived on their own)", data["term_hits"])
     if labelling["ran"]:
         typer.echo(f"Labelled {labelling['notes']} notes with {labelling['model']}; {labelling['failed']} failed.")
+        typer.echo(f"Flagged {data['flagged']}.")
+        _counts("By category", data["categories"])
+        _counts("By owner", data["owners"])
     elif labelling["notes"]:
         cost = labelling["estimated_usd"]
         priced = f"about ${cost:.4f} with {labelling['model']}" if cost is not None else "no model configured"
-        typer.echo(f"{labelling['notes']} notes left to label: {priced}. Pass --label to spend it.")
+        typer.echo(f"Labelling {labelling['notes']} notes: {priced}. Pass --label to spend it.")
     if data["dry_run"]:
         typer.echo("Dry run: nothing archived.")
     elif archive:

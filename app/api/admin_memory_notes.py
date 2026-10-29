@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.auth.access import require_admin
 from app.switches import switch_value
@@ -17,8 +17,10 @@ SWITCH = "personal_notes_sensitive_screen"
 
 class ScreenRequest(BaseModel):
     before: datetime = Field(description="Screen notes captured automatically before this time (ISO 8601, with zone).")
-    label: bool = Field(default=False, description="Label the notes the term screens did not flag; spends model calls.")
-    archive: bool = Field(default=False, description="Take every flagged note out of use; owners can restore them.")
+    label: bool = Field(default=False, description="Label every screened note with the model; spends model calls.")
+    archive: bool = Field(
+        default=False, description="Take every note the model labelled sensitive out of use; needs label."
+    )
     dry_run: bool = Field(default=False, description="Archive nothing, even with archive set.")
 
     @field_validator("before")
@@ -27,6 +29,12 @@ class ScreenRequest(BaseModel):
         if value.tzinfo is None:
             raise ValueError("before needs a time zone, for example 2026-10-28T22:40:49Z")
         return value
+
+    @model_validator(mode="after")
+    def _archive_needs_label(self) -> ScreenRequest:
+        if self.archive and not self.label:
+            raise ValueError("archive needs label: only a note the model labels sensitive is archived")
+        return self
 
 
 class LabellingReport(BaseModel):
@@ -43,6 +51,7 @@ class ScreenReport(BaseModel):
     run_id: str
     before: str
     screened: int
+    term_hits: dict[str, int]
     flagged: int
     categories: dict[str, int]
     owners: dict[str, int]
@@ -54,7 +63,7 @@ class ScreenReport(BaseModel):
 
 @router.post("/screen", response_model=ScreenReport)
 def screen_sensitive_notes(body: ScreenRequest, admin: dict = Depends(require_admin)) -> ScreenReport:
-    """Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the flagged ones out of use. Notes people typed themselves are never screened. Answers counts by category and by owner, never a note's text."""
+    """Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the ones the model labels sensitive out of use. Notes people typed themselves are never screened. The term screens' hits are counted but never archive a note on their own. Answers counts by category and by owner, never a note's text."""
     if not switch_value(SWITCH):
         raise HTTPException(status_code=404, detail={"code": "sensitive_screen_disabled", "message": "Not found"})
     try:
@@ -78,6 +87,7 @@ def screen_sensitive_notes(body: ScreenRequest, admin: dict = Depends(require_ad
             "label": body.label,
             "archive": archive,
             "screened": report["screened"],
+            "term_hits": report["term_hits"],
             "flagged": report["flagged"],
             "categories": report["categories"],
             "owners": len(report["owners"]),

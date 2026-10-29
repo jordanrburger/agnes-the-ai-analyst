@@ -83075,12 +83075,20 @@
           "screened": {
             "title": "Screened",
             "type": "integer"
+          },
+          "term_hits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Term Hits",
+            "type": "object"
           }
         },
         "required": [
           "run_id",
           "before",
           "screened",
+          "term_hits",
           "flagged",
           "categories",
           "owners",
@@ -83096,7 +83104,7 @@
         "properties": {
           "archive": {
             "default": false,
-            "description": "Take every flagged note out of use; owners can restore them.",
+            "description": "Take every note the model labelled sensitive out of use; needs label.",
             "title": "Archive",
             "type": "boolean"
           },
@@ -83114,7 +83122,7 @@
           },
           "label": {
             "default": false,
-            "description": "Label the notes the term screens did not flag; spends model calls.",
+            "description": "Label every screened note with the model; spends model calls.",
             "title": "Label",
             "type": "boolean"
           }
@@ -128493,7 +128501,7 @@
     },
     "/api/admin/memory/notes/screen": {
       "post": {
-        "description": "Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the flagged ones out of use. Notes people typed themselves are never screened. Answers counts by category and by owner, never a note's text.",
+        "description": "Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the ones the model labels sensitive out of use. Notes people typed themselves are never screened. The term screens' hits are counted but never archive a note on their own. Answers counts by category and by owner, never a note's text.",
         "operationId": "screen_sensitive_notes_api_admin_memory_notes_screen_post",
         "parameters": [
           {
