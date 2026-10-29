@@ -178,6 +178,15 @@ def test_a_pinned_triage_model_replaces_the_default(env):
     assert [c["model"] for c in env["llm"].calls] == ["claude-haiku-5-5"]
 
 
+def test_the_triage_client_is_rebuilt_when_the_llm_runtime_switch_flips(env):
+    from src.issue_triage import triage_extractor
+
+    first = triage_extractor()
+    assert triage_extractor() is first
+    env["flags"]["inprocess_llm_runtime"] = True
+    assert triage_extractor() is not first
+
+
 def test_an_unsure_decision_goes_to_the_coordinators_with_the_pick_recorded(env):
     _rubric_on(env, TRACKER)
     row = file_report(env["client"], env["analyst_token"])
@@ -237,7 +246,7 @@ def test_a_timeout_is_retried_by_the_job_then_goes_to_the_coordinators(env):
     assert env["llm"].calls[0]["max_attempts"] == 1
     with get_engine().begin() as conn:
         conn.execute(
-            sa.text("UPDATE issue_triage SET set_at = set_at - interval '10 minutes' WHERE issue_id = :id"),
+            sa.text("UPDATE issue_triage SET set_at = set_at - interval '2 minutes' WHERE issue_id = :id"),
             {"id": row["id"]},
         )
 
@@ -273,6 +282,8 @@ def test_mostly_unsure_triage_warns_in_the_doctor(env):
     for n in range(10):
         _run_triage(_create(f"clear {n}")["id"])
     assert check_issue_triage()["status"] == "ok"
+    _rubric_on(env)
+    assert check_issue_triage()["status"] == "warning"
 
 
 def _create(title: str) -> dict:

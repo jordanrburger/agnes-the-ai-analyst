@@ -19,7 +19,7 @@ from src.issue_triage import (
     resolve_responder,
     triage_on,
 )
-from src.models.issue_triage import DEFAULT_RESPONDER_ID
+from src.models.issue_triage import DEFAULT_RESPONDER_ID, TRIAGE_JOB_KIND, TRIAGE_RETRY_IN_SECONDS
 from src.repositories import RequiresPostgresBackend, issue_reports_repo, issue_triage_repo
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,10 @@ def _deliver(issue_id: str) -> None:
     deliver_report(issue_id)
 
 
-TRANSIENT_RETRY_WINDOW_S = 300
+def _retry_window_s() -> int:
+    from app.worker.registry import job_max_attempts
+
+    return TRIAGE_RETRY_IN_SECONDS * (job_max_attempts(TRIAGE_JOB_KIND) - 1)
 
 
 def run(payload: dict[str, Any]) -> dict[str, Any]:
@@ -62,7 +65,7 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:
             if (
                 isinstance(exc, TRANSIENT_LLM_ERRORS)
-                and (datetime.now(UTC) - current["set_at"]).total_seconds() < TRANSIENT_RETRY_WINDOW_S
+                and (datetime.now(UTC) - current["set_at"]).total_seconds() < _retry_window_s()
             ):
                 raise
             logger.exception("issue triage: the decision failed for %s; it goes to the default responder", issue_id)

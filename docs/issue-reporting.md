@@ -526,9 +526,10 @@ one-sentence reason. A rubric with no responders makes no call. The model is
 model when the provider lacks it, and the `ai:` block's model on any other
 provider. Each job attempt makes one call of at most 60 seconds (two when the
 default model is not available and the fallback model is tried). A rate limit,
-a timeout or a provider 5xx fails the attempt, so the job retries, while the
-report has waited less than five minutes; after that the next such error is a
-failed triage. Any other error is a failed triage at once.
+a timeout or a provider 5xx fails the attempt, so the job retries a minute
+later, until its last attempt: there the error is a failed triage, so a report
+never waits for the stale-triage sweep because of one. Any other error is a
+failed triage at once.
 
 Each outcome is a row in `issue_responder_moves`, so tuning has the data:
 
@@ -544,7 +545,8 @@ The confidence is stored on the move and the triage row in every case the
 model answered. The doctor's `issue-triage` check warns when, over the last
 7 days (or since the rubric was last saved, if later) and at least 10
 triaged reports, more than half were unsure or failed: triage looks healthy
-while every report lands with the coordinators.
+while every report lands with the coordinators. It also warns while the rubric
+names no responder, since then no report is triaged at all.
 
 **Only a report assigned to the support tracker is sent there**, from the
 immediate send and from the retry worker alike; a report waiting for triage

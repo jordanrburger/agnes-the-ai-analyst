@@ -43,10 +43,7 @@ environment and a real page render.
   ``error``, which would fail that gate outright.
 - ``issue-triage`` — while an issue triage rubric is on, the coordinators
   group behind its default responder still has active members; otherwise
-  every report triage cannot place reaches nobody. Also a warning when most
-  recent reports triage was unsure of or failed on, which reads as "triage
-  works" while every report lands with the coordinators. ``info`` while it
-  is off.
+  every report triage cannot place reaches nobody. ``info`` while it is off.
 
 Check rows reuse the ``agnes diagnose`` vocabulary — ``{name, status,
 audience, detail}`` with ``status ∈ {ok, warning, error, info}`` — so the
@@ -528,6 +525,13 @@ def check_issue_triage() -> dict:
             "the coordinators group behind the default responder has no active members, so issue reports that "
             "triage cannot place, and reports withheld from outside services, reach nobody. Add a member, or name "
             "another group with `agnes admin issue rubric set`.",
+        )
+    if not rubric.responders:
+        return _row(
+            "issue-triage",
+            "warning",
+            "the issue triage rubric names no responder, so every report goes to the coordinators without being "
+            "triaged. Add responders with `agnes admin issue rubric set`.",
         )
     moves = issue_triage_repo().count_triage_moves(within_seconds=TRIAGE_HEALTH_WINDOW_DAYS * 86400)
     total = sum(moves.values())

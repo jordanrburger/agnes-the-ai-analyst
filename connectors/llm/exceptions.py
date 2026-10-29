@@ -43,7 +43,8 @@ class LLMUpstreamError(LLMTimeoutError):
     means a raw 5xx now reaches the caller on the very first attempt. This
     subclasses :class:`LLMTimeoutError` (not :class:`LLMError` directly) so
     it is retried exactly where a timeout already is — the worker's
-    transient-failure set and each provider's own
+    transient-failure set (``_TRANSIENT_LLM_ERRORS`` in
+    ``app/worker/kinds_session_facets.py``) and each provider's own
     ``except (LLMRateLimitError, LLMTimeoutError)`` backoff branch keep
     matching it without their own edit. Applied on every request, not just
     the ``timeout_s`` path, so a provider 5xx is never a bare, unclassified

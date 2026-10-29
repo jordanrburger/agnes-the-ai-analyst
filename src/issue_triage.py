@@ -292,12 +292,13 @@ _extractor_lock = threading.Lock()
 def triage_extractor() -> Any:
     from app.instance_config import get_value
     from connectors.llm.factory import page_ai_key
+    from connectors.llm.runtime import runtime_enabled
     from src.corporate_memory.llm_client import ai_block, build_default_model_extractor
 
     ai = ai_block()
     pinned = str(get_value("issue_triage", "model", default="") or "").strip()
     vault_key = hashlib.sha256(page_ai_key().encode()).hexdigest()
-    key = json.dumps([ai, pinned, vault_key], sort_keys=True, default=str)
+    key = json.dumps([ai, pinned, vault_key, runtime_enabled()], sort_keys=True, default=str)
     global _extractor_cache
     with _extractor_lock:
         if _extractor_cache is None or _extractor_cache[0] != key:
