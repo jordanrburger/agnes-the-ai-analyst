@@ -3,9 +3,7 @@
 push reads the workspace root from config (`workspace_root`), scans that
 workspace's Claude Code session folder for ``*.jsonl`` transcripts, and
 uploads new/grown ones (dedup by session_id + byte size against the upload
-ledger). These tests patch `get_workspace_root` in the push module and
-`list_session_files` in `cli.lib.upload_plan` so the scan is deterministic; the
-encoder itself is covered by `test_session_paths.py`.
+ledger).
 """
 
 import gzip

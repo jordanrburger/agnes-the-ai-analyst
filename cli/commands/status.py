@@ -117,12 +117,13 @@ def status(
     from cli.lib.workspace_resolve import workspace_anchor
 
     ws_root = get_workspace_root()
-    pending, pending_error = SessionPlan(), None
+    pending: SessionPlan | None = SessionPlan()
+    pending_error = None
     if ws_root:
         try:
             pending = pending_sessions(Path(ws_root))
         except (OSError, ValueError) as e:
-            pending_error = f"count failed: {e}"
+            pending, pending_error = None, f"count failed: {e}"
 
     # #1312 (remaining scope, item 2): every OTHER field above is anchored on
     # `workspace` (`resolve_data_workspace()`, cwd-first), but the upload
@@ -142,8 +143,8 @@ def status(
         "tables_downloaded_no_local_view": unregistered_count,
         "duckdb_exists": db_path.exists(),
         "last_synced": last_synced,
-        "sessions_pending_upload": len(pending.to_upload),
-        "sessions_skipped": pending.skipped(),
+        "sessions_pending_upload": len(pending.to_upload) if pending is not None else None,
+        "sessions_skipped": pending.skipped() if pending is not None else None,
         "session_anchor": str(anchor) if anchor is not None else None,
         "session_anchor_differs_from_workspace": anchor_differs,
     }
@@ -183,12 +184,10 @@ def status(
         typer.echo(f"Tables    : {table_count}")
     typer.echo(f"DuckDB    : {'yes' if info['duckdb_exists'] else 'no'}")
     typer.echo(f"Last sync : {last_synced or 'never'}")
-    if pending_error:
+    if pending is None:
         pending_line = f"Pending uploads: unknown ({pending_error})"
     else:
-        pending_line = (
-            f"Pending uploads: {info['sessions_pending_upload']} sessions{describe_skipped(info['sessions_skipped'])}"
-        )
+        pending_line = f"Pending uploads: {len(pending.to_upload)} sessions{describe_skipped(pending.skipped())}"
     if anchor_differs:
         pending_line += f" (anchor: {anchor}, differs from Workspace above)"
     typer.echo(pending_line)
