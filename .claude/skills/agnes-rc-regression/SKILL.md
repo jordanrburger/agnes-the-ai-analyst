@@ -105,6 +105,19 @@ profile whose saved server is not the instance asked for, or a missing token.
 Nothing after the failure runs, and `CURRENT` points at the run only when
 everything succeeded.
 
+Every run signs in afresh. Never copy `*.token.json`, `*.env` or `*.auth` from
+an earlier run's directory, not even for a patch QA that follows a full one:
+release 2026.44.1's QA reused 2026.44.0's operator PATs, so neither run
+revoked them. Before the setup, revoke what earlier runs left:
+
+```bash
+find ~/agnes-rc-runs -mindepth 2 -maxdepth 2 \( -name rc.token.json -o -name baseline.token.json \) -print |
+  while read -r f; do python -I .claude/skills/agnes-rc-regression/scripts/rc_guard.py revoke "$f" && rm -f "$f"; done
+```
+
+A revoke that does not answer 204 or 404 leaves its file in place: tell the
+operator which instance's PAT to revoke on `/me/profile` before going on.
+
 `$RUN/rc.token.json` and `$RUN/baseline.token.json` are the run's copy of the
 credential, taken once: the env and header files derive from them and the
 leak check reads them, so signing the CLI profile in again during the run
@@ -729,7 +742,9 @@ drift=0; for i in rc baseline; do (set -a; . $RUN/$i.env; set +a; python -I $S/r
 ```
 
 The lead first revokes the two captured operator PATs themselves, which
-holds even if the operator signed the CLI profile in again during the run:
+holds even if the operator signed the CLI profile in again during the run.
+The revoke is never skipped: a token in this run's files is this run's to
+revoke, wherever it came from:
 
 ```bash
 for i in rc baseline; do python -I $S/rc_guard.py revoke $RUN/$i.token.json; done
