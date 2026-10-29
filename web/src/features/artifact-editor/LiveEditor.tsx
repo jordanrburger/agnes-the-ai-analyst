@@ -759,7 +759,9 @@ export function LiveEditor({
         actions={slotContext ? <PageButton context={slotContext} /> : null}
         backLabel={artifactId ? 'Back to the artifact' : 'Back to Artifacts'}
         editingVersion={publishedRevision === revision ? null : baseVersion}
-        publishedAs={publishedRevision !== null && publishedRevision === revision ? baseVersion : null}
+        publishedAs={
+          publishedRevision !== null && publishedRevision === revision ? baseVersion : null
+        }
         onBack={leave}
         onPreview={() => void withSettled('preview')}
         onPublish={() => void withSettled('publish')}
@@ -932,7 +934,7 @@ export function LiveEditor({
       )}
       <ConfirmAction
         open={dialog === 'discard'}
-        title="Discard this working copy?"
+        title="Discard your unpublished changes?"
         body="Your unpublished text is deleted. Published versions are not affected."
         confirmLabel="Discard"
         busyLabel="Discarding…"

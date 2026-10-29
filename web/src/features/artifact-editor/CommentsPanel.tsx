@@ -60,6 +60,7 @@ export function useEditorComments({
       head: baseVersion,
       reviewUrl: null,
       foldUrl: null,
+      emptyHint: 'Comments readers leave on the published page show up here while you edit.',
       onShowPassage: (thread) => {
         const selector = selectorOf(thread)
         if (!selector || !editor) return

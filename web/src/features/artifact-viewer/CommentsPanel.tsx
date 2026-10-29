@@ -106,6 +106,7 @@ export interface CommentsContext {
   onShowVersion?: (n: number) => void
   onShowPassage?: (t: Thread) => void
   extraActions?: (t: Thread) => ReactNode
+  emptyHint?: string
 }
 
 type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' } | null
@@ -181,7 +182,7 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
         <StateView
           state="empty"
           title={filter === 'open' ? 'No open comments' : 'No comments here'}
-          message={`${filter === 'open' && data.may_comment ? 'Select text in the page to comment on it, or write a comment below.' : ''}${scopeOwn ? ' You see only your own comments; editors see all of them.' : ''}`}
+          message={`${filter === 'open' && data.may_comment ? (ctx.emptyHint ?? 'Select text in the page to comment on it, or write a comment below.') : ''}${scopeOwn ? ' You see only your own comments; editors see all of them.' : ''}`}
         />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-2">
@@ -371,7 +372,9 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
       }
       actions={
         replying ||
-        (!mayReply && !(ctx.manage && open && lead !== null) && !(open && ctx.extraActions)) ? undefined : (
+        (!mayReply &&
+          !(ctx.manage && open && lead !== null) &&
+          !(open && ctx.extraActions)) ? undefined : (
           <>
             {open && ctx.extraActions?.(t)}
             {mayReply && (
