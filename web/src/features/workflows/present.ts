@@ -125,7 +125,8 @@ export function scheduleText(schedule: string): string {
   if (every) {
     const count = Number(every[1])
     if (count <= 0) return text
-    if (every[2]!.toLowerCase() === 'm') return count === 1 ? 'every minute' : `every ${count} minutes`
+    if (every[2]!.toLowerCase() === 'm')
+      return count === 1 ? 'every minute' : `every ${count} minutes`
     if (count === 1) return 'every hour'
     if (count === 24) return 'every day'
     if (count === 168) return 'every week'
