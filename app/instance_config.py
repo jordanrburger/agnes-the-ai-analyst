@@ -4092,6 +4092,7 @@ SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
     # busy instance with a backlog it never drains.
     "interval_minutes": (60, 5, 10080),
     "max_concurrent": (8, 1, 32),
+    "quiet_minutes": (5, 5, 1440),
 }
 
 
@@ -4189,6 +4190,11 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+def session_analysis_quiet_minutes() -> int:
+    default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
+    return _clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
 
 
 def _memory_check_config() -> dict:

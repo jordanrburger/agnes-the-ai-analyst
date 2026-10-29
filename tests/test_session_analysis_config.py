@@ -125,3 +125,15 @@ def test_string_enabled_truthy_values_still_enable(monkeypatch, truthy_string):
 def test_interval_accepts_durations(monkeypatch, block, expected):
     _patch_config(monkeypatch, {"enabled": True, **block})
     assert get_session_analysis_config()["interval_minutes"] == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, 5), (30, 30), (1, 5), (99999, 1440), ("soon", 5)],
+)
+def test_quiet_minutes_defaults_to_the_settle_floor_and_is_clamped(monkeypatch, raw, expected):
+    from app.instance_config import session_analysis_quiet_minutes
+
+    block = {"enabled": True} if raw is None else {"enabled": True, "quiet_minutes": raw}
+    _patch_config(monkeypatch, block)
+    assert session_analysis_quiet_minutes() == expected

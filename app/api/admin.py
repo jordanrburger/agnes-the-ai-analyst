@@ -5632,6 +5632,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "corpus; the tighter of the two wins."
             ),
         },
+        "quiet_minutes": {
+            "kind": "int",
+            "default": _session_analysis_default("quiet_minutes"),
+            "hint": (
+                "How long a chat conversation must have had no new message before it is analysed. A "
+                "conversation that goes quiet and then continues is analysed again, one AI call each "
+                "time, so a longer wait merges bursts of one conversation into one call. Clamped "
+                "5-1440 minutes; the default is the 5-minute floor."
+            ),
+        },
         "max_concurrent": {
             "kind": "int",
             "default": _session_analysis_default("max_concurrent"),
