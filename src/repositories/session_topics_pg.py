@@ -379,6 +379,18 @@ class SessionTopicsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
+    def _private_medoids(self, rows: list[dict[str, Any]]) -> set[tuple[str, str]]:
+        keys = {(r["medoid_source"], r["medoid_thread_id"]) for r in rows if r.get("medoid_thread_id")}
+        if not keys:
+            return set()
+        stmt = sa.text(
+            "SELECT e.source, e.thread_id FROM unnest(CAST(:sources AS text[]), CAST(:threads AS text[])) "
+            f"AS e(source, thread_id) WHERE NOT ({not_private_sql('e')})"
+        )
+        params = {"sources": [s for s, _ in keys], "threads": [t for _, t in keys]}
+        with self._engine.connect() as conn:
+            return {(row.source, row.thread_id) for row in conn.execute(stmt, params)}
+
     def topics_for_display(self, run_id: str) -> list[dict[str, Any]]:
         """Every column EXCEPT ``centroid`` — the API/page-consuming shape.
 
@@ -396,7 +408,12 @@ class SessionTopicsPgRepository:
             select(*cols).where(SessionTopic.run_id == run_id).order_by(SessionTopic.size.desc(), SessionTopic.topic_id)
         )
         with self._engine.connect() as conn:
-            return [dict(r) for r in conn.execute(stmt).mappings()]
+            rows = [dict(r) for r in conn.execute(stmt).mappings()]
+        hidden = self._private_medoids(rows)
+        for row in rows:
+            if (row.get("medoid_source"), row.get("medoid_thread_id")) in hidden:
+                row.update(medoid_source=None, medoid_thread_id=None, provisional_name=None)
+        return rows
 
     def topic_source_breakdown(self, run_id: str, *, visible_only: bool = False) -> dict[int, dict[str, int]]:
         """Each topic's LIVE per-source assignment counts, in ONE grouped query.
@@ -429,13 +446,15 @@ class SessionTopicsPgRepository:
             out.setdefault(int(topic_id), {})[source] = int(count)
         return out
 
-    def drift_for(self, run_id: str) -> dict[str, int]:
+    def drift_for(self, run_id: str, *, visible_only: bool = False) -> dict[str, int]:
         """Total assignments and how many were placed after the fit."""
         a = SessionTopicAssignment
         stmt = select(
             func.count(),
             func.count().filter(a.assigned_by == "nearest_centroid"),
         ).where(a.run_id == run_id)
+        if visible_only:
+            stmt = stmt.where(sa.text(not_private_sql(a.__tablename__)))
         with self._engine.connect() as conn:
             total, incremental = conn.execute(stmt).one()
         return {"total": int(total), "incremental": int(incremental)}
@@ -444,18 +463,25 @@ class SessionTopicsPgRepository:
         """Members of one topic, most representative (nearest centroid) first."""
         a = SessionTopicAssignment
         f = SessionFacet
+        t = SessionTopic
+        is_medoid = sa.and_(t.medoid_source == a.source, t.medoid_thread_id == a.thread_id)
         stmt = (
             select(
                 a.source,
                 a.thread_id,
                 a.distance,
                 a.assigned_by,
+                sa.func.coalesce(is_medoid, False).label("is_medoid"),
                 f.task_label,
                 f.task_summary,
                 f.task_succeeded,
                 f.conversation_start,
             )
-            .select_from(a.__table__.join(f.__table__, (a.source == f.source) & (a.thread_id == f.thread_id)))
+            .select_from(
+                a.__table__.join(f.__table__, (a.source == f.source) & (a.thread_id == f.thread_id)).outerjoin(
+                    t.__table__, (t.run_id == a.run_id) & (t.topic_id == a.topic_id)
+                )
+            )
             .where((a.run_id == run_id) & (a.topic_id == topic_id))
             .where(sa.text(not_private_sql(a.__tablename__)))
             .order_by(a.distance.asc(), a.thread_id.asc())

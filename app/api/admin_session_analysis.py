@@ -367,6 +367,7 @@ class TopicConversation(BaseModel):
     thread_id: str
     distance: float | None = None
     assigned_by: str | None = None
+    is_medoid: bool = False
     task_label: str | None = None
     task_summary: str | None = None
     task_succeeded: bool | None = None
@@ -1405,7 +1406,7 @@ def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
         "refit_reason": refit_reason,
         "run": run,
         "topics": topics_list,
-        "drift": topics_repo.drift_for(run["id"]) if run else dict(_EMPTY_DRIFT),
+        "drift": topics_repo.drift_for(run["id"], visible_only=True) if run else dict(_EMPTY_DRIFT),
         # Reported SEPARATELY from drift, never folded into it: drift is
         # computed over rows that already have an assignment, so a growing
         # never-embedded backlog is invisible to it.

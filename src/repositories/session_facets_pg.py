@@ -405,7 +405,7 @@ class SessionFacetsPgRepository:
 
     def count_rows(self, source: str | None) -> int:
         table = SessionFacet.__table__
-        stmt = sa.select(sa.func.count()).select_from(table)
+        stmt = sa.select(sa.func.count()).select_from(table).where(_not_private())
         if source:
             stmt = stmt.where(table.c.source == source)
         with self._engine.connect() as conn:
@@ -990,7 +990,11 @@ class SessionFacetsPgRepository:
         Used by the fit job to look up a topic medoid's ``task_label`` for
         its provisional name — a single-row read, not a page.
         """
-        stmt = sa.select(SessionFacet).where((SessionFacet.source == source) & (SessionFacet.thread_id == thread_id))
+        stmt = (
+            sa.select(SessionFacet)
+            .where((SessionFacet.source == source) & (SessionFacet.thread_id == thread_id))
+            .where(_not_private())
+        )
         with self._engine.connect() as conn:
             row = conn.execute(stmt).mappings().first()
         return dict(row) if row else None

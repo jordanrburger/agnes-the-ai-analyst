@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -177,7 +178,7 @@ def test_a_conversation_made_private_after_analysis_is_neither_counted_nor_keyed
     assert "chat/inv0" in low["evidence"] and "chat/inv0" not in later["evidence"]
 
 
-def test_a_conversation_made_private_reaches_no_other_session_analysis_or_memory_read(world):
+def test_a_conversation_made_private_reaches_no_other_session_analysis_or_memory_read(world, monkeypatch):
     from src.corporate_memory.scope import MemoryReader
     from src.db_pg import get_engine
     from src.repositories import memory_open_questions_repo, session_facets_repo, session_topics_repo
@@ -206,3 +207,33 @@ def test_a_conversation_made_private_reaches_no_other_session_analysis_or_memory
     (question,) = memory_open_questions_repo().questions(prompt_version=4, reader=MemoryReader.organisation())
     assert question["conversations"] == 3
     assert "inv_private" not in {s["thread_id"] for s in question["samples"]}
+    assert facets.get("chat", "inv_private") is None
+
+    import app.api.admin_session_analysis as api
+
+    for gate in ("clustering_available", "embedding_capability"):
+        monkeypatch.setattr(api, gate, lambda: True)
+    monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
+    monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
+    w._exec(
+        "UPDATE session_topics SET medoid_source = 'chat', medoid_thread_id = 'inv_private', "
+        "provisional_name = 'a private label' WHERE run_id = 'run1' AND topic_id = 1"
+    )
+    client, admin = world["client"], _auth(world["admin_token"])
+    page = client.get("/api/admin/session-analysis/topics", headers=admin).json()
+    shown = next(t for t in page["topics"] if t["topic_id"] == 1)
+    assert (shown["size"], shown["medoid_thread_id"], shown["provisional_name"]) == (3, None, None)
+    assert page["drift"]["total"] == 15
+    members = client.get("/api/admin/session-analysis/topics/1", headers=admin).json()["conversations"]
+    assert "inv_private" not in {m["thread_id"] for m in members} and not any(m["is_medoid"] for m in members)
+
+    from app.worker.kinds_session_taxonomy import _name_topic
+
+    def never(**_kwargs):
+        raise AssertionError("named a Topic from no visible conversations")
+
+    skipped: list[str] = []
+    namer = SimpleNamespace(call=never, bump=lambda key, by=1: skipped.append(key))
+    topic = {"node_id": "invoices", "drifted": False, "name": None, "description": None}
+    assert _name_topic(namer, [], None, topic, [], with_category=False) is None
+    assert skipped == ["no_visible_samples"]
