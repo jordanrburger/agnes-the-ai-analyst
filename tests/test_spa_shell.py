@@ -1101,6 +1101,7 @@ def test_client_navigation_serves_one_shell_and_the_unknown_path_catch_all(
     assert ('"not_found":true' in r.text) is on
     assert not client.get("/api/no-such", headers=html).text.startswith("APP|")
     assert not client.get("/static/x.css", headers=html).text.startswith("APP|")
+    assert not client.get("/_pub/no-such", headers=html).text.startswith("APP|")
     assert not client.get("/no/such/page").text.startswith("APP|")
     client.app.dependency_overrides[spa.get_optional_user] = lambda: None
     r = client.get("/no/such?x=1", headers=html, follow_redirects=False)

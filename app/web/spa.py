@@ -591,6 +591,8 @@ _SHELL_EXCLUDED_PREFIXES: Final = (
     "/admin/chat/",
     "/static/",
     "/apps/",
+    "/data-apps.git/",
+    "/_pub/",
 )
 _SUPPORT_LINK_SCHEMES: Final = frozenset({"http", "https", "mailto"})
 _SUPPORT_BLOCK_TAGS: Final = frozenset({"br", "p", "div", "li", "ul", "ol", "tr", "td", "h1", "h2", "h3", "h4"})
@@ -2132,7 +2134,8 @@ def anchor_literal_routes(app: FastAPI) -> None:
 async def spa_catch_all(request: Request, full_path: str, user: dict | None = Depends(get_optional_user)) -> Response:
     path = request.url.path
     if (
-        path.startswith(_SHELL_EXCLUDED_PREFIXES)
+        request.scope.get("agnes_artifacts_host")
+        or path.startswith(_SHELL_EXCLUDED_PREFIXES)
         or "text/html" not in request.headers.get("accept", "")
         or not client_navigation_enabled()
     ):
