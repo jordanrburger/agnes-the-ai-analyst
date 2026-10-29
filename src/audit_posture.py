@@ -2177,6 +2177,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
     "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",
+    "GET /api/v1/agent-builder/page-context": "exempt:self",
     "GET /api/admin/semantic-layer/mutes": "exempt:ui_support",
     "GET /api/admin/semantic-model/coverage": "exempt:ui_support",
     # -- app.api.semantic_models --
@@ -2316,6 +2317,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/data-sources": "exempt:ui_support",
     "GET /_legacy/data-packages": "exempt:ui_support",
+    "GET /_legacy/me/artifact-watches": "exempt:ui_support",
     "GET /_legacy/memory": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
@@ -2414,6 +2416,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
+    "GET /_legacy/agents/build": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",
@@ -2536,6 +2539,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
+    "GET /_legacy/skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",

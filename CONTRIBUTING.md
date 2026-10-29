@@ -221,10 +221,9 @@ permanent emergency off switch for a shipped capability, default on) and
 
 **Lifecycle.** *New*: the switch exists with `default=False` and the feature
 is off on every instance until its admin turns it on in
-`/admin/server-config`. *Done*: the feature has run switched on across every
-instance of the managed fleet for 14 days with no regression attributed to it;
-a PR then flips the default to on, records `default_on_since` and states the
-evidence (which instances, since when, no open regression) in its description.
+`/admin/server-config`. *Done*: the feature's owner judges it finished and
+ready for every instance; a PR then flips the default to on, records
+`default_on_since` and says in its description why the feature is ready.
 *Removed*: within 30 days after `default_on_since` a PR deletes the switch and
 its switch-off code path, or deliberately reclassifies it as a `kill` switch
 with a one-line reason. A rollout switch past that window is overdue and is

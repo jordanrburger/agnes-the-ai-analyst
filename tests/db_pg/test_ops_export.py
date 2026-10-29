@@ -3,7 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
@@ -177,6 +177,74 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     assert repointed["state"] == "pending" and repointed["bucket"] == "in.c-ops-other"
     assert repointed["last_success_at"] is None and repointed["last_attempt_at"] is None
     assert repointed["tables"] == {} and repointed["consecutive_failures"] == 0
+
+
+RECENT_CALLS_TABLE = {
+    "columns": [
+        "instance",
+        "captured_at",
+        "id",
+        "created_at",
+        "workload",
+        "purpose",
+        "model",
+        "status",
+        "error_type",
+        "latency_ms",
+        "cost_usd",
+        "input_tokens",
+        "output_tokens",
+        "trace_id",
+        "span_id",
+        "turn_id",
+        "session_id",
+        "job_id",
+    ],
+    "primaryKey": ["instance", "id"],
+}
+
+
+def test_recent_rows_follow_the_export_window_and_widen_with_days(env, monkeypatch):
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.repositories import llm_calls_repo
+
+    def call(days_ago: int) -> dict:
+        return build_record(
+            kind="completion",
+            context=LlmCallContext(user_id="admin1", workload="chat", purpose="chat_turn"),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested="claude-sonnet-5",
+            model_response=None,
+            usage={"input_tokens": 1, "output_tokens": 1},
+            latency_ms=1,
+            status="ok",
+            error_type=None,
+            created_at=datetime.now(UTC) - timedelta(days=days_ago),
+        ).to_row()
+
+    from src.db_pg import get_engine
+
+    monkeypatch.setitem(TABLES, "llm_calls_recent", RECENT_CALLS_TABLE)
+    window_start = datetime.combine(datetime.now(UTC).date() - timedelta(days=6), time.min, tzinfo=UTC)
+    edge = call(1)
+    edge["created_at"] = window_start + timedelta(hours=1)
+    llm_calls_repo().insert_batch([call(1), edge, call(20)])
+    assert _provision(env).status_code == 200
+
+    monkeypatch.setenv("PGTZ", "America/New_York")
+    get_engine().dispose()
+    try:
+        assert runner.tick(force=True)["status"] == "ok"
+    finally:
+        monkeypatch.delenv("PGTZ")
+        get_engine().dispose()
+    assert len(env.storage.of("import", "llm_calls_recent")[0]["csv"]) - 1 == 2
+    assert env.storage.of("delete", "llm_calls_recent") == []
+
+    assert runner.tick(force=True, days=30)["status"] == "ok"
+    assert len(env.storage.of("import", "llm_calls_recent")[1]["csv"]) - 1 == 3
 
 
 @pytest.mark.parametrize(

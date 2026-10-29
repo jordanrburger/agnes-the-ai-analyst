@@ -95,10 +95,27 @@ export function digestLabel(minutes: number | null | undefined): string {
   return DIGEST_LABELS[minutes ?? 0] ?? `every ${minutes} min`
 }
 
-export function describeChannel(c: WatchChannel): string {
+export type AgentNames = Record<string, string>
+
+export function agentLabel(
+  row: { agent_id?: string | null; agent_slug?: string | null },
+  names: AgentNames = {},
+): string {
+  const name = row.agent_id ? names[row.agent_id] : undefined
+  if (name) return name
+  const slug = (row.agent_slug ?? '').replace(/[-_]+/g, ' ').trim()
+  return slug ? slug.charAt(0).toUpperCase() + slug.slice(1) : 'your agent'
+}
+
+export function surfaceLabel(deliverTo: string | null | undefined): string {
+  const known = Object.entries(SURFACE_LABELS).find(([key]) => key === deliverTo)
+  return known ? known[1] : (deliverTo ?? '')
+}
+
+export function describeChannel(c: WatchChannel, names: AgentNames = {}): string {
   const target =
     c.target_kind === 'agent'
-      ? `your agent ${c.agent_slug ?? ''} → ${SURFACE_LABELS[c.deliver_to as Surface] ?? c.deliver_to}`
+      ? `${agentLabel(c, names)} → ${surfaceLabel(c.deliver_to)}`
       : `a signed POST to ${c.url || 'your URL'}`
   const header =
     c.auth_header_set && c.auth_header_name ? `, auth header ${c.auth_header_name}` : ''

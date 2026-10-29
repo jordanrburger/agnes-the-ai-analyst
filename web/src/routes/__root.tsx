@@ -1,6 +1,7 @@
 import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
+import { RailPortal } from '../chrome/RailPortal'
 import { FeatureOff } from '../patterns/FeatureOff'
 import { matchesTemplate, servedAsSpa, shellSection } from '../routePattern'
 
@@ -20,6 +21,18 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 // would see the new page at a URL a reload takes straight back to the old one.
 // Anything the list does not mark `spa: true` goes to the server.
 function ServerGate() {
+  const { bootstrap, embedded } = Route.useRouteContext()
+  const page = <GatedPage />
+  if (!bootstrap.nav || embedded) return page
+  return (
+    <>
+      <RailPortal nav={bootstrap.nav} />
+      {page}
+    </>
+  )
+}
+
+function GatedPage() {
   const { bootstrap, embedded } = Route.useRouteContext()
   const { pathname } = useLocation()
   if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />

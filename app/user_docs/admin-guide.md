@@ -767,11 +767,13 @@ within about 5 minutes:
 - the connection's notification subscriptions are deleted and created again
   with permission changes included; a notification that arrives in those
   seconds is picked up by the 5-minute check. A connection that has no
-  subscriptions yet gets none from the switch: create its webhook secret
-  (`agnes admin sharepoint webhook-secret rotate <connection-id>`) and then its
-  subscriptions (`POST /api/admin/sharepoint/connections/<connection-id>/subscriptions/ensure`)
-  before or right after the switch, or its permission changes
-  arrive only through the 5-minute check;
+  subscriptions yet gets its webhook secret and its subscriptions from the same
+  5-minute check, as long as the SharePoint receiver is on and the instance has
+  a public HTTPS URL; without them a warning is logged and the next check
+  tries again, and permission changes arrive only through the 5-minute check
+  meanwhile. A connection whose secret an admin deleted
+  (`agnes admin sharepoint webhook-secret delete <connection-id>`) is left
+  alone until a new secret is rotated in;
 - the connection's webhook secret moves into the vault; rotating it
   afterwards no longer shows the new value.
 
@@ -1300,8 +1302,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   rubric of responders (one of your groups, or the support team) and the
   coordinators group that takes every report nobody else does. While the
   rubric is on, a new report waits until it is assigned, and only a report
-  assigned to the support team is sent there. For now every new report is
-  assigned to the coordinators. Reports filed before you switched the
+  assigned to the support team is sent there. Agnes reads each new report
+  against the responders' descriptions with your instance's AI key, and a
+  report it is unsure of, or cannot read, goes to the coordinators. The
+  model and how sure it must be are **issue_triage** settings in Instance
+  settings. Reports filed before you switched the
   rubric on are sent as before.
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),

@@ -1548,6 +1548,10 @@ _EXEMPT: dict[str, str] = {
         "person credential only: the metric owner resolves a report, reached by `agnes metrics reports resolve`; "
         "there is no MCP tool"
     ),
+    "/api/v1/agent-builder/page-context": (
+        "the /agents/build page's own context: the caller's knowledge picker pool, template prefill, switches and "
+        "spend readouts; the agent itself is `agnes agent` and its MCP tools, so it is REST-only"
+    ),
     "/api/admin/semantic-layer/page-context": (
         "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"

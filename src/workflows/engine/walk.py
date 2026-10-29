@@ -592,6 +592,10 @@ class Walk:
             if held is not None and self.repo.invocation_exists(self.root_id, self.full_key(sr)):
                 contract = held
         if contract is None:
+            if contract_registry.REGISTRY.get(tool or "") is not None and self.repo.invocation_exists(
+                self.root_id, self.full_key(sr)
+            ):
+                return S.blocked(f"{tool} is switched off on this instance", self.co.after(S.BLOCKED_RECHECK_SECONDS))
             return self.fail_step(sr, f"{tool} has no action contract")
         pinned = (self.info.contract_fingerprints or {}).get(contract.name)
         if pinned is not None and pinned != contract.fingerprint():
@@ -701,6 +705,9 @@ class Walk:
         stopped = self.guard()
         if stopped is not None:
             return stopped
+        recovered = self.recover_committed(name, sr, scope, executor, sctx, plan)
+        if recovered is not None:
+            return recovered
         granted = self.verdict(getattr(executor, "authorize", None), plan, sctx)
         if isinstance(granted, Status):
             return granted
@@ -747,7 +754,7 @@ class Walk:
             if state == "succeeded":
                 if getattr(contract, "asynchronous", False):
                     return self.observe_async(name, current, scope, executor, sctx, plan, contract, invocation)
-                return self.finish_recorded(name, current, scope, invocation, plan)
+                return self.finish_recorded(name, current, scope, invocation, plan, executor, sctx)
             if state == "outcome_unknown":
                 self.repo.update_step(
                     self.root_id,
@@ -916,8 +923,30 @@ class Walk:
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
 
+    def recover_committed(
+        self, name: str, sr: dict[str, Any], scope: Scope, executor: Any, sctx: StepContext, plan: EffectPlan
+    ) -> Status | None:
+        committed = getattr(executor, "committed_output", None)
+        if plan.effect != "write" or committed is None:
+            return None
+        key = self.full_key(sr)
+        found = next(
+            (i for i in self.repo.invocations_for_root(self.root_id) if i["invocation_key"] == key),
+            None,
+        )
+        if found is None or found["state"] != "succeeded" or not committed(sctx, plan, found["id"]):
+            return None
+        return self.finish_recorded(name, self.repo.get_step(sr["id"]) or sr, scope, found, plan, executor, sctx)
+
     def finish_recorded(
-        self, name: str, sr: dict[str, Any], scope: Scope, invocation: dict[str, Any], plan: EffectPlan
+        self,
+        name: str,
+        sr: dict[str, Any],
+        scope: Scope,
+        invocation: dict[str, Any],
+        plan: EffectPlan,
+        executor: Any,
+        sctx: StepContext,
     ) -> Status:
         receipt = next((r for r in self.repo.invocations_for_root(self.root_id) if r["id"] == invocation["id"]), None)
         provider_ref = None
@@ -930,6 +959,10 @@ class Walk:
         if plan.effect == "write" and provider_ref and "ref" not in output:
             output["ref"] = provider_ref
         output = plan.recovered(output)
+        committed = getattr(executor, "committed_output", None)
+        if plan.effect == "write" and committed is not None:
+            for key, value in (committed(sctx, plan, invocation["id"]) or {}).items():
+                output.setdefault(key, value)
         if plan.effect == "read":
             contract = contract_registry.get_contract(plan.contract_name)
             problems = self.read_problems({}, contract, output) if contract else ["the contract is gone"]

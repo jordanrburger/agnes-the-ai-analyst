@@ -92,6 +92,7 @@ class ScheduleProposalOut(BaseModel):
     prompt: str
     status: str
     schedule_id: str | None = None
+    session_id: str | None = None
     created_at: str
     expires_at: str
     decided_at: str | None = None
@@ -142,6 +143,7 @@ def _view(row: dict[str, Any]) -> dict[str, Any]:
         "prompt": row["prompt"],
         "status": row["status"],
         "schedule_id": row["schedule_id"],
+        "session_id": row.get("session_id"),
         "created_at": row["created_at"].isoformat(),
         "expires_at": row["expires_at"].isoformat(),
         "decided_at": row["decided_at"].isoformat() if row["decided_at"] else None,

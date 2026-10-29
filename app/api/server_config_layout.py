@@ -953,7 +953,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "days",
-        "help": "How many days of the daily tables each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
+        "help": "How many days of the daily tables and of the recent rows each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
     },
     "ops_export.include_recent": {
         "label": "Include recent rows",
@@ -2270,6 +2270,22 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "issue_triage.model": {
+        "label": "Issue triage model",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The AI model that picks a responder for each new issue report. "
+        "Blank uses Claude Sonnet 5.5, or the default AI model when Sonnet 5.5 isn't available.",
+        "control": "model",
+    },
+    "issue_triage.confidence_threshold": {
+        "label": "Issue triage confidence threshold",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",
@@ -2377,6 +2393,14 @@ FIELDS: dict[str, _Field] = {
         "control": "seg",
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
+    },
+    "instance.client_navigation": {
+        "label": "Menu drawn by the app",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
+        "between pages. Off by default, which keeps the menu as it is today.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
@@ -3950,6 +3974,20 @@ FIELDS: dict[str, _Field] = {
         "group": "Voice calls",
         "tier": "advanced",
         "help": "The voice an agent speaks with unless its own settings pick another.",
+    },
+    "voice.say_voice_follow_agent": {
+        "label": "Opening in the agent's voice",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Uses Twilio's beta voices; off by default.",
+    },
+    "voice.transcription_language_hint": {
+        "label": "Transcribe in the call's language",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Tells the speech model which language the caller speaks (Czech or English) so short answers are not transcribed in another language. Applies to every voice call; off by default.",
     },
     "voice.enrolment_from_number": {
         "label": "Number for phone verification",

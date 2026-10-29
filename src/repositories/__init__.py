@@ -319,6 +319,7 @@ __all__ = [
     "artifact_decisions_repo",
     "workflows_repo",
     "workflow_activations_repo",
+    "workflow_borrowed_copies_repo",
     "workflow_authority_repo",
     "workflow_runs_repo",
     "workflow_dispatch_repo",
@@ -1214,6 +1215,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_activations": {
         PG: ("src.repositories.workflow_activations_pg", "WorkflowActivationsPgRepository"),
+    },
+    "workflow_borrowed_copies": {
+        PG: ("src.repositories.workflow_borrowed_copies_pg", "WorkflowBorrowedCopiesPgRepository"),
     },
     "workflow_authority": {
         PG: ("src.repositories.workflow_authority_pg", "WorkflowAuthorityPgRepository"),
@@ -2371,6 +2375,10 @@ def workflows_repo() -> Any:
 
 def workflow_activations_repo() -> Any:
     return _build("workflow_activations")
+
+
+def workflow_borrowed_copies_repo() -> Any:
+    return _build("workflow_borrowed_copies")
 
 
 def workflow_authority_repo() -> Any:

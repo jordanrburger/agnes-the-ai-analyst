@@ -443,6 +443,39 @@ describe('AgentsPage', () => {
     expect(row).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('sends a clicked run to a conversation that never said it was ready', async () => {
+    const run = {
+      id: 'r1',
+      status: 'succeeded',
+      started_at: '2026-10-09T08:00:00Z',
+      summary: 'Pipeline is healthy.',
+      trigger_ref: 's1',
+    }
+    mount(
+      { 'GET /api/v1/agents/pipeline-digest/runs': () => json({ data: [run], has_more: false }) },
+      '/agents?open=a2',
+      true,
+    )
+    const frame = (await screen.findByTitle(
+      'Conversation with Pipeline digest',
+    )) as HTMLIFrameElement
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'agnes:agent-panel', open: true },
+          origin: window.location.origin,
+          source: frame.contentWindow,
+        }),
+      )
+    })
+    await userEvent.click(await screen.findByRole('option', { name: /Pipeline is healthy/ }))
+    expect(post).toHaveBeenCalledWith(
+      { type: 'agnes:show-run', runId: 'r1' },
+      window.location.origin,
+    )
+  })
+
   it('selects an agent on a row click instead of leaving the page', async () => {
     mount({}, PAGE, true)
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))

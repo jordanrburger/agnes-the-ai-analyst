@@ -475,3 +475,26 @@ def test_a_moved_file_takes_its_readable_collection_with_it(store, monkeypatch):
         "col_empty",
         "col_up",
     }
+
+
+def test_snapshot_counts_classify_each_snapshot_the_way_the_predicate_does(store):
+    from datetime import UTC, datetime, timedelta
+
+    from src.db_pg import get_engine
+    from src.sharepoint_access.predicate import effective_principals, snapshot_counts
+
+    _exec("UPDATE sp_membership_snapshots SET account_enabled = NULL WHERE user_id = 'u_guest'")
+    now, max_age = datetime.now(UTC), timedelta(hours=24)
+    with get_engine().connect() as conn:
+        counts = snapshot_counts(conn, TENANT, now - max_age)
+        denied = {u for u in USERS if effective_principals(conn, u, now=now, max_age=max_age).members == ()}
+    assert counts == {
+        "no_identity": 1,
+        "never_complete": 1,
+        "stale": 1,
+        "disabled": 1,
+        "state_unknown": 1,
+        "complete": 2,
+        "last_attempt_failed": 0,
+    }
+    assert denied == {"u_unlinked", "u_never", "u_stale", "u_disabled", "u_guest"}
