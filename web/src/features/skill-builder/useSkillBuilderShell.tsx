@@ -3,17 +3,19 @@ import type { BuilderShellProps } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { ConfigPane } from './ConfigPane'
 import { HeaderButton } from './HeaderButton'
-import { LeadPane } from './LeadPane'
+import { ConversationPane } from './ConversationPane'
 import { publishBlocker, progress, type ProgressStage } from './model'
 import { TypeMenu } from './TypeMenu'
 import { NO_REVIEW_TEXT, TYPES, type Home } from './types'
 import { libraryHref } from './useSaveFlow'
+import type { Conversation } from './useConversation'
 import type { SkillBuilder } from './useSkillBuilder'
 
 const BUSY_LABEL = { check: 'Checking…', save: 'Saving…', precheck: 'Reviewing with AI…' }
 
 export function useSkillBuilderShell(
   builder: SkillBuilder,
+  conversation: Conversation,
   home: Home,
   destination: string,
 ): BuilderShellProps {
@@ -95,10 +97,9 @@ export function useSkillBuilderShell(
       ? `${config ? `Everything this ${config.label.toLowerCase()} is, editable by hand. ` : ''}${line.lead} · ${line.text}`
       : undefined,
     config: <ConfigPane builder={builder} home={home} destination={destination} />,
-    preview: {
-      label: 'About',
-      hint: config ? config.label : undefined,
-      children: <LeadPane builder={builder} destination={destination} />,
-    },
+    chatLabel: 'Builder conversation',
+    chat: (
+      <ConversationPane builder={builder} conversation={conversation} destination={destination} />
+    ),
   }
 }
