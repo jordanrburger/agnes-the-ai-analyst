@@ -2836,7 +2836,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger.rail-search-row--field:hover {
         background: var(--ds-surface);
-        border-color: var(--ds-text-muted);
+        border-color: var(--ds-border-strong);
         color: var(--ds-text-secondary);
     }
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger.rail-search-row--field > .rail-i-kbd--hover {
