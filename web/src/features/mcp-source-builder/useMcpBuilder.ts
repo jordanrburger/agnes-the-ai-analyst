@@ -20,6 +20,10 @@ export interface BuilderStart {
   groupIds: string[]
 }
 
+export interface BuilderStoredTools {
+  stored?: ReadonlyMap<string, boolean>
+}
+
 const BLANK: BuilderStart = { draft: EMPTY_DRAFT, tools: [], groupIds: [] }
 
 export function useMcpBuilder(client: McpSourceBuilderApi, start: BuilderStart = BLANK) {
@@ -32,6 +36,7 @@ export function useMcpBuilder(client: McpSourceBuilderApi, start: BuilderStart =
   const [checkError, setCheckError] = useState<string | null>(null)
   const sent = useRef<McpDraft>(start.draft)
   const latestCheck = useRef(0)
+  const stored = useRef<ReadonlyMap<string, boolean>>(new Map())
   const lastCheckedKey = useRef<string | null>(
     start.tools.length ? connectionKey(start.draft) : null,
   )
@@ -69,7 +74,10 @@ export function useMcpBuilder(client: McpSourceBuilderApi, start: BuilderStart =
         )
         lastCheckedKey.current = key
         setTools(
-          found.map((tool) => ({ ...tool, enabled: previous.get(tool.name) ?? tool.enabled })),
+          found.map((tool) => ({
+            ...tool,
+            enabled: previous.get(tool.name) ?? stored.current.get(tool.name) ?? tool.enabled,
+          })),
         )
         setDraft((current) =>
           connectionKey(current) === key
@@ -92,7 +100,8 @@ export function useMcpBuilder(client: McpSourceBuilderApi, start: BuilderStart =
       })
   }
 
-  const seed = useCallback((next: BuilderStart) => {
+  const seed = useCallback((next: BuilderStart & BuilderStoredTools) => {
+    stored.current = next.stored ?? new Map()
     setDraft(next.draft)
     setTools(next.tools)
     setGroupIds(next.groupIds)

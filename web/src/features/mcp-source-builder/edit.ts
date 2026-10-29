@@ -1,7 +1,14 @@
 import type { components } from '../../api/schema'
 import { errorMessage } from '../mcp-sources/api'
 import type { McpSourceBuilderApi } from './api'
-import { EMPTY_DRAFT, signsInPerUser, type BuilderTool, type McpDraft } from './draft'
+import {
+  EMPTY_DRAFT,
+  connectionKey,
+  saveBlocker,
+  signsInPerUser,
+  type BuilderTool,
+  type McpDraft,
+} from './draft'
 import { authorizePath, sourcePath, updatePayload } from './save'
 
 type SourceDetail = components['schemas']['MCPSourceDetail']
@@ -15,6 +22,7 @@ export interface EditBaseline {
   tools: BuilderTool[]
   toolIds: Map<string, { toolId: string; enabled: boolean }>
   groupIds: string[]
+  partialGroupIds: string[]
   memberAccess: { enabled: boolean; groupIds: string[]; allowWrites: boolean }
   hasOAuthClient: boolean
 }
@@ -47,7 +55,8 @@ export async function loadBaseline(client: McpSourceBuilderApi, id: string): Pro
     enabled: tool.enabled !== false,
   }))
   const groupIds = [...(source.grants ?? [])]
-  for (const groupId of memberAccess.groupIds) if (!groupIds.includes(groupId)) groupIds.push(groupId)
+  for (const groupId of memberAccess.groupIds)
+    if (!groupIds.includes(groupId)) groupIds.push(groupId)
   return {
     id: source.id,
     name: source.name ?? id,
@@ -74,9 +83,15 @@ export async function loadBaseline(client: McpSourceBuilderApi, id: string): Pro
       ]),
     ),
     groupIds,
+    partialGroupIds: [...(source.partial_grants ?? [])],
     memberAccess,
     hasOAuthClient: !!source.oauth_client,
   }
+}
+
+export function editBlocker(baseline: EditBaseline, draft: McpDraft): string | null {
+  const unchanged = connectionKey(draft) === connectionKey(baseline.draft)
+  return saveBlocker(unchanged ? { ...draft, introspected: true } : draft)
 }
 
 export interface EditInput {
@@ -114,7 +129,9 @@ export async function saveEdit(
   const wanted = new Set(tools.filter((tool) => tool.enabled).map((tool) => tool.name))
   const shown = new Set(tools.map((tool) => tool.name))
 
-  await step('Could not save the connection: ', () => client.update(id, updatePayload(draft)))
+  if (JSON.stringify(updatePayload(draft)) !== JSON.stringify(updatePayload(baseline.draft))) {
+    await step('Could not save the connection: ', () => client.update(id, updatePayload(draft)))
+  }
   if (secret.trim()) {
     await step('Saved, but storing the secret failed: ', () => client.setSecret(id, secret.trim()))
   }

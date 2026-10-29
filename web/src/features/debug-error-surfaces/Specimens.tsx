@@ -15,7 +15,15 @@ import {
   failure,
 } from './cases'
 
-function Specimen({ source, tone, children }: { source: string; tone?: string; children: React.ReactNode }) {
+function Specimen({
+  source,
+  tone,
+  children,
+}: {
+  source: string
+  tone?: string
+  children: React.ReactNode
+}) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:border-t tw:border-border tw:py-4">
       <p className="tw:m-0 tw:font-mono tw:text-sm tw:text-muted-foreground tw:break-all">
@@ -94,7 +102,11 @@ export function ToastSpecimens({ brand }: { brand: string }) {
           'Could not rename that conversation.',
         )
         return (
-          <Specimen key={index} source={`Could not rename · ${describe(status, detail)}`} tone={copy.tone}>
+          <Specimen
+            key={index}
+            source={`Could not rename · ${describe(status, detail)}`}
+            tone={copy.tone}
+          >
             <p className="tw:m-0">{copy.text}</p>
             <div>
               <Button

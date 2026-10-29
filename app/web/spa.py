@@ -244,7 +244,9 @@ def _sso_forced(email: str) -> bool:
 
 
 def _debug_enabled() -> bool:
-    return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
+    from app.web.router import _is_debug
+
+    return _is_debug()
 
 
 def _telemetry_health_enabled() -> bool:

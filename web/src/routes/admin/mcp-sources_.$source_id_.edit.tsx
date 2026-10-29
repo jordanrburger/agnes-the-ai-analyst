@@ -3,8 +3,12 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { BuilderShell, Note, StateView } from '../../patterns'
 import { mcpSourceBuilderApi } from '../../features/mcp-source-builder/api'
-import { saveBlocker } from '../../features/mcp-source-builder/draft'
-import { isEdited, loadBaseline, saveEdit } from '../../features/mcp-source-builder/edit'
+import {
+  editBlocker,
+  isEdited,
+  loadBaseline,
+  saveEdit,
+} from '../../features/mcp-source-builder/edit'
 import { SourceForm } from '../../features/mcp-source-builder/SourceForm'
 import { useMcpBuilder } from '../../features/mcp-source-builder/useMcpBuilder'
 import { errorMessage } from '../../features/mcp-sources/api'
@@ -31,7 +35,14 @@ function EditMcpSourceRoute() {
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
-    if (baseline.data) seed(baseline.data)
+    if (baseline.data) {
+      seed({
+        ...baseline.data,
+        stored: new Map(
+          [...baseline.data.toolIds].map(([name, row]) => [name, row.enabled] as const),
+        ),
+      })
+    }
   }, [baseline.data, seed])
 
   const loaded = baseline.data
@@ -49,7 +60,7 @@ function EditMcpSourceRoute() {
       })
   }
 
-  const blocker = loaded ? saveBlocker(draft) : null
+  const blocker = loaded ? editBlocker(loaded, draft) : null
   const edited = loaded
     ? isEdited(loaded, { draft, secret: builder.secret, tools, groupIds })
     : false
@@ -104,6 +115,7 @@ function EditMcpSourceRoute() {
               groupsFailed={builder.groups.isError}
               groupIds={groupIds}
               onGroupIdsChange={builder.setGroupIds}
+              partialGroupIds={loaded?.partialGroupIds}
               disabled={saving}
             />
           </div>

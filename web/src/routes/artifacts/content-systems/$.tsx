@@ -1,7 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
-import { AppLink, DetailPage, Note, StateView, UrlTabs, type DetailSection } from '../../../patterns'
+import {
+  AppLink,
+  DetailPage,
+  Note,
+  StateView,
+  UrlTabs,
+  type DetailSection,
+} from '../../../patterns'
 import {
   contentSystemPageApi,
   howToUse,

@@ -21,7 +21,8 @@ function styleGuide(cs: Record<string, unknown>, page: ContentSystemPage): strin
       `Sentences in lists: up to ${text(sentence.max_words_in_lists)} words.`,
     text(sentence.max_words_in_paragraphs) &&
       `Sentences in paragraphs: up to ${text(sentence.max_words_in_paragraphs)} words.`,
-    text(paragraph.max_sentences) && `Paragraphs: up to ${text(paragraph.max_sentences)} sentences.`,
+    text(paragraph.max_sentences) &&
+      `Paragraphs: up to ${text(paragraph.max_sentences)} sentences.`,
   ].filter(Boolean)
   const advisory = texts(cs.advisory)
   const avoid = records(cs.avoid)
@@ -32,12 +33,21 @@ function styleGuide(cs: Record<string, unknown>, page: ContentSystemPage): strin
     advisory.length ? `Advisory checks: ${advisory.join(', ')}.` : '',
     `### Rules\n\n${list(texts(cs.rules))}`,
     avoid.length
-      ? block('Avoid', table(['Avoid', 'Use'], avoid.map((a) => [text(a.text), text(a.use)])))
+      ? block(
+          'Avoid',
+          table(
+            ['Avoid', 'Use'],
+            avoid.map((a) => [text(a.text), text(a.use)]),
+          ),
+        )
       : '',
     examples.length
       ? block(
           'Before and after',
-          table(['Before', 'After'], examples.map((e) => [text(e.before), text(e.after)])),
+          table(
+            ['Before', 'After'],
+            examples.map((e) => [text(e.before), text(e.after)]),
+          ),
         )
       : '',
     block('Checklist', list(texts(cs.checklist))),

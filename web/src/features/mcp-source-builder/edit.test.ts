@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { McpSourceBuilderApi } from './api'
 import { EMPTY_DRAFT } from './draft'
-import { isEdited, saveEdit, type EditBaseline } from './edit'
+import { editBlocker, isEdited, saveEdit, type EditBaseline } from './edit'
 
 const tool = (name: string, enabled: boolean) => ({
   name,
@@ -31,6 +31,7 @@ const baseline: EditBaseline = {
     ['old', { toolId: 'crm__old', enabled: true }],
   ]),
   groupIds: ['g1', 'g2'],
+  partialGroupIds: [],
   memberAccess: { enabled: false, groupIds: [], allowWrites: false },
   hasOAuthClient: false,
 }
@@ -68,6 +69,27 @@ describe('saveEdit', () => {
     expect(client.grantGroup.mock.calls).toEqual([['crm', 'g3']])
     expect(client.revokeGroup.mock.calls).toEqual([['crm', 'g1']])
     expect(client.setSecret).not.toHaveBeenCalled()
+    expect(client.update).not.toHaveBeenCalled()
+  })
+
+  it('a renamed source updates its connection once', async () => {
+    const client = fakeClient()
+    await saveEdit(client as unknown as McpSourceBuilderApi, baseline, {
+      draft: { ...baseline.draft, name: 'crm_eu' },
+      secret: '',
+      tools: baseline.tools,
+      groupIds: baseline.groupIds,
+    })
+    expect(client.update).toHaveBeenCalledTimes(1)
+    expect(client.registerTool).not.toHaveBeenCalled()
+  })
+
+  it('a source with no tools can be renamed without a new connection check', () => {
+    const toolless = { ...baseline, draft: { ...baseline.draft, introspected: false } }
+    expect(editBlocker(toolless, { ...toolless.draft, name: 'crm_eu' })).toBeNull()
+    expect(
+      editBlocker(toolless, { ...toolless.draft, url: 'https://other.example/mcp' }),
+    ).not.toBeNull()
   })
 
   it('an untouched source is not edited', () => {
