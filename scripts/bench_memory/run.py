@@ -61,6 +61,7 @@ class Settings:
     relay_timeout_s: float
     arms: tuple[str, ...]
     rejudge: bool = False
+    b2_capture: str = "inprocess"
     tier_config: dict = field(default_factory=dict)
     budget: Any = field(default_factory=Unlimited)
 
@@ -325,9 +326,18 @@ def _converse_with_retry(
     raise RuntimeError("unreachable")
 
 
+def _capture_mode(directory: Path) -> str:
+    capture = directory / "capture.json"
+    return str(json.loads(capture.read_text()).get("mode", "jobs")) if capture.exists() else ""
+
+
 def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item) -> None:
     directory = _item_dir(settings, CAPTURE_ARM, item)
-    if (directory / "notebook.json").exists() and not _e2e_missing(settings, CAPTURE_ARM, item):
+    if (
+        (directory / "notebook.json").exists()
+        and not _e2e_missing(settings, CAPTURE_ARM, item)
+        and _capture_mode(directory) == settings.b2_capture
+    ):
         return
     directory.mkdir(parents=True, exist_ok=True)
     _supersede(directory, ("ingest.jsonl", "capture.json"))
@@ -362,6 +372,8 @@ def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUs
             "notes_after": agnes.active_note_count(user.agent_id),
             "cost": {k: round(sum(d[k] for d in spent), 6) for k in agnes.TOKEN_KINDS},
         }
+        if status == "ok" and settings.b2_capture == "inprocess":
+            row["messages_backdated"] = agnes.backdate_conversation(str(result["session_id"]), session.date)
         append_jsonl(directory / "ingest.jsonl", row)
         if status != "ok":
             (directory / "failed.json").write_text(json.dumps(row))
@@ -369,14 +381,18 @@ def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUs
         conversations[str(result["session_id"])] = session
     estimate = settings.budget.reserve("capture")
     try:
-        drained = agnes.drain_capture(
-            admin, user, list(conversations), settled_at=time.time(), job_timeout_s=settings.relay_timeout_s
-        )
+        if settings.b2_capture == "inprocess":
+            drained = agnes.capture_in_process(user, list(conversations))
+            drained["harness_cost_usd"] = round(admin.job_cost(drained["capture_label"]), 6)
+        else:
+            drained = agnes.drain_capture(
+                admin, user, list(conversations), settled_at=time.time(), job_timeout_s=settings.relay_timeout_s
+            )
     except agnes.CaptureFailed as exc:
         settings.budget.settle("capture", estimate)
         (directory / "failed.json").write_text(json.dumps({"reason": str(exc)[:500]}))
         return
-    settings.budget.settle("capture", estimate, drained["cost_usd"])
+    settings.budget.settle("capture", estimate, drained.get("cost_usd"))
     written = agnes.notes_with_ids(user, agnes.note_ids(user.agent_id) - before_ids)
     foreign = {
         str(n["id"]) for n in written if n.get("captured_signal_id") and n.get("source_session_id") not in conversations
