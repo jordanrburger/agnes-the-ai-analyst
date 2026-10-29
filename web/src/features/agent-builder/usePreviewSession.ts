@@ -57,9 +57,14 @@ export function usePreviewSession(options: PreviewHookOptions) {
     }
   }, [engine, archiveOnLeave])
 
+  const stay = () => {
+    handedOff.current = false
+  }
+
   const send = () => {
     const text = draft.trim()
     if (!text || state.phase !== null) return
+    stay()
     setDraft('')
     engine.send(text).catch(() => undefined)
   }
@@ -69,13 +74,25 @@ export function usePreviewSession(options: PreviewHookOptions) {
     draft,
     setDraft,
     send,
-    stop: () => void engine.cancel(),
-    restart: engine.restart,
+    stop: () => {
+      stay()
+      void engine.cancel()
+    },
+    restart: () => {
+      stay()
+      engine.restart()
+    },
     handOff: () => {
       handedOff.current = true
     },
-    answerQuestion: engine.answerQuestion,
-    decideApproval: engine.decideApproval,
+    answerQuestion: (answers: Record<string, string> | null) => {
+      stay()
+      return engine.answerQuestion(answers)
+    },
+    decideApproval: (decision: 'allow' | 'deny') => {
+      stay()
+      return engine.decideApproval(decision)
+    },
   }
 }
 
