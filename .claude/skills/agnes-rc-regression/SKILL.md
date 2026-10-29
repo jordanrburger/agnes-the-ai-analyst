@@ -763,18 +763,21 @@ The revoke is never skipped: a token in this run's files is this run's to
 revoke, wherever it came from:
 
 ```bash
-for i in rc baseline; do python -I $S/rc_guard.py revoke $RUN/$i.token.json; done
+for i in rc baseline; do
+  if python -I $S/rc_guard.py revoke $RUN/$i.token.json; then rm -f $RUN/$i.token.json; else echo "$i PAT NOT revoked: $RUN/$i.token.json kept"; fi
+done
 ```
 
+A token file whose revoke failed stays, so the next run's sweep retries it.
 The lead then deletes `$RUN/state.json`,
-`$RUN/state.baseline-instance.json`, `$RUN/rc.token.json`, `$RUN/baseline.token.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
+`$RUN/state.baseline-instance.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
 `$RUN/rc.auth`, `$RUN/baseline.auth`, every persona header file the agents
 created (`find "$RUN" -name '*.auth' -delete`) and every CLI credential store
 under the run (`find "$RUN" -path '*/.config/agnes' -prune -exec rm -rf {} +`),
 checks that `find "$RUN" -path "$RUN/src" -prune -o \( -name '*token.json' -o
--name '*.auth' -o -name '*.env' \) -print` prints nothing (the RC checkout
-holds test fixtures with such names), and records the result in
-`$RUN/triage/final_cleanup.md`. The operator's CLI profiles stay; `agnes profile remove
+-name '*.auth' -o -name '*.env' \) -print` prints nothing but a kept token file
+(the RC checkout holds test fixtures with such names), and records the result,
+naming every kept token file, in `$RUN/triage/final_cleanup.md`. The operator's CLI profiles stay; `agnes profile remove
 <profile>` removes one and attempts to revoke its current token. When a
 `revoke` above did not answer 200, 204 or 404, the operator revokes that PAT on
 `/me/profile` of the instance. The lead says so in the final message.
