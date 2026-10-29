@@ -68,6 +68,13 @@ def check_promotable(note: Mapping[str, Any], actor_user_id: str) -> None:
         raise ScopeMoveRefused(409, MEMORY_NOT_ACTIVE)
 
 
+def check_draftable(note: Mapping[str, Any], actor_user_id: str) -> None:
+    if not may_promote(note, actor_user_id):
+        raise ScopeMoveRefused(409, MEMORY_NOT_SHAREABLE)
+    if note.get("status") not in ("active", "pending"):
+        raise ScopeMoveRefused(409, MEMORY_NOT_ACTIVE)
+
+
 def _agent_of(note: Mapping[str, Any]) -> str | None:
     scope = Scope.parse(str(note["scope"]))
     return scope.agent_id if scope.kind in (KIND_AGENT, KIND_AGENT_USER) else None
