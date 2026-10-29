@@ -201,8 +201,14 @@ export function unknownPlugin(id: string, loading: boolean): UnknownRow {
       }
 }
 
-export function unknownConnection(id: string, mine: MyConnection[] | null): UnknownRow {
+export function unknownConnection(id: string, mine: MyConnection[] | null | 'failed'): UnknownRow {
   if (mine === null) return { name: 'Connection', state: 'Loading' }
+  if (mine === 'failed')
+    return {
+      name: 'Connection',
+      state: 'Not checked',
+      description: 'Could not check this connection right now — try reloading the page.',
+    }
   const source = mine.find((entry) => entry.id === id)
   if (!source)
     return {

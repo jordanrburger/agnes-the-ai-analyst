@@ -150,6 +150,7 @@ describe('unknown attachments', () => {
 
   it('offers sign-in or reconnect for a connection the caller has not signed in to', () => {
     expect(unknownConnection('s', null).state).toBe('Loading')
+    expect(unknownConnection('s', 'failed').state).toBe('Not checked')
     expect(unknownConnection('x', []).state).toBe('Not available')
     expect(unknownConnection('s', myConnection({}))).toMatchObject({
       state: 'Sign in needed',

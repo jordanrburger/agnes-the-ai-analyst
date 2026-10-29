@@ -242,7 +242,11 @@ export function CapabilitiesSection({
             )
           const row = unknownConnection(
             id,
-            connections === null && !ingredients.connectionsFailed ? null : (myConnections ?? []),
+            ingredients.connectionsFailed || ingredients.myConnectionsFailed
+              ? 'failed'
+              : connections === null
+                ? null
+                : myConnections,
           )
           return (
             <IngredientRow

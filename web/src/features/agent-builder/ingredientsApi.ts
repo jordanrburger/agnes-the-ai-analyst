@@ -22,19 +22,21 @@ const MARKETPLACE_PAGES = 50
 const WALLET_PAGES = 25
 
 export function ingredientsApi(api: ApiClient) {
+  const marketplacePage = (tab: 'curated' | 'flea', page: number): Promise<ItemList> =>
+    unwrap(
+      api.GET('/api/marketplace/items', {
+        params: { query: { tab, page, page_size: MARKETPLACE_PAGE_SIZE } },
+      }),
+    )
+
   const marketplaceTab = async (tab: 'curated' | 'flea'): Promise<MarketplaceItem[] | null> => {
-    const items: MarketplaceItem[] = []
-    for (let page = 1; page <= MARKETPLACE_PAGES; page += 1) {
-      const result: ItemList | null = await unwrap(
-        api.GET('/api/marketplace/items', {
-          params: { query: { tab, page, page_size: MARKETPLACE_PAGE_SIZE } },
-        }),
-      ).catch(() => null)
-      if (!result) return page === 1 ? null : items
-      items.push(...result.items)
-      if (result.items.length < MARKETPLACE_PAGE_SIZE || items.length >= result.total) break
-    }
-    return items
+    const first = await marketplacePage(tab, 1).catch(() => null)
+    if (!first) return null
+    const pages = Math.min(MARKETPLACE_PAGES, Math.ceil(first.total / MARKETPLACE_PAGE_SIZE))
+    const rest = await Promise.all(
+      Array.from({ length: Math.max(0, pages - 1) }, (_, index) => marketplacePage(tab, index + 2)),
+    )
+    return [first, ...rest].flatMap((page) => page.items)
   }
 
   const walletAccesses = async (): Promise<WalletAccess[]> => {
@@ -73,9 +75,7 @@ export function ingredientsApi(api: ApiClient) {
       return groupConnections(tools, purchasedConnections(accesses))
     },
     myConnections: (): Promise<MyConnection[]> =>
-      unwrap(api.GET('/api/me/connections'))
-        .then((response) => response.sources)
-        .catch(() => []),
+      unwrap(api.GET('/api/me/connections')).then((response) => response.sources),
     credentials: async (agentId: string): Promise<AgentCredential[]> => {
       const response = await unwrap(
         api.GET('/api/v1/agents/{agent_id}/credentials', {

@@ -37,7 +37,8 @@ export function useIngredients(api: ApiClient, scope: IngredientsScope) {
   const myConnections = useQuery({
     queryKey: ['agent-builder', 'my-connections'],
     queryFn: client.myConnections,
-    enabled: scope.hasConnections && connections.isFetched,
+    enabled: scope.hasConnections,
+    retry: false,
     staleTime: Infinity,
   })
   const credentials = useQuery({
@@ -83,6 +84,7 @@ export function useIngredients(api: ApiClient, scope: IngredientsScope) {
     connections: connections.data ?? null,
     connectionsFailed: connections.isError,
     myConnections: myConnections.data ?? null,
+    myConnectionsFailed: myConnections.isError,
     credentials: {
       rows: credentials.data ?? null,
       unavailable: credentials.isError,
