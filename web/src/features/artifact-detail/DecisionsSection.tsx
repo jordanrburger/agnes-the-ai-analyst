@@ -32,6 +32,8 @@ import {
 import { DecisionFormDialog } from './DecisionFormDialog'
 import { DecisionRow, decisionAnchor } from './DecisionRow'
 
+const DECISIONS_SHOWN = 25
+
 const AI_ON = 'Draft decisions from what changed in a version — you review before saving'
 const AI_OFF = 'No server-side model is configured — an admin sets one in the AI config'
 
@@ -64,6 +66,7 @@ export function DecisionsSection({
   const [problem, setProblem] = useState<string | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [term, setTerm] = useState('')
+  const [showAll, setShowAll] = useState(false)
   const [reviewing, setReviewing] = useState<number | null>(null)
   const byId = new Map(data.data.map((d) => [d.id, d]))
   const threads = useQuery({
@@ -116,6 +119,7 @@ export function DecisionsSection({
   const jump = (id: string) => {
     setOpen((current) => new Set(current).add(id))
     setTerm('')
+    if (data.data.findIndex((d) => d.id === id) >= DECISIONS_SHOWN) setShowAll(true)
     requestAnimationFrame(() =>
       document
         .getElementById(decisionAnchor(id))
@@ -138,6 +142,9 @@ export function DecisionsSection({
           noun={{ one: 'decision', other: 'decisions' }}
           matches={(d, query) => matchesAllTerms([d.title, d.statement, d.rationale], query)}
           searchFrom={QUICK_FILTER_THRESHOLD + 1}
+          initialCount={DECISIONS_SHOWN}
+          expanded={showAll}
+          onExpandedChange={setShowAll}
         >
           {(visible, state) => (
             <div className="tw:flex tw:flex-col">
