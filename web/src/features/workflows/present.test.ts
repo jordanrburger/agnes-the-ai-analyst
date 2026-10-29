@@ -6,6 +6,7 @@ import {
   countSteps,
   fieldOriginFacts,
   originText,
+  scheduleText,
   summarizeSteps,
   triggerText,
   workflowState,
@@ -323,6 +324,53 @@ describe.each([
 })
 
 describe.each([
+  ['every 15m', 'every 15 minutes'],
+  ['every 1h', 'every hour'],
+  ['every 3h', 'every 3 hours'],
+  ['every 24h', 'every day'],
+  ['every 168h', 'every week'],
+  ['cron 0 7 * * *', 'every day at 07:00 UTC'],
+  ['cron 30 9 * * 1', 'every Monday at 09:30 UTC'],
+  ['cron 0 0 * * 0', 'every Sunday at 00:00 UTC'],
+  ['cron 0 8 * * 1-5', 'every weekday (Mon-Fri) at 08:00 UTC'],
+  ['cron 0 6 15 * *', 'on day 15 of every month at 06:00 UTC'],
+  ['cron */15 * * * *', 'every 15 minutes'],
+  ['cron 20 * * * *', 'every hour at minute 20'],
+  ['cron */40 * * * *', 'on the schedule */40 * * * * (UTC)'],
+  ['cron */0 * * * *', 'on the schedule */0 * * * * (UTC)'],
+  ['cron 0 7 * * 7', 'on the schedule 0 7 * * 7 (UTC)'],
+  ['cron 0 7 * * MON', 'on the schedule 0 7 * * MON (UTC)'],
+  ['cron 0 7 * * 1,3', 'on the schedule 0 7 * * 1,3 (UTC)'],
+  ['cron 60 7 * * *', 'on the schedule 60 7 * * * (UTC)'],
+  ['cron 0 24 * * *', 'on the schedule 0 24 * * * (UTC)'],
+  ['cron 0 7 29 * *', 'on the schedule 0 7 29 * * (UTC)'],
+  ['cron 0 7 31 * *', 'on the schedule 0 7 31 * * (UTC)'],
+  ['cron 0 7 1 * 1', 'on the schedule 0 7 1 * 1 (UTC)'],
+  ['cron 0 7 * 6 *', 'on the schedule 0 7 * 6 * (UTC)'],
+  ['cron 0 7 * *', 'on the schedule 0 7 * * (UTC)'],
+])('scheduleText %s', (schedule, expected) => {
+  it('says the schedule in words or keeps it raw', () => {
+    expect(scheduleText(schedule)).toBe(expected)
+  })
+})
+
+describe('triggerText for schedules', () => {
+  it('starts the line with Runs', () => {
+    expect(triggerText({ trigger: { schedule: 'cron 0 7 * * 1' } } as never)).toBe(
+      'Runs every Monday at 07:00 UTC',
+    )
+    expect(triggerText({ trigger: { schedule: 'every 15m' } } as never)).toBe(
+      'Runs every 15 minutes',
+    )
+  })
+
+  it('names the target version schedule in the activation consequence', () => {
+    const lines = activationConsequences(null, { trigger: { schedule: 'cron 0 7 * * 1' } }, null)
+    expect(lines).toContain('Scheduled runs (every Monday at 07:00 UTC) will use this version.')
+  })
+})
+
+describe.each([
   [{ name: 'post_to_linear', change: 'added' }, 'New step: Post to Linear'],
   [{ name: 'notify-slack', change: 'removed' }, 'Removed step: Notify Slack'],
   [{ name: 'file_jira_ticket', change: 'changed' }, 'Changed step: File Jira ticket'],
@@ -352,7 +400,7 @@ describe.each([
     null,
     SCHEDULED,
     null,
-    [/Future scheduled runs/],
+    [/Scheduled runs \(every 3 hours, counted from activation\) will use this version/],
     [/Runs of version/],
   ],
   [
@@ -369,7 +417,7 @@ describe.each([
     2,
     SCHEDULED,
     HOOKED,
-    [/Runs of version 2/, /webhook will no longer start/, /Future scheduled runs/],
+    [/Runs of version 2/, /webhook will no longer start/, /Scheduled runs \(/],
     [/schedule of version/],
   ],
   [
@@ -378,14 +426,14 @@ describe.each([
     MANUAL,
     SCHEDULED,
     [/Runs of version 2/, /schedule of version 2 will no longer/],
-    [/webhook/, /Future scheduled runs/],
+    [/webhook/, /Scheduled runs \(/],
   ],
   [
     'active schedule kept',
     2,
     SCHEDULED,
     SCHEDULED,
-    [/Runs of version 2/, /Future scheduled runs/],
+    [/Runs of version 2/, /Scheduled runs \(/],
     [/no longer start/],
   ],
 ])('activationConsequences: %s', (_name, active, target, was, present, absent) => {

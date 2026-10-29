@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import quote
 
 from src.workflows import rework as rework_rules
 from src.workflows import shared_agents
@@ -49,6 +50,8 @@ APPROVER_FRAMING_TOKENS = 2000
 MAX_AGENT_POLICY_CHARS = 4000
 VERDICT_KEY = "workflow_approval"
 MAX_REASON_CHARS = 500
+MAX_NOTICE_TITLE_CHARS = 80
+MAX_NOTICE_STEP_CHARS = 120
 APPROVAL_KIND = "workflow_approval"
 APPROVAL_TARGET = "workflow_approval"
 NOTICE_RESOLUTIONS = {
@@ -262,15 +265,53 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, reason: str) -> None:
+def notice_context(artifact_id: Any, step_name: Any) -> str | None:
+    step = " ".join(str(step_name or "").replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
+    if not step or not artifact_id:
+        return None
+    try:
+        from src.repositories import artifacts_repo
+
+        raw = (artifacts_repo().get(str(artifact_id)) or {}).get("title")
+    except Exception:
+        logger.warning("the title of workflow %s could not be read for a notice", artifact_id, exc_info=True)
+        return None
+    title = " ".join(raw.split()) if isinstance(raw, str) else ""
+    if not title:
+        return None
+    if len(title) > MAX_NOTICE_TITLE_CHARS:
+        title = title[: MAX_NOTICE_TITLE_CHARS - 1] + "\u2026"
+    return f"{title} \u00b7 step {step}"
+
+
+def run_notice_url(context: Mapping[str, Any], approval_id: str) -> str:
+    artifact_id = context.get("artifact_id")
+    run_id = context.get("run_id")
+    if not artifact_id or not run_id:
+        return approval_url(approval_id)
+    return f"/workflows/{quote(str(artifact_id), safe='')}?tab=runs&run={quote(str(run_id), safe='')}"
+
+
+def _owner_notice(
+    owner_user_id: str,
+    approval: Mapping[str, Any],
+    title: str,
+    reason: str,
+    *,
+    context: str | None = None,
+    url: str | None = None,
+) -> None:
     try:
         from src.repositories import notifications_inbox_repo
 
+        clipped = reason[:MAX_REASON_CHARS]
+        body = f"{context}: {clipped}" if context and clipped else (context or clipped or None)
         notifications_inbox_repo().add(
             user_id=owner_user_id,
             kind="workflow_approval_denied",
             title=title,
-            body=reason[:MAX_REASON_CHARS] or None,
+            body=body,
+            url=url,
             event_key=f"workflow-approval:{approval['id']}:denied",
             target_type="workflow_approval",
             target_id=str(approval["id"]),
@@ -298,10 +339,11 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
             )
             return
         recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
+    fallback = f"Step {' '.join(str(ctx.step_name).split())[:MAX_NOTICE_STEP_CHARS]}"
     payload = {
         "kind": APPROVAL_KIND,
         "title": "A workflow action waits for your approval",
-        "body": f"Step {ctx.step_name}",
+        "body": notice_context(ctx.artifact_id, ctx.step_name) or fallback,
         "url": approval_url(str(row["id"])),
         "event_key": f"workflow-approval:{row['id']}:open",
         "target_type": APPROVAL_TARGET,
@@ -996,6 +1038,8 @@ def decide_by_person(
             decided,
             "A workflow action was rejected",
             (reason or "")[:MAX_REASON_CHARS],
+            context=notice_context(artifact_id, context.get("step_path")),
+            url=run_notice_url(context, approval_id),
         )
     return decided
 

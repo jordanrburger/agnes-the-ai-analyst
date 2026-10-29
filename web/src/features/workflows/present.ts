@@ -65,20 +65,85 @@ export function humanize(name: string): string {
   return sentenceWord(words.map((word) => PRODUCT_NAMES[word.toLowerCase()] ?? word).join(' '))
 }
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+function inRange(value: string, low: number, high: number): number | null {
+  if (!/^\d{1,2}$/.test(value)) return null
+  const number = Number(value)
+  return number >= low && number <= high ? number : null
+}
+
+function clock(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} UTC`
+}
+
+const INTERVAL = /^every\s+(\d+)\s*(m|h)$/i
+
+export function isIntervalSchedule(schedule: string): boolean {
+  return INTERVAL.test(schedule.trim())
+}
+
+function cronText(expression: string): string | null {
+  const fields = expression.trim().split(/\s+/)
+  if (fields.length !== 5) return null
+  const [minuteField, hourField, dayField, monthField, weekdayField] = fields as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ]
+  if (monthField !== '*') return null
+  const step = /^\*\/(\d{1,2})$/.exec(minuteField)
+  if (step && hourField === '*' && dayField === '*' && weekdayField === '*') {
+    const every = Number(step[1])
+    return every > 0 && every <= 60 && 60 % every === 0 ? `every ${every} minutes` : null
+  }
+  const minute = inRange(minuteField, 0, 59)
+  if (minute === null) return null
+  if (hourField === '*' && dayField === '*' && weekdayField === '*')
+    return `every hour at minute ${minute}`
+  const hour = inRange(hourField, 0, 23)
+  if (hour === null) return null
+  const at = clock(hour, minute)
+  if (dayField === '*' && weekdayField === '*') return `every day at ${at}`
+  if (dayField === '*' && weekdayField === '1-5') return `every weekday (Mon-Fri) at ${at}`
+  if (dayField === '*') {
+    const weekday = inRange(weekdayField, 0, 6)
+    return weekday === null ? null : `every ${WEEKDAYS[weekday]} at ${at}`
+  }
+  if (weekdayField === '*') {
+    const day = inRange(dayField, 1, 28)
+    return day === null ? null : `on day ${day} of every month at ${at}`
+  }
+  return null
+}
+
+export function scheduleText(schedule: string): string {
+  const text = schedule.trim()
+  const every = INTERVAL.exec(text)
+  if (every) {
+    const count = Number(every[1])
+    if (count <= 0) return text
+    if (every[2]!.toLowerCase() === 'm') return count === 1 ? 'every minute' : `every ${count} minutes`
+    if (count === 1) return 'every hour'
+    if (count === 24) return 'every day'
+    if (count === 168) return 'every week'
+    return `every ${count} hours`
+  }
+  if (/^cron\s/i.test(text)) {
+    const expression = text.slice(4).trim()
+    return cronText(expression) ?? `on the schedule ${expression} (UTC)`
+  }
+  return text
+}
+
 export function triggerText(definition: Definition | null | undefined): string {
   const trigger = definition?.trigger
   if (!isObj(trigger)) return 'Starts when someone runs it'
   if (typeof trigger.schedule === 'string') {
     const schedule = trigger.schedule.trim()
-    const every = /^every\s+(\d+)\s*(m|h)$/i.exec(schedule)
-    if (every) {
-      const count = Number(every[1])
-      const unit = every[2]!.toLowerCase() === 'h' ? 'hour' : 'minute'
-      return count === 1 ? `Runs every ${unit}` : `Runs every ${count} ${unit}s`
-    }
-    return schedule.toLowerCase().startsWith('cron')
-      ? `Runs on the schedule ${schedule.slice(4).trim()}`
-      : `Runs ${schedule}`
+    return `Runs ${scheduleText(schedule)}`
   }
   if (trigger.webhook === true) return 'Starts when its webhook is called'
   if (isObj(trigger.form)) return 'Starts when someone fills in its form'
