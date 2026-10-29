@@ -7722,12 +7722,11 @@ the `params` of its `query.remote` / `query.local` audit row, and its BigQuery j
 `data_app` label. `GET /{slug}/query-cost?period=` (`today`, `yesterday`, `last_7_days`
 (default), `last_30_days`, `last_90_days`; owner, collaborator or Admin, `403` otherwise,
 `400 linked_app_not_hosted` for a linked app) returns `{slug, period, since,
-until, data_identity, usd_per_tib, summary: {queries, failed, bytes_scanned,
-bytes_billed, people, spend_usd}, daily: [{day, queries, bytes_billed, spend_usd}],
-by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, spend_usd,
-share}]}`. `spend_usd` is `bytes_billed` times the price per TiB
-(`features.data_app_query_cost_usd_per_tib`, default 6.25), an estimate that only BigQuery
-can fill; rows written before the switch was turned on carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
+until, data_identity, summary: {queries, failed, bytes_scanned,
+bytes_billed, duration_ms, people}, daily: [{day, queries, bytes_billed, duration_ms}],
+by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, duration_ms,
+share}]}`. `duration_ms` is the summed run time of the queries; only BigQuery reports
+`bytes_billed`; rows written before the switch was turned on carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
 person for new queries; rows from before the identity was switched keep the people who
 ran them. Counts cover `query.remote`, `query.local` and `query.internal` rows stamped
 with the app; a request the app query cache answers writes no row and is not counted.
@@ -8625,6 +8624,7 @@ credential, never the agent's.
 - /api/marketplace/flea/{entity_id}/agent/{agent_name}
 - /api/marketplace/flea/{entity_id}/detail
 - /api/marketplace/flea/{entity_id}/skill/{skill_name}
+- /api/marketplace/flea/{entity_id}/viewer
 - /api/marketplace/format-guide
 - /api/marketplace/items
 - /api/marketplaces

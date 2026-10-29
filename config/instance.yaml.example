@@ -2737,7 +2737,6 @@ studio:
 #   enabled: false
 #   provider: gemini
 #   model: gemini-3.1-flash-live-preview
-#   api_version: v1alpha
 #   max_concurrent_calls: 20
 #   agent_max_concurrent_calls: 10
 #   max_call_minutes: 20

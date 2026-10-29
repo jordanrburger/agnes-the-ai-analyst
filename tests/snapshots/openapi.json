@@ -34800,20 +34800,20 @@
             "title": "Day",
             "type": "string"
           },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
           "queries": {
             "title": "Queries",
             "type": "integer"
-          },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
           }
         },
         "required": [
           "day",
           "queries",
           "bytes_billed",
-          "spend_usd"
+          "duration_ms"
         ],
         "title": "DataAppQueryCostDay",
         "type": "object"
@@ -34867,10 +34867,6 @@
           "until": {
             "title": "Until",
             "type": "string"
-          },
-          "usd_per_tib": {
-            "title": "Usd Per Tib",
-            "type": "number"
           }
         },
         "required": [
@@ -34879,7 +34875,6 @@
           "since",
           "until",
           "data_identity",
-          "usd_per_tib",
           "summary",
           "daily",
           "by_user"
@@ -34895,6 +34890,10 @@
           },
           "bytes_scanned": {
             "title": "Bytes Scanned",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
             "type": "integer"
           },
           "email": {
@@ -34920,10 +34919,6 @@
             "title": "Share",
             "type": "number"
           },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
-          },
           "user_id": {
             "title": "User Id",
             "type": "string"
@@ -34935,7 +34930,7 @@
           "queries",
           "bytes_scanned",
           "bytes_billed",
-          "spend_usd",
+          "duration_ms",
           "share"
         ],
         "title": "DataAppQueryCostPerson",
@@ -34951,6 +34946,10 @@
             "title": "Bytes Scanned",
             "type": "integer"
           },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
           "failed": {
             "title": "Failed",
             "type": "integer"
@@ -34962,10 +34961,6 @@
           "queries": {
             "title": "Queries",
             "type": "integer"
-          },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
           }
         },
         "required": [
@@ -34973,8 +34968,8 @@
           "failed",
           "bytes_scanned",
           "bytes_billed",
-          "people",
-          "spend_usd"
+          "duration_ms",
+          "people"
         ],
         "title": "DataAppQueryCostSummary",
         "type": "object"
@@ -47021,6 +47016,281 @@
           "sharing"
         ],
         "title": "FinanceSharingBody",
+        "type": "object"
+      },
+      "FleaViewerBack": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "label"
+        ],
+        "title": "FleaViewerBack",
+        "type": "object"
+      },
+      "FleaViewerResponse": {
+        "properties": {
+          "back": {
+            "$ref": "#/components/schemas/FleaViewerBack"
+          },
+          "edit_in_flight": {
+            "default": false,
+            "title": "Edit In Flight",
+            "type": "boolean"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_owner": {
+            "title": "Is Owner",
+            "type": "boolean"
+          },
+          "marketplace_tab": {
+            "enum": [
+              "verified",
+              "community"
+            ],
+            "title": "Marketplace Tab",
+            "type": "string"
+          },
+          "own_private": {
+            "default": false,
+            "title": "Own Private",
+            "type": "boolean"
+          },
+          "owner_label": {
+            "title": "Owner Label",
+            "type": "string"
+          },
+          "owner_may_withdraw": {
+            "default": false,
+            "title": "Owner May Withdraw",
+            "type": "boolean"
+          },
+          "publisher_kind": {
+            "title": "Publisher Kind",
+            "type": "string"
+          },
+          "store_verification_enabled": {
+            "title": "Store Verification Enabled",
+            "type": "boolean"
+          },
+          "submission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleaViewerSubmission"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "org",
+                  "verified",
+                  "community"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust Level"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "verification_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Note"
+          },
+          "verification_state": {
+            "title": "Verification State",
+            "type": "string"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version No"
+          },
+          "versions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FleaViewerVersion"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "visibility_status": {
+            "title": "Visibility Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id",
+          "type",
+          "visibility_status",
+          "publisher_kind",
+          "verification_state",
+          "owner_label",
+          "marketplace_tab",
+          "back",
+          "is_owner",
+          "is_admin",
+          "store_verification_enabled"
+        ],
+        "title": "FleaViewerResponse",
+        "type": "object"
+      },
+      "FleaViewerSubmission": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inline_checks": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inline Checks"
+          },
+          "llm_findings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Findings"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "FleaViewerSubmission",
+        "type": "object"
+      },
+      "FleaViewerVersion": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "restorable": {
+            "title": "Restorable",
+            "type": "boolean"
+          },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "blocked",
+                  "review_error",
+                  "in_review"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          }
+        },
+        "required": [
+          "n",
+          "restorable"
+        ],
+        "title": "FleaViewerVersion",
         "type": "object"
       },
       "FleetExtractionRunsResponse": {
@@ -168971,7 +169241,7 @@
     },
     "/api/data-apps/{slug}/query-cost": {
       "get": {
-        "description": "Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:\nbilled bytes times the configured price per TiB, and only BigQuery reports billed bytes.",
+        "description": "Queries a hosted data app sent, the data they scanned and billed, how long they ran and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Only BigQuery reports\nbilled bytes.",
         "operationId": "get_data_app_query_cost_api_data_apps__slug__query_cost_get",
         "parameters": [
           {
@@ -177201,6 +177471,71 @@
           }
         },
         "summary": "Flea Skill Detail",
+        "tags": [
+          "marketplace"
+        ]
+      }
+    },
+    "/api/marketplace/flea/{entity_id}/viewer": {
+      "get": {
+        "description": "What the caller may do with a flea entity on its detail page: the\nowner/admin ladder, the review state, the version history and the\npublisher row the page renders around the shared detail payload.",
+        "operationId": "flea_viewer_api_marketplace_flea__entity_id__viewer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleaViewerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Flea Viewer",
         "tags": [
           "marketplace"
         ]
