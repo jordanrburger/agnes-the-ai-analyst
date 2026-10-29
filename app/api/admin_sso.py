@@ -423,7 +423,7 @@ async def get_sso_test_result(request: Request, user: dict = Depends(require_adm
     from app.auth.providers.sso import TEST_RESULT_SESSION_KEY
 
     result = request.session.get(TEST_RESULT_SESSION_KEY)
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or result.get("admin_id") != user["id"]:
         raise HTTPException(status_code=404, detail="No SSO test sign-in result in this session.")
     return result
 

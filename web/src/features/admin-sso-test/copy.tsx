@@ -124,6 +124,7 @@ export function realSignIn(r: SsoTestResult): ReactNode {
 
 export function domainVerdict(r: SsoTestResult): string {
   if (r.domain_allowed) return `${r.domain} is permitted`
-  if (r.domain) return `${r.domain} is not permitted (allowed: ${(r.allowed_domains ?? []).join(', ')})`
+  if (r.domain)
+    return `${r.domain} is not permitted (allowed: ${(r.allowed_domains ?? []).join(', ')})`
   return '—'
 }

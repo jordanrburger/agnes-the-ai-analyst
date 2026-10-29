@@ -65,6 +65,14 @@ function SsoTestResultRoute() {
         },
       ]}
       loading="Loading the test result"
+      failed={
+        <StateView
+          state="failed"
+          size="page"
+          title="The test result could not be loaded"
+          message="Reload the page, or run the SSO test sign-in again from Instance settings."
+        />
+      }
       notFound={
         <StateView
           state="empty"

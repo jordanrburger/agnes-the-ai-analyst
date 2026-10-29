@@ -168,7 +168,6 @@ class TestEmailAuth:
         assert resp.json()["sent"]["email"] == "ml@test.com"
 
     def test_send_link_web_unregistered(self, client, monkeypatch):
-        """Anti-enumeration: an unknown email gets the identical sent answer."""
         monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
         resp = client.post("/auth/email/send-link/web", data={"email": "nobody@test.com"}, follow_redirects=False)
         assert resp.status_code == 303
@@ -247,7 +246,9 @@ class TestEmailAuth:
 
         users_repo().create(id="ml-old-1", email="older@test.com", name="Older")
         token = "tok_older_account_12345"
-        users_repo().update(id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc))
+        users_repo().update(
+            id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc)
+        )
         resp = client.post("/auth/email/verify", json={"email": "older@test.com", "token": token})
         assert resp.status_code == 200
         assert any(a.get("is_default") for a in agents_repo().list_for_user("ml-old-1"))
