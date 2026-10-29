@@ -778,6 +778,9 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         return RedirectResponse(url=login_error_url("sso_oauth_failed", request.session.get("login_next")))
 
 
+TEST_RESULT_SESSION_KEY = "sso_test_result"
+
+
 def _render_test_result(
     request: Request,
     cfg: dict,
@@ -787,31 +790,30 @@ def _render_test_result(
     realm: str,
     binding: dict | None,
 ):
-    """The admin test sign-in's result page: resolved claims, the
-    domain-allowlist verdict, and the :func:`preview_binding` prediction of
-    what a real sign-in would do — computed read-only (no ``ensure_user``,
-    no identity write, no cookie)."""
-    from app.web.router import _build_context, templates
-
+    """The admin test sign-in's result: resolved claims, the domain-allowlist
+    verdict, and the :func:`preview_binding` prediction of what a real sign-in
+    would do — computed read-only (no ``ensure_user``, no identity write, no
+    cookie). Stashed in the session for ``GET /api/admin/sso/test-result`` and
+    shown by the ``/admin/sso/test-result`` page."""
     binding = binding or {}
     preset = sso_presets.PRESET_INFO[sso_presets.preset_of(cfg)]
     domain = email.split("@")[-1] if email and "@" in email else ""
-    ctx = _build_context(
-        request,
-        result_error=error,
-        resolved_email=email,
-        resolved_oid=subject,
-        resolved_tid=realm,
-        preset=preset.name,
-        preset_label=preset.label,
-        subject_claim=preset.subject_claim,
-        realm_claim=preset.realm_claim,
-        domain=domain,
-        domain_allowed=bool(domain and domain in cfg.get("allowed_email_domains", [])),
-        allowed_domains=cfg.get("allowed_email_domains", []),
-        display_name=cfg.get("display_name", ""),
-        binding_outcome=binding.get("outcome"),
-        binding_refusal=binding.get("refusal"),
-        binding_account_email=binding.get("account_email"),
-    )
-    return templates.TemplateResponse(request, "sso_test_result.html", ctx)
+    allowed_domains = list(cfg.get("allowed_email_domains", []))
+    request.session[TEST_RESULT_SESSION_KEY] = {
+        "error": error,
+        "email": email,
+        "subject": subject,
+        "realm": realm,
+        "preset": preset.name,
+        "preset_label": preset.label,
+        "subject_claim": preset.subject_claim,
+        "realm_claim": preset.realm_claim,
+        "domain": domain,
+        "domain_allowed": bool(domain and domain in allowed_domains),
+        "allowed_domains": allowed_domains,
+        "display_name": cfg.get("display_name", ""),
+        "binding_outcome": binding.get("outcome"),
+        "binding_refusal": binding.get("refusal"),
+        "binding_account_email": binding.get("account_email"),
+    }
+    return RedirectResponse(url="/admin/sso/test-result", status_code=303)

@@ -1708,6 +1708,9 @@ CATALOG: dict[str, AuditEvent] = {
     "sso.test_config": AuditEvent(
         "sso.test_config", "read", "An admin tested the SSO configuration's discovery document."
     ),
+    "sso.test_result_read": AuditEvent(
+        "sso.test_result_read", "read", "An admin read the result of an SSO test sign-in."
+    ),
     "sso.client_secret_set": AuditEvent("sso.client_secret_set", "mutation", "The SSO client secret was set."),
     "sso.config_update": AuditEvent("sso.config_update", "mutation", "The SSO configuration was updated."),
     "agent.builder_turn": AuditEvent(

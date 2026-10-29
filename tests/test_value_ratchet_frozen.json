@@ -134,7 +134,6 @@
     "tests/test_audit_gap_secrets_distribution.py": 2,
     "tests/test_audit_spool_cli.py": 1,
     "tests/test_auth_email_templates.py": 1,
-    "tests/test_auth_forms_password_manager.py": 1,
     "tests/test_auth_providers.py": 6,
     "tests/test_auth_provisioning.py": 1,
     "tests/test_auto_profiling.py": 1,
