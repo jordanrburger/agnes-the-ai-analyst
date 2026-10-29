@@ -24,6 +24,9 @@ def system_db(e2e_env):
 SOURCE = {"id": "s1", "kind": "upload", "adapter": "native", "source": "git", "source_ref": "repo-a"}
 
 
+NAMED = {**SOURCE, "name": "Retail repo"}
+
+
 def _doc(slug, metric="revenue"):
     return (
         "version: '0.2.0.dev0'\n"
@@ -237,15 +240,16 @@ def test_the_admin_is_notified_once_and_the_notice_resolves_on_a_clean_sync(syst
     sent, resolved = [], []
     monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": "admin-1", "email": None}])
     monkeypatch.setattr(
-        "app.notifications.publish_notification", lambda user, payload, **kw: sent.append((user, payload["kind"]))
+        "app.notifications.publish_notification",
+        lambda user, payload, **kw: sent.append((user, payload["kind"], payload["title"])),
     )
     monkeypatch.setattr(
         "app.notifications.resolve_notifications", lambda key, resolution=None, **kw: resolved.append(key)
     )
 
     import_documents(SOURCE, [_doc("shared")])
-    import_documents(SOURCE, ["semantic_model: [oops"])
+    import_documents(NAMED, ["semantic_model: [oops"])
     import_documents(SOURCE, [_doc("shared")])
 
-    assert sent == [("admin-1", prune_notice.NOTICE_KIND)]
+    assert sent == [("admin-1", prune_notice.NOTICE_KIND, "Semantic sync of Retail repo kept all stored models")]
     assert resolved[-1] == "semantic_sync_prune_skipped:git/repo-a"

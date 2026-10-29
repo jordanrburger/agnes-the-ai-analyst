@@ -111,6 +111,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "decision_request_draft",
         "metric_owner",
         "memory_curator",
+        "semantic_sync_prune_skipped",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
@@ -165,7 +166,12 @@ def safe_inbox_url(url: Any) -> str | None:
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None or parts.password is not None:
+    if (
+        parts.scheme not in ("https", "http")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+    ):
         return None
     origin = f"{parts.scheme}://{parts.hostname.lower()}" + (f":{port}" if port else "")
     return url if origin in _agnes_origins() else None

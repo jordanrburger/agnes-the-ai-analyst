@@ -13,15 +13,16 @@ def _event_key(source: str, source_ref: Optional[str]) -> str:
     return f"{NOTICE_KIND}:{source}/{source_ref or '_'}"
 
 
-def notify_prune_skipped(source: str, source_ref: Optional[str], *, reason: str) -> None:
+def notify_prune_skipped(source: str, source_ref: Optional[str], *, reason: str, name: Optional[str] = None) -> None:
     try:
         from app.notifications import admin_recipients, publish_notification
 
         label = f"{source}/{source_ref}" if source_ref else source
+        shown = name or label
         payload = {
             "kind": NOTICE_KIND,
             "event_key": _event_key(source, source_ref),
-            "title": f"Semantic sync of {label} kept all stored models",
+            "title": f"Semantic sync of {shown} kept all stored models",
             "body": f"{reason} Nothing was removed or changed for the stored models, their data package links and grants.",
             "url": NOTICE_URL,
             "target_type": "semantic_source",

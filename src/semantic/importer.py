@@ -320,7 +320,7 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         prune_orphan_model_grants(src_name, src_ref)
 
     if report.prune_skipped:
-        notify_prune_skipped(src_name, src_ref, reason=report.prune_skipped)
+        notify_prune_skipped(src_name, src_ref, reason=report.prune_skipped, name=source.get("name"))
     else:
         resolve_prune_skipped(src_name, src_ref)
 
