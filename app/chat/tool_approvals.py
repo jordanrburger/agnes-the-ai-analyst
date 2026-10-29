@@ -19,22 +19,6 @@ An approval only skips the *card*. It never bypasses ``check_mutating``,
 ``tool_grants``, the agent's connection scope or the file-hook ``deny`` —
 the forward seam still enforces every one of those.
 
-Sandbox-facing names:
-
-- native runner: the stdio ``agnes`` MCP server, so ``mcp__agnes__<tool>``
-  for a foundation tool and ``mcp__agnes__<source_name>.<exposed_name>`` for a
-  passthrough tool (``cli/mcp/_dynamic_passthrough.py``). Only the ``agnes``
-  server is ever considered — a plugin's own MCP server exposing a same-named
-  tool must not inherit an approval meant for the Agnes one.
-- kai engine: ``/api/kai/mcp`` exposes the raw ``exposed_name`` (and the
-  foundation tools by name) under the one server the engine's sandbox
-  registers for the host (``HOST_MCP_SERVER_NAME = "host"`` in
-  ``kai-agent-sandbox``), so ``mcp__host__<name>``. Any other server prefix —
-  the engine's own ``keboola``/``cmcp`` servers, a plugin's server — never
-  inherits an approval, even for a same-named tool. A name that could mean
-  two tools (two sources exposing the same name, or a passthrough name equal
-  to a foundation tool) matches NEITHER.
-
 Failure posture: every lookup failure — the frozen DuckDB backend
 (``RequiresPostgresBackend``), a database error, anything — is "no approval",
 which falls through to the existing unattended deny. This runs inside a live
