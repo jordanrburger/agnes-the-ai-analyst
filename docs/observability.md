@@ -84,8 +84,9 @@ Retention, per trail:
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 | Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
-| `client_sessions` and `client_session_events` (sessions received over OTLP or uploaded into the session store) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
+| `client_sessions`, `client_session_events` and `client_session_projections` (sessions received over OTLP or uploaded into the session store, and the incremental projection's checkpoint, deleted with its session) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
 | `telemetry_batches` (raw OTLP request bodies) | — | 7 days, fixed | daily `retention-prune` drops whole day partitions older than the window |
+| `otlp_inbox` (OTLP request bodies stored by the store-first receiver; a row is removed when the worker has processed it) | — | failed rows 7 days from receipt, fixed; pending rows are never expired | daily `retention-prune` deletes failed rows older than the window |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
 never touched by any prune above — only the trail tables themselves
@@ -113,7 +114,7 @@ person or the conversation. All three paths run the same code
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
 | `agent_scope_snapshots` | the person who started the session (`caller_user_id`) and what their session could reach (`caller_authority`) removed; the agent's own scope stays | the same for the account's conversations, and the account removed from every other snapshot that names it | own window, `retention.agent_scope_snapshots_days` |
-| `client_sessions`, `client_session_events`, `telemetry_batches`, `client_identities`, `private_client_sessions` | — | sessions the account owns deleted; its private-session marks deleted; raw batches sent with the account's own token deleted, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
+| `client_sessions`, `client_session_events`, `telemetry_batches`, `otlp_inbox`, `client_identities`, `private_client_sessions` | — | sessions the account owns deleted; its private-session marks deleted; raw batches sent with the account's own token deleted, and so are its batches still waiting in the inbox, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the
 session teardown skips the export it performs for an archive or an idle
@@ -225,13 +226,37 @@ contributes a row per day and model it has turns on; any other session (turns
 not recorded yet, partly recorded, a turn key two people share, and every
 session on DuckDB) contributes its whole summary on its start day at its
 `primary_model`, when it started in the period. Cost is priced per row and
-summed. A model's long-prompt tier is decided on the row's prompt tokens, one
-session's day (or one whole session on the summary basis), not per request:
-the rollup does not keep single requests. Prompts, sessions and hours on the Adoption dashboard, and
-the digest, still count by session start. A session file that has turns but
+summed. Each row also keeps apart the tokens of the calls that crossed their
+model's long-prompt tier: `usage_turns.long_prompt` marks such a call when it
+is written (one `usage_turns` row is one call for a Claude Code session; a chat
+turn or a Codex turn can be several calls and is never marked), so the tier
+lands on those calls only and the rest of the row prices at the
+normal rate (see *Pricing invariant*). A row on the summary basis prices at the
+normal rate. Each row also counts the prompts its turns answer:
+`usage_turns.prompts` is the number of typed prompts (the rule of the
+summary's `user_messages`) since the session's previous turn, set when an
+uploaded transcript or a telemetry projection writes the turn, so a prompt
+counts on the day of the turn that answers it, seconds later in practice. A
+prompt no turn has answered yet (the last one of a session, or one interrupted
+before any reply) is not counted until a turn answers it; a live projection
+carries it across its checkpoint. Chat turns and turns written before
+`0428_usage_turn_prompts` carry no count (`NULL`), a rollup row with such a
+turn has a `NULL` count, and a session with one counts its summary's
+`user_messages` on its start day when it started in the period, as before.
+The Activity strip, its daily chart and the leaderboard, and the Adoption
+KPIs, user table, drill-down and both 30-day trends take prompts from this
+read; sessions without a `user_id` keep their start-day prompts there.
+Sessions, hours and tokens in the Adoption trends, sessions and hours
+elsewhere on Adoption, the digest and the `/home` status frame still count by
+session start. `USAGE_PROCESSOR_VERSION` 16
+re-reads every uploaded session once after the upgrade and fills the counts
+in; a telemetry session gets them on its next projection, or every one at once
+with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`.
+A session file that has turns but
 no rollup rows is read from `usage_turns` directly, with the same result, so
 the numbers never depend on how far the rollup has been filled. Migrations
-`0393_usage_turn_days` and `0409_usage_turn_days_model` fill it during the
+`0393_usage_turn_days`, `0409_usage_turn_days_model` and
+`0418_usage_turn_days_long_prompt` fill it during the
 upgrade when `usage_turns` has at most 5,000,000 rows; above that it logs a warning, and
 `python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
 safe to re-run while sessions are processed). A turn without a model is
@@ -388,6 +413,19 @@ agent `token_budget_monthly` and the chat quota/daily cap) share one
 definition of a chargeable token, stated by `budget_tokens()`: input + output +
 cache writes, with cache reads excluded. The ledger row is priced with the same
 table when it is written (`src/observability/llm_record.py`).
+
+**Long-prompt tiers apply per call.** A model with a long-prompt tier (today
+`claude-haiku-5-5`: above 100,000 prompt tokens, cache reads and writes
+included, every token of that call costs 5x) is priced that way only for the
+single call that crossed it. `call_cost_usd` prices one call and picks the tier
+from that call's prompt; `aggregate_cost_usd` prices a sum of calls at the
+normal rate, except the part its caller names as tokens of calls that crossed
+(`long_prompt_*_tokens`). Where per-call usage exists it is priced per call: the
+`llm_calls` ledger, a Claude Code transcript's turn costs, and the Activity,
+Tokens and Adoption costs read from `usage_turn_days` (see *Turns per day*).
+A figure with no per-call data behind it (a chat or Codex turn, which is one or
+more calls; a session summary; this readout's per-session rows) prices at the
+normal tier, so a single call above the threshold inside it is underpriced.
 
 **Self-service, for the caller's own conversation.** A user who wants to
 gauge whether their own ongoing/long-term use is worth its cost is not an
@@ -713,7 +751,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`, `wallet`),
+`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -1285,6 +1323,39 @@ Prompt/completion TEXT export is a separate decision — see *Content policy*
 below. It is governed by `observability.content_export` in `instance.yaml`,
 never by an environment variable; the old `AGNES_OTEL_CAPTURE_CONTENT`
 switch is no longer read.
+
+**Workflow spans.** With the `agent_workflows` switch on, the same export
+carries two more span names, both created when the work reaches a terminal
+state and backdated to the database times (`started_at` to `finished_at`;
+a run that never started, such as one cancelled while queued, is a
+zero-length span at its finish time):
+
+- `workflow.run` for a run in `succeeded`, `failed`, `rejected` or
+  `cancelled`; `workflow.step` for a step that finished (a step closed by a
+  cancel included).
+- Attributes, a strict allowlist: `agnes.kind`, `agnes.workflow.artifact_id`,
+  `.version`, `.run_id`, `.root_run_id`, `.parent_run_id`, `.depth`,
+  `.trigger_kind`, `.mode`, `.state`, `.duration_ms` (`.parent_run_id` and
+  `.depth` are structural ids, never content), and for a step also
+  `.step_path` and `.attempts`. Never a goal, label, error, output,
+  destination, approval reason, name or email. The status is ERROR for
+  `failed` and `rejected`, with no description.
+- `duration_ms` is elapsed wall time, so a wait for an approval or a person
+  counts. A nested workflow's run is its own span; `.parent_run_id` and
+  `.root_run_id` join them. A step that only holds other steps (`do`,
+  `fork`, `switch`, a nested workflow) records no start of its own, so its
+  span is zero-length at its finish; the steps inside it carry the timing.
+- A step that ran an agent carries a link (not a parent) to the agent
+  session's first model-call span, read from `llm_calls`, not to the turn
+  span (the turn's ids are not stored); without a recorded span there is no
+  link.
+- Spans are emitted after the state change has committed and are best
+  effort: an exporter or collector failure is logged and swallowed and never
+  fails or retries the run, and nothing is emitted while the
+  `agent_workflows` switch is off (a cancellation finalised then exports
+  nothing). A crash between the commit and the emit loses
+  that span; nothing replays it. Nothing is read or emitted while no
+  collector is configured.
 
 **A change needs no restart.** Every process that carries the OpenTelemetry
 SDK (the app, the scheduler, a collector — they share one logging entrypoint)

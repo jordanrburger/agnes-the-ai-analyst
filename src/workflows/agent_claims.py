@@ -26,7 +26,9 @@ CLAIM_EPOCH = "workflow_step_authority_changed"
 CLAIM_SCOPE = "workflow_step_scope_forbidden"
 CLAIM_SWITCH = "workflow_step_switched_off"
 CLAIM_ACTIVATION = "workflow_step_activation_inactive"
+CLAIM_RETIRING = "workflow_step_round_retired"
 CLAIM_RESTRICTED = "workflow_step_restricted"
+CLAIM_LOAN = "workflow_step_loan_ended"
 
 
 _UNSET: Any = object()
@@ -72,6 +74,7 @@ class StepClaim:
     agent_digest: str | None = None
     tool_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
     tool_forbidden: dict[str, list[str]] = field(default_factory=dict)
+    loan: dict[str, Any] | None = None
 
     def to_context(self) -> dict[str, Any]:
         return {
@@ -93,6 +96,7 @@ class StepClaim:
                 "agent_digest": self.agent_digest,
                 "tool_constraints": self.tool_constraints,
                 "tool_forbidden": self.tool_forbidden,
+                "loan": self.loan,
             },
         }
 
@@ -136,9 +140,45 @@ class StepClaim:
                 agent_digest=body.get("agent_digest") if isinstance(body.get("agent_digest"), str) else None,
                 tool_constraints=constraints,
                 tool_forbidden={str(k): [str(x) for x in v] for k, v in forbidden.items()},
+                loan=body.get("loan") if isinstance(body.get("loan"), dict) else None,
             )
         except (KeyError, TypeError, ValueError):
             return None
+
+
+class ManagedSessionRefused(Exception):
+    pass
+
+
+def assert_managed_session_allowed(agent_id: Any, context: Any) -> None:
+    from src.agents_managed import is_managed
+
+    if not is_managed(agent_id):
+        return
+    claim = StepClaim.from_context(context)
+    if claim is None or claim.agent_id != agent_id:
+        raise ManagedSessionRefused("a managed copy of an agent runs only inside the workflow step it was made for")
+
+
+def assert_session_may_use_agent(session: Any) -> None:
+    if session is None:
+        return
+    assert_managed_session_allowed(getattr(session, "agent_id", None), getattr(session, "profile_context", None))
+
+
+def managed_session_refusal(session: Any) -> str | None:
+    if session is None or not is_workflow_step_session(session):
+        return CLAIM_INVALID
+    try:
+        assert_session_may_use_agent(session)
+        claim = claim_from_session(session)
+    except ManagedSessionRefused:
+        return CLAIM_INVALID
+    except StepClaimRevoked as exc:
+        return exc.code
+    if claim is None:
+        return CLAIM_INVALID
+    return live_refusal(claim)
 
 
 def claim_from_session(session: Any) -> StepClaim | None:
@@ -221,15 +261,30 @@ def live_refusal(
         return CLAIM_EPOCH
     if state["activation_inactive"]:
         return CLAIM_ACTIVATION
+    if state.get("retiring"):
+        return CLAIM_RETIRING
     if state["step_state"] != "running" or state["step_finished"] is not None:
         return CLAIM_ENDED
     if state["open_attempt"] is None or int(state["open_attempt"]) != claim.attempt:
         return CLAIM_ENDED
+    if claim.loan:
+        try:
+            from src.workflows.shared_agents import borrow_problem
+
+            if borrow_problem(claim.loan):
+                return CLAIM_LOAN
+        except Exception:
+            logger.warning("workflow step claim of run %s: the loan could not be read", claim.run_id, exc_info=True)
+            return CLAIM_UNAVAILABLE
     return None
 
 
 def ticket_refusal(row: dict[str, Any]) -> str | None:
     session = ticket_session(row)
+    try:
+        assert_session_may_use_agent(session)
+    except ManagedSessionRefused:
+        return CLAIM_INVALID
     if session is None or not is_workflow_step_session(session):
         return None
     try:

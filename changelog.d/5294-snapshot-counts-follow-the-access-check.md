@@ -1,0 +1,2 @@
+### Fixed
+- The SharePoint access status counts each membership snapshot once, the way the document access check judges it. A snapshot whose Entra account state is unknown is shown as `state_unknown` and one that no sign-in identity of the person matches as `no_identity`, instead of both being counted as `complete`. `complete` now means a person the check lets read, and `stale` and `disabled` no longer overlap with it.

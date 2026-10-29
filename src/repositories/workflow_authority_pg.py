@@ -306,10 +306,13 @@ class WorkflowAuthorityPgRepository:
         roots = list(
             conn.execute(
                 sa.text(
-                    "SELECT DISTINCT a.root_run_id FROM workflow_approvals a "
+                    "SELECT root_run_id FROM (SELECT a.root_run_id FROM workflow_approvals a "
                     "JOIN workflow_invocations i ON i.id = a.invocation_id "
                     "JOIN workflow_runs r ON r.id = i.run_id "
-                    "WHERE r.artifact_id = :id AND a.state IN ('pending', 'approved') ORDER BY a.root_run_id"
+                    "WHERE r.artifact_id = :id AND a.state IN ('pending', 'approved') "
+                    "UNION SELECT t.root_run_id FROM workflow_human_tasks t "
+                    "JOIN workflow_runs tr ON tr.id = t.run_id "
+                    "WHERE tr.artifact_id = :id AND t.state = 'open') AS locked ORDER BY root_run_id"
                 ),
                 {"id": artifact_id},
             )
@@ -328,6 +331,20 @@ class WorkflowAuthorityPgRepository:
                     "UPDATE workflow_approvals SET state = 'cancelled' WHERE state IN ('pending', 'approved') "
                     "AND root_run_id = :root AND invocation_id IN (SELECT i.id FROM workflow_invocations i "
                     "JOIN workflow_runs r ON r.id = i.run_id WHERE r.artifact_id = :id)"
+                ),
+                {"root": root, "id": artifact_id},
+            )
+            total += int(result.rowcount or 0)
+        return total
+
+    def void_open_tasks_in(self, conn: Connection, artifact_id: str, roots: list[str]) -> int:
+        total = 0
+        for root in roots:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE workflow_human_tasks SET state = 'cancelled' WHERE state = 'open' "
+                    "AND root_run_id = :root AND run_id IN (SELECT r.id FROM workflow_runs r "
+                    "WHERE r.artifact_id = :id)"
                 ),
                 {"root": root, "id": artifact_id},
             )

@@ -784,7 +784,7 @@ def ingest_status(
 ):
     """Show the state of session telemetry ingest.
 
-    Show session telemetry ingest: last batch, counts, unassigned and claimed sessions, identities.
+    Show session telemetry ingest: last batch, counts, unassigned and claimed sessions, identities, the inbox of batches stored but not yet processed.
     """
     resp = api_get("/api/admin/telemetry/ingest")
     _identity_error(resp, "telemetry ingest-status")
@@ -798,6 +798,17 @@ def ingest_status(
         f"unassigned {data['unassigned_sessions']}, claimed {data['claimed_sessions']}"
     )
     typer.echo(f"identities: {data['identities']['total']} ({data['identities']['unassigned']} unassigned)")
+    inbox = data.get("inbox")
+    if inbox is not None:
+        typer.echo(f"store-first ingest: {'on' if data.get('store_first') else 'off'}")
+        oldest = inbox.get("oldest_pending_age_seconds")
+        waiting = f", oldest waiting {oldest:.0f} s" if oldest is not None else ""
+        typer.echo(f"telemetry inbox: {inbox['pending_rows']} pending ({inbox['pending_bytes']} bytes){waiting}")
+        failed = inbox.get("failed") or {}
+        if failed:
+            typer.echo(
+                "telemetry inbox failed: " + ", ".join(f"{reason} {count}" for reason, count in sorted(failed.items()))
+            )
 
 
 @app.command("required", rich_help_panel=_SECTION_SESSIONS)

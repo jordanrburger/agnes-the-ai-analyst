@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.services import usage_stats
+from src.llm_pricing import aggregate_cost_usd
 
 SINCE = datetime.now(UTC) - timedelta(days=30)
 CHEAP = "claude-haiku-4-5"
@@ -10,7 +11,7 @@ DEAR = "claude-sonnet-5"
 TIERED = "claude-haiku-5-5"
 
 
-def _group(user_id, session, day, model, input_tokens, basis="turn"):
+def _group(user_id, session, day, model, input_tokens, basis="turn", long_input=0):
     return {
         "user_id": user_id,
         "session": session,
@@ -22,11 +23,8 @@ def _group(user_id, session, day, model, input_tokens, basis="turn"):
         "output": 0,
         "cache_read": 0,
         "cache_creation": 0,
+        "long_prompt": {"input": long_input, "output": 0, "cache_read": 0, "cache_creation": 0},
     }
-
-
-def _tokens(input_tokens):
-    return {"input": input_tokens, "output": 0, "cache_read": 0, "cache_creation": 0}
 
 
 def _serve(monkeypatch, rows):
@@ -37,17 +35,20 @@ def _serve(monkeypatch, rows):
     monkeypatch.setattr(usage_stats, "usage_repo", lambda: _Usage())
 
 
-def test_each_session_day_and_model_is_priced_on_its_own(monkeypatch):
-    assert usage_stats.price(TIERED, _tokens(150_000)) > 2 * usage_stats.price(TIERED, _tokens(75_000))
+def test_only_the_calls_that_crossed_the_long_prompt_tier_are_priced_at_it(monkeypatch):
     _serve(
         monkeypatch,
         [
-            _group("u1", "s1", "2026-10-01", TIERED, 75_000),
-            _group("u1", "s1", "2026-10-02", TIERED, 75_000),
+            _group("u1", "s1", "2026-10-01", TIERED, 300_000, long_input=150_000),
+            _group("u1", "s1", "2026-10-02", TIERED, 120_000),
             _group("u1", "s1", "2026-10-02", DEAR, 10_000),
         ],
     )
-    want = 2 * usage_stats.price(TIERED, _tokens(75_000)) + usage_stats.price(DEAR, _tokens(10_000))
+    want = (
+        aggregate_cost_usd(model=TIERED, input_tokens=150_000, long_prompt_input_tokens=150_000)
+        + aggregate_cost_usd(model=TIERED, input_tokens=270_000)
+        + aggregate_cost_usd(model=DEAR, input_tokens=10_000)
+    )
 
     assert usage_stats.usage_by_user(["u1"], SINCE)["u1"]["cost_usd"] == pytest.approx(want)
     assert usage_stats.cost_usd_for_user("u1", 30) == pytest.approx(want)

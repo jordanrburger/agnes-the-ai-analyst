@@ -8,6 +8,8 @@ Mirrors ``src/repositories/agents.py`` (the DuckDB impl) on the
 
 from __future__ import annotations
 
+from src.agents_managed import assert_unmanaged, hidden
+
 import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -31,6 +33,7 @@ _UPDATABLE = frozenset(
         "memory_mode",
         "memory_write_mode",
         "graph_mode",
+        "runtime",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -71,6 +74,7 @@ class AgentsPgRepository:
         memory_write_mode: str = "propose",
         is_default: bool = False,
         graph_mode: str = "all",
+        runtime: str = "sandbox",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -91,13 +95,13 @@ class AgentsPgRepository:
                     INSERT INTO agents
                       (id, owner_user_id, name, slug, description, system_prompt, model,
                        token_budget_monthly, plugins_mode, connections_mode, tables_mode,
-                       memory_mode, memory_write_mode, is_default, graph_mode,
+                       memory_mode, memory_write_mode, is_default, graph_mode, runtime,
                        role, tone, greeting, knowledge, plugins, surfaces, status,
                        created_at, updated_at)
                     VALUES
                       (:id, :owner_user_id, :name, :slug, :description, :system_prompt, :model,
                        :token_budget_monthly, :plugins_mode, :connections_mode, :tables_mode,
-                       :memory_mode, :memory_write_mode, :is_default, :graph_mode,
+                       :memory_mode, :memory_write_mode, :is_default, :graph_mode, :runtime,
                        COALESCE(:role, ''), COALESCE(:tone, 'concise'), COALESCE(:greeting, ''),
                        COALESCE(:knowledge, '[]'), COALESCE(:plugins, '[]'), COALESCE(:surfaces, '{}'),
                        COALESCE(:status, 'draft'), :created_at, :updated_at)
@@ -119,6 +123,7 @@ class AgentsPgRepository:
                     "memory_write_mode": memory_write_mode,
                     "is_default": is_default,
                     "graph_mode": graph_mode,
+                    "runtime": runtime,
                     "role": role,
                     "tone": tone,
                     "greeting": greeting,
@@ -133,21 +138,25 @@ class AgentsPgRepository:
             recorded = record_revision_on(conn, id, None, system_prompt, revision)
         audit_revision(recorded)
 
-    def get_by_id(self, agent_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_id(self, agent_id: str, *, include_managed: bool = False) -> Optional[Dict[str, Any]]:
         """Includes soft-deleted rows so slug tombstoning is inspectable."""
+        if hidden(agent_id, include_managed):
+            return None
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
         return dict(row) if row else None
 
-    def get_by_ids(self, agent_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    def get_by_ids(self, agent_ids: List[str], *, include_managed: bool = False) -> Dict[str, Dict[str, Any]]:
         ids = sorted(set(agent_ids))
         if not ids:
             return {}
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT * FROM agents WHERE id = ANY(:ids)"), {"ids": ids}).mappings().all()
-        return {r["id"]: dict(r) for r in rows}
+        return {r["id"]: dict(r) for r in rows if not hidden(r["id"], include_managed)}
 
-    def get_by_slug(self, owner_user_id: str, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    def get_by_slug(
+        self, owner_user_id: str, slug: str, *, include_deleted: bool = False, include_managed: bool = False
+    ) -> Optional[Dict[str, Any]]:
         # include_deleted spans soft-deleted rows because the (owner_user_id,
         # slug) UNIQUE constraint does too — the builder's slug picker must see
         # tombstones or a create-delete-create reuses a slug and hits the
@@ -162,17 +171,21 @@ class AgentsPgRepository:
                 .mappings()
                 .first()
             )
+        if row and hidden(row["id"], include_managed):
+            return None
         return dict(row) if row else None
 
-    def get_runnable_by_slug(self, user_id: str, slug: str) -> Optional[Dict[str, Any]]:
+    def get_runnable_by_slug(
+        self, user_id: str, slug: str, *, include_managed: bool = False
+    ) -> Optional[Dict[str, Any]]:
         """PG mirror of ``AgentsRepository.get_runnable_by_slug`` — see that
         docstring for the slug-vs-id resolution rule and why the Admin
         god-mode short-circuit is deliberately not applied here."""
-        owned = self.get_by_slug(user_id, slug)
+        owned = self.get_by_slug(user_id, slug, include_managed=include_managed)
         if owned is not None:
             return owned
 
-        agent = self.get_by_id(slug)
+        agent = self.get_by_id(slug, include_managed=include_managed)
         if agent is None or agent.get("deleted_at") is not None:
             return None
         if agent["owner_user_id"] == user_id:
@@ -188,7 +201,7 @@ class AgentsPgRepository:
             return agent
         return None
 
-    def list_for_user(self, owner_user_id: str) -> List[Dict[str, Any]]:
+    def list_for_user(self, owner_user_id: str, *, include_managed: bool = False) -> List[Dict[str, Any]]:
         """Every agent this user owns — EXCEPT scratch rows.
 
         A `status='scratch'` agent is not an agent anyone made; it is the
@@ -218,9 +231,9 @@ class AgentsPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        return [dict(r) for r in rows if not hidden(r["id"], include_managed)]
 
-    def list(self, *, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def list(self, *, limit: Optional[int] = None, include_managed: bool = False) -> List[Dict[str, Any]]:
         """All live (non-soft-deleted) agents across owners, ordered by name.
 
         Used by the ``/admin/access`` AGENT grant projection (see
@@ -234,9 +247,9 @@ class AgentsPgRepository:
             params["limit"] = limit
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
-        return [dict(r) for r in rows]
+        return [dict(r) for r in rows if not hidden(r["id"], include_managed)]
 
-    def list_for_admin(self) -> List[Dict[str, Any]]:
+    def list_for_admin(self, *, include_managed: bool = False) -> List[Dict[str, Any]]:
         """Every live agent on the instance, across owners — the admin inventory
         behind ``/admin/agents``. Same two exclusions as the DuckDB sibling:
         soft-deleted rows and ``status='scratch'`` preview identities.
@@ -254,9 +267,10 @@ class AgentsPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        return [dict(r) for r in rows if not hidden(r["id"], include_managed)]
 
     def update(self, agent_id: str, *, revision: Optional[RevisionMeta] = None, **fields: Any) -> Optional[Dict[str, Any]]:
+        assert_unmanaged(agent_id)
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
@@ -285,6 +299,7 @@ class AgentsPgRepository:
         return recorded
 
     def transfer_owner(self, agent_id: str, *, from_user_id: str, to_user_id: str, slug: str) -> bool:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             moved = conn.execute(
                 sa.text(
@@ -318,6 +333,7 @@ class AgentsPgRepository:
         return True
 
     def soft_delete(self, agent_id: str) -> None:
+        assert_unmanaged(agent_id)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE agents SET deleted_at = :deleted_at WHERE id = :id"),
@@ -440,6 +456,7 @@ class AgentsPgRepository:
         items: List[Tuple[str, str]],
         granted_by: Optional[str] = None,
     ) -> None:
+        assert_unmanaged(agent_id)
         """Replace the whole scope set for ``agent_id``.
 
         ``granted_by`` is the writer's user id, recorded on every row this

@@ -64,9 +64,11 @@ _ARTEFACT_TYPE_FACETS: dict[str, tuple[str, str]] = {
     "tsv": ("spreadsheet", "Spreadsheet"),
     "xls": ("spreadsheet", "Spreadsheet"),
     "xlsx": ("spreadsheet", "Spreadsheet"),
+    "xlsm": ("spreadsheet", "Spreadsheet"),
     "ods": ("spreadsheet", "Spreadsheet"),
     "ppt": ("presentation", "Presentation"),
     "pptx": ("presentation", "Presentation"),
+    "vsdx": ("document", "Document"),
     "png": ("image", "Image"),
     "jpg": ("image", "Image"),
     "jpeg": ("image", "Image"),
@@ -318,7 +320,11 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
     tools = source["tools"]
     per_user = source["scope"] == "per_user"
     allowed = sum(1 for tool in tools if tool["allowed"])
+    for_agents = sum(1 for tool in tools if tool["allowed"] and tool["agents_allowed"])
     count = f"{allowed} tool{'' if allowed == 1 else 's'}"
+    if for_agents < allowed:
+        count = f"{count} · {for_agents} for agents you create"
+    refusals = {tool.get("agents_refusal") for tool in tools if tool["allowed"]}
     status_label = _CONNECTION_STATE_LABELS.get(state or "", "") if per_user else ""
     created = source.get("created_at")
     row = _library_row_base(
@@ -344,9 +350,15 @@ def _mcp_source_row(source: dict, state: str | None) -> dict:
         owner_key="workspace",
     )
     row["stack_state"] = "in_stack"
-    row["stack_pill"] = _AGENT_HAS
+    row["stack_pill"] = (
+        _AGENT_HAS
+        if for_agents
+        else vocabulary.NOT_GRANTED
+        if "no_grant" in refusals
+        else vocabulary.WRITES_NOT_ALLOWED
+    )
     row["stack_locked"] = True
-    row["stack_title"] = _GRANTED_STACK_TOOLTIP
+    row["stack_title"] = _GRANTED_STACK_TOOLTIP if for_agents == allowed else vocabulary.NOT_GRANTED_TOOLTIP
     row["trust_level"] = "org"
     row["connection"] = {
         "scope": source["scope"],
@@ -1593,7 +1605,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # (`src/collection_sources.py`, TEAG-21). Fails empty on its own.
     from src.collection_sources import collection_sources
 
-    _col_sources = collection_sources()
+    _col_sources = collection_sources(_facts_scope)
     # What each collection is ABOUT — the values its entity facets slice on.
     # Two bounded batch calls beside the counts above (round 3 of the
     # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`

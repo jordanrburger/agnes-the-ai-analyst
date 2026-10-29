@@ -49,6 +49,13 @@ member_access_app = typer.Typer(
     )
 )
 source_app.add_typer(member_access_app, name="member-access", rich_help_panel=_SECTION_ACCESS)
+instructions_app = typer.Typer(
+    help=(
+        "Review the instructions a source's server sends, and approve them for the model.\n\n"
+        "Nothing a source sends reaches the model until an admin approves that exact text."
+    )
+)
+source_app.add_typer(instructions_app, name="instructions", rich_help_panel=_SECTION_ACCESS)
 
 
 _console = Console()
@@ -608,6 +615,71 @@ def member_access_clear(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Member access cleared for {name_or_id}; existing grants were kept")
+
+
+def _print_instructions(view: dict) -> None:
+    if not view.get("received"):
+        typer.echo("This source has not sent instructions since the feature was turned on; run `test` to connect.")
+        return
+    text = view.get("received_text") or ""
+    if not text:
+        typer.echo(f"The source sends no instructions (last connection {view.get('received_at')}).")
+    else:
+        size = f"{view.get('received_chars')} characters"
+        if view.get("truncated"):
+            size += f", kept the first {view.get('limit_chars')}"
+        typer.echo(f"Received {view.get('received_at')} ({size}), sha {view.get('received_sha')}:")
+        typer.echo(text)
+    if view.get("approved_is_current"):
+        typer.echo(f"Approved by {view.get('approved_by')} at {view.get('approved_at')}; delivered to the model.")
+    elif view.get("approved"):
+        typer.echo(
+            f"An earlier text approved by {view.get('approved_by')} at {view.get('approved_at')} is still delivered; "
+            "the text above is new and waits for approval."
+        )
+    else:
+        typer.echo("Not approved; the model does not receive it.")
+
+
+@instructions_app.command("show")
+def instructions_show(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
+):
+    """Show the instructions the source sent and whether the model receives them."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_get(f"/api/admin/mcp-sources/{src_id}/instructions")
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    _print_instructions(resp.json())
+
+
+@instructions_app.command("approve")
+def instructions_approve(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+    sha: str = typer.Option(..., "--sha", help="The received sha that `show` printed, naming the text you reviewed"),
+):
+    """Approve the text the source sent, so the model receives it."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_put(f"/api/admin/mcp-sources/{src_id}/instructions", json={"received_sha": sha})
+    if resp.status_code != 200:
+        _fail(resp)
+    _print_instructions(resp.json())
+
+
+@instructions_app.command("revoke")
+def instructions_revoke(
+    name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
+):
+    """Stop delivering the source's instructions to the model."""
+    src_id = _resolve_source_id(name_or_id)
+    resp = api_delete(f"/api/admin/mcp-sources/{src_id}/instructions")
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo(f"The model no longer receives instructions from {name_or_id}")
 
 
 @tool_app.command("grant")

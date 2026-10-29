@@ -180,6 +180,35 @@ def _scripted(problem: bool = True, **kwargs) -> Scripted:
     return Scripted(outputs={"read": READ_OUT, "assess": {"problem": problem}}, **kwargs)
 
 
+def test_the_run_list_names_the_version_each_run_ran_and_filters_by_it(svc):
+    from src.workflows.engine import runs as engine_runs
+
+    saved, first = _save(svc, BASIC)
+    older = _root(first)
+    later_on_first = _root(first, trigger_key="again")
+    raw = parse_definition_text(BASIC)
+    raw["goal"] = "a second version"
+    second_version = workflows.add_version(
+        actor={"id": OWNER},
+        artifact_id=saved["artifact_id"],
+        raw=raw,
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+    second = _activate(
+        {"artifact_id": saved["artifact_id"]},
+        version=second_version["version_number"],
+        expect_current=first["id"],
+    )
+    newer = _root(second)
+    listed = engine_runs.list_runs(artifact_id=saved["artifact_id"])
+    assert {r["id"]: r["definition_version"] for r in listed} == {older: 1, newer: 2, later_on_first: 1}
+    ones = engine_runs.list_runs(artifact_id=saved["artifact_id"], definition_version=1, limit=1)
+    assert [r["id"] for r in ones] == [later_on_first]
+    assert engine_runs.list_runs(artifact_id=saved["artifact_id"], definition_version=7) == []
+
+
 def test_a_run_walks_the_definition_and_sends_once(svc):
     _, activation = _save(svc, BASIC)
     root = _root(activation)
@@ -458,6 +487,12 @@ def test_cancel_stops_the_whole_tree_even_when_an_executor_cannot_cancel(svc):
     result = _tick(root, waiting)
     assert result.done and result.state == "cancelled" and _state(root) == "cancelled"
     assert _steps(root)["assess"]["state"] == "failed" and _steps(root)["assess"]["decision"]["cancelled"]
+    from src.workflows.engine import runs as engine_runs
+
+    console = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)["console"]
+    finished = [a for a in console["activity"] if a["kind"] == "step_finished" and a["step_path"] == "assess"]
+    assert [a["state"] for a in finished] == ["cancelled"]
+    assert console["progress"]["counts"].get("failed") is None
 
 
 def test_a_cancel_that_wins_the_lock_stops_the_claim(svc, pg_engine):
@@ -1333,6 +1368,107 @@ def test_a_dedupe_step_reports_new_and_unchanged_keys_only(svc):
     assert _steps(second)["seen"]["output"] == {"keys": ["c1"], "new": [], "unchanged": ["c1"]}
 
 
+def test_a_replay_sees_events_as_new_after_a_live_run_saw_them_and_a_revoked_initiator_stops_it(svc):
+    from src.workflows import service as workflow_service
+
+    definition = BASIC.replace(
+        "  - route:",
+        "  - seen: {by: $assess.output.ids, scope: workflow}\n"
+        "  - seen_again: {by: $assess.output.ids, scope: workflow}\n"
+        "  - reread: {call: linear.read_comments, input: {project: $bindings.project}, "
+        "output_schema: {comments: [{id: string, text: string}]}, dedupe_by: $assess.output.ids}\n  - route:",
+    ).replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
+    saved, activation = _save(svc, definition)
+    outputs = {"read": READ_OUT, "reread": READ_OUT, "assess": {"problem": False, "ids": ["c1"]}}
+    live = _root(activation)
+    assert _drive(live, Scripted(outputs=outputs)).state == "succeeded"
+    again = _root(activation)
+    assert _drive(again, Scripted(outputs=outputs)).state == "succeeded"
+    assert _steps(again)["reread"]["decision"]["deduped"]
+
+    replay, _ = workflow_service.start_replay_test_run(
+        user={"id": OWNER},
+        activation_id=activation["id"],
+        source_run_id=live,
+        trigger_key="replay:live:1",
+        budget_cap_usd=None,
+        expected_activation_id=activation["id"],
+    )
+    replay_script = Scripted(outputs=outputs)
+    assert _drive(replay["id"], replay_script).state == "succeeded"
+    steps = _steps(replay["id"])
+    assert steps["seen"]["output"] == {"keys": ["c1"], "new": ["c1"], "unchanged": []}
+    assert steps["seen_again"]["output"] == {"keys": ["c1"], "new": [], "unchanged": ["c1"]}
+    assert not steps["reread"]["decision"].get("deduped")
+    assert "reread" in [name for name, _ in replay_script.delivered]
+
+    from src.workflows.engine.coordinator import rerun_key
+
+    seeded, _ = workflow_service.start_seeded_test_run(
+        user={"id": OWNER},
+        activation_id=activation["id"],
+        seed_run_id=replay["id"],
+        trigger_key=rerun_key("seen_again", "one"),
+    )
+    assert _drive(seeded["id"], Scripted(outputs=outputs)).state == "succeeded"
+    assert _steps(seeded["id"])["seen_again"]["output"] == {"keys": ["c1"], "new": [], "unchanged": ["c1"]}
+
+    co = Coordinator(fence=_fence(), executors=scripted_registry(Scripted(), None), switch=lambda: True)
+    detached = {
+        "seeded_from_run_id": None,
+        "replayed_from_run_id": None,
+        "trigger_kind": "replay",
+        "initiator_user_id": OTHER,
+        "artifact_id": saved["artifact_id"],
+    }
+    assert co.access_problem(detached) is not None
+    assert co.access_problem({**detached, "trigger_kind": "manual"}) is None
+
+
+def test_a_nested_workflow_in_a_replay_has_its_own_event_ledger_and_the_replayed_event_time(svc):
+    from src.repositories import workflows_repo
+    from src.workflows import service as workflow_service
+
+    child_text = """
+workflow: child-ledger
+goal: "g"
+trigger: {manual: true}
+do:
+  - cseen: {by: $run.input.ids, scope: workflow}
+  - cstart: {by: $run.started_at, scope: workflow}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-ledger
+goal: "g"
+trigger: {{manual: true}}
+do:
+  - pseen: {{by: $run.input.ids, scope: workflow}}
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}", input: {{ids: ["T-1"]}}}}
+"""
+    _, activation = _save(svc, parent_text)
+    source = _root(activation)
+    with workflows_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO workflow_run_inputs (run_id, input) VALUES (:id, CAST(:v AS jsonb))"),
+            {"id": source, "v": '{"ids": ["T-1"]}'},
+        )
+    replay, _ = workflow_service.start_replay_test_run(
+        user={"id": OWNER},
+        activation_id=activation["id"],
+        source_run_id=source,
+        trigger_key="replay:nested:1",
+        budget_cap_usd=None,
+        expected_activation_id=activation["id"],
+    )
+    assert _drive(replay["id"], Scripted()).state == "succeeded"
+    steps = _steps(replay["id"])
+    assert steps["pseen"]["output"]["new"] == ["T-1"]
+    assert steps["cseen"]["output"] == {"keys": ["T-1"], "new": ["T-1"], "unchanged": []}
+    assert steps["cstart"]["output"]["keys"] == [replay["replay_context"]["started_at"]]
+
+
 def test_a_retained_output_never_crosses_to_a_later_attempt(svc):
     from src.repositories import workflow_dispatch_repo, workflow_engine_repo
 
@@ -1394,3 +1530,362 @@ def test_a_former_owner_of_a_scheduled_run_is_not_the_initiator(svc, monkeypatch
     monkeypatch.setattr(engine_runs, "_level", lambda user, artifact_id: "read")
     with pytest.raises(engine_runs.RunRefused):
         engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=run["id"])
+
+
+def test_the_run_console_records_milestones_and_accounts_the_budget_once(svc):
+    from decimal import Decimal
+
+    from src.repositories import workflow_budget_repo
+    from src.workflows.engine import runs as engine_runs
+
+    saved, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted(steps={"assess": [StepFailed("model error", retryable=True)]})
+    assert _drive(root, scripted).state == "succeeded"
+    budget = workflow_budget_repo()
+    ids = [
+        budget.reserve(root_run_id=root, run_id=root, invocation_id=None, kind="step", bound_usd=Decimal(bound))
+        for bound in ("1", "2", "3", "4")
+    ]
+    assert budget.settle(ids[0], Decimal("0.5"))
+    assert budget.mark_unknown(ids[1])
+    assert budget.release(ids[3])
+    from src.repositories import workflow_runs_repo
+
+    parent = workflow_runs_repo().get(root)
+    child, _ = workflow_runs_repo().create_child_run(
+        parent_run_id=root, parent_invocation_key="c1", activation_id=parent["activation_id"]
+    )
+    child_row = budget.reserve(
+        root_run_id=root, run_id=child["id"], invocation_id=None, kind="child", bound_usd=Decimal(1)
+    )
+    assert budget.settle(child_row, Decimal(1))
+    detail = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)
+    console = detail["console"]
+    assert console["budget"] == {
+        "accounted_usd": "6.5",
+        "settled_usd": "1.5",
+        "reserved_usd": "5",
+        "includes_reserved": True,
+    }
+    activity = console["activity"]
+    assess_started = [a for a in activity if a["kind"] == "step_started" and a["step_path"] == "assess"]
+    assess_finished = [a for a in activity if a["kind"] == "step_finished" and a["step_path"] == "assess"]
+    assert len(assess_started) == 1 and len(assess_finished) == 1 and assess_finished[0]["attempts"] == 2
+    assert all("branch" in a for a in activity)
+    assert {"run_created", "run_started", "run_finished"} <= {a["kind"] for a in activity}
+    assert console["activity_truncated"] is False
+    assert console["progress"]["finished"] >= 1 and console["progress"]["current"] == []
+    listed = engine_runs.list_runs(artifact_id=saved["artifact_id"])
+    assert len(listed) == 1 and listed[0]["budget"]["accounted_usd"] == "6.5"
+
+
+def test_the_run_console_draws_the_pinned_version_and_adds_nothing_for_a_stranger(svc):
+    from src.workflows.engine import runs as engine_runs
+
+    saved, activation = _save(svc, BASIC)
+    root = _root(activation)
+    changed = BASIC.replace("Every problem reaches the channel once", "A different goal")
+    workflows.add_version(
+        actor={"id": OWNER, "level": "manage"},
+        artifact_id=saved["artifact_id"],
+        raw=parse_definition_text(changed),
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+    _activate(saved, version=2, expect_current=activation["id"])
+    console = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)["console"]
+    assert console["definition_version"] == 1
+    assert console["definition"]["goal"] == "Every problem reaches the channel once"
+    with pytest.raises(engine_runs.RunRefused):
+        engine_runs.inspect_run(user={"id": OTHER}, caller_user_id=OTHER, run_id=root)
+
+
+def test_the_next_scheduled_opportunity_follows_the_activation_and_says_why_it_waits(svc):
+    from src.repositories import workflows_repo
+    from src.workflows.engine import console, jobs
+
+    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'every 1h'}")
+    saved, activation = _save(svc, definition)
+    start = activation["activated_at"]
+    assert console.next_schedule(saved["artifact_id"], start + timedelta(minutes=30)) == {
+        "status": "scheduled",
+        "next_at": start + timedelta(hours=1),
+    }
+    assert jobs.next_slot("every 1h", start, start + timedelta(hours=1, minutes=1)) == start + timedelta(hours=2)
+    assert console.next_schedule(saved["artifact_id"], start + timedelta(hours=1, minutes=1)) == {
+        "status": "due",
+        "next_at": start + timedelta(hours=1),
+    }
+    assert jobs.start_due_schedules(start + timedelta(hours=1, minutes=1)) == 1
+    assert console.next_schedule(saved["artifact_id"], start + timedelta(hours=1, minutes=2))["status"] == (
+        "previous_open"
+    )
+    leap = jobs.next_slot("cron 0 0 29 2 *", datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 3, 2, tzinfo=UTC))
+    assert leap == datetime(2028, 2, 29, tzinfo=UTC)
+    workflows_repo().pause(saved["artifact_id"], "owner_request")
+    assert console.next_schedule(saved["artifact_id"]) == {"status": "paused", "next_at": None}
+
+
+def test_approval_activity_reports_the_decision_and_not_the_later_state(svc):
+    from src.workflows.engine.console import _activity
+
+    at = datetime(2026, 10, 28, 10, 0, tzinfo=UTC)
+    approval = {
+        "run_id": "r",
+        "step_run_id": "s",
+        "state": "consumed",
+        "created_at": at,
+        "decided_at": at + timedelta(minutes=1),
+    }
+    step = {
+        "id": "s",
+        "run_id": "r",
+        "step_path": "notify",
+        "state": "succeeded",
+        "attempts": 1,
+        "started_at": None,
+        "finished_at": None,
+    }
+    refused = {**approval, "state": "denied", "decided_at": at + timedelta(minutes=2)}
+    events, truncated = _activity([], [step], [], [approval, refused], [])
+    decided = [e for e in events if e["kind"] == "approval_decided"]
+    assert [e["state"] for e in decided] == ["approved", "rejected"] and truncated is False
+
+
+def test_the_run_console_lists_a_steps_start_before_its_end_at_the_same_moment():
+    from src.workflows.engine import console
+
+    at = "2026-10-28T06:59:15.930222+00:00"
+    tree = [
+        {
+            "id": "r1",
+            "created_at": at,
+            "started_at": at,
+            "cancel_requested_at": None,
+            "finished_at": at,
+            "state": "succeeded",
+        }
+    ]
+    steps = [
+        {
+            "id": "s1",
+            "run_id": "r1",
+            "step_path": "both",
+            "branch": "",
+            "started_at": at,
+            "finished_at": at,
+            "state": "succeeded",
+            "attempts": 1,
+            "decision": None,
+        }
+    ]
+    events, _ = console._activity(tree, steps, [], [], [])
+    assert [e["kind"] for e in events] == [
+        "run_created",
+        "run_started",
+        "step_started",
+        "step_finished",
+        "run_finished",
+    ]
+    tree[0]["cancel_requested_at"] = at
+    invocations = [
+        {
+            "run_id": "r1",
+            "step_run_id": "s1",
+            "attempts": [],
+            "receipts": [{"history": [{"at": at, "to_state": "unknown"}]}],
+        }
+    ]
+    events, _ = console._activity(tree, steps, invocations, [], [])
+    kinds = [e["kind"] for e in events]
+    assert kinds.index("cancel_requested") < kinds.index("receipt_event") < kinds.index("step_finished")
+
+
+class ActionBlockedForTest(Exception):
+    pass
+
+
+ActionBlockedForTest.__name__ = "ActionBlocked"
+
+
+def test_a_planned_action_whose_switch_is_off_waits_and_resumes_when_it_is_back_on_while_an_unknown_name_fails(
+    svc, monkeypatch
+):
+    from src.workflows import contracts
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = _scripted(sends={"notify": [ActionBlockedForTest("switched off while queued")]})
+    clock = Clock()
+    first = _tick(root, scripted, clock=clock)
+    assert first.state == "blocked"
+    clock.advance_to(first.wake)
+    real = contracts.get_contract
+    monkeypatch.setattr(contracts, "get_contract", lambda name: None if name == "slack.post_message" else real(name))
+    waiting = _tick(root, scripted, clock=clock)
+    assert waiting.state == "blocked" and _state(root) != "failed"
+    clock.advance_to(waiting.wake)
+    monkeypatch.setattr(contracts, "get_contract", real)
+    assert _drive(root, scripted, clock=clock).state == "succeeded"
+
+
+def _loop_with_in_and_while(definition):
+    definition["do"][1]["each"]["for"]["while"] = "false"
+
+
+def _read_with_checks(definition):
+    definition["do"][0]["read"]["checks"] = [{"validate": "false"}]
+
+
+@pytest.mark.parametrize(
+    ("tamper", "fragment"),
+    [
+        (_read_with_checks, "does not run checks"),
+        (_loop_with_in_and_while, "both 'in' and 'while'"),
+    ],
+)
+def test_a_run_resumed_after_its_definition_became_a_refused_form_fails_before_any_write(
+    svc, monkeypatch, tamper, fragment
+):
+    import copy
+
+    from src.repositories import workflow_runs_repo
+    from src.repositories.workflow_engine_pg import WorkflowEnginePgRepository
+
+    definition = """
+workflow: legacy-demo
+goal: "g"
+trigger: {manual: true}
+bindings:
+  channel: {slack_channel: "#alerts"}
+  project: {linear_project: "Desk"}
+do:
+  - read:
+      call: linear.read_comments
+      input: {project: $bindings.project}
+      output_schema: {comments: [{id: string, text: string}]}
+  - each:
+      for:
+        in: $read.output.comments
+        max_iterations: 2
+        do:
+          - notify:
+              call: slack.post_message
+              input: {channel: $bindings.channel, text: "x"}
+              approval: person
+"""
+    _, activation = _save(svc, definition)
+    root = _root(activation)
+    gate = ScriptedGate()
+    scripted = Scripted(outputs={"read": READ_OUT, "notify": {}})
+    assert not _tick(root, scripted, gate=gate).done
+    assert [name for name, _ in scripted.delivered] == ["read"]
+    original = WorkflowEnginePgRepository.definition_for
+
+    def tampered(self, activation_id):
+        row = original(self, activation_id)
+        if row is not None:
+            row["definition"] = copy.deepcopy(row["definition"])
+            tamper(row["definition"])
+        return row
+
+    monkeypatch.setattr(WorkflowEnginePgRepository, "definition_for", tampered)
+    gate.states["notify"] = ApprovalState("ready")
+    assert _tick(root, scripted, gate=gate).state == "failed"
+    assert fragment in (workflow_runs_repo().get(root)["error"] or "")
+    assert [name for name, _ in scripted.delivered] == ["read"]
+
+
+def test_a_run_resumed_with_a_legacy_form_in_a_pinned_child_fails_before_any_write(svc, monkeypatch):
+    import copy
+
+    from src.repositories import workflow_runs_repo, workflows_repo
+
+    child_text = """
+workflow: child-legacy
+goal: "g"
+trigger: {manual: true}
+bindings:
+  channel: {slack_channel: "#alerts"}
+  project: {linear_project: "Desk"}
+do:
+  - read:
+      call: linear.read_comments
+      input: {project: $bindings.project}
+      output_schema: {comments: [{id: string, text: string}]}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-legacy
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  channel: {{slack_channel: "#alerts"}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}", output_schema: {{read: {{comments: [{{id: string, text: string}}]}}}}}}
+  - notify:
+      call: slack.post_message
+      input: {{channel: $bindings.channel, text: "x"}}
+      approval: person
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    gate = ScriptedGate()
+    scripted = Scripted(outputs={"read": READ_OUT, "notify": {}})
+    assert not _tick(root, scripted, gate=gate).done
+    assert [name for name, _ in scripted.delivered] == ["read"]
+    repo = workflows_repo()
+    original = type(repo).get_version_by_digest
+
+    def tampered(self, artifact_id, wanted):
+        row = original(self, artifact_id, wanted)
+        if row is not None and artifact_id == child["artifact_id"]:
+            row = copy.deepcopy(row)
+            row["definition"]["do"][0]["read"]["checks"] = [{"validate": "false"}]
+        return row
+
+    monkeypatch.setattr(type(repo), "get_version_by_digest", tampered)
+    gate.states["notify"] = ApprovalState("ready")
+    assert _tick(root, scripted, gate=gate).state == "failed"
+    assert "nested workflow sub" in (workflow_runs_repo().get(root)["error"] or "")
+    assert [name for name, _ in scripted.delivered] == ["read"]
+
+
+def test_a_nested_workflow_step_whose_checks_fail_fails_the_parent_step(svc):
+    child_text = """
+workflow: child-checked
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - inner: {agent: $bindings.reviewer, task: "i", output_schema: {n: int}}
+"""
+    child, _ = _save(svc, child_text)
+    from src.repositories import workflows_repo
+
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-checked
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  reviewer: {{agent: reviewer}}
+do:
+  - first: {{agent: $bindings.reviewer, task: "f", output_schema: {{ok: bool}}}}
+  - sub:
+      workflow: "{child["artifact_id"]}"
+      digest: "{digest}"
+      output_schema: {{inner: {{n: int}}}}
+      checks: [{{validate: "$first.output.ok"}}]
+  - done: {{agent: $bindings.reviewer, task: "d", output_schema: {{ok: bool}}}}
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    scripted = Scripted(outputs={"first": {"ok": False}, "inner": {"n": 3}, "done": {"ok": True}})
+    assert _drive(root, scripted).state == "failed"
+    assert _steps(root)["sub"]["state"] == "failed"
+    assert "done" not in [name for name, _ in scripted.delivered]

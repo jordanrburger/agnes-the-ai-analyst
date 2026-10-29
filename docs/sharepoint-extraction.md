@@ -1253,6 +1253,51 @@ facts-extraction pass — chained or standalone — holds the connection's
 facts-pass lock, since that pass upserts the whole ledger payload on its
 own schedule.
 
+**Keeping folders out of the fact graph.** Some folders hold documents
+that are not the organization's own, such as a diligence data room, whose
+customer lists and contracts would otherwise turn into clients, people and
+tools. With the `facts_exclude_paths` switch on, `agnes admin sharepoint
+facts-config <connection_id> --exclude-path '*/data room/*'` (repeatable;
+the list replaces the stored one, `--clear-exclude-paths` removes it) keeps
+every matching document out of fact extraction; the documents stay
+searchable as text. Patterns are globs matched case-insensitively against
+the whole stored path: `*` is any run of characters, `/` included, and `?`
+one character. On a collection marked anonymize that is the anonymized path.
+Excluded documents are counted as `docs_skipped_excluded` in the pass report
+and marked `skipped-excluded` in the facts ledger, so they stop counting as
+pending; removing the pattern brings them back on the next pass. A new exclusion does not remove
+what those documents already contributed: `agnes admin sharepoint
+facts-prune-excluded <connection_id> --dry-run` counts it, and the same
+command without `--dry-run` deletes those claims in batches, then removes
+the nodes and edges left without evidence. It can be stopped and run again,
+refuses while a facts pass or a submitted batch is in progress for the
+connection, and leaves alone any collection another connection also routes
+into, since that connection's passes extract the same files.
+
+**Dated claims.** Every claim a pass writes carries a `document_date`, which
+the graph's "latest date wins" attribute rule and the newest-first evidence
+order read. It comes from the document's path first: the filename, then each
+folder up from it, is searched for a full date (`2026-05-14`, `20260514`,
+`2026_05_14`) or a year and month (`202605_Project …`, `2026-05`, read as the
+first of that month); an impossible date is ignored. When no path segment
+carries one, the date is the day SharePoint last modified the file
+(`lastModifiedDateTime`), which every crawl records per file in
+`corpus_file_sources.source_modified_at`, including on files whose content
+has not changed. Files ingested before that column existed get their modified
+time on the next crawl that lists them; `agnes admin sharepoint extract
+<connection_id> --resync` lists every file again without downloading any.
+Claims written before this change keep no date until their documents are
+extracted again.
+
+**Only the ontology's types reach the graph.** Before a document's facts
+are sent to ingest, every node whose type is not one of the ontology's
+entity types, every edge whose type is not one of its relationship types,
+and every edge whose endpoint id starts with a type the ontology does not
+have (`for_client:acme`, which ingest would otherwise create as a node of
+type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
+in the pass report. The extraction prompt already asks for this; the check
+makes it hold when the model ignores it.
+
 ## Verifying completeness
 
 "Did we really get everything?" is a live Graph Search count compared

@@ -180,56 +180,66 @@ def test_the_server_rendered_default_makes_the_promise_true():
 
 
 def _assert_names_chart_channel(md: str) -> None:
-    assert "inline SVG" in md
-    assert "svg.fonttype" in md, "without this matplotlib emits glyph outlines and the SVG is huge"
-    # Was "Never tell the user to open a file path. They cannot reach it."
-    # That stopped being true when the session-files panel shipped: a file
-    # under `outputs/` IS reachable. The rule the agent still needs is the
-    # narrower one — a *chart* belongs in the reply, never handed over as a
-    # file — so the refusal is pinned in its current, honest form rather than
-    # dropped. See "## Files you produce" for the half that is now allowed.
+    assert "```flint" in md
+    assert '"chartType"' in md and '"encodings"' in md, "the spec shape has to be shown, not just named"
     assert "Never send a chart as a file." in md
     assert "data:" in md, "the failing alternative has to be named to be refused"
     assert "broken image" in md, "say what the user sees, not just that it is forbidden"
+    assert "Never draw a chart as `<svg>`" in md, "the retired channel has to be named to be refused"
 
 
-def _assert_charting_is_not_promised_as_certain(md: str) -> None:
-    """The sandbox prompt must not state matplotlib as a fact.
+def _assert_flint_contract(md: str) -> None:
+    for chart_type in (
+        "Bar Chart",
+        "Grouped Bar Chart",
+        "Stacked Bar Chart",
+        "Line Chart",
+        "Area Chart",
+        "Scatter Plot",
+        "Pie Chart",
+        "Heatmap",
+    ):
+        assert f"`{chart_type}`" in md, f"{chart_type} is a chartType the chat can draw"
+    assert "semantic_types" in md
+    for refused in ("`url`", "`expr`", "`signal`", "`params`"):
+        assert refused in md, f"the chat refuses a spec carrying {refused}; the agent has to be told"
 
-    It is baked into the two sandbox images THIS repo builds (docker, e2b),
-    and that made "You have `matplotlib` … preinstalled" read as universally
-    true. It is not: the default provider is ``kai-agent`` (app/chat/config.py),
-    whose image is engine-side and outside this repo, and observed on a live
-    instance the import fails there. The prompt was instructing the agent into
-    a guaranteed failed step on every chart-worthy question — a red card the
-    user reads as a broken system, on a turn that was going fine.
 
-    The fix is not to name providers in the prompt (it cannot know which one it
-    is running on); it is to make the failure cost nothing: guard the import
-    and fall back inside the same script, so an absent library produces a table
-    instead of a traceback.
+def _assert_charting_needs_no_library(md: str) -> None:
+    """The sandbox prompt must not make a chart depend on a library being installed.
+
+    Observed on a live instance: ``matplotlib`` is absent on the default
+    ``kai-agent`` sandbox, so every chart-worthy question burned a visible
+    failed step. A ``flint`` block is JSON the agent writes itself, so the
+    prompt carries no import to guard and no ``pip install`` to attempt.
     """
-    assert "You have `matplotlib`, `pandas` and `numpy` preinstalled." not in md, (
-        "asserted as fact, but false on the default kai-agent sandbox — every chart "
-        "request then burns a visible failed step before degrading to a table"
-    )
-    assert "except ImportError" in md, "the fallback has to be IN the sample, or it won't be written"
-    assert "markdown table" in md, "say what to do instead, not just that it may be missing"
-    assert "pip install" in md, "the plausible-looking recovery has to be named to be refused"
+    assert "except ImportError" not in md, "a chart no longer needs a guarded import"
+    assert "savefig" not in md
+    assert "svg.fonttype" not in md
+    assert "nothing to import" in md
 
 
-def test_the_sandbox_prompt_does_not_promise_a_library_it_cannot_guarantee():
+def test_the_sandbox_prompt_needs_no_charting_library():
     """Pins the bundled fallback file — sibling below pins the render."""
-    _assert_charting_is_not_promised_as_certain(_prose(WORKSPACE_CLAUDE_MD))
+    _assert_charting_needs_no_library(_prose(WORKSPACE_CLAUDE_MD))
 
 
-def test_the_server_rendered_sandbox_default_does_not_promise_matplotlib():
+def test_the_server_rendered_sandbox_default_needs_no_charting_library():
     """And what the chat sandbox actually receives (``is_sandbox=True``)."""
-    _assert_charting_is_not_promised_as_certain(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
+    _assert_charting_needs_no_library(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
+
+
+def test_both_sandbox_prompts_carry_the_flint_contract():
+    _assert_flint_contract(_prose(WORKSPACE_CLAUDE_MD))
+    _assert_flint_contract(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
+
+
+def test_the_laptop_prompt_carries_the_flint_contract_for_chat_surfaces():
+    _assert_flint_contract(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=False)))
 
 
 def test_the_workspace_prompt_names_the_only_chart_channel():
-    """Inline SVG is the delivery mechanism; a file path and a data: URI are the
+    """A ``flint`` block is the delivery mechanism; a file path and a data: URI are the
     two plausible-looking things that silently fail. All three must be stated —
     the agent reached for exactly the failing ones. Pins the bundled fallback
     file — see the sibling test below for the server-rendered default."""
@@ -241,15 +251,16 @@ def test_the_server_rendered_default_names_the_only_chart_channel():
     surface specifically: the bundled file is not what the chat sandbox sees
     once ``render_workspace_prompt`` succeeds (app/main.py passes
     ``is_sandbox=True``) — this is what actually reaches it. The channel rules
-    pinned here (no file path, no data: URI, chat renders inline SVG) are only
+    pinned here (no file path, no data: URI, chat renders a flint block) are only
     true for the sandbox; see the sibling test below for what a laptop
     workspace is told instead."""
     _assert_names_chart_channel(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=True)))
 
 
 def _assert_laptop_chart_guidance(md: str) -> None:
-    assert "inline SVG" in md
-    assert "svg.fonttype" in md, "without this matplotlib emits glyph outlines and the SVG is huge"
+    assert "```flint" in md
+    assert "svg.fonttype" in md, "the terminal sample still saves a matplotlib file"
+    assert "except ImportError" in md, "the terminal sample must survive a missing matplotlib"
     assert "data:" in md, "the failing alternative has to be named to be refused"
     assert "broken image" in md, "say what a chat surface shows for a data: URI"
     assert "this filesystem really is the user's own computer" in md, (
@@ -274,7 +285,7 @@ def test_the_server_rendered_default_gives_true_chart_guidance_on_a_laptop():
     and 'never tell the user to open a file path' is wrong advice: on their
     own machine a file path is the natural way to deliver a chart. The rule
     that must survive on both surfaces — never use a ``data:`` URI, inline SVG
-    is what a *chat* surface renders — still has to be stated; only the
+    is what a *chat* surface renders (now a ``flint`` block) — still has to be stated; only the
     file-path / preinstalled claims differ."""
     _assert_laptop_chart_guidance(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=False)))
 
@@ -1060,3 +1071,12 @@ def test_the_sandbox_image_keeps_every_upper_bound_pyproject_sets():
         assert spec == upstream, (
             f"{DOCKER_SANDBOX} pins {name}{spec} but pyproject caps it as {name}{upstream} — copy the specifier verbatim"
         )
+
+
+def test_the_file_and_tell_line_renders_only_while_the_switch_is_on(monkeypatch):
+    from app import switches
+
+    assert "report_cant_answer" not in _rendered_server_default_claude_md(is_sandbox=True)
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+    assert "report_cant_answer" in _rendered_server_default_claude_md(is_sandbox=True)

@@ -1,0 +1,2 @@
+### Added
+- **Workflow runs and steps show up in your OpenTelemetry traces.** When trace export (OTLP) is on and the `agent_workflows` switch is on, every finished run and step is exported as a `workflow.run` or `workflow.step` span with its state, times, attempts and ids, and never any goal, output, error or person. A step that ran an agent links to that agent's model-call span. Export is best effort: a span lost to a crash is not replayed. See `docs/observability.md`.

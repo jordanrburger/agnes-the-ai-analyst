@@ -293,6 +293,7 @@ class TestTwilioWebhooksSmoke:
                 "/api/voice/twilio/status",
                 "/api/voice/twilio/extension",
                 "/api/voice/twilio/pin",
+                "/api/voice/twilio/outbound/opening",
             )
         ]
         if seeded_app_both["backend"] == "duckdb":
@@ -585,6 +586,15 @@ class TestMemoryReviewSmoke:
         r = c.get("/api/memory/proposals", headers=h)
         assert r.status_code == 403, r.text
         assert r.json()["detail"] == {"error": "not_a_curator"}
+
+    def test_curator_tools_are_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/curated-questions", headers=h),
+            c.put("/api/memory/proposals/prop_x/cosign", json={"domain_id": "md_x"}, headers=h),
+        ]
+        assert [r.status_code for r in responses] == [404, 404], [r.text for r in responses]
+        assert {r.json()["detail"]["error"] for r in responses} == {"not_found"}
 
 
 class TestMemoryLoopReadsSmoke:
@@ -2158,6 +2168,7 @@ class TestAdminDoctorSmoke:
             "agent-scope",
             "app-state-backend",
             "support-mirror",
+            "issue-triage",
             "branding",
         ]
         for check in body["checks"]:
@@ -3046,7 +3057,7 @@ class TestLibraryConnectionsSmoke:
         shown = client.get("/api/library/mcp_source/src_smoke_tracker", headers=headers)
         assert shown.status_code == 200, shown.text
         assert shown.json()["detail"]["tools"] == [
-            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True, "allowed": True}
+            {"name": "smoke_create_task", "description": "Create a task.", "mutating": True, "allowed": True, "agents_allowed": True, "agents_refusal": None}
         ]
 
         page = client.get("/connections/src_smoke_tracker", headers=headers)
@@ -5252,6 +5263,40 @@ class TestTelemetryIngestAdminSmoke:
         assert body["requests"]["total"] == 0 and body["period"]["minutes"] == 60
 
 
+class TestCantAnswerReportsSmoke:
+    def test_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        c = s["client"]
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+        filed = c.post(
+            "/api/cant-answer-reports",
+            json={"question": "Refunds per country last week?", "missing": "data", "what": "daily refunds by country"},
+            headers=_analyst_headers(s),
+        )
+        listed = c.get("/api/admin/data-requests", headers=_admin_headers(s))
+        mine = c.get("/api/cant-answer-reports", headers=_analyst_headers(s))
+        if s["backend"] == "duckdb":
+            for r in (filed, listed, mine):
+                assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        assert filed.status_code == 201 and filed.json()["outcome"] == "recorded", filed.text
+        assert listed.status_code == 200, listed.text
+        assert mine.status_code == 200 and [r["state"] for r in mine.json()["items"]] == ["open"], mine.text
+        [item] = listed.json()["items"]
+        assert item["what"] == "daily refunds by country" and item["people"] == 1
+        shown = c.get(f"/api/admin/data-requests/{item['id']}", headers=_admin_headers(s))
+        assert shown.status_code == 200 and len(shown.json()["request_reports"]) == 1, shown.text
+        resolved = c.post(
+            f"/api/admin/data-requests/{item['id']}/resolve",
+            json={"resolution": "declined", "note": "Not a source we connect."},
+            headers=_admin_headers(s),
+        )
+        assert resolved.status_code == 200 and resolved.json()["state"] == "declined", resolved.text
+
+
 class TestUiPreviewsSmoke:
     def test_routes_answer_per_backend(self, seeded_app_both, monkeypatch):
         monkeypatch.setitem(PREVIEW_SWITCHES, "example-preview", "example_preview")
@@ -5338,9 +5383,7 @@ class TestAgentInstructionRevisionsSmoke:
 
         env = seeded_app_both
         real = switches.switch_value
-        monkeypatch.setattr(
-            switches, "switch_value", lambda name: name == "agent_instruction_history" or real(name)
-        )
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "agent_instruction_history" or real(name))
         agent_id = str(_uuid.uuid4())
         agents_repo().create(
             id=agent_id, owner_user_id="analyst1", name="History Smoke", slug="history-smoke", system_prompt="Be brief."
@@ -5357,7 +5400,9 @@ class TestAgentInstructionRevisionsSmoke:
 
         edited = env["client"].put(f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner)
         assert edited.status_code == 200, edited.text
-        unchanged = env["client"].put(f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner)
+        unchanged = env["client"].put(
+            f"/api/v1/agents/{agent_id}", json={"instructions": "Be thorough."}, headers=owner
+        )
         assert unchanged.status_code == 200, unchanged.text
         body = env["client"].get(base, headers=owner).json()
         assert [r["source"] for r in body["data"]] == ["manual", "manual"]
@@ -5384,3 +5429,14 @@ class TestAgentInstructionRevisionsSmoke:
         )
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "agent_instruction_history_disabled"
+
+
+class TestAgentBuilderPageContextSmoke:
+    def test_page_context_answers_the_callers_own_context(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        r = c.get("/api/v1/agent-builder/page-context", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["viewer"]["is_admin"] is False
+        assert isinstance(body["knowledge"], list)
+        assert body["template_prefill"] is None

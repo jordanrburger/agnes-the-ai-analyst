@@ -333,7 +333,7 @@ async def check_access(
 
         raise HTTPException(
             status_code=403,
-            detail=table_not_in_stack_message(table_id),
+            detail=table_not_in_stack_message(table_id, user, conn),
         )
     if refusal is not None:
         raise refusal
@@ -370,7 +370,7 @@ async def download_table(
 
         raise HTTPException(
             status_code=403,
-            detail=table_not_in_stack_message(table_id),
+            detail=table_not_in_stack_message(table_id, user, conn),
         )
     # ...then whether the table is distributed at all. Order matters: an
     # unauthorized caller gets the RBAC refusal and learns nothing else.

@@ -1209,6 +1209,11 @@ def init(
                     "continuing with the stack-scoped surface.",
                     err=True,
                 )
+            elif resp.status_code == 409:
+                typer.echo(
+                    f"warn: --as-admin ignored — {resp.json().get('detail')}; continuing with the current token.",
+                    err=True,
+                )
             else:
                 typer.echo(
                     f"warn: --as-admin exchange failed (HTTP {resp.status_code}); "

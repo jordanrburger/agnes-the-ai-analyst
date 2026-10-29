@@ -97,6 +97,42 @@ A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;
 to remove it, delete the file from its collection and the table goes with it.
 
+### Retire a table that another one replaces
+
+When a table is replaced by a new one, retire the old table instead of
+unregistering it. Unregistering removes the table, so people who still ask
+for it are told it does not exist, with no hint of where the data went. A
+retired table stays registered, and every read of it (a query, describe,
+sample, snapshot, download, its catalog page, an agent's tools) answers:
+
+> Table 'user' was retired; use 'user_v2' instead. Admin note: moved to the new CRM feed.
+
+The successor is named only to people who can read it. Everyone else is told
+the table was retired and can no longer be read, plus your note, so the
+refusal never names a successor they cannot see. The refusal comes before
+the "not in your stack" check and is the same for everyone who asks for the
+table, including people who never had access to it: it tells them the table
+exists and was retired, and shows them your note, so keep the note free of
+anything sensitive.
+Admins keep reading a retired table, so you can compare it with its
+successor before you unregister it.
+
+The catalog hides a retired table from everyone but admins, who see it
+labelled retired; its successor shows which table it replaces.
+
+To retire a table, open it on [Tables](/admin/tables), turn on **Retired**
+in the Retirement section, name the table that replaces it and add a short
+note. Turn **Retired** off to restore the table as it was. Retiring needs the
+**Retired tables** setting (Settings, Data sources) and a Postgres-backed
+instance.
+
+From the CLI (technical):
+
+```bash
+agnes admin update-table user --retire --replaced-by user_v2 --retired-note "moved to the new CRM feed"
+agnes admin update-table user --unretire
+```
+
 ## 3. Group tables into data packages
 
 A data package is the thing people receive. You share packages, not
@@ -292,6 +328,25 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   call fails, the agent is told that the connection to that source in Agnes
   failed, not the service behind it. The last check needs Postgres; on an
   instance still on the older storage it reads **Unavailable**.
+  An MCP server can send **instructions** when Agnes connects to it, for
+  example "ask which deal this chat is about before calling anything else".
+  With **MCP Source instructions** turned on in
+  [Instance settings](/admin/server-config), Agnes keeps the latest text each
+  source sends and shows it in the **Instructions** section of the source's
+  page (run **Test connection** to read it the first time). Nothing reaches the
+  model until you **Approve** that exact text. From then on the model gets it,
+  marked as coming from that source and applying only to its tools, wherever
+  the person or agent can use the source's tools: Claude Desktop, Claude Code
+  or claude.ai connected to Agnes, web chat and agent runs. A Per-user MCP
+  Source's text is whatever its server sent to the last person who connected,
+  so read it before approving. When the source starts sending different text,
+  the page marks what changed and the earlier approved text stays in use until
+  you approve the new one; **Stop delivering** withdraws it. Pointing the
+  source at another server drops its instructions, approval included. Agnes keeps the
+  first 4000 characters of each source's text. A client reads the instructions
+  when it connects, so people see a change after they reconnect or start a new
+  chat. From the command line: `agnes admin mcp source instructions
+  show|approve|revoke <source>`. Needs Postgres.
   From the command line, `agnes admin mcp source add <name>` takes a name of
   letters, digits and underscores that does not start with a digit, at most
   64 characters (`crm_internal`, not `crm-internal`). To register one tool
@@ -330,7 +385,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   where you can pick several of each, and by one submitter. The search and
   filters stay in the page address, so a reload or a shared link keeps them.
   Open a submission to read its review findings, override a blocked review,
-  rescan it or download its bundle.
+  rescan it or download its bundle. Overriding or rescanning an item its
+  owner kept to themselves does not publish it, and a rescan or retry that
+  would put a blocked version of such an item back in use is refused:
+  override it or ask the owner for a fixed version.
 
 ### Let people build apps
 
@@ -378,6 +436,12 @@ now**. Secret values are masked; re-enter a secret to change it.
 A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
+
+Changes to sign-in or server settings, and changes to a non-empty raw HTML, SVG
+or script value, need an explicit danger confirmation. API clients must send
+the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
+Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
+HTTP 422 without saving.
 
 **Browser tab icon** and **Square logo mark** take an uploaded file, like
 **Logo**: a PNG, ICO or SVG file up to 50 KB for the tab icon, a PNG or SVG file
@@ -471,6 +535,10 @@ policy is read-only here: it changes only in the instance's
 `instance.yaml` (`observability.content_export`). The same checks are
 available as `agnes admin telemetry otlp-test` and `agnes admin telemetry
 otlp-status`.
+When workflows are on, the same export also carries one span per finished
+workflow run and per finished step: names, states, times and counts only,
+never goals, outputs, errors or people. A span lost to a crash is not
+replayed.
 Clearing the address stops the export. The collector must be reachable at
 a public https address, unless whoever runs the server pins its address
 for the instance: a pinned collector may sit on the organization's private
@@ -579,8 +647,9 @@ person's right to read a SharePoint document is based on. It has two values.
     narrower group restricts it further, on top of SharePoint.
 
   A collection in which a person can read no document is not listed for
-  them at all, and every file count they see counts only documents they can
-  read. Documents of a library with no completed walk, or whose permission
+  them at all, every file count they see counts only documents they can
+  read, and the SharePoint folders a collection's source names are only
+  those that hold a document they can read. Documents of a library with no completed walk, or whose permission
   data is older than the limit, are hidden from everyone; the connection's
   *Document permissions* panel shows such a library as *not ready*. Search
   snippets of a collection with audience classes follow the same rule as its
@@ -649,7 +718,8 @@ each person's SharePoint permissions in every case:
 - admin views of conversations (session transcripts, session analysis, the
   conversation export) show document passages from tool results;
 - a person who can read one document of a collection sees the collection's
-  name, description and the list of SharePoint folders it covers;
+  name and description in full; for a collection created from a SharePoint
+  scope they carry that scope's folder path;
 - an admin who paused admin mode still reads everything, unless **Paused admin
   mode also applies to reads** is on in Instance settings, in which case they
   read documents as their groups allow while the pause lasts;
@@ -697,11 +767,13 @@ within about 5 minutes:
 - the connection's notification subscriptions are deleted and created again
   with permission changes included; a notification that arrives in those
   seconds is picked up by the 5-minute check. A connection that has no
-  subscriptions yet gets none from the switch: create its webhook secret
-  (`agnes admin sharepoint webhook-secret rotate <connection-id>`) and then its
-  subscriptions (`POST /api/admin/sharepoint/connections/<connection-id>/subscriptions/ensure`)
-  before or right after the switch, or its permission changes
-  arrive only through the 5-minute check;
+  subscriptions yet gets its webhook secret and its subscriptions from the same
+  5-minute check, as long as the SharePoint receiver is on and the instance has
+  a public HTTPS URL; without them a warning is logged and the next check
+  tries again, and permission changes arrive only through the 5-minute check
+  meanwhile. A connection whose secret an admin deleted
+  (`agnes admin sharepoint webhook-secret delete <connection-id>`) is left
+  alone until a new secret is rotated in;
 - the connection's webhook secret moves into the vault; rotating it
   afterwards no longer shows the new value.
 
@@ -1033,6 +1105,33 @@ or unassigned.
   a Codex session that is the whole session; for a Claude Code session only
   telemetry the transcript never covered remains.
 
+### The telemetry inbox
+
+Normally a received batch is processed while the client waits, and when that
+is slow the client gives up and the batch is lost. With the `otlp_store_first`
+switch on in [Instance settings](/admin/server-config), {{ brand }} instead
+stores each batch first, answers the client at once and processes the batch
+within seconds in the background. The place where a batch waits is the
+telemetry inbox.
+
+- `agnes admin telemetry ingest-status` (and the admin API behind it)
+  shows whether the switch is on, how many batches wait and how many bytes
+  they take, how long the oldest has waited, and the batches that failed,
+  by reason. A waiting time that keeps growing means the background worker is
+  not keeping up or is not running.
+- The inbox holds at most 512 MiB of waiting batches. Above that the server
+  asks the client to retry a second later until the worker catches up.
+- A batch that cannot be read is answered like any other and kept as failed
+  for 7 days, so it shows here instead of in a client's log. A failed batch
+  is tried once more after each update of the server. Failed batches do not
+  count toward the 512 MiB.
+- A session marked private while its batch is still waiting is stored the
+  same way as later telemetry for it: its content is erased and no raw copy
+  is kept. Permanently deleting an account also deletes its waiting batches.
+- Turning the switch off sends requests back to processing while the client
+  waits; batches still in the inbox are processed anyway, so nothing is
+  left behind.
+
 ### People whose telemetry went quiet
 
 A person can run `agnes telemetry enable`, see it succeed, and still send
@@ -1064,7 +1163,9 @@ days. It says what it cannot see and never claims that nothing was lost. See
 ### From the CLI (technical)
 
 - `agnes admin telemetry ingest-status`: when the last batch arrived,
-  session counts, and how many sessions are unassigned or claimed.
+  session counts, how many sessions are unassigned or claimed, and the
+  telemetry inbox (see below): batches waiting, how long the oldest has
+  waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
   identities seen through shared tokens.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
@@ -1114,8 +1215,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   other people's conversations.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
-  Tokens and cost are the ones each person sees on their own Activity page;
-  sessions, hours and prompts count sessions that started in the window.
+  Tokens, cost and prompts are the ones each person sees on their own
+  Activity page, counted on the day they happened (on an instance that keeps
+  its state in DuckDB, on the day the session started); sessions and hours
+  count sessions that started in the window. The trend charts count prompts
+  the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
@@ -1192,7 +1296,18 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `system:session-analysis`, links each conversation on
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
-  support team, these go to that team too.
+  support team, these go to that team too. If you turn on **issue_triage**
+  in [Instance settings](/admin/server-config), you can decide which
+  reports reach that support team: `agnes admin issue rubric set` saves a
+  rubric of responders (one of your groups, or the support team) and the
+  coordinators group that takes every report nobody else does. While the
+  rubric is on, a new report waits until it is assigned, and only a report
+  assigned to the support team is sent there. Agnes reads each new report
+  against the responders' descriptions with your instance's AI key, and a
+  report it is unsure of, or cannot read, goes to the coordinators. The
+  model and how sure it must be are **issue_triage** settings in Instance
+  settings. Reports filed before you switched the
+  rubric on are sent as before.
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and
@@ -1212,7 +1327,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
 
 ### Hide weak search results
 
-By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when it shares enough of the query's content words (`knowledge.retrieval.min_lexical`, default 0.3) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.58). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
+By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.58). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
 
 ### Memory search without embeddings
 

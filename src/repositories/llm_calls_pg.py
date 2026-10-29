@@ -26,7 +26,7 @@ from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.observability.llm_context import PERSONAL_MEMORY_PURPOSE, PERSONAL_PURPOSES
 
@@ -325,6 +325,18 @@ class LlmCallsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text("SELECT COUNT(*) FROM llm_calls")).scalar() or 0)
 
+    def first_span_for_agent_run(self, agent_run_id: str) -> tuple[str, str] | None:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT c.trace_id, c.span_id FROM agent_runs a JOIN llm_calls c ON c.session_id = a.session_id "
+                    "WHERE a.id = :id AND c.trace_id IS NOT NULL AND c.span_id IS NOT NULL "
+                    "ORDER BY c.created_at LIMIT 1"
+                ),
+                {"id": agent_run_id},
+            ).first()
+        return (str(found[0]), str(found[1])) if found is not None else None
+
     # ------------------------------------------------ per-run spend cap
 
     def session_cost_usd(self, session_id: str) -> float:
@@ -345,7 +357,13 @@ class LlmCallsPgRepository:
         return float(value or 0)
 
     def cost_usd_since(
-        self, *, workload: str, purposes: Sequence[str], since: datetime, subject_id: str | None = None
+        self,
+        *,
+        workload: str,
+        purposes: Sequence[str],
+        since: datetime,
+        subject_id: str | None = None,
+        conn: Connection | None = None,
     ) -> float:
         stmt = sa.text(
             "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
@@ -353,8 +371,10 @@ class LlmCallsPgRepository:
             "AND (CAST(:subject_id AS TEXT) IS NULL OR subject_id = :subject_id)"
         )
         params = {"workload": workload, "purposes": list(purposes), "since": since, "subject_id": subject_id}
-        with self._engine.connect() as conn:
-            value = conn.execute(stmt, params).scalar()
+        if conn is not None:
+            return float(conn.execute(stmt, params).scalar() or 0)
+        with self._engine.connect() as own:
+            value = own.execute(stmt, params).scalar()
         return float(value or 0)
 
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
@@ -382,14 +402,15 @@ class LlmCallsPgRepository:
             row = conn.execute(stmt, {"since": since, "grade": grade_purpose}).one()
         return {"attempt": float(row.attempt or 0), "grade": float(row.grade or 0)}
 
-    def memory_check_costs_finished_since(self, *, since: datetime) -> list[float]:
+    def memory_check_costs_finished_since(self, *, since: datetime, skip_reason: str) -> list[float]:
         stmt = sa.text(
             "SELECT COALESCE(SUM(c.cost_usd), 0) AS cost FROM memory_check_attempts a "
             "LEFT JOIN llm_calls c ON c.session_id = a.session_id "
-            "WHERE a.finished_at >= :since GROUP BY a.session_id"
+            "WHERE a.finished_at >= :since AND (a.detail ->> 'reason') IS DISTINCT FROM CAST(:skip AS TEXT) "
+            "GROUP BY a.session_id"
         )
         with self._engine.connect() as conn:
-            return [float(row.cost or 0) for row in conn.execute(stmt, {"since": since})]
+            return [float(row.cost or 0) for row in conn.execute(stmt, {"since": since, "skip": skip_reason})]
 
     # ------------------------------------------------ conversation export
 

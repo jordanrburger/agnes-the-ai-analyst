@@ -27,7 +27,6 @@ const OUTCOMES = [
   'unauthorized',
   'unknown_signal',
   'unsupported_media_type',
-  'processed',
   'failed',
 ]
 

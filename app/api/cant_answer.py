@@ -1,0 +1,411 @@
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from app.api.me_memory import _CLIENT_SESSION_ID, CLIENTS
+from app.cursor import MAX_OFFSET
+from app.auth.access import request_agent_id, require_admin
+from app.auth.dependencies import get_current_user
+from app.auth.session_binding import request_chat_session_id
+from app.services.admin_queue_notify import refreshes_admin_queue
+from src.audit_helpers import log_safe
+from src.repositories.cant_answer_reports_pg import RateLimited, ResolutionRefused, normalise_key
+
+REPORTS_PER_HOUR = 20
+REPORTS_PER_SESSION = 3
+MAX_TABLE_IDS = 10
+RECORDED_MESSAGE = "Recorded. Tell the person you have logged what is missing for the admins."
+RESOLVED_TITLES = {"added": "Your data request was added", "declined": "Your data request was declined"}
+RESOLVED_URL = "/documentation/finding-data#when-a-table-is-missing"
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["cant-answer-reports"])
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("cant_answer_reports"))
+
+
+def require_cant_answer_reports(user: Any = Depends(get_current_user)) -> None:
+    if not enabled():
+        raise HTTPException(status_code=404, detail={"code": "cant_answer_reports_disabled"})
+
+
+def _reports_repo() -> Any:
+    from src.repositories import cant_answer_reports_repo
+
+    return cant_answer_reports_repo()
+
+
+def _refuse(status_code: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
+class CantAnswerReportBody(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    missing: Literal["data", "definition"]
+    what: str = Field(min_length=1, max_length=120)
+    detail: str = Field(default="", max_length=500)
+    table_ids: list[str] = Field(default_factory=list, max_length=MAX_TABLE_IDS)
+    connector: str = Field(default="", max_length=80)
+    client: str = Field(default="", max_length=40)
+    client_session_id: str = Field(default="", max_length=150)
+
+
+class CantAnswerReportFiled(BaseModel):
+    outcome: Literal["recorded"]
+    report_id: str
+    message: str
+
+
+class CantAnswerReportView(BaseModel):
+    id: str
+    missing: Literal["data", "definition"]
+    question: str
+    what: str
+    detail: str
+    table_ids: list[str]
+    connector: str | None = None
+    created_at: datetime
+    state: Literal["open", "added", "duplicate", "declined", "resolved"]
+    resolved_at: datetime | None = None
+    closing_note: str | None = None
+
+
+class CantAnswerReportList(BaseModel):
+    items: list[CantAnswerReportView]
+    has_more: bool
+
+
+class DataRequestResolutionBody(BaseModel):
+    resolution: Literal["added", "duplicate", "declined"]
+    note: str = Field(default="", max_length=2000)
+    table_ids: list[str] = Field(default_factory=list, max_length=MAX_TABLE_IDS)
+    duplicate_of: str = Field(default="", max_length=64)
+
+
+class DataRequest(BaseModel):
+    id: str
+    what: str
+    state: Literal["open", "added", "duplicate", "declined"]
+    people: int
+    reports: int
+    created_at: datetime
+    updated_at: datetime
+    resolved_by: str | None = None
+    resolved_at: datetime | None = None
+    resolution_note: str | None = None
+    merged_into: str | None = None
+    added_table_ids: list[str] = Field(default_factory=list)
+
+
+class DataRequestReport(BaseModel):
+    id: str
+    reporter: str | None = None
+    user_id: str
+    agent_id: str | None = None
+    surface: str
+    question: str
+    what: str
+    detail: str
+    table_ids: list[str]
+    connector: str | None = None
+    created_at: datetime
+
+
+class DataRequestDetail(DataRequest):
+    request_reports: list[DataRequestReport]
+
+
+class DataRequestList(BaseModel):
+    items: list[DataRequest]
+    has_more: bool
+
+
+def _reporter(user: Any) -> tuple[str, str | None]:
+    from app.auth.session_principal import AgentPrincipal, ChannelPrincipal, SessionPrincipal
+    from src.service_accounts import is_person
+
+    if isinstance(user, dict) and user.get("id") and is_person(user):
+        return str(user["id"]), user.get("email")
+    if isinstance(user, AgentPrincipal) and user.caller_user_id:
+        return user.caller_user_id, user.caller_email
+    if isinstance(user, SessionPrincipal) and len(user.participant_user_ids) == 1:
+        return user.participant_user_ids[0], (user.participant_emails[0] if user.participant_emails else None)
+    if isinstance(user, ChannelPrincipal) and user.actor_user_id:
+        return user.actor_user_id, None
+    raise _refuse(403, "needs_person", "A Can't-Answer Report is filed for a person; this call acts for none.")
+
+
+def _credential(request: Request, user: Any) -> str:
+    if not isinstance(user, dict):
+        return type(user).__name__.removesuffix("Principal").lower()
+    payload = getattr(request.state, "token_payload", None) or {}
+    return str(payload.get("typ") or "session")
+
+
+def _session(request: Request, user: Any, user_id: str, body: CantAnswerReportBody) -> tuple[str | None, str | None]:
+    chat_session = request_chat_session_id(request, user)
+    if chat_session:
+        return "chat", chat_session
+    if not body.client and not body.client_session_id:
+        return None, None
+    if body.client not in CLIENTS or not _CLIENT_SESSION_ID.fullmatch(body.client_session_id or ""):
+        raise _refuse(400, "invalid_client_session", "Pass client (claude_code or codex) with its session id.")
+    from src.repositories import client_sessions_repo
+
+    row = client_sessions_repo().find(body.client, body.client_session_id)
+    owner = str((row or {}).get("owner_user_id") or "")
+    if owner and owner != user_id:
+        raise _refuse(403, "client_session_not_yours", "That laptop session belongs to someone else.")
+    return body.client, body.client_session_id
+
+
+def _surface(request: Request, session_kind: str | None) -> str:
+    if session_kind == "chat":
+        return "chat"
+    client = (request.headers.get("x-agnes-client") or "").lower()
+    return client if client in ("cli", "mcp") else "api"
+
+
+def _readable_tables(user: Any, table_ids: list[str]) -> list[str]:
+    from src.rbac import can_access_table
+    from src.repositories import table_registry_repo
+
+    registry = table_registry_repo()
+    wanted = list(dict.fromkeys(t.strip() for t in table_ids if t.strip()))
+    for table_id in wanted:
+        if registry.get(table_id) is None or not can_access_table(user, table_id):
+            raise _refuse(
+                422,
+                "source_not_readable",
+                "A table in table_ids does not exist or you cannot read it; leave it out.",
+            )
+    return wanted
+
+
+def _require_person(admin: dict) -> None:
+    from src.service_accounts import is_person
+
+    if not is_person(admin):
+        raise _refuse(403, "needs_person", "Data Requests are worked by an admin person, not a service account.")
+
+
+def _filed(report_id: str) -> dict[str, Any]:
+    return {"outcome": "recorded", "report_id": report_id, "message": RECORDED_MESSAGE}
+
+
+@router.post(
+    "/api/cant-answer-reports",
+    response_model=CantAnswerReportFiled,
+    status_code=201,
+    dependencies=[Depends(require_cant_answer_reports)],
+)
+@refreshes_admin_queue
+def file_cant_answer_report(
+    body: CantAnswerReportBody,
+    request: Request,
+    user: Any = Depends(get_current_user),
+    repo: Any = Depends(_reports_repo),
+) -> dict[str, Any]:
+    """File a Can't-Answer Report: what is missing, never an answer.
+
+    Missing data joins the open Data Request for the same missing thing, or opens one; a missing
+    definition becomes a semantic-layer report with no metric. The answer is the same either way.
+    """
+    user_id, email = _reporter(user)
+    question = " ".join(body.question.split())
+    what = " ".join(body.what.split())
+    request_key = normalise_key(what)
+    if not question or not request_key:
+        raise _refuse(400, "invalid_report", "question and what must say something.")
+    if body.missing == "definition" and (body.table_ids or body.connector.strip()):
+        raise _refuse(400, "data_only_field", "table_ids and connector belong to a missing-data report.")
+    session_kind, session_id = _session(request, user, user_id, body)
+    question_key = normalise_key(question)
+    table_ids = _readable_tables(user, body.table_ids) if body.missing == "data" else []
+    report = {
+        "user_id": user_id,
+        "agent_id": request_agent_id(request, user),
+        "credential": _credential(request, user),
+        "surface": _surface(request, session_kind),
+        "session_kind": session_kind,
+        "session_id": session_id,
+        "missing": body.missing,
+        "question": question,
+        "question_key": question_key,
+        "what": what,
+        "request_key": request_key,
+        "detail": " ".join(body.detail.split()),
+        "table_ids": table_ids,
+        "connector": " ".join(body.connector.split()) or None,
+        "sources": [{"kind": "table", "id": table_id, "how": "declared"} for table_id in table_ids],
+    }
+    definition = f"Nothing defines: {what}" + (f". {report['detail']}" if report["detail"] else "")
+    try:
+        row = repo.file(
+            report,
+            since=datetime.now(UTC) - timedelta(hours=1),
+            per_hour=REPORTS_PER_HOUR,
+            per_session=REPORTS_PER_SESSION,
+            definition_comment=definition,
+            created_by=email or user_id,
+        )
+    except RateLimited as exc:
+        where = "this hour" if exc.scope == "hour" else "in this conversation"
+        raise _refuse(429, "cant_answer_rate_limited", f"Too many reports {where}; this one was NOT logged.") from exc
+    log_safe(
+        user_id=user_id,
+        action="cant_answer_report.file",
+        resource=f"cant_answer_report:{row['id']}",
+        params={
+            "missing": body.missing,
+            "destination_kind": row["destination_kind"],
+            "destination_id": row["destination_id"],
+            "tables": len(table_ids),
+            "surface": report["surface"],
+            "agent_id": report["agent_id"],
+        },
+    )
+    return _filed(row["id"])
+
+
+@router.get(
+    "/api/cant-answer-reports",
+    response_model=CantAnswerReportList,
+    dependencies=[Depends(require_cant_answer_reports)],
+)
+def list_my_cant_answer_reports(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    user: Any = Depends(get_current_user),
+    repo: Any = Depends(_reports_repo),
+) -> dict[str, Any]:
+    """Your own Can't-Answer Reports, newest first, with the state of what each one became."""
+    from app.auth.session_principal import ChannelPrincipal
+
+    if isinstance(user, ChannelPrincipal):
+        raise _refuse(403, "needs_person", "A shared channel cannot list one person's Can't-Answer Reports.")
+    user_id, _email = _reporter(user)
+    items, has_more = repo.reports_of_user(user_id, limit=limit, offset=offset)
+    return {"items": items, "has_more": has_more}
+
+
+def _notify_reporters(repo: Any, row: dict[str, Any], resolution: str) -> None:
+    if resolution not in RESOLVED_TITLES:
+        return
+    from app.notifications import publish_notification
+
+    try:
+        reporters = repo.reporters_of(row["id"])
+    except Exception:
+        logger.warning("data request notifications dropped for %s", row.get("id"), exc_info=True)
+        return
+    note = row.get("resolution_note")
+    for reporter in reporters:
+        try:
+            publish_notification(
+                reporter["user_id"],
+                {
+                    "kind": "data_request_resolved",
+                    "title": RESOLVED_TITLES[resolution],
+                    "body": reporter["what"] + (f" · {note}" if note else ""),
+                    "event_key": f"data_request:{row['id']}:resolved:{reporter['user_id']}",
+                    "url": RESOLVED_URL,
+                    "target_type": "data_request",
+                    "target_id": row["id"],
+                },
+            )
+        except Exception:
+            logger.warning("data request notification dropped for %s", row.get("id"), exc_info=True)
+
+
+@router.get(
+    "/api/admin/data-requests",
+    response_model=DataRequestList,
+    dependencies=[Depends(require_cant_answer_reports)],
+)
+def list_data_requests(
+    state: Literal["open", "closed", "all"] = Query("open"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    q: str = Query("", max_length=200),
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_reports_repo),
+) -> dict[str, Any]:
+    """Data Requests: missing data agents reported, one per missing thing, most-asked first (admin only)."""
+    _require_person(admin)
+    items, has_more = repo.list_requests(state=state, limit=limit, offset=offset, q=q)
+    return {"items": items, "has_more": has_more}
+
+
+@router.get(
+    "/api/admin/data-requests/{request_id}",
+    response_model=DataRequestDetail,
+    dependencies=[Depends(require_cant_answer_reports)],
+)
+def get_data_request(
+    request_id: str,
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_reports_repo),
+) -> dict[str, Any]:
+    """One Data Request with every report in it: who asked, the question and where they looked (admin only)."""
+    _require_person(admin)
+    row = repo.get_request(request_id)
+    if row is None:
+        raise _refuse(404, "data_request_not_found", "No data request has this id.")
+    return row
+
+
+@router.post(
+    "/api/admin/data-requests/{request_id}/resolve",
+    response_model=DataRequestDetail,
+    dependencies=[Depends(require_cant_answer_reports)],
+)
+@refreshes_admin_queue
+def resolve_data_request(
+    request_id: str,
+    body: DataRequestResolutionBody,
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_reports_repo),
+) -> dict[str, Any]:
+    """Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only)."""
+    _require_person(admin)
+    note = body.note.strip() or None
+    if body.resolution == "declined" and not note:
+        raise _refuse(400, "note_required", "Say why the data will not be brought in.")
+    added = list(dict.fromkeys(t.strip() for t in body.table_ids if t.strip())) if body.resolution == "added" else []
+    if added:
+        from src.repositories import table_registry_repo
+
+        registry = table_registry_repo()
+        if any(registry.get(table_id) is None for table_id in added):
+            raise _refuse(422, "table_not_registered", "Every table in table_ids must be registered.")
+    try:
+        row = repo.resolve(
+            request_id,
+            resolution=body.resolution,
+            actor=str(admin["id"]),
+            note=note,
+            added_table_ids=added,
+            duplicate_of=body.duplicate_of.strip() or None,
+        )
+    except ResolutionRefused as exc:
+        status_code = 404 if exc.code == "data_request_not_found" else 409
+        raise _refuse(status_code, exc.code, exc.message) from exc
+    log_safe(
+        user_id=admin["id"],
+        action="data_request.resolve",
+        resource=f"data_request:{request_id}",
+        params={"resolution": body.resolution, "duplicate_of": row.get("merged_into"), "tables": len(added)},
+    )
+    _notify_reporters(repo, row, body.resolution)
+    return row

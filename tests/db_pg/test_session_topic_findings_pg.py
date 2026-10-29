@@ -135,3 +135,43 @@ def test_the_agent_tool_returns_findings_without_the_conversations_behind_them(w
     assert {(f["level"], f["node_id"]) for f in findings["open"]} == {("topic", "invoices"), ("category", "billing")}
     text = repr(result)
     assert not any(key in text for key in ("inv0", "inv1", "inv2", "fc0", "evidence", "metrics", "u1"))
+
+
+def test_a_conversation_made_private_after_analysis_is_neither_counted_nor_keyed(world):
+    from src.db_pg import get_engine
+    from src.repositories import session_taxonomy_repo
+
+    w = World(get_engine())
+    w.conversation("inv_private", cluster=1, user="u9", ok=False, failure="misunderstanding")
+    w._exec(
+        "INSERT INTO chat_sessions (id, user_email, surface, private_since) VALUES ('inv_private', 'u9@x', 'web', :t)",
+        t=NOW,
+    )
+    client, admin = world["client"], _auth(world["admin_token"])
+
+    assert _run()["baseline_conversations"] == 15
+    low = next(
+        f
+        for f in client.get(ROOT, params={"level": "topic"}, headers=admin).json()["findings"]
+        if f["kind"] == "low_success"
+    )
+    assert "chat/inv_private" not in low["evidence"] and low["metrics"]["conversations"] == 3
+
+    taxonomy = session_taxonomy_repo()
+    health = {
+        row["node_id"]: row for row in taxonomy.node_health(level="topic", since=NOW - timedelta(days=30), until=NOW)
+    }
+    assert (health["invoices"]["conversations"], health["invoices"]["users"]) == (3, 3)
+    tree = taxonomy.tree()
+    counts = {node["id"]: node["conversations"] for node in tree["nodes"]}
+    assert counts["invoices"] == 3 and counts["billing"] == counts["invoices"] + counts["forecasts"] == 15
+    assert tree["placement"]["placed"] == counts["theme"] == 15
+    keys, total = taxonomy.node_conversations("invoices", limit=50)
+    assert total == 3 and "inv_private" not in {row["thread_id"] for row in keys}
+
+    w._exec("INSERT INTO chat_sessions (id, user_email, surface) VALUES ('inv0', 'u1@x', 'web')")
+    w._exec("UPDATE chat_sessions SET private_since = :t WHERE id = 'inv0'", t=NOW)
+    later = next(
+        f for f in client.get(ROOT, params={"level": "topic"}, headers=admin).json()["findings"] if f["id"] == low["id"]
+    )
+    assert "chat/inv0" in low["evidence"] and "chat/inv0" not in later["evidence"]

@@ -721,6 +721,15 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
         {"type": "finish"},
     ],
+    "flintchart": [
+        _text("Revenue per month held up until August:\n\n```flint\n"),
+        _text('{"data": {"values": [{"month": "Jul", "revenue": 120}, {"month": "Aug", "revenue": 90}, '),
+        _text('{"month": "Sep", "revenue": 150}]}, "semantic_types": {"month": "Category", "revenue": "Amount"}, '),
+        _text('"chart_spec": {"chartType": "Bar Chart", "title": "Revenue per month", '),
+        _text('"encodings": {"x": {"field": "month"}, "y": {"field": "revenue"}}}}\n```\n\n'),
+        _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
+        {"type": "finish"},
+    ],
     # An AskUserQuestion round-trip. The engine parks the question on the
     # approval channel (`tool-approval-request` on a call named
     # AskUserQuestion) and the provider turns it into Agnes's own question

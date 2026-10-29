@@ -653,6 +653,7 @@ from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.admin_mcp import router as admin_mcp_router
 from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
+from app.api.admin_mcp_source_instructions import router as admin_mcp_source_instructions_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
@@ -670,6 +671,7 @@ from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
+from app.api.admin_issue_triage import router as admin_issue_triage_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
@@ -705,12 +707,18 @@ from app.api.agent_triggers import public_router as agent_triggers_public_router
 from app.api.agent_triggers import router as agent_triggers_router
 from app.api.agent_voice import router as agent_voice_router
 from app.api.agent_webhooks import router as agent_webhooks_router
+from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agents_admin import router as agents_admin_router
 from app.api.agnes_features import router as agnes_features_router
 from app.api.artifact_actions import router as artifact_actions_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.workflow_approvals import router as workflow_approvals_router
+from app.api.workflow_tasks import router as workflow_tasks_router
+from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
+from app.api.workflow_triggers import public_router as workflow_triggers_public_router
+from app.api.workflow_triggers import router as workflow_triggers_router
+from app.api.workflow_forms import router as workflow_forms_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
@@ -726,6 +734,7 @@ from app.api.artifacts_access_requests import router as artifacts_access_request
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
+from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.attachments import router as attachments_router
 from app.api.authoring_suggestions import (
@@ -739,6 +748,7 @@ from app.api.broker import router as broker_router
 from app.api.cache_warmup import router as cache_warmup_router
 from app.api.catalog import router as catalog_router
 from app.api.certification_requests import router as certification_requests_router
+from app.api.cant_answer import router as cant_answer_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
@@ -834,6 +844,7 @@ from app.api.memory_domain_suggestions import (
     public_router as memory_domain_suggestions_public_router,
 )
 from app.api.memory_domains import router as memory_domains_router
+from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import router as memory_review_router
@@ -2070,6 +2081,10 @@ async def lifespan(app):
             ensure_memory_check_runner_user()
         except Exception as e:
             logger.warning("Could not seed memory-check-runner user: %s", e)
+
+        from app.services.admin_queue_notify import request_refresh
+
+        request_refresh()
 
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
@@ -3777,6 +3792,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
     app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
@@ -3802,6 +3818,7 @@ def create_app() -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(certified_queries_router)
     app.include_router(certification_requests_router)
+    app.include_router(cant_answer_router)
     app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
@@ -3822,6 +3839,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
     app.include_router(agent_instruction_revisions_router)
@@ -3863,6 +3881,7 @@ def create_app() -> FastAPI:
     app.include_router(data_packages_router)
     app.include_router(admin_mcp_router)
     app.include_router(admin_mcp_member_access_router)
+    app.include_router(admin_mcp_source_instructions_router)
     app.include_router(admin_datasource_secrets_router)
     app.include_router(admin_slack_secrets_router)
     app.include_router(admin_wallet_secrets_router)
@@ -3875,6 +3894,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_issue_triage_router)
     app.include_router(admin_data_app_files_secrets_router)
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
@@ -4031,7 +4051,12 @@ def create_app() -> FastAPI:
     app.include_router(artifact_decisions_router)
     app.include_router(workflows_router)
     app.include_router(workflow_approvals_router)
+    app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
+    app.include_router(workflow_forms_router)
+    app.include_router(workflow_event_webhooks_router)
+    app.include_router(workflow_triggers_router)
+    app.include_router(workflow_triggers_public_router)
     app.include_router(workflows_authority_router)
     app.include_router(workflows_safety_router)
     app.include_router(workflows_bpmn_router)
@@ -4045,6 +4070,7 @@ def create_app() -> FastAPI:
     app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(admin_workflow_reply_mailbox_router)
     app.include_router(admin_ops_export_router)
     app.include_router(admin_product_events_router)
     app.include_router(me_product_events_router)
@@ -4486,6 +4512,15 @@ def create_app() -> FastAPI:
             },
         )
 
+    from src.agents_managed import ManagedAgentError
+
+    @app.exception_handler(ManagedAgentError)
+    async def _managed_agent_handler(request, exc: ManagedAgentError):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": {"code": "agent_managed", "message": str(exc)}},
+        )
+
     from src.source_access.refusals import SourceAccessRefusal
 
     @app.exception_handler(SourceAccessRefusal)
@@ -4807,6 +4842,7 @@ _PUBLIC_API_PATHS = frozenset(
         # agents.inbound_triggers.enabled (404 when off), never a session/PAT
         # (see app/api/agent_triggers.py). It can never answer 403.
         "/api/v1/triggers/{trigger_id}/fire",
+        "/api/v1/workflow-triggers/{artifact_id}/fire",
         "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
         "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}",
     }

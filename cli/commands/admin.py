@@ -32,6 +32,7 @@ from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
+from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
@@ -117,6 +118,7 @@ admin_app.add_typer(
 admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(admin_news_app, name="news", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(memory_admin_app, name="memory", rich_help_panel=_SECTION_KNOWLEDGE)
+admin_app.add_typer(admin_data_request_app, name="data-request", rich_help_panel=_SECTION_KNOWLEDGE)
 # The module is still called `admin_usage`; the group is `telemetry`.
 admin_app.add_typer(
     admin_usage_app,
@@ -1172,6 +1174,25 @@ def update_table(
             "connection's service identity) or passthrough (read as each user's own Google credential)."
         ),
     ),
+    retire: bool | None = typer.Option(
+        None,
+        "--retire/--unretire",
+        help=(
+            "Mark the table retired: every read of it answers that it was retired, naming --replaced-by to "
+            "anyone who can read that table, plus --retired-note. --unretire clears the mark. Needs the "
+            "table_retirement switch."
+        ),
+    ),
+    replaced_by: str = typer.Option(
+        None,
+        "--replaced-by",
+        help="Id of the registered table that replaces a retired one. `--replaced-by=` (empty value) clears it.",
+    ),
+    retired_note: str = typer.Option(
+        None,
+        "--retired-note",
+        help="Short note shown with the retired refusal to everyone who reads the table (at most 500 characters).",
+    ),
     confirm_widen: bool = typer.Option(
         False,
         "--confirm-widen",
@@ -1191,6 +1212,9 @@ def update_table(
     `--policy` / `--policy-note` / `--policy-mapping` attach, replace, or
     clear the table's access policy (design doc §13.2); inspect the result
     with `agnes admin table-policy show|preview`.
+
+    `--retire --replaced-by <id> --retired-note "..."` retires a table that
+    another one replaces; `--unretire` restores it.
     """
     from pathlib import Path
 
@@ -1245,13 +1269,20 @@ def update_table(
         payload["connection_id"] = connection_id
     if enforcement_mode is not None:
         payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
+    if retire is not None:
+        payload["retired"] = retire
+    if replaced_by is not None:
+        payload["replaced_by"] = replaced_by or None
+    if retired_note is not None:
+        payload["retired_note"] = retired_note or None
 
     if not payload:
         typer.echo(
             "No fields supplied. Pass at least one of --name, --bucket, "
             "--source-table, --query-mode, --query, --description, "
             "--sync-schedule, --source-type, --server-only, --policy, "
-            "--policy-note, --policy-mapping, --connection-id, --enforcement-mode.",
+            "--policy-note, --policy-mapping, --connection-id, --enforcement-mode, "
+            "--retire/--unretire, --replaced-by, --retired-note.",
             err=True,
         )
         raise typer.Exit(2)
@@ -1276,10 +1307,17 @@ def update_table(
         if data.get("data_app_share_check") == "failed":
             typer.echo("Warning: could not check which shared data apps this policy affects", err=True)
         return
+    detail = _response_detail(resp)
+    if resp.status_code == 404 and detail == "table_retirement_disabled":
+        typer.echo(
+            "Failed: retiring tables is off on this server. An admin turns on the `table_retirement` switch "
+            "in /admin/server-config first.",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    detail = _response_detail(resp)
     _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     # design doc §3.1 — a policy write rejected because the table is
@@ -1485,6 +1523,9 @@ def table_policy_preview(
     rows_visible = body.get("rows_visible", 0)
     rows_total = body.get("rows_total", 0)
     typer.echo(f"Preview for {table_id}: {rows_visible} of {rows_total} row(s) visible")
+    verdict = _POLICY_ROW_VERDICTS.get(body.get("row_verdict") or "")
+    if verdict:
+        typer.echo(f"  verdict: this persona {verdict}")
     _echo_policy_preview_native_execution(body)
 
     columns = body.get("columns") or []
@@ -1519,6 +1560,22 @@ def table_policy_preview(
         )
 
 
+_POLICY_ROW_VERDICTS = {
+    "all_rows": "sees every row (the policy decides by identity only)",
+    "no_rows": "sees no rows (the policy decides by identity only)",
+    "some_rows": "sees some rows although the policy decides by identity only; the table changed between counts",
+}
+
+_POLICY_SAMPLE_SKIPPED = {
+    "identity_only_policy": "the policy decides by identity only, so each persona sees all rows or none",
+    "sampling_unsupported": "this object cannot be sampled and has no DATE, DATETIME or TIMESTAMP column to window by",
+    "no_partitioned_window": "no date column prunes partitions, or no day with data was found",
+    "window_too_expensive": "a sample window does not fit access_policies.native_preview_max_bytes after the counts",
+    "window_price_unknown": "dry runs cannot price reads of this object, so no sample is read",
+    "window_failed": "the sample window job failed on the warehouse",
+}
+
+
 def _echo_policy_preview_native_execution(body: dict) -> None:
     native = body.get("native_execution")
     if not native:
@@ -1528,10 +1585,25 @@ def _echo_policy_preview_native_execution(body: dict) -> None:
     sample = f", sample: {method}" if method else ""
     if method == "tablesample" and native.get("sample_percent") is not None:
         sample += f" {native['sample_percent']:g}%"
+    if method == "partition_days":
+        sample += f" of {native.get('sample_column')} ({', '.join(native.get('sample_days') or [])})"
+    estimated = native.get("estimated_bytes")
+    if estimated is None:
+        price = "price not visible to dry runs (the cap is split across the jobs)"
+    else:
+        price = f"~{estimated:,} bytes estimated"
     typer.echo(
-        f"  ran on {native.get('dialect')}: ~{native.get('estimated_bytes', 0):,} bytes estimated, "
+        f"  ran on {native.get('dialect')}: {price}, "
         f"{native.get('bytes_billed', 0):,} bytes billed, {len(jobs)} job(s){sample}"
     )
+    if native.get("count_filter_column"):
+        typer.echo(
+            f"  counts exclude rows where {native['count_filter_column']} is null "
+            "(the table requires a partition filter)"
+        )
+    skipped = native.get("sample_skipped_reason")
+    if skipped:
+        typer.echo(f"  no sample rows: {_POLICY_SAMPLE_SKIPPED.get(skipped, skipped)}")
     if jobs:
         typer.echo(f"  jobs: {', '.join(jobs)}")
 
@@ -1558,6 +1630,9 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
             f"  {persona['label']:<24s} {persona['rows_visible']:>6} / {persona['rows_total']:<6} row(s) visible"
             f"  (hidden: {len(hidden)}, masked: {len(masked)})"
         )
+        verdict = _POLICY_ROW_VERDICTS.get(persona.get("row_verdict") or "")
+        if verdict:
+            typer.echo(f"    verdict: {verdict}")
 
     if body.get("truncated"):
         typer.echo("  Note: group-set enumeration was truncated at the configured cap — not every persona is shown.")

@@ -103,7 +103,7 @@ from src.scheduler import (
 from src.source_access.refusals import refuse_unsupported_bigquery_path
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
-from src.store_versions import safe_to_remove_whole_item
+from src.store_versions import review_quarantined, safe_to_remove_whole_item
 from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
 from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization_ceiling
 
@@ -1107,7 +1107,11 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
 
+    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
+
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
+    rules[("issue_triage", "confidence_threshold")] = (float, 0.0, 1.0)
     for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
@@ -3195,6 +3199,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    "issue_triage",
     "jira",
     "group_sources",
     # `retention` carries the opt-in retention-sweep windows
@@ -3526,6 +3531,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
+    "issue_triage": "live",
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -3542,6 +3548,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
+    ("auth", "max_rescope_ancestors"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -3839,7 +3846,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "float",
                     "default": 0.3,
                     "hint": (
-                        "Smallest share of the query's content words (0 to 1) a passage must match to be kept. "
+                        "Smallest match score (0 to 1) a passage must reach to be kept. Each content word of the "
+                        "query counts by how rare it is, and a word found once counts for half its weight "
+                        "(twice: two thirds), so a passage with every word once scores 0.5: keep this below 0.5. "
                         "A value outside 0 to 1 is ignored and the default is used. Only used while "
                         "knowledge_search_relevance_floor is on. Read on every search."
                     ),
@@ -4270,10 +4279,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 10737418240,
             "hint": (
-                "Cost guardrail (bytes) for one native preview call: the summed dry-run "
-                "estimate of every statement it would run; above it the call is refused with "
-                "policy_preview_too_expensive before any job runs, and each job also carries "
-                "the cap as its maximum bytes billed. 0 disables the gate. Read on every call. "
+                "Cost guardrail (bytes) for one native preview call. The dry-run estimate of the "
+                "row counts above it refuses the call with policy_preview_too_expensive before any "
+                "job runs; a sample window that does not fit in what is left is skipped and the "
+                "counts are returned without sample rows. Each job carries the cap as its maximum "
+                "bytes billed, except a block sample, which carries the table's unsampled size as "
+                "BigQuery requires. 0 disables the gate. Read on every call. "
                 "Default 10737418240 = 10 GiB."
             ),
         },
@@ -4309,6 +4320,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The scheduler re-reads this every minute, so a change here, or turning the "
                 "mirror on for the first time, is retried on the new footing within about a "
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+            ),
+        },
+    },
+    "issue_triage": {
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model that assigns each new issue report a responder from the rubric. Blank: claude-sonnet-5-5 "
+                "when the AI provider is Anthropic or Vertex, falling back to the `ai:` block's model when the "
+                "provider lacks it; any other provider uses the `ai:` block's model. Read per report."
+            ),
+        },
+        "confidence_threshold": {
+            "kind": "float",
+            "default": 0.6,
+            "hint": (
+                "Between 0 and 1, default 0.6. A report whose triage confidence is below it goes to the default "
+                "responder, with the responder the model picked recorded in its history. Read per report."
             ),
         },
     },
@@ -5038,6 +5068,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Hours a workflow approval stays open before it expires. An expired approval never approves. "
                 "Clamped to 1-720; default 72. Read each time an approval is opened."
+            ),
+        },
+        "email_reply_address_template": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Where replies to workflow emails are received: an address that contains {token}, for example "
+                "agnes-replies+{token}@example.com, delivered to the reply mailbox. Empty means workflow emails "
+                "carry no reply address and replies cannot be read. Read on every send."
+            ),
+        },
+        "email_trusted_authserv_id": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The authserv-id your reply mailbox's mail server writes in Authentication-Results. A reply is "
+                "accepted only when the topmost header with this id reports dmarc=pass. Empty means no reply is "
+                "accepted. Read on every read of replies."
             ),
         },
         "approver_budget_usd": {
@@ -5852,6 +5900,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.2,
             "hint": "Part of the memory budget kept for the agent's notes, from 0 to 1. Unused room goes to the others.",
         },
+        "rules_share_repository": {
+            "kind": "float",
+            "default": 0.5,
+            "hint": (
+                "Part of the personal share kept for notes drawn from the person's Personal Knowledge Repository, "
+                "from 0 to 1. The rest stays for the notes the person saved themselves; room either part leaves "
+                "unused goes to the other. Read on every conversation start."
+            ),
+        },
     },
     "company_decisions": {
         "enabled": {
@@ -5911,8 +5968,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Who applies a memory proposal. review (default): a person decides every one. "
                 "Under auto, a create or update proposal is applied without a person only when "
                 "its memory check verified it, at least min_distinct_users people support it, it "
-                "names one domain and its audience is not narrower than everyone. Retirements and "
-                "conflicts always wait for a person."
+                "names one domain and its audience is not narrower than everyone. A conflict applies without "
+                "a reviewer only when a decision owner of every domain it touches wrote and confirmed the "
+                "newer statement themselves, its memory check verified it, it names one domain and it reaches "
+                "everyone; every other conflict and every retirement waits for a person."
             ),
         },
         "min_distinct_users": {
@@ -6215,6 +6274,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "Kore",
             "hint": "Voice an agent speaks with unless its own voice settings name another.",
         },
+        "say_voice_follow_agent": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Google offers it for the phone line.",
+        },
+        "transcription_language_hint": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Tell the speech recogniser which language a phone call is in so Czech is transcribed as Czech. Applies to every phone and browser voice call. Turn off if calls fail to connect.",
+        },
         "enrolment_from_number": {
             "kind": "string",
             "default": "",
@@ -6247,6 +6316,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 6000,
             "hint": "Upper bound on the characters of chat history given to the voice agent when a call starts from an open chat.",
+        },
+        "outbound": {
+            "kind": "object",
+            "hint": "Calls a workflow places with the phone.call action. Read on every call.",
+            "fields": {
+                "max_calls_per_day": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": "Most calls the instance may start in 24 hours, counting unanswered and uncertain ones.",
+                },
+                "telephony_usd_per_minute": {
+                    "kind": "float",
+                    "default": 0.15,
+                    "hint": (
+                        "Telephony allowance in US dollars per minute that a call reserves in the workflow budget "
+                        "before it is placed. The real Twilio price replaces it once Twilio reports it."
+                    ),
+                },
+            },
         },
     },
     "graph": {
@@ -6658,6 +6746,35 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "mcp_source_instructions": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_source_instructions", False),
+            "hint": (
+                "Keep the instructions each MCP Source's server sends when Agnes connects, show them on the "
+                "source's admin page, and deliver the ones an admin approved to the model wherever the caller "
+                "sees that source's tools (Agnes MCP server, web chat, agent runs). OFF keeps and delivers "
+                "nothing. Needs a Postgres-backed instance."
+            ),
+        },
+        "table_retirement": {
+            "kind": "bool",
+            "default": _flag_default("features", "table_retirement", False),
+            "hint": (
+                "Retired tables: an admin marks a table retired with an optional successor and note; every read "
+                "of it answers that it was retired and names the successor to whoever can read it. OFF ignores "
+                "the marks and refuses setting one. Needs a Postgres-backed instance."
+            ),
+        },
+        "cant_answer_reports": {
+            "kind": "bool",
+            "default": _flag_default("features", "cant_answer_reports", False),
+            "hint": (
+                "Can't-Answer Reports: agents report questions they could not answer because data or a "
+                "definition is missing; missing data becomes a Data Request in the admins' Inbox and on the "
+                "Data requests tab. OFF closes the routes and hides the tools and the tab. Needs a "
+                "Postgres-backed instance."
+            ),
+        },
         "access_policy_remote_surfaces": {
             "kind": "bool",
             "default": _flag_default("features", "access_policy_remote_surfaces", False),
@@ -6677,6 +6794,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "providers, Gemini models on vertex and models that are not Claude for the personal agent. OFF "
                 "keeps the existing Anthropic, Vertex and OpenAI-compatible clients and refuses google and "
                 "openai. Turn on only once every API process and worker runs a release that carries it."
+            ),
+        },
+        "otlp_store_first": {
+            "kind": "bool",
+            "default": _flag_default("features", "otlp_store_first", False),
+            "hint": (
+                "Store-first session telemetry ingest: the OTLP receiver stores each batch in the database inbox "
+                "with a synchronous commit and answers 200; the worker's ingest lane does the session work. OFF "
+                "does the session work in the request, as before. Needs the ingest worker lane and Postgres."
             ),
         },
         "quiet_telemetry": {
@@ -6957,6 +7083,54 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default. Off: every workflow surface answers 404. Read on every request."
             ),
         },
+        "workflow_rework_loops": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_rework_loops", False),
+            "hint": (
+                "Workflow rework loops: a rework block returns a workflow to its start when an approval "
+                "inside it is rejected, with the reason, up to a declared number of repeats, and an approver "
+                "agent may hand an approval to a person. Needs Agentic workflows. OFF by default. Off: "
+                "definitions that use them are refused. Read on every request."
+            ),
+        },
+        "workflow_email_send": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_email_send", False),
+            "hint": (
+                "Workflow email: a workflow sends an email from the instance's mail relay in a named "
+                "person's name after that person approves the exact text, and reads direct replies "
+                "from the instance's technical reply mailbox. Needs agentic workflows and a "
+                "configured mail relay. OFF by default. Off: the email actions do not exist."
+            ),
+        },
+        "workflow_shared_agents": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_shared_agents", False),
+            "hint": (
+                "Other people's agents in workflows: a person can lend an agent to run or approve named steps "
+                "of one workflow; activation copies it into an agent of the workflow's owner. Needs "
+                "agent_workflows. OFF by default. Off: such workflows are not ready and their steps and "
+                "approvals stop. Read on every call."
+            ),
+        },
+        "workflow_data_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_data_reads", False),
+            "hint": (
+                "Data for workflow agents: the agnes.query and agnes.search_collection actions, whose "
+                "results reach an agent step as input. Needs agentic workflows. OFF by default. Off: "
+                "workflows cannot use them. Read on every call."
+            ),
+        },
+        "workflow_web_reads": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_web_reads", False),
+            "hint": (
+                "Web pages for workflow agents: the web.fetch action reads public https pages from domains a "
+                "workflow binds with web_domain bindings, and hands their text to an agent step as input. "
+                "Needs agentic workflows. OFF by default. Off: workflows cannot use it. Read on every call."
+            ),
+        },
         "workflow_jira_actions": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_jira_actions", False),
@@ -6964,6 +7138,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Workflow Jira action: `jira.create_issue` creates an issue in a Jira project through the "
                 "Atlassian connection, with site, project and issue type fixed by a `jira_project` binding. "
                 "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
+            ),
+        },
+        "workflow_phone_calls": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_phone_calls", False),
+            "hint": (
+                "Workflow phone calls: `phone.call` lets an agent ring a number and ask fixed questions "
+                "after a person approves the exact call. Needs agent_workflows and voice calls. OFF by default. Off: the action does not exist and no new call "
+                "is placed; calls already placed finish. Read on every call."
             ),
         },
         "desktop_app_download": {
@@ -7063,6 +7246,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "agnes update."
             ),
         },
+        "facts_exclude_paths": {
+            "kind": "bool",
+            "default": _flag_default("features", "facts_exclude_paths", False),
+            "hint": (
+                "Let admins keep SharePoint paths (globs per connection) out of fact extraction and prune "
+                "the claims those paths already contributed. OFF by default."
+            ),
+        },
+        "memory_curator_tools": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_curator_tools", False),
+            "hint": (
+                "Give domain curators the review tools admins have: an Inbox item per curated domain, "
+                "Improvement in the main navigation, their domains' open questions and co-signing "
+                "proposals that name two domains. OFF by default."
+            ),
+        },
+        "connection_agent_tool_grants": {
+            "kind": "bool",
+            "default": _flag_default("features", "connection_agent_tool_grants", False),
+            "hint": (
+                "Tell an admin, in the Library and on a connection's page, which tools their agents can use: "
+                "agents run under their owner's group grants, so a tool granted to none of the admin's groups "
+                "never reaches their chats. OFF by default: an admin sees every tool as usable by their agents."
+            ),
+        },
+        "knowledge_repository_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_repository_capture", False),
+            "hint": (
+                "Deliver personal notes drawn from a person's Personal Knowledge Repository, only to their own "
+                "private conversations on their default agent or an agent they own. Needs the Personal Knowledge "
+                "Repository and chat user memory. OFF by default: no such note is delivered anywhere."
+            ),
+        },
         "improvement_five_tabs": {
             "kind": "bool",
             "default": _flag_default("features", "improvement_five_tabs", False),
@@ -7115,12 +7333,29 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "product_events_unfinished_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "product_events_unfinished_turns", False),
+            "hint": (
+                "Product events record a chat answer that never finished as not answered after 30 minutes. "
+                "OFF by default. Needs product events turned on. Takes effect on the next sweep."
+            ),
+        },
         "admin_queue_skips_linked_reports": {
             "kind": "bool",
             "default": _flag_default("features", "admin_queue_skips_linked_reports", False),
             "hint": (
                 "A report that reached the support tracker no longer waits in the admins' Needs you or the "
                 "Admin count. OFF by default. Takes effect on the next queue check."
+            ),
+        },
+        "issue_triage": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_triage", False),
+            "hint": (
+                "Issue reports wait for triage and only those assigned to the support tracker are sent there, "
+                "once an admin switches a rubric on with `agnes admin issue rubric set`. OFF by default. "
+                "Takes effect on the next report."
             ),
         },
         "issue_reply_follow_up": {
@@ -7148,6 +7383,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Knowledge and collection search return only results that match the query and show "
                 "each hit's own score. OFF by default: every candidate is returned and each source "
                 "is rescaled to 0 to 1. Takes effect on the next search."
+            ),
+        },
+        "store_review_gates": {
+            "kind": "bool",
+            "default": _flag_default("features", "store_review_gates", False),
+            "hint": (
+                "The Store's AI review reads up to 256 KB, holds a bundle it could not read in full for an admin, "
+                "gets a second opinion before a security block, reuses the verdict for unchanged files and accepts "
+                "a description that follows its earlier rewrite. OFF by default. Takes effect on the next review."
             ),
         },
         "memory_decision_effects": {
@@ -7249,6 +7493,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Takes effect on the next request."
             ),
         },
+        "session_projection_incremental": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_incremental", False),
+            "hint": (
+                "Project live Claude Code and Codex telemetry sessions incrementally: each projection job re-reads "
+                "only the last 15 minutes of events instead of the whole session, with the same usage rows, and "
+                "falls back to a full projection whenever it cannot prove them equal. Each job result names the "
+                "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
+            ),
+        },
         "usage_visible_to_everyone": {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
@@ -7257,6 +7511,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reads everyone's sessions there, except sessions their owner marked private. agnes_sessions, "
                 "telemetry events, turns, LLM calls, the audit log, issue reports and transcripts stay each "
                 "person's own. OFF by default. Takes effect on the next query."
+            ),
+        },
+        "improvement_review_counts": {
+            "kind": "bool",
+            "default": _flag_default("features", "improvement_review_counts", False),
+            "hint": (
+                "Review filters and counts cover every proposal, not only the loaded page, and the Review tab, "
+                "Overview, Inbox and Improvement badge show one waiting count. OFF by default. Takes effect on "
+                "the next request."
             ),
         },
         "admin_pause_covers_reads": {
@@ -7291,6 +7554,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Email everyone in an artifact comment thread when someone replies, with a per-person "
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
+            ),
+        },
+        "artifact_knowledge_spaces": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_knowledge_spaces", False),
+            "hint": (
+                "Let agents read everything about one artifact in one call: outline, decisions, comments, "
+                "links, versions and live data queries, as the caller may see them. OFF by default. "
+                "Takes effect on the next request."
             ),
         },
         "data_app_query_cost": {
@@ -7526,6 +7798,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agents and the connect link move behind a \u2026 menu, the setup "
                 "progress collapses to its ring. Below 1024px the rail's "
                 "mobile behaviour applies either way."
+            ),
+        },
+        "client_navigation": {
+            "kind": "bool",
+            "default": _flag_default("instance", "client_navigation", False),
+            "hint": (
+                "Off by default. On: the React app draws the app rail and the admin navigation "
+                "instead of the server. Rollout switch for client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and
@@ -7986,6 +8266,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "auth": {
+        "max_rescope_ancestors": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "How many times in a row (0-32) a token minted by `agnes init --as-admin` can itself be "
+                "rescoped before POST /cli/auth/rescope-surface answers 409. Every token in the chain is "
+                "checked on each request the newest one makes. Read on every call."
+            ),
+        },
         "allowed_domain": {
             "kind": "string",
             "hint": (
@@ -8933,6 +9222,7 @@ class ServerConfigUpdateRequest(BaseModel):
     )
     confirm_danger: bool = Field(
         default=False,
+        strict=True,
         description=(
             "Must be true to apply changes touching auth.* or server.*, or changing one "
             "of the raw-markup instance fields listed as danger_fields on GET"
@@ -9648,6 +9938,7 @@ _MODEL_ID_FIELDS: tuple[tuple[str, str], ...] = (
     ("ai", "model"),
     ("session_analysis", "model"),
     ("corporate_memory_v2", "model"),
+    ("issue_triage", "model"),
 )
 
 
@@ -9913,6 +10204,12 @@ def update_server_config(
         _product_events_sink.resume()
         if product_events_patch.get("enabled") is True:
             _product_events_sink.mark_live()
+
+    features_patch = request.sections.get("features")
+    if isinstance(features_patch, dict) and "improvement_review_counts" in features_patch:
+        from app.services.admin_queue_notify import refresh_waiting_counts
+
+        refresh_waiting_counts()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-
@@ -10826,6 +11123,54 @@ def _normalize_bq_source_table(req: "RegisterTableRequest") -> None:
     req.source_table = bare
 
 
+_RETIREMENT_FIELDS = ("retired", "replaced_by", "retired_note")
+_RETIRED_NOTE_MAX = 500
+
+
+def _requested_retirement(
+    table_id: str, existing: dict[str, Any], fields: dict[str, Any]
+) -> tuple[datetime | None, str | None, str | None] | None:
+    if not fields:
+        return None
+    from src.repositories import use_pg
+    from src.table_retirement import retirement_enabled
+
+    if not retirement_enabled():
+        raise HTTPException(status_code=404, detail="table_retirement_disabled")
+    retired = fields.get("retired")
+    if retired is None:
+        retired = existing.get("retired_at") is not None
+    if not retired:
+        if fields.get("replaced_by") or (fields.get("retired_note") or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="replaced_by and retired_note only apply to a retired table: send retired: true as well",
+            )
+        return None, None, None
+    if (existing.get("source_type") or "") == "internal":
+        raise HTTPException(status_code=422, detail="an internal Agnes table cannot be retired")
+    if not use_pg():
+        raise RequiresPostgresBackend("Retiring a table")
+    successor = (fields["replaced_by"] if "replaced_by" in fields else existing.get("replaced_by")) or None
+    if successor is not None:
+        successor = successor.strip() or None
+    if successor is not None and "replaced_by" in fields:
+        if successor == table_id:
+            raise HTTPException(status_code=422, detail="replaced_by cannot name the table itself")
+        target = table_registry_repo().get(successor)
+        if not target:
+            raise HTTPException(status_code=422, detail=f"replaced_by names no registered table: '{successor}'")
+        if target.get("retired_at") is not None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"replaced_by names a table that is retired itself: '{successor}'. Name its successor instead.",
+            )
+    note = fields["retired_note"] if "retired_note" in fields else existing.get("retired_note")
+    note = (note or "").strip() or None
+    retired_at = existing.get("retired_at") or datetime.now(UTC)
+    return retired_at, successor, note
+
+
 def _requested_enforcement_mode(value: str | None, source_type: str | None) -> str | None:
     from src.source_access.modes import parse_table_mode_input
 
@@ -11596,6 +11941,25 @@ class UpdateTableRequest(BaseModel):
             "reads as each user's own Google credential. Postgres app-state only; on the DuckDB "
             "app-state backend a value other than 'inherit' answers 501."
         ),
+    )
+
+    retired: bool | None = Field(
+        default=None,
+        description=(
+            "true marks the table retired: every read of it answers that it was retired, naming "
+            "`replaced_by` to a caller who can read that table, plus `retired_note`. false clears the mark "
+            "and both fields. Needs the table_retirement switch (404 table_retirement_disabled when off). "
+            "Postgres app-state only; on the DuckDB app-state backend retiring answers 501."
+        ),
+    )
+    replaced_by: str | None = Field(
+        default=None,
+        description="Id of the registered table that replaces this one. Only on a retired table; null clears it.",
+    )
+    retired_note: str | None = Field(
+        default=None,
+        max_length=_RETIRED_NOTE_MAX,
+        description="Short note shown with the retired refusal to everyone who reads the table. null clears it.",
     )
 
     confirm_widen: bool = Field(
@@ -14388,6 +14752,8 @@ def update_table(
         # from the body instead of sending null — that's the canonical PUT shape.
         updates = request.model_dump(exclude_unset=True)
         _confirm_widen = bool(updates.pop("confirm_widen", False))
+        _retirement_updates = {k: updates.pop(k) for k in _RETIREMENT_FIELDS if k in updates}
+        _retirement = _requested_retirement(table_id, existing, _retirement_updates)
         from src.source_access.modes import TableModeChange, gate_table_change
 
         _mode_change = TableModeChange()
@@ -14832,6 +15198,9 @@ def update_table(
                 # accept it; it has its own setters
                 # (mark_semantic_draft_pending / clear_semantic_draft_pending).
                 "semantic_draft_pending_at",
+                "retired_at",
+                "replaced_by",
+                "retired_note",
             ):
                 merged.pop(_policy_key, None)
 
@@ -14973,6 +15342,10 @@ def update_table(
                     saved_by=user.get("email"),
                 )
 
+        if _retirement is not None:
+            repo.set_retirement(table_id, *_retirement)
+
+    updates.update(_retirement_updates)
     audit_repo().log(
         user_id=user.get("id"),
         action="update_table",
@@ -15657,11 +16030,30 @@ class PolicyTranspiled(BaseModel):
 
 class PolicyNativeExecution(BaseModel):
     dialect: str
-    estimated_bytes: int
+    estimated_bytes: int | None
+    estimate_source: Literal["dry_run", "unknown"] = "dry_run"
+    object_type: str | None = None
+    count_filter_column: str | None = None
     bytes_billed: int
     job_ids: list[str] = []
-    sample_method: str | None = None
+    sample_method: Literal["tablesample", "limit", "partition_days"] | None = None
     sample_percent: float | None = None
+    sample_skipped_reason: (
+        Literal[
+            "identity_only_policy",
+            "sampling_unsupported",
+            "no_partitioned_window",
+            "window_too_expensive",
+            "window_price_unknown",
+            "window_failed",
+        ]
+        | None
+    ) = None
+    sample_column: str | None = None
+    sample_days: list[str] = []
+
+
+PolicyRowVerdict = Literal["all_rows", "no_rows", "some_rows"]
 
 
 class PolicyPreviewResponse(BaseModel):
@@ -15674,12 +16066,14 @@ class PolicyPreviewResponse(BaseModel):
     transpiled: PolicyTranspiled | None = None
     mapping_warning: str | None = None
     native_execution: PolicyNativeExecution | None = None
+    row_verdict: PolicyRowVerdict | None = None
 
 
 class PolicyGroupPreview(BaseModel):
     group: str
     rows_visible: int | None = None
     error: str | None = None
+    row_verdict: PolicyRowVerdict | None = None
 
 
 class PolicyPreviewGroupsResponse(BaseModel):
@@ -15964,6 +16358,7 @@ def preview_table_policy(
             "transpiled": transpiled,
             "mapping_warning": mapping_warning,
             "native_execution": outcome.execution(),
+            "row_verdict": persona_outcome.row_verdict,
         }
 
     from src.access_policy_validate import PolicyValidationError, probe_policy
@@ -16195,6 +16590,7 @@ def preview_table_policy_all_groups(
                         if r.error is not None
                         else None
                     ),
+                    "row_verdict": r.row_verdict,
                 }
                 for g, r in zip(group_names, outcome.personas)
             ],
@@ -16724,11 +17120,21 @@ def _preview_table_policy_matrix_native(
                 "hidden_columns": hidden_columns,
                 "masked_columns": masked_columns,
                 "sample_rows": _sanitize_for_json(result.sample_rows),
+                "row_verdict": result.row_verdict,
             }
         )
-    union_coverage, no_op, pairwise_overlap = _policy_preview_matrix_derived(
-        entries, persona_visible_keys, universe_keys
-    )
+    union_coverage: float | None
+    no_op: bool | None
+    pairwise_overlap: list[dict[str, Any]] | None
+    if outcome.has_sample:
+        union_coverage, no_op, pairwise_overlap = _policy_preview_matrix_derived(
+            entries, persona_visible_keys, universe_keys
+        )
+    else:
+        union_coverage, pairwise_overlap = None, None
+        no_op = (
+            bool(entries) and all(e["rows_visible"] == e["rows_total"] for e in entries) if outcome.rows_total else None
+        )
 
     log_safe(
         user_id=user.get("id"),
@@ -19251,9 +19657,11 @@ async def admin_override_store_submission(
     """Force-publish a previously-blocked submission.
 
     Flips the submission to ``status='overridden'`` and the linked
-    store_entities row to ``visibility_status='approved'``. Audit row
-    captures who, why, and the verdict that was overridden so the next
-    time this submission shows up, the trail is intact.
+    store_entities row to ``visibility_status='approved'``, except a
+    ``hidden`` row, which is Private and stays Private: the override clears
+    the verdict, it does not choose the audience. Audit row captures who,
+    why, and the verdict that was overridden so the next time this
+    submission shows up, the trail is intact.
     """
 
     subs = store_submissions_repo()
@@ -19279,7 +19687,19 @@ async def admin_override_store_submission(
 
     subs.set_override(submission_id, admin_user_id=user["id"], reason=body.reason)
     ents_repo = store_entities_repo()
-    ents_repo.set_visibility(entity_id, "approved")
+    from app.api.store import _current_access, _version_no_for_submission
+
+    entity_before = ents_repo.get(entity_id) or {}
+    publish = _current_access(entity_before) != "private"
+    overridden_n = _version_no_for_submission(entity_before, submission_id)
+    publish_after_promotion = (
+        publish
+        and overridden_n is not None
+        and overridden_n > int(entity_before.get("version_no") or 0)
+        and review_quarantined(entity_before, subs.list_for_entity(entity_id))
+    )
+    if publish and not publish_after_promotion:
+        ents_repo.set_visibility(entity_id, "approved")
 
     # Mirror the runner's deferred-promotion path. An override on a
     # v2+ edit/restore must promote the overridden version + swap the
@@ -19298,25 +19718,11 @@ async def admin_override_store_submission(
     # entry's n. The forward-only `target > current` guard then
     # skips the promote, leaving the entity stuck at v1. Surfaced
     # live on a development deployment.
-    from app.api.store import _version_no_for_submission
-
     target_version_no: int | None = _version_no_for_submission(
         entity_row,
         submission_id,
     )
-    # Forward-only: refuse to promote backwards. An admin overriding a
-    # stale v2 submission when v3 is already approved + live must NOT
-    # demote the live bundle back to v2's bytes. Override flips the
-    # row's status + visibility regardless; only the version-promote
-    # is gated. Forward (target > current) is the only motion the
-    # publish-gate model is designed to express.
     if target_version_no is not None and target_version_no > int(entity_row.get("version_no") or 0):
-        # Atomic helper: swap live bundle first, then update the DB.
-        # Eliminates the "DB promoted but live still on prior bytes"
-        # window. If the helper returns None (source missing / swap
-        # failed) the row's status + visibility are still flipped
-        # above — admin can re-trigger via /rescan once the bundle
-        # is recovered.
         from app.api.store import promote_to_version
 
         promoted_to = promote_to_version(
@@ -19328,6 +19734,8 @@ async def admin_override_store_submission(
             # Re-read after promotion so attribution picks up the
             # new version's name/type if a rename was bundled in.
             entity_row = ents_repo.get(entity_id) or entity_row
+            if publish_after_promotion:
+                ents_repo.set_visibility(entity_id, "approved")
     if target_version_no == 1:
         from app.api.store import add_for_author
 
@@ -19403,9 +19811,12 @@ async def admin_rescan_store_submission(
 
     Effects:
       * inline checks run sync; verdict written to ``inline_checks``
-      * on inline fail → ``status='blocked_inline'``, entity hidden
+      * on inline fail → ``status='blocked_inline'``, entity held at
+        ``pending`` (a ``hidden`` Private entity stays ``hidden``)
       * on inline pass → ``status='pending_llm'``, LLM call scheduled,
         entity visibility flipped to ``pending`` until verdict lands
+        (a ``hidden`` Private entity stays ``hidden``; the runner still
+        promotes the version when it passes)
       * audit_log entry recorded for both outcomes — admin sees the
         rescan in the detail-page activity timeline
       * audit row recorded
@@ -19413,6 +19824,11 @@ async def admin_rescan_store_submission(
     Requires the bundle to still be on disk. Inline-blocked submissions
     whose bundle was rolled back (no ``entity_id``) cannot be rescanned —
     nothing to scan.
+
+    Refused with 409 ``review_would_serve_blocked_bundle`` when the verdict
+    is what keeps a Private item's live bundle quarantined: the rescan would
+    reopen it to its owner and groups while the review runs. Override the
+    verdict, or have the owner upload a fixed version.
     """
     from app.api.store import (
         _plugin_dir,
@@ -19447,6 +19863,8 @@ async def admin_rescan_store_submission(
 
     review_token = _claim_review_slot(submission_id)
     try:
+        if entity:
+            _refuse_reopening_blocked_bundle(entity, submission_id, subs)
         return _rescan_under_claim(
             submission_id,
             sub=sub,
@@ -19463,6 +19881,24 @@ async def admin_rescan_store_submission(
     except BaseException:
         review_marker.clear(submission_id, review_token)
         raise
+
+
+def _refuse_reopening_blocked_bundle(entity: dict, submission_id: str, subs: Any) -> None:
+    from app.api.store import _current_access
+
+    if _current_access(entity) != "private":
+        return
+    history = subs.list_for_entity(entity["id"])
+    reviewing = [{**s, "status": "pending_llm"} if s.get("id") == submission_id else s for s in history]
+    if review_quarantined(entity, history) and not review_quarantined(entity, reviewing):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "review_would_serve_blocked_bundle",
+                "hint": "Review blocked the version this private item serves, so reviewing it again would serve "
+                "it while the review runs. Override the verdict, or ask the owner to upload a fixed version.",
+            },
+        )
 
 
 def _rescan_under_claim(
@@ -19496,16 +19932,18 @@ def _rescan_under_claim(
         type_=sub["type"],
         description=description,
     )
+    from app.api.store import _current_access
+
+    private = _current_access(ents.get(entity_id) or {}) == "private"
 
     if not inline.passed:
-        # Re-failed inline. Hide the entity (was approved or pending);
-        # admin can either fix the bundle (PUT to recreate) or override.
         subs.set_inline_result(
             submission_id,
             inline_checks=inline.to_response_dict(),
             status="blocked_inline",
         )
-        ents.set_visibility(entity_id, "hidden")
+        if not private:
+            ents.set_visibility(entity_id, "pending")
         audit_repo().log(
             user_id=user["id"],
             action="store.submission.rescan",
@@ -19531,10 +19969,9 @@ def _rescan_under_claim(
         inline_checks=inline.to_response_dict(),
         status=new_status,
     )
-    if hold_for_review:
-        ents.set_visibility(entity_id, "pending")
-    else:
-        ents.set_visibility(entity_id, "approved")
+    if not private:
+        ents.set_visibility(entity_id, "pending" if hold_for_review else "approved")
+    if not hold_for_review:
         # Guardrails explicitly disabled — immediately live. Promote
         # the rescanned submission's version forward (same atomic
         # helper the create / update / restore inline-promote paths
@@ -19575,6 +20012,7 @@ def _rescan_under_claim(
             api_key_loader=default_api_key_loader,
             model_loader=default_model_loader,
             review_token=review_token,
+            reuse_earlier=False,
         )
     else:
         review_marker.clear(submission_id, review_token)
@@ -19613,6 +20051,9 @@ async def admin_retry_store_submission(
 
     Only valid when the original submission's plugin tree is still on
     disk — for inline-blocked rows the bundle was deleted at POST time.
+
+    Refused with 409 ``review_would_serve_blocked_bundle`` when the verdict
+    is what keeps a Private item's live bundle quarantined, as for rescan.
     """
     from app.api.store import (
         _plugin_dir,
@@ -19663,6 +20104,8 @@ async def admin_retry_store_submission(
 
     review_token = _claim_review_slot(submission_id)
     try:
+        if ent:
+            _refuse_reopening_blocked_bundle(ent, submission_id, subs)
         subs.update_status(submission_id, status="pending_llm")
         audit_repo().log(
             user_id=user["id"],
@@ -19681,6 +20124,7 @@ async def admin_retry_store_submission(
         api_key_loader=default_api_key_loader,
         model_loader=default_model_loader,
         review_token=review_token,
+        reuse_earlier=False,
     )
     return {"ok": True, "submission_id": submission_id, "status": "pending_llm"}
 
@@ -19720,11 +20164,6 @@ async def admin_delete_store_submission(
     # Within the bound the reach IS the item: a rejected first upload has no
     # other home to be removed from, and leaving it would strand the bundle on
     # disk with no queue row pointing at it.
-    #
-    # Removing a single version is deliberately not offered, and is not a gap
-    # this route should close: `_entity_review_blocked` treats ANY rejected
-    # submission row as a standing flag on the whole item, so an action that
-    # made one disappear would let a failed review be un-flagged.
     #
     # The cleanup is not open-coded here — it goes through
     # `app.api.store._purge_entity`, the same path the entity hard-delete
@@ -19966,7 +20405,8 @@ async def run_retention_prune(
     ``web_journeys``, ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
-    events), ``telemetry_batches`` (raw OTLP request bodies) and
+    events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
+    (OTLP request bodies the worker failed to process, fixed at 7 days) and
     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
@@ -19974,10 +20414,10 @@ async def run_retention_prune(
     ``run-audit-prune``); admins can also run it on demand.
 
     Every trail's window comes from ``retention.<trail>_days`` in
-    ``instance.yaml``, except two: ``client_sessions`` follows
-    ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
-    at 7 days and always runs. A configured window defaults to 0 (keep
-    forever) — nothing is pruned until an admin explicitly sets one — except
+    ``instance.yaml``, except ``client_sessions``, which follows
+    ``retention.session_transcripts_days``, and ``telemetry_batches`` and
+    ``otlp_inbox``, which are fixed at 7 days and always run. A configured
+    window defaults to 0 (keep forever) — nothing is pruned until an admin explicitly sets one — except
     ``web_journeys``, which defaults to 90 days: its rows hold only timings,
     never content or a user id, so a bounded default is the safer one.
     ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
@@ -20012,6 +20452,7 @@ async def run_retention_prune(
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
+        "otlp_inbox": TELEMETRY_BATCH_RETENTION_DAYS,
         "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)

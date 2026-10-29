@@ -121,3 +121,103 @@ def test_a_probe_failure_names_only_the_error_class_never_the_message():
     assert "hunter2" not in reason
     assert "ExceptionGroup" not in reason
     assert reason == "Other" or reason == "Illegal"
+
+
+def test_a_provider_without_a_binding_resolves_to_the_connection_of_that_name_in_readiness_and_at_runtime(sources):
+    from src.workflows.actions.errors import ActionBlocked
+
+    definition = {"bindings": {}, "do": [{"note": {"call": "linear.create_comment", "input": {"issue": "x"}}}]}
+    ref = view.connection_ref(definition, "linear")
+    assert ref == "linear"
+    runtime = common.find_connection(SimpleNamespace(bindings={}), "linear")
+    assert runtime["id"] == rights.find_connection(ref)["id"] == "lin-1"
+    del sources["lin-1"]
+    assert rights.connection_rights("u", ref).code == "connection_unknown"
+    with pytest.raises(ActionBlocked) as missing:
+        common.find_connection(SimpleNamespace(bindings={}), "linear")
+    assert missing.value.code == "connection_missing"
+
+
+def test_an_action_uses_the_connection_the_activation_pinned_whatever_the_name_resolves_to_now(sources, monkeypatch):
+    from src.workflows.actions.errors import ActionBlocked
+
+    monkeypatch.setattr("src.workflows.agent_steps.pinned_connections", lambda activation_id: {"linear": "lin-1"})
+    ctx = SimpleNamespace(bindings={}, activation_id="act-1")
+    assert common.find_connection(ctx, "linear")["id"] == "lin-1"
+    sources["lin-1"]["name"] = "Renamed"
+    sources["lin-2"] = {"id": "lin-2", "name": "linear", "enabled": True}
+    assert common.find_connection(ctx, "linear")["id"] == "lin-1"
+    sources["lin-1"]["enabled"] = False
+    with pytest.raises(ActionBlocked) as off:
+        common.find_connection(ctx, "linear")
+    assert off.value.code == "connection_disabled"
+    del sources["lin-1"]
+    with pytest.raises(ActionBlocked) as gone:
+        common.find_connection(ctx, "linear")
+    assert gone.value.code == "connection_missing"
+
+
+def test_a_blocked_run_is_diagnosed_through_its_pinned_connections_lenders_and_missing_pins(sources, monkeypatch):
+    from src.workflows import readiness
+
+    def fake_rights(user_id, source_id, label=None):
+        if source_id == "lin-1":
+            return rights.RightsResult(False, "connection_unknown", "gone", source_id)
+        if source_id == "s-ok":
+            return rights.RightsResult(False, "connection_not_connected", "not connected", source_id)
+        return rights.RightsResult(True, "ok", "")
+
+    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True)
+    monkeypatch.setattr(rights, "source_rights", fake_rights)
+    monkeypatch.setattr(readiness, "person_name", lambda user_id: {"lender-1": "Lena", "lender-2": "Karel"}[user_id])
+    pins = {
+        "connections": {"linear": "lin-1", "slack": "s-ok"},
+        "consents": [
+            {"person_user_id": "lender-1", "connection": "slack", "operations": ["slack.post_message"]},
+            {"person_user_id": "lender-2", "connection": "slack", "operations": ["slack.post_message"]},
+        ],
+    }
+    definition = {
+        "bindings": {},
+        "do": [
+            {"a": {"call": "linear.create_comment", "input": {"issue": "x"}}},
+            {"b": {"call": "slack.post_message", "input": {"channel": "#c", "text": "t"}}},
+            {"c": {"call": "jira.create_issue", "input": {"project": "p"}}},
+        ],
+    }
+    activation = {"version_number": 3, "pins": pins}
+    checks = readiness.pinned_connection_problems("wf-1", definition, "owner-1", activation)
+    by_code = {}
+    for check in checks:
+        by_code.setdefault(check.code, []).append(check)
+    [gone] = by_code["connection_pin_gone"]
+    public = gone.public(admin=False, owner=True)
+    assert public["fix_link"] == "/workflows/wf-1?activate=3" and "activate" in public["fix_text"]
+    assert sorted(c.subject for c in by_code["connection_not_connected"]) == ["Karel", "Lena"]
+    assert {c.public(admin=False, owner=True)["fix_actor"] for c in by_code["connection_not_connected"]} == {
+        "person:Lena",
+        "person:Karel",
+    }
+    [unpinned] = by_code["connection_not_pinned"]
+    assert unpinned.subject == "jira"
+    assert unpinned.public(admin=False, owner=True)["fix_link"] == "/workflows/wf-1?activate=3"
+
+
+def test_a_pin_whose_bound_connection_was_deleted_asks_to_change_the_binding(sources, monkeypatch):
+    from src.workflows import readiness
+
+    monkeypatch.setattr(
+        rights,
+        "source_rights",
+        lambda user_id, source_id, label=None: rights.RightsResult(False, "connection_unknown", "gone"),
+    )
+    definition = {
+        "bindings": {"linear": {"connection": "lin-deleted"}},
+        "do": [{"a": {"call": "linear.create_comment", "input": {"issue": "x"}}}],
+    }
+    activation = {"version_number": 2, "pins": {"connections": {"linear": "lin-deleted"}}}
+    [gone] = readiness.pinned_connection_problems("wf-1", definition, "owner-1", activation)
+    owner = gone.public(admin=False, owner=True, manage=True)
+    reader = gone.public(admin=False, owner=False, manage=False)
+    assert owner["fix_link"] == "/workflows/wf-1?designer=1" and "binding" in owner["fix_text"]
+    assert reader["fix_link"] is None and "binding" in reader["fix_text"]

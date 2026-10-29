@@ -16,6 +16,7 @@ import {
   type TakenAttachments,
 } from './attachments'
 import { browserSocket, chatApi, errorCode, errorStatus, type HistoryPage } from './api'
+import { openMainConversation } from './useAgentLink'
 import {
   chatErrorCopy,
   forbiddenCopy,
@@ -82,6 +83,7 @@ export interface ChatSessionOptions {
   viewerEmail: string | undefined
   newestFirst: boolean | null
   embeddedAgent: string | null
+  agentConversations?: boolean
   journeys: Journeys
   onCreated: (chatId: string) => void
   onLeave: () => void
@@ -195,6 +197,7 @@ export const useChatSession = ({
   viewerEmail,
   newestFirst,
   embeddedAgent,
+  agentConversations = false,
   journeys,
   onCreated,
   onLeave,
@@ -232,6 +235,7 @@ export const useChatSession = ({
     viewerEmail,
     newestFirst,
     embeddedAgent,
+    agentConversations,
     journeys,
     onCreated,
     onLeave,
@@ -267,6 +271,7 @@ export const useChatSession = ({
       viewerEmail,
       newestFirst,
       embeddedAgent,
+      agentConversations,
       journeys,
       onCreated,
       onLeave,
@@ -813,6 +818,17 @@ export const useChatSession = ({
 
   const createChat = useCallback(async (): Promise<string> => {
     const agent = fallbackAgent.current ?? live.current.pickedAgent() ?? undefined
+    if (agent && agent === live.current.embeddedAgent && live.current.agentConversations) {
+      const mainId = await openMainConversation(live.current.client, agent)
+      if (mainId) {
+        created.current = mainId
+        live.current.chatId = mainId
+        live.current.journeys.end('chat_new')
+        live.current.onCreated(mainId)
+        await stream.open(mainId)
+        return mainId
+      }
+    }
     const session = await live.current.client.create(agent, !agent && live.current.memoryOff())
     fallbackAgent.current = null
     const id = session.id

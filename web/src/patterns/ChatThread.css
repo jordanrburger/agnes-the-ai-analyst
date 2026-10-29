@@ -242,6 +242,23 @@
   white-space: nowrap;
 }
 
+.chat-thread-header__title-button {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: inherit;
+}
+
+.chat-thread-header__title-button:hover {
+  text-decoration: underline;
+}
+
 .chat-thread-header__sub {
   flex-basis: 100%;
   margin: 0;
@@ -256,15 +273,13 @@
   gap: 4px;
 }
 
-@container (max-width: 560px) {
-  .chat-thread-header__label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+.chat-thread-header__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .chat-agent-chip {

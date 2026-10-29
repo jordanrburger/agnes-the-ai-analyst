@@ -209,3 +209,30 @@ function PreviewDemo() {
 }
 
 export const Preview: StoryObj<typeof PreviewDemo> = { render: () => <PreviewDemo /> }
+
+function ChatDemo() {
+  return (
+    <BuilderShell
+      header={{ title: 'Weekly report', back: { href: '/workflows', label: 'Workflows' } }}
+      chatLabel="Designer chat"
+      chat={
+        <iframe
+          title="Designer chat"
+          srcDoc="<p style='font-family:sans-serif;padding:16px'>The page's own conversation runs here.</p>"
+          style={{ border: 0, width: '100%', height: '100%', display: 'block' }}
+        />
+      }
+      configLabel="Diagram"
+      configHint="drawn from the saved version"
+      config={
+        <BuilderSection number={1} title="Steps" summary="2 steps">
+          <BuilderItem title="Read issues">
+            <p>Every Monday</p>
+          </BuilderItem>
+        </BuilderSection>
+      }
+    />
+  )
+}
+
+export const PageSuppliedChat: StoryObj<typeof ChatDemo> = { render: () => <ChatDemo /> }
