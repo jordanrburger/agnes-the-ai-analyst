@@ -2304,14 +2304,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
-    "GET /_legacy/admin/access": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
-    "GET /_legacy/admin/data-sources": "exempt:ui_support",
-    "GET /_legacy/data-packages": "exempt:ui_support",
-    "GET /_legacy/memory": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.

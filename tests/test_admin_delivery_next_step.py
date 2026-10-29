@@ -27,7 +27,6 @@ What these pin:
 
 from __future__ import annotations
 
-import json
 import re
 import uuid
 from pathlib import Path
@@ -35,10 +34,6 @@ from pathlib import Path
 import pytest
 
 from app.web.page_registry import routes_document
-from tests import _ds_page_source
-from tests._admin_data_sources_source import (
-    fetch_admin_data_sources_page,
-)
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -309,86 +304,3 @@ class TestEveryStepCarriesTheHonestCheck:
             )
             is None
         )
-
-
-class TestTheCardRendersIt:
-    def _page(self, seeded_app) -> str:
-        return fetch_admin_data_sources_page(seeded_app)
-
-    def test_the_page_ships_the_renderer_and_its_style(self, seeded_app, source):
-        body = self._page(seeded_app)
-        assert "_nextStepHtml" in body
-        assert ".ds-next" in body
-        assert SIMULATE_HREF in body
-
-    def test_the_repaint_keeps_the_row_true(self, seeded_app):
-        """Every mutation on this page re-reads the strip and repaints in
-        place. A next-step row the repaint does not touch would go on telling
-        an admin to bundle tables they just bundled."""
-        body = self._page(seeded_app)
-        repaint = body[body.index("function _repaintSourceCards()") :]
-        repaint = repaint[: repaint.index("\n}\n")]
-        assert "_nextStepHtml" in repaint
-
-
-class TestNextStepHtml:
-    """`_nextStepHtml` executed for real via node — the rendered markup, not
-    just the server-side data shape. Same harness as
-    `TestSharePointSourceCardRendering` in test_admin_data_sources_page.py."""
-
-    @staticmethod
-    def _extract_function(tpl: str, signature: str) -> str:
-        start = tpl.index(signature)
-        depth = 0
-        started = False
-        for i in range(start, len(tpl)):
-            ch = tpl[i]
-            if ch == "{":
-                depth += 1
-                started = True
-            elif ch == "}":
-                depth -= 1
-                if started and depth == 0:
-                    return tpl[start : i + 1]
-        raise AssertionError(f"unbalanced braces extracting {signature!r}")
-
-    def _run(self, pipelines: dict, row: dict | None = None) -> str:
-        import subprocess
-        import tempfile
-
-        tpl = _ds_page_source.page_source()
-        fns = "\n".join(
-            self._extract_function(tpl, sig) for sig in ("function _esc(s) {", "function _nextStepHtml(row) {")
-        )
-        script = f"""
-{fns}
-const SOURCE_PIPELINES = {json.dumps(pipelines)};
-const row = {json.dumps(row or {"id": "c1", "source_type": "keboola"})};
-console.log(JSON.stringify({{ html: _nextStepHtml(row) }}));
-"""
-        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
-            f.write(script)
-            path = f.name
-        try:
-            proc = subprocess.run(["node", path], capture_output=True, text=True)
-        finally:
-            Path(path).unlink(missing_ok=True)
-        if proc.returncode == 127:
-            pytest.skip("node unavailable")
-        assert proc.returncode == 0, proc.stdout + proc.stderr
-        return json.loads(proc.stdout)["html"]
-
-    _STEP = {
-        "key": "package",
-        "text": "Nobody can see this data yet.",
-        "cta": "Put them in a package",
-        "href": "/admin/tables?unpackaged=1",
-        "verify_cta": "Preview a person's Library",
-        "verify_href": SIMULATE_HREF,
-    }
-
-    def test_the_sentence_is_escaped_not_interpolated_raw(self):
-        hostile = dict(self._STEP, text="<img src=x onerror=alert(1)>", cta="<b>go</b>")
-        html = self._run({"c1": {"feeds": {"packages": 0, "groups": 0, "people": 0, "next": hostile}}})
-        assert "<img" not in html
-        assert "<b>go</b>" not in html

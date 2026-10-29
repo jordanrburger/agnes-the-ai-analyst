@@ -49,14 +49,13 @@ def _blocks(text: str, selector: str) -> list[str]:
 
 
 class TestEveryStripUsesIt:
-    """The four surfaces, by their markup. A page that keeps its own class but
+    """The surfaces, by their markup. A page that keeps its own class but
     loses the shared one silently goes back to looking like itself."""
 
     @pytest.mark.parametrize(
         "template,marker",
         [
             ("_admin_tabs.html", "tab-strip__item tab-flow__item"),
-            ("admin_access.html", 'class="tab-strip ax-by"'),
             ("library.html", 'class="tab-strip lib-tabs"'),
         ],
     )

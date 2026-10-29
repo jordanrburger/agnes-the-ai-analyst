@@ -203,15 +203,15 @@ class Run:
     # -- people --------------------------------------------------------------
 
     def view_as(self, email: str) -> Page:
-        """A private window, Admin -> Access -> By person -> View a page as them."""
+        """A private window, Admin -> People -> the person -> View a page as them."""
         ctx = self._new_context()
         self.extra.append(ctx)
         page = ctx.new_page()
         self.page = page
-        page.goto(f"{MAIN}/_legacy/admin/access?lens=simulate")
-        page.get_by_role("tab", name=re.compile(r"^By person")).click()
-        page.get_by_role("button", name=re.compile(re.escape(email))).click()
-        page.get_by_role("button", name=re.compile(r"^View a page as them")).click()
+        user = next(u for u in dc.expect(self.api.get("/api/users"), 200) if u["email"].lower() == email.lower())
+        page.goto(f"{MAIN}/admin/users/{user['id']}")
+        page.get_by_role("button", name=re.compile(r"^More actions for ")).click()
+        page.get_by_role("menuitem", name=re.compile(r"^View a page as them")).click()
         page.wait_for_load_state("networkidle")
         page.get_by_text(f"Viewing as {email}").first.wait_for(timeout=10_000)
         return page
