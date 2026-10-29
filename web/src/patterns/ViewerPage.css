@@ -57,7 +57,7 @@ body:has(.view-as-banner) .viewer-page {
 
 .viewer-page__panel {
   display: flex;
-  --viewer-panel-width: 380px;
+  --viewer-panel-width: 400px;
   flex: 0 0 var(--viewer-panel-width);
   flex-direction: column;
   min-height: 0;

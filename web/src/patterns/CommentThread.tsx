@@ -1,4 +1,4 @@
-import { Avatar, Button } from '@keboola/design'
+import { Avatar } from '@keboola/design'
 import type { MouseEvent, ReactNode } from 'react'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import './CommentThread.css'
@@ -96,16 +96,14 @@ export function CommentThread({
       </header>
       {quote &&
         (onShowQuote ? (
-          <Button
+          <button
             type="button"
-            variant="invisible"
-            size="small"
             className="comment-thread__quote comment-thread__quote--link"
             aria-label={`Show “${quote}” in the page`}
             onClick={onShowQuote}
           >
             {quote}
-          </Button>
+          </button>
         ) : (
           <div className="comment-thread__quote">{quote}</div>
         ))}

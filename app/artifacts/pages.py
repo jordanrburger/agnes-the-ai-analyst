@@ -986,6 +986,17 @@ def present_script_tag(share_id: str, *, presentation: str = "available") -> str
     )
 
 
+def review_helper_script_tag(origin: str) -> str:
+    """The passage-comment helper for the artifact viewer's frame (``view`` mode).
+
+    The same ``review-helper.js`` the review page's frame carries, bound to the
+    MAIN Agnes origin: it proposes the reader's selections and draws the
+    comment highlights the viewer sends it. The viewer validates every message
+    and the server re-checks every quote before a thread is created.
+    """
+    return f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)}></script>'
+
+
 def ask_helper_script_tag(origin: str) -> str:
     """The selection helper the companion page's frame carries
     (``/v/{n}/embed?ask=1`` with a code minted for ``ask``), appended like

@@ -23,6 +23,12 @@ type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
 
+export interface Passage {
+  exact: string
+  prefix: string
+  suffix: string
+}
+
 const STATUS_WORDS: Record<string, string> = {
   open: 'Open',
   addressed: 'Resolved',
@@ -70,7 +76,7 @@ export function commentsApi(api: ApiClient, id: string) {
       if (error || !response.ok)
         throw new Error(detailText(error) ?? 'The reply couldn’t be posted.')
     },
-    post: async (body: { body: string; title?: string }) => {
+    post: async (body: { body: string; title?: string; selector?: Passage; version?: number }) => {
       const { error, response } = await api.POST('/api/artifacts/{artifact_id}/comments', {
         params: { path },
         body,
@@ -127,7 +133,10 @@ export function useComments(ctx: CommentsContext) {
   })
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)
+  const [passage, setPassage] = useState<Passage | null>(null)
   return {
+    passage,
+    setPassage,
     filter,
     setFilter,
     query,
@@ -439,10 +448,12 @@ function AddressDialog({
 export function CommentComposer({
   state,
   head,
+  showing,
   trashed,
 }: {
   state: CommentsState
   head: number | null
+  showing: number | null
   trashed: boolean
 }) {
   const titleId = useId()
@@ -450,13 +461,20 @@ export function CommentComposer({
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [open, setOpen] = useState(false)
+  const passage = state.passage
   const post = useMutation({
-    mutationFn: () => state.client.post({ body, ...(title.trim() ? { title: title.trim() } : {}) }),
+    mutationFn: () =>
+      state.client.post(
+        passage
+          ? { body, selector: passage, ...(showing ? { version: showing } : {}) }
+          : { body, ...(title.trim() ? { title: title.trim() } : {}) },
+      ),
     meta: { errorShownInline: true },
     onSuccess: () => {
       setTitle('')
       setBody('')
       setOpen(false)
+      state.setPassage(null)
       toast.success('Comment posted')
       state.setFilter('open')
       void state.refresh()
@@ -466,10 +484,21 @@ export function CommentComposer({
     return <StateView state="empty" message="It’s in the trash and takes no new comments." />
   if (state.query.data && !state.query.data.may_comment)
     return <StateView state="empty" message="You can read comments here but not write them." />
-  const expanded = open || body.trim() !== '' || title.trim() !== ''
+  const expanded = open || body.trim() !== '' || title.trim() !== '' || passage !== null
+  const label = passage ? 'Comment on the selected passage' : 'Comment on the whole page'
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      {expanded && (
+      {passage && (
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            On “{passage.exact.length > 160 ? `${passage.exact.slice(0, 160)}…` : passage.exact}”
+          </p>
+          <Button variant="invisible" size="small" onClick={() => state.setPassage(null)}>
+            Comment on the whole page instead
+          </Button>
+        </div>
+      )}
+      {expanded && !passage && (
         <FormGroup>
           <Label htmlFor={titleId}>Title (optional)</Label>
           <TextInput id={titleId} value={title} onValueChange={setTitle} />
@@ -477,20 +506,25 @@ export function CommentComposer({
       )}
       <FormGroup>
         <Label htmlFor={bodyId} className="tw:sr-only">
-          Comment on the whole document
+          {label}
         </Label>
         <Textarea
           id={bodyId}
+          key={passage ? passage.exact : 'page'}
+          autoFocus={passage !== null}
           minRows={expanded ? 3 : 1}
           value={body}
-          placeholder="Comment on the whole document…"
+          placeholder={passage ? 'Comment on this passage…' : 'Comment on the whole page…'}
           onFocus={() => setOpen(true)}
           onValueChange={setBody}
           maxLength={204800}
         />
         {expanded && (
           <FormGroup.Help>
-            About v{head ?? '—'}, the current version. Markdown works.
+            {showing && showing !== head
+              ? `About v${showing}, an older version.`
+              : `About v${head ?? '—'}, the current version.`}{' '}
+            Markdown works.
           </FormGroup.Help>
         )}
       </FormGroup>
@@ -509,6 +543,7 @@ export function CommentComposer({
               setOpen(false)
               setTitle('')
               setBody('')
+              state.setPassage(null)
               post.reset()
             }}
           >

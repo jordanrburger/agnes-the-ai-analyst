@@ -10,7 +10,7 @@
 }
 
 .comment-thread[data-active] {
-  box-shadow: 0 0 0 2px var(--ds-state-selected-ink);
+  background: var(--ds-state-selected-bg);
 }
 
 .comment-thread[data-muted] .comment-thread__body,
@@ -65,10 +65,18 @@
 }
 
 .comment-thread__quote--link {
-  height: auto;
-  justify-content: flex-start;
-  border-radius: 0;
-  font-weight: inherit;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.comment-thread__quote--link:focus-visible {
+  outline: 2px solid var(--ds-state-selected-ink);
+  outline-offset: 2px;
 }
 
 .comment-thread__quote--link:hover {

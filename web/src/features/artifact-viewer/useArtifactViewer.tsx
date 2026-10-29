@@ -117,6 +117,13 @@ export function useArtifactViewer(
 
   const head = data?.head_version ?? null
   const [picked, setPicked] = useState<number | null>(null)
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const pendingReveal = useRef<string | null>(null)
+  const mayComment = useRef<boolean | undefined>(undefined)
+  const postToFrame = (message: Record<string, unknown>) => {
+    const win = frameRef.current?.contentWindow
+    if (win) win.postMessage(message, '*')
+  }
   const showing = picked ?? head
   const [panel, setPanel] = useState<string | null>(() => panelFor(window.location.hash))
   const [lastPanel, setLastPanel] = useState<string | null>(null)
@@ -283,8 +290,69 @@ export function useArtifactViewer(
         ? `/chat?artifact=${encodeURIComponent(data.share_id)}`
         : null,
     onShowVersion: (n: number) => setPicked(n === head ? null : n),
+    onShowPassage: (thread: { id: string; version_number?: number | null }) => {
+      if (thread.version_number && thread.version_number !== showing) {
+        pendingReveal.current = thread.id
+        setPicked(thread.version_number === head ? null : thread.version_number)
+        return
+      }
+      postToFrame({ type: 'pub-reveal', tid: thread.id })
+    },
   }
   const comments = useComments(commentsCtx)
+  const anchors = useMemo(
+    () =>
+      (comments.query.data?.data ?? [])
+        .filter((th) => th.kind !== 'document' && th.selector && th.version_number === showing)
+        .map((th) => {
+          const s = th.selector as { exact?: string; prefix?: string; suffix?: string }
+          return {
+            tid: th.id,
+            exact: s.exact ?? '',
+            prefix: s.prefix ?? '',
+            suffix: s.suffix ?? '',
+          }
+        })
+        .filter((x) => x.exact),
+    [comments.query.data, showing],
+  )
+  mayComment.current = comments.query.data?.may_comment
+  const anchorsRef = useRef(anchors)
+  anchorsRef.current = anchors
+  useEffect(() => {
+    postToFrame({ type: 'pub-anchors', anchors })
+  }, [anchors])
+  const { setPassage, setActive } = comments
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const win = frameRef.current?.contentWindow
+      if (!win || event.source !== win) return
+      const msg = event.data as Record<string, unknown> | null
+      if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
+      if (msg.type === 'pub-ready') {
+        postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
+        if (pendingReveal.current) {
+          const tid = pendingReveal.current
+          pendingReveal.current = null
+          window.setTimeout(() => postToFrame({ type: 'pub-reveal', tid }), 200)
+        }
+      } else if (msg.type === 'pub-select') {
+        const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
+        if (!exact || exact.length > 2000 || mayComment.current !== true) return
+        setPassage({
+          exact,
+          prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
+          suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
+        })
+        setPanel('comments')
+      } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
+        setActive(msg.tid)
+        setPanel('comments')
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [setPassage, setActive])
   const versionsCtx = {
     api,
     id,
@@ -305,7 +373,7 @@ export function useArtifactViewer(
       body: <CommentsBody ctx={commentsCtx} state={comments} />,
       footer:
         head === null ? undefined : (
-          <CommentComposer state={comments} head={head} trashed={trashed} />
+          <CommentComposer state={comments} head={head} showing={showing} trashed={trashed} />
         ),
     },
     {
@@ -474,6 +542,9 @@ export function useArtifactViewer(
         />
       ) : (
         <ArtifactFrame
+          onFrame={(node) => {
+            frameRef.current = node
+          }}
           bare
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
