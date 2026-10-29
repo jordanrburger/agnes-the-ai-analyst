@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { runReadingOn } from '../../patterns/runReading'
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
@@ -13,9 +14,9 @@ import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
-import { Muted, SectionHead, sortSchedules } from '../agents-list/agentParts'
+import { SectionHead, sortSchedules } from '../agents-list/agentParts'
 import { isFailed } from '../agents-list/RunDrawer'
-import { stopFailure, useRunStopping } from '../agents-list/runStop'
+import { stopFailure, type RunStopping } from '../agents-list/runStop'
 import { RunDetail } from './RunDetail'
 import { RunsIndex } from './RunsIndex'
 import { runFacets, runMoment, type IndexRun } from './runIndex'
@@ -53,12 +54,14 @@ export function RunsTab({
   schedules,
   schedulesLoading,
   client,
+  runStop,
   scheduleClient,
   onSchedulesChanged,
   selectedId,
   onSelect,
   detailId,
   onDetail,
+  onClearSelected,
   onDuplicate,
   duplicating = false,
 }: {
@@ -67,12 +70,14 @@ export function RunsTab({
   schedules: ScheduleRow[]
   schedulesLoading: boolean
   client: AgentsListApi
+  runStop: RunStopping
   scheduleClient: AgentSchedulesApi
   onSchedulesChanged: () => void
   selectedId: string | null
   onSelect: (run: Pick<AgentRun, 'id'>) => void
   detailId: string | null
   onDetail: (id: string | null) => void
+  onClearSelected?: () => void
   onDuplicate?: () => void
   duplicating?: boolean
 }) {
@@ -83,7 +88,6 @@ export function RunsTab({
   const recipient = isRecipient(agent)
   const owner = agent.ownership.owner_name || 'its owner'
 
-  const runStop = useRunStopping(client)
   const history = useRunHistory(client, slug, recipient)
   const runs = (history.data?.pages.flatMap((p) => p.data) ?? []) as IndexRun[]
   const detailRun = useQuery({
@@ -91,6 +95,15 @@ export function RunsTab({
     queryFn: () => client.run(slug, detailId!),
     enabled: Boolean(slug) && Boolean(detailId),
     initialData: () => runs.find((r) => r.id === detailId),
+    retry: false,
+  })
+  const reading = runReadingOn()
+  const factsId = reading && !recipient && !detailId ? selectedId : null
+  const factsRun = useQuery({
+    queryKey: ['conversation-run', slug, factsId],
+    queryFn: () => client.run(slug, factsId!),
+    enabled: Boolean(slug) && Boolean(factsId),
+    initialData: () => runs.find((r) => r.id === factsId),
     retry: false,
   })
   const runNow = useMutation({
@@ -199,7 +212,7 @@ export function RunsTab({
           return (
             <div className="agent-panel-run">
               {detailRun.isError ? (
-                <Muted>That run could not be loaded.</Muted>
+                <StateView state="failed" message="That run could not be loaded." />
               ) : (
                 <StateView state="loading" message="Loading run…" />
               )}
@@ -230,6 +243,21 @@ export function RunsTab({
     }
     return Math.max(count, 1)
   }
+  const factsPanel =
+    factsId && factsRun.data ? (
+      <RunDetail
+        key={factsRun.data.id}
+        run={factsRun.data}
+        schedule={scheduleOf(factsRun.data)}
+        owner={owner}
+        slug={slug}
+        client={client}
+        onBack={() => onClearSelected?.()}
+        onRunAgain={(s) => runNow.mutate(s)}
+        onStop={runStop.enabled ? setStopping : null}
+        facts
+      />
+    ) : undefined
   const historyIndex = (
     <RunsIndex
       runs={runs}
@@ -238,7 +266,13 @@ export function RunsTab({
       onSelection={setSelection}
       scheduleNameOf={(r) => (multi ? scheduleOf(r)?.name : undefined)}
       selectedId={recipient ? detailId : selectedId}
-      onSelect={recipient ? (r) => onDetail(r.id) : onSelect}
+      selectedPanel={recipient || !reading ? undefined : (factsPanel ?? null)}
+      onSelect={
+        recipient
+          ? (r) => onDetail(r.id)
+          : (r) =>
+              reading && r.id === selectedId && onClearSelected ? onClearSelected() : onSelect(r)
+      }
       hasMore={Boolean(history.hasNextPage)}
       fetchingMore={history.isFetchingNextPage}
       onMore={() => void history.fetchNextPage()}
@@ -291,7 +325,7 @@ export function RunsTab({
           {schedulesLoading && schedules.length === 0 ? (
             <StateView state="loading" message="Loading schedules…" />
           ) : schedules.length === 0 ? (
-            <Muted>No schedules yet.</Muted>
+            <StateView state="empty" message="No schedules yet." />
           ) : (
             <SchedulesList
               schedules={sortSchedules(schedules)}

@@ -1,20 +1,27 @@
-import type { CapabilityItem, CapabilityStatus, ProseDocBlock } from '../../patterns/ProseBlocks'
+import type {
+  CapabilityItem,
+  CapabilityKind,
+  CapabilityStatus,
+  ProseDocBlock,
+} from '../../patterns/ProseBlocks'
 import type { FeatureAvailability, FeaturePage, FeaturePageBlock } from './types'
 
 type Editorial = 'available' | 'admin_turns_on' | 'experimental'
 type Maturity = 'stable' | 'experimental'
 
+const EXPERIMENTAL: CapabilityKind = { label: 'Experimental', color: 'amber-inverse' }
+
 const AVAILABILITY_CHIP: Record<FeatureAvailability, CapabilityStatus> = {
-  on: { label: 'On here', tone: 'success' },
-  off_admin: { label: 'Off — your admin can turn it on', tone: 'warn' },
-  off_operator: { label: 'Off — set up by your operator', tone: 'warn' },
-  not_on_this_instance: { label: 'Not available here', tone: 'neutral' },
+  on: { label: 'On here', tone: 'ready' },
+  off_admin: { label: 'Off — your admin can turn it on', tone: 'paused' },
+  off_operator: { label: 'Off — set up by your operator', tone: 'paused' },
+  not_on_this_instance: { label: 'Not available here', tone: 'unavailable' },
 }
 
 const EDITORIAL_CHIP: Record<Editorial, CapabilityStatus> = {
-  available: { label: 'Available', tone: 'success' },
-  admin_turns_on: { label: 'Admin turns on', tone: 'neutral' },
-  experimental: { label: 'Experimental', tone: 'warn' },
+  available: { label: 'Available', tone: 'ready' },
+  admin_turns_on: { kind: { label: 'Admin turns on', color: 'gray-inverse' } },
+  experimental: { kind: EXPERIMENTAL },
 }
 
 export function capabilityChip(
@@ -25,7 +32,7 @@ export function capabilityChip(
   const experimental = maturity === 'experimental' || status === 'experimental'
   if (availability) {
     const chip = AVAILABILITY_CHIP[availability]
-    return experimental ? { ...chip, label: `Experimental · ${chip.label}` } : chip
+    return experimental ? { ...chip, kind: EXPERIMENTAL } : chip
   }
   return status ? EDITORIAL_CHIP[status] : undefined
 }

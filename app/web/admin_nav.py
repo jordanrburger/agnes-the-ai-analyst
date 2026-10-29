@@ -93,9 +93,7 @@ exist for that reason and carry constraints worth knowing before editing:
     on `can_contribute_skill`, Store moderation on `can_store_moderation`.
     The rows STAY in this inventory on purpose:
     it is what `tests/test_web_admin_nav.py` walks to prove every admin page
-    has a home in the column, and the pages are hidden, not deleted. Add a new
-    flag in BOTH places — here and `_nav_flags` in `_admin_nav.html`, which
-    fails closed on a name it does not know.
+    has a home in the column, and the pages are hidden, not deleted.
   - `/admin/chat` — genuinely `require_admin`, but registered from
     `app/api/admin_chat.py` (a router with `prefix="/admin/chat"`), not
     `app/web/router.py`. `tests/test_web_admin_nav.py` reads BOTH modules for
@@ -139,6 +137,7 @@ from urllib.parse import parse_qs
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
 IMPROVEMENT_PATH = "/admin/improvement"
+ADMIN_NAV_RIGHT_FLAGS: tuple[str, ...] = ("can_read_transcripts", "can_read_audit_log")
 
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
@@ -272,19 +271,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         ],
     },
     {
-        # DESTINATION. NO tabs. It had two — "Groups" and "Simulate a
-        # person" — and both stopped being true. "Groups" named one of the
-        # ways the page now groups its list (the other is by bundle), so a
-        # tab with that label promised a page rather than a grouping. And
-        # Simulate is the THIRD way of reading the same grants, by person,
-        # which makes it a third position in the page's own switch and not
-        # a second destination: `?by=group | bundle | person`.
-        #
-        # `?lens=simulate` still works and still lands on the person view —
-        # every existing link, bookmark and the per-group "See it as a
-        # person" keep working — it is just no longer a tab.
-        #
-        # `/admin/groups` and `/admin/groups/{id}` still 308 onto this page.
         "key": "access",
         "label": "Access",
         "icon": "shield-check",
@@ -294,6 +280,18 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         # `/admin/access` resolve to no section at all: the page's own path
         # was only ever matched by a tab of its own section.
         "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+        "tabs": [
+            {
+                "label": "By group",
+                "href": "/admin/access",
+                "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+            },
+            {
+                "label": "By resource",
+                "href": "/admin/access/resources",
+                "match": ["/admin/access/resources"],
+            },
+        ],
     },
     {
         "key": "improvement",
@@ -323,9 +321,18 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
             },
             {
+                "label": "Data requests",
+                "href": f"{IMPROVEMENT_PATH}/data-requests",
+                "match": [f"{IMPROVEMENT_PATH}/data-requests"],
+                "when": "can_cant_answer_reports",
+                "admin_only": True,
+            },
+            {
                 "label": "Open questions",
                 "href": f"{IMPROVEMENT_PATH}/questions",
                 "match": [f"{IMPROVEMENT_PATH}/questions"],
+                "when": "can_read_transcripts",
+                "admin_only": True,
             },
             {
                 "label": "Loop health",
@@ -336,6 +343,11 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "label": "Impact",
                 "href": f"{IMPROVEMENT_PATH}/impact",
                 "match": [f"{IMPROVEMENT_PATH}/impact"],
+            },
+            {
+                "label": "Topic Findings",
+                "href": f"{IMPROVEMENT_PATH}/findings",
+                "match": [f"{IMPROVEMENT_PATH}/findings"],
             },
         ],
     },
@@ -418,6 +430,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                         "match": ["/admin/agents/requests"],
                     },
                 ],
+            },
+            {
+                "label": "Apps",
+                "href": "/admin/apps",
+                "gloss": "Every app on the instance: transfer, delete, clean up idle ones",
+                "match": ["/admin/apps"],
+                "when": "can_data_apps",
             },
             {
                 "label": "Submissions",
@@ -552,6 +571,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/activity",
                 "gloss": "Every admin and user-mutating action",
                 "match": ["/admin/activity"],
+                "when": "can_read_audit_log",
             },
             {
                 "label": "Telemetry",
@@ -564,12 +584,14 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/sessions",
                 "gloss": "Collected transcripts and a viewer",
                 "match": ["/admin/sessions"],
+                "when": "can_read_transcripts",
             },
             {
                 "label": "Session analysis",
                 "href": "/admin/session-analysis",
                 "gloss": "Task categories, failures and sentiment across conversations",
                 "match": ["/admin/session-analysis"],
+                "when": "can_read_transcripts",
             },
             {
                 "label": "Chat runners",
@@ -892,6 +914,17 @@ def resolve_home_active(path: str) -> bool:
     row on all of them, giving the column two active rows at once.
     """
     return path.rstrip("/") == "/admin"
+
+
+def holder_entries(is_enabled: Callable[[str], bool]) -> list[dict]:
+    out: list[dict] = []
+    for section in ADMIN_NAV_SECTIONS:
+        for entry in _section_entries(section):
+            if entry.get("admin_only"):
+                continue
+            if entry.get("when") in ADMIN_NAV_RIGHT_FLAGS and is_enabled(entry["when"]):
+                out.append({"label": entry["label"], "href": entry["href"], "icon": section["icon"]})
+    return out
 
 
 def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:

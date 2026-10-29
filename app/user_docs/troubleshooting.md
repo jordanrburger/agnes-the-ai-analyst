@@ -84,7 +84,13 @@ your token is about to expire.
 
 Your tokens are listed under **Personal access tokens** on your
 [Settings](/settings/api), where you can create new ones and revoke old
-ones.
+ones. Revoking a token also ends the tokens the command line created with it,
+even though the list still shows them: the token `agnes init --as-admin`
+saved, which replaces the one `agnes init` signed in with, and the telemetry
+token from `agnes telemetry enable`. So while you use an
+`agnes init --as-admin` workspace, keep the token `agnes init` signed in with.
+After revoking it, run `agnes auth login`, then `agnes init --as-admin` and
+`agnes telemetry enable` again.
 
 If the sign-in page in your browser says the sign-in came from an older Agnes
 CLI, press Ctrl-C in the terminal, run `agnes self-upgrade`, then
@@ -130,6 +136,67 @@ Then run `agnes --version`. If it still shows the old version, an older copy
 installed with pip or pipx comes first on your `PATH`. Remove it with
 `pipx uninstall agnes-the-ai-analyst` or `pip uninstall agnes-the-ai-analyst`
 and check again. From then on the CLI upgrades itself.
+
+## An update says "nothing installed"
+
+The CLI upgrades itself with the tool that installed it: uv for a uv tool
+install, pip for any other Python environment. When that tool is missing, the
+update stops before it changes anything and says which tool it could not find.
+
+- "uv was not found": install uv from [docs.astral.sh/uv](https://docs.astral.sh/uv/)
+  or put it on your `PATH`, then run `agnes self-upgrade`.
+- "has no pip": reinstall the CLI once, as in the section above.
+
+## An update failed and agnes is gone
+
+When an update can't be installed, the CLI checks that the version you had
+still works. If the failed install removed it, the CLI reinstalls that
+version and `agnes update` says so ("agnes was removed; rolled back to
+..."). If even that fails, the message ends with the command that brings the
+CLI back. On macOS or Linux:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | bash
+```
+
+On an Intel Mac this also fixes updates that failed while building
+`cryptography`: the installer now uses a version that ships ready-built for
+Intel Macs instead of building it.
+
+## On Windows, agnes works only inside the Claude desktop app
+
+If `agnes` works in the Claude desktop app but a normal PowerShell window, or
+Claude Code started from a terminal, says `uv trampoline failed to canonicalize
+script path`, the CLI was installed from inside the desktop app. Windows keeps
+everything such an app writes to AppData in a private folder that only the app
+can see, so the `agnes` command fails everywhere else, and so does a
+[session telemetry](/documentation/session-telemetry) helper that still runs
+`agnes telemetry headers`.
+`agnes diagnose`, run inside the desktop app, reports it as `cli-install`.
+
+The CLI repairs this by itself: the next time a Claude Code session starts in
+the desktop app, it moves itself to `.agnes\uv` in your user folder, and from
+then on it works everywhere. A CLI older than this fix first upgrades itself at
+one session start and moves itself at the next. To do it right away, run
+`agnes self-upgrade` in a Claude Code session in the desktop app. Your sign-in,
+settings and workspace stay as they are.
+
+If `agnes diagnose` still reports `cli-install` after that, reinstall the CLI
+from a normal PowerShell window. Close the Claude desktop app first, then run:
+
+```powershell
+$d = Join-Path $env:TEMP ("agnes-cli-" + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null
+Push-Location $d; curl.exe -fsSL --max-redirs 0 -OJ {{ server_url }}/cli/download; Pop-Location
+$env:UV_TOOL_DIR = "$env:USERPROFILE\.agnes\uv\tools"
+$env:UV_TOOL_BIN_DIR = "$env:USERPROFILE\.local\bin"
+$env:UV_PYTHON_INSTALL_DIR = "$env:USERPROFILE\.agnes\uv\python"
+uv tool install --force (Get-ChildItem $d -Filter *.whl)[0].FullName
+```
+
+If PowerShell does not find `uv`, install it there first with
+`winget install --id=astral-sh.uv`. Then run `agnes --version` in a new
+PowerShell window and restart Claude Code. The CLI now lives in `.agnes\uv` in
+your user folder and upgrades itself there.
 
 ## Data looks stale, or the CLI won't sync
 
@@ -256,6 +323,13 @@ the change, and reopening a report sends none. A report an admin of
 Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
 **Report a new problem** on that report or the **Report a problem** button.
+If your admin has turned on follow-up tickets, you can still reply instead:
+your reply opens a follow-up ticket for the same report, and the report shows
+the ticket it follows next to its number.
+
+In a chat, you can also ask {{ brand }} to report the problem for you. A
+screenshot or file you added to that conversation, or a chart it made there,
+can go with the report or a comment on it: say which one.
 
 From the CLI:
 
@@ -285,7 +359,8 @@ connectors and group membership. To get a quick answer:
 
 ## Tips
 
-- Search this documentation from the terminal with `agnes docs list <term>`,
-  or just ask {{ brand }} "How do I…?". It reads these same pages.
+- Search this documentation from the terminal with `agnes docs list <term>`
+  (a search can be up to 2,000 characters long), or just ask {{ brand }}
+  "How do I…?". It reads these same pages.
 - Check [What's new](/whats-new) if something works differently than you
   remember. It lists what changed in the version your instance runs.

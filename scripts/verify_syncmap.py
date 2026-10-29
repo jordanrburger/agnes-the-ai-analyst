@@ -122,6 +122,9 @@ _BANNED_SCOPE_FLAGS = {"--remote", "--local", "--server", "--server-side", "--lo
 # (Devin review round 4 on #2489).
 _AUTHZ_MARKERS = (
     "require_admin",
+    "require_super_admin",
+    "require_transcript_access",
+    "require_audit_log_access",
     "require_resource_access",
     "require_session_principal",
     "require_semantic_model_reader",
@@ -214,6 +217,21 @@ def parse_added_lines(diff_text: str) -> dict[str, list[tuple[int, str]]]:
 # empty, rather than waving through drift that lands on `main`.
 NON_TYPE_BEARING_SNAPSHOT_KEYS = frozenset({"info", "servers", "tags", "externalDocs", "security"})
 
+NON_TYPE_BEARING_BOUND_KEYWORDS = frozenset({"minimum", "maximum"})
+
+
+def _without_bounds(node: object) -> object:
+    if isinstance(node, dict):
+        numeric = node.get("type") in ("integer", "number")
+        return {
+            key: _without_bounds(value)
+            for key, value in node.items()
+            if not (numeric and key in NON_TYPE_BEARING_BOUND_KEYWORDS)
+        }
+    if isinstance(node, list):
+        return [_without_bounds(item) for item in node]
+    return node
+
 
 def _type_bearing(snapshot: str) -> object | None:
     """The part of an OpenAPI snapshot the type generator turns into output.
@@ -227,7 +245,7 @@ def _type_bearing(snapshot: str) -> object | None:
         return None
     if not isinstance(document, dict):
         return None
-    return {key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS}
+    return _without_bounds({key: value for key, value in document.items() if key not in NON_TYPE_BEARING_SNAPSHOT_KEYS})
 
 
 def check_openapi_spa_types(changed_paths: list[str], snapshot_before: str, snapshot_after: str) -> list[Finding]:
@@ -898,7 +916,7 @@ _WHOLE_LINE_COMMENT_BY_SUFFIX = {
     ".j2": re.compile(r"^\s*(?:<!--|\{#)"),
     ".jinja": re.compile(r"^\s*(?:<!--|\{#)"),
 }
-_COMMENT_SCAN_SKIPPED = ("/vendor/", ".min.", "web/src/api/schema.d.ts")
+_COMMENT_SCAN_SKIPPED = ("/vendor/", ".min.", "web/src/api/schema.d.ts", "web/src/api/chatFrames.d.ts")
 
 _CLOUD_EXEMPT_PREFIXES = ("connectors/", "tests/", "infra/", "scripts/")
 _CLOUD_SEAM_FILES = frozenset({"src/object_store.py"})
@@ -987,7 +1005,7 @@ def check_code_comments(added: dict[str, list[tuple[int, str]]], sources: dict[s
                     f"structure and put the why in the PR description. Runtime docstrings and tool "
                     f"directives (`# noqa`, `# type: ignore[...]`) are not comments."
                 ),
-                mirror='CLAUDE.md → "No comments in code"',
+                mirror="CONTRIBUTING.md#no-comments-in-code",
             )
         )
     return findings
@@ -1087,9 +1105,122 @@ def check_cloud_provider_dependencies(
                         f"portable seam, an alternative behind the same interface, or deliberately unavailable "
                         f"on-prem with a clean failure. A data-source connector belongs under connectors/."
                     ),
-                    mirror='PR description + CLAUDE.md → "Cloud-agnostic by default — on-prem parity"',
+                    mirror="PR description + CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity",
                 )
             )
+    return findings
+
+
+MARKITDOWN_IMPORT_HELPER = "src/ingest/markitdown_import.py"
+_DOTENV_LOADING_MODULES = frozenset({"markitdown", "magika"})
+_DYNAMIC_IMPORTERS = {"import_module", "__import__", "importorskip"}
+_DYNAMIC_IMPORT_NAME_KEYWORDS = {"name", "modname"}
+
+
+def _dotenv_loading_module(name: str) -> bool:
+    return name.split(".")[0] in _DOTENV_LOADING_MODULES
+
+
+def _dotenv_loading_imports_of(node: ast.AST) -> list[tuple[str, int, int | None]]:
+    if isinstance(node, ast.Import):
+        return [(a.name, a.lineno, a.end_lineno) for a in node.names if _dotenv_loading_module(a.name)]
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level and _dotenv_loading_module(node.module):
+        return [(node.module, node.lineno, node.end_lineno)]
+    if not isinstance(node, ast.Call) or _call_name(node) not in _DYNAMIC_IMPORTERS:
+        return []
+    named = (kw.value for kw in node.keywords if kw.arg in _DYNAMIC_IMPORT_NAME_KEYWORDS)
+    target = node.args[0] if node.args else next(named, None)
+    if isinstance(target, ast.Constant) and isinstance(target.value, str) and _dotenv_loading_module(target.value):
+        return [(target.value, node.lineno, node.end_lineno)]
+    return []
+
+
+def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or path == MARKITDOWN_IMPORT_HELPER:
+            continue
+        source = sources.get(path) or ""
+        if not any(module in source for module in _DOTENV_LOADING_MODULES):
+            continue
+        tree = _parse(source)
+        if tree is None:
+            continue
+        added_linenos = {n for n, _ in lines}
+        for node in ast.walk(tree):
+            for module, start, end in _dotenv_loading_imports_of(node):
+                lineno = _first_added_line(start, end, added_linenos)
+                if lineno is None:
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="markitdown is imported only through import_markitdown()",
+                        message=(
+                            f"`{module}` is imported directly. magika, a markitdown dependency, loads the nearest "
+                            f"`.env` into `os.environ` at import, so every import goes through "
+                            f"`src.ingest.markitdown_import.import_markitdown()`, which switches dotenv loading off "
+                            f"for the import only."
+                        ),
+                        mirror=MARKITDOWN_IMPORT_HELPER,
+                    )
+                )
+    return findings
+
+
+CLI_PACKAGE_PREFIX = "cli/"
+TYPER_CHOICE_EXAMPLE = "cli/commands/data_apps.py"
+
+
+def _standalone_click(name: str) -> bool:
+    return name == "click" or name.startswith("click.")
+
+
+def _standalone_click_imports_of(node: ast.AST) -> list[tuple[str, int, int | None]]:
+    if isinstance(node, ast.Import):
+        return [(a.name, node.lineno, node.end_lineno) for a in node.names if _standalone_click(a.name)]
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level and _standalone_click(node.module):
+        return [(node.module, node.lineno, node.end_lineno)]
+    return []
+
+
+def check_cli_click_imports(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith(CLI_PACKAGE_PREFIX) or not path.endswith(".py"):
+            continue
+        source = sources.get(path) or ""
+        if "click" not in source:
+            continue
+        tree = _parse(source)
+        if tree is None:
+            continue
+        added_linenos = {n for n, _ in lines}
+        for node in ast.walk(tree):
+            for module, start, end in _standalone_click_imports_of(node):
+                lineno = _first_added_line(start, end, added_linenos)
+                if lineno is None:
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="the CLI uses Typer's API, never the standalone click package",
+                        message=(
+                            f"`{module}` is the standalone click package. Typer 0.26 and later vendors its own "
+                            f"click, and a CLI installed from the wheel gets the newest Typer, so click's classes "
+                            f"and exceptions are not the ones Typer uses: a `click.Choice` renders as `<function>` "
+                            f"and its error escapes as an internal CLI error, and `except click.exceptions.Exit` "
+                            f"never matches. Use Typer's own API instead: `typer.Exit`, `typer.Abort`, "
+                            f"`typer.BadParameter`, `typer.prompt`, and a StrEnum or Enum annotation for an option "
+                            f"with fixed values."
+                        ),
+                        mirror=TYPER_CHOICE_EXAMPLE,
+                    )
+                )
     return findings
 
 
@@ -1216,7 +1347,7 @@ def _env_finding(path: str, lineno: int, name: str | None) -> Finding:
             f"read with `system_secrets_repo().get(...)`. Only tier-0 bootstrap values stay in the "
             f"environment, and the PR description says why."
         ),
-        mirror='app/instance_config.py get_value / CLAUDE.md → "New configuration values and secrets"',
+        mirror="app/instance_config.py get_value / docs/CONFIGURATION.md#adding-a-configuration-value-or-secret",
     )
 
 
@@ -1584,6 +1715,8 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
+        *check_markitdown_imports(added, sources),
+        *check_cli_click_imports(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))

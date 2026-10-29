@@ -70,6 +70,11 @@ function kpiTiles(kpis: AdoptionKpis): KpiTile[] {
     { label: 'Tokens', value: formatCount(kpis.tokens), footnote: 'in + out + cache' },
     { label: 'Cost', value: formatUsd(kpis.cost_usd), footnote: 'those tokens, priced' },
     { label: 'Prompts', value: formatCount(kpis.prompts), footnote: 'user messages' },
+    {
+      label: 'Connector activity',
+      value: formatCount(kpis.connector_calls),
+      footnote: `tool calls from ${kpis.connector_users} users`,
+    },
   ]
 }
 
@@ -82,6 +87,7 @@ const TRENDS: { metric: TrendMetric; label: string; format: (value: number) => s
   { metric: 'skill_invocations', label: 'Skill invocations / day', format: formatCount },
   { metric: 'prompts', label: 'Prompts / day', format: formatCount },
   { metric: 'tokens', label: 'Tokens / day', format: formatCount },
+  { metric: 'connector_calls', label: 'Connector activity / day', format: formatCount },
 ]
 
 function trendTiles(days: AdoptionDay[]): KpiTile[] {
@@ -160,7 +166,7 @@ function Person({ row }: { row: AdoptionUserRow }) {
   const named = row.name && row.name !== email
   const label = (
     <span className="tw:flex tw:items-center tw:gap-2">
-      <Avatar user={{ name: row.name ?? undefined, email }} size={32} />
+      <Avatar aria-hidden user={{ name: row.name ?? undefined, email }} size={32} />
       <span className="tw:flex tw:flex-col">
         <strong>{named ? row.name : email || row.username}</strong>
         {named && email && <small className="tw:text-muted-foreground">{email}</small>}
@@ -178,6 +184,11 @@ function userColumns(rows: AdoptionUserRow[]): Column<AdoptionUserRow>[] {
     { id: 'sessions', header: 'Sessions', cell: (row) => formatCount(row.sessions) },
     { id: 'prompts', header: 'Prompts', cell: (row) => formatCount(row.prompts) },
     { id: 'tokens', header: 'Tokens', cell: (row) => formatCount(row.tokens) },
+    {
+      id: 'connector',
+      header: 'Connector activity',
+      cell: (row) => formatCount(row.connector_calls),
+    },
     { id: 'cost', header: 'Cost', cell: (row) => formatUsd(row.cost_usd) },
     { id: 'last', header: 'Last active', cell: (row) => <Timestamp value={row.last_active} /> },
   ]
@@ -226,8 +237,12 @@ function UsersTable({
 
 export const WINDOW_OPTIONS: TimeRangeOption<AdoptionWindow>[] = ADOPTION_WINDOWS.map((choice) => ({
   value: choice,
-  label: choice,
-  title: { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[choice],
+  label: { '24h': 'Today', '7d': '7d', '30d': '30d' }[choice],
+  title: {
+    '24h': 'Today (UTC)',
+    '7d': 'Last 7 calendar days (UTC)',
+    '30d': 'Last 30 calendar days (UTC)',
+  }[choice],
 }))
 
 export interface AdoptionContext {
@@ -253,7 +268,7 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
     {
       id: 'trends',
       title: 'Daily trends',
-      meta: 'Last 30 days · per day',
+      meta: 'Last 30 calendar days (UTC) · per day',
       frame: false,
       body: <Trends api={api} />,
     },

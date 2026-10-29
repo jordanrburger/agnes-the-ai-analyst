@@ -6,12 +6,13 @@ from pathlib import Path
 import pytest
 
 from scripts.ci.coverage_select import Repo, Selection, Selector, main
+from scripts.ci.selection_rules import load_rules, rule_tests
 
 SOURCE = """LIMIT = 5
 
 
 def total(rows):
-    return sum(rows)
+    return sum(rows[:LIMIT])
 
 
 def render(request):
@@ -74,16 +75,84 @@ def _select(repo_dir: Path, base: str, head: str, coverage_map: dict | None = MA
 
 def test_a_function_change_selects_only_the_tests_covering_that_function(repo):
     repo_dir, base = repo
-    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("sum(rows)", "sum(rows) + 1")})
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("sum(rows[:LIMIT])", "sum(rows[:LIMIT]) + 1")})
     selection = _select(repo_dir, base, head)
     assert selection.tests == {"tests/test_total.py::test_total"}
     assert not selection.full
 
 
-def test_a_module_level_change_widens_to_every_test_covering_the_file(repo):
+def test_a_module_level_binding_change_selects_the_tests_of_the_functions_using_it(repo):
     repo_dir, base = repo
     head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
+    assert _select(repo_dir, base, head).tests == {"tests/test_total.py::test_total"}
+
+
+@pytest.mark.parametrize("statement", ["register(LIMIT)", "ROUTE = router.add(LIMIT)"])
+def test_a_module_level_statement_with_a_side_effect_widens_to_every_test_covering_the_file(repo, statement):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", f"LIMIT = 5\n{statement}")})
     assert _select(repo_dir, base, head).tests == set(TESTS)
+
+
+def test_a_new_function_selects_the_tests_of_its_callers_not_the_whole_file(repo):
+    repo_dir, base = repo
+    head = _commit(
+        repo_dir,
+        {
+            "src/report.py": SOURCE.replace("sum(rows[:LIMIT])", "clip(rows)")
+            + "\n\ndef clip(rows):\n    return sum(rows[:LIMIT])\n"
+        },
+    )
+    assert _select(repo_dir, base, head).tests == {"tests/test_total.py::test_total"}
+
+
+def test_a_class_attribute_change_selects_the_methods_using_it_and_a_header_change_the_whole_class(tmp_path):
+    repo_dir = tmp_path / "classes"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    source = (
+        "class Box:\n    size = 1\n    twice = size * 2\n\n    def area(self):\n        return self.twice\n\n"
+        "    def label(self):\n        return 'box'\n"
+    )
+    base = _commit(repo_dir, {"src/box.py": source, "tests/test_box.py": "def test_area(): pass\n"})
+    coverage_map = {
+        **MAP,
+        "tests": ["tests/test_box.py::test_area", "tests/test_box.py::test_label"],
+        "files": {"src/box.py": {"<module>": [], "Box.<class>": [], "Box.area": [0], "Box.label": [1]}},
+    }
+    head = _commit(repo_dir, {"src/box.py": source.replace("size = 1", "size = 2")})
+    assert _select(repo_dir, base, head, coverage_map).tests == {"tests/test_box.py::test_area"}
+    header = _commit(repo_dir, {"src/box.py": source.replace("class Box:", "class Box(dict):")})
+    assert _select(repo_dir, base, header, coverage_map).tests == {
+        "tests/test_box.py::test_area",
+        "tests/test_box.py::test_label",
+    }
+
+
+@pytest.mark.parametrize("module", ["src/report.py", "src/report/__init__.py"])
+def test_a_changed_module_constant_reaches_the_functions_of_the_modules_importing_it(tmp_path, module):
+    repo_dir = tmp_path / "importers"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    view = "from src.report import LIMIT as CAP\n\n\ndef show():\n    return CAP\n\n\ndef hide():\n    return 0\n"
+    base = _commit(
+        repo_dir,
+        {
+            module: SOURCE,
+            "src/view.py": view,
+            "tests/test_show.py": "def test_show(): pass\n",
+            "tests/test_hide.py": "def test_hide(): pass\n",
+        },
+    )
+    tests = [*TESTS, "tests/test_show.py::test_show", "tests/test_hide.py::test_hide"]
+    files = {module: MAP["files"]["src/report.py"], "src/view.py": {"<module>": [], "show": [2], "hide": [3]}}
+    head = _commit(repo_dir, {module: SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
+    selected = _select(repo_dir, base, head, {**MAP, "tests": tests, "files": files}).tests
+    assert selected == {"tests/test_total.py::test_total", "tests/test_show.py::test_show"}
 
 
 def test_an_included_template_reaches_the_tests_covering_its_render_site(repo):
@@ -126,6 +195,13 @@ def test_a_path_rule_selects_the_whole_surface_tests_without_a_map(tmp_path):
     assert {"tests/test_openapi_snapshot.py", "tests/test_widget_calls.py"} <= selection.files
     assert "tests/test_unrelated.py" not in selection.files
     assert not selection.full
+
+
+def test_a_desktop_cli_producer_change_selects_the_desktop_contract_test():
+    contract = "tests/db_pg/test_desktop_cli_goldens.py"
+    for producer in ("cli/commands/library.py", "app/api/notifications_inbox.py", "tests/fixtures/desktop_cli/a.json"):
+        assert contract in rule_tests([contract], [producer])["desktop CLI contract"]
+    assert "desktop CLI contract" not in rule_tests([contract], ["cli/commands/query.py"])
 
 
 def test_pytest_args_run_whole_files_only_where_a_rule_selects_the_file():
@@ -189,3 +265,172 @@ def test_route_callers_are_found_in_the_head_revision_not_the_checkout(tmp_path)
     )
     _commit(repo_dir, {"tests/test_widget_calls.py": "def test_call(client):\n    pass\n"})
     assert "tests/test_widget_calls.py" in _select(repo_dir, base, head, None).files
+
+
+def _pg_repo(tmp_path: Path) -> tuple[Path, str]:
+    repo_dir = tmp_path / "pg"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "migrations/versions/0001_a.py": "def upgrade():\n    pass\n",
+            "tests/db_pg/test_widgets_pg.py": "def test_w(): run('SELECT 1 FROM widgets')\n",
+            "tests/db_pg/test_gadgets_pg.py": "def test_g(): run('SELECT 1 FROM gadgets')\n",
+        },
+    )
+    return repo_dir, base
+
+
+def test_a_migration_selects_the_tests_naming_its_tables_not_the_whole_postgres_tier(tmp_path):
+    repo_dir, base = _pg_repo(tmp_path)
+    migration = 'def upgrade():\n    op.add_column("widgets", sa.Column("size", sa.Integer()))\n'
+    head = _commit(repo_dir, {"migrations/versions/0002_b.py": migration})
+    files = _select(repo_dir, base, head, None).files
+    assert "tests/db_pg/test_widgets_pg.py" in files
+    assert "tests/db_pg/test_gadgets_pg.py" not in files
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["    op.execute(statement)\n", '    op.add_column("widgets", column)\n    op.drop_table(table)\n'],
+)
+def test_a_migration_whose_tables_cannot_all_be_read_runs_the_whole_postgres_tier(tmp_path, body):
+    repo_dir, base = _pg_repo(tmp_path)
+    head = _commit(repo_dir, {"migrations/versions/0002_b.py": f"def upgrade():\n{body}"})
+    files = _select(repo_dir, base, head, None).files
+    assert {"tests/db_pg/test_widgets_pg.py", "tests/db_pg/test_gadgets_pg.py"} <= files
+
+
+def test_test_data_selects_the_tests_naming_it_and_its_directory_only_when_none_does(repo):
+    repo_dir, _ = repo
+    base = _commit(
+        repo_dir,
+        {
+            "tests/cases/test_reads.py": "def test_reads(): open('totals.csv')\n",
+            "tests/cases/test_other.py": "def test_other(): pass\n",
+        },
+    )
+    head = _commit(repo_dir, {"tests/cases/totals.csv": "a,b\n"})
+    files = _select(repo_dir, base, head, None).files
+    assert "tests/cases/test_reads.py" in files
+    assert "tests/cases/test_other.py" not in files
+    head = _commit(repo_dir, {"tests/cases/unnamed.csv": "a,b\n"})
+    assert {"tests/cases/test_reads.py", "tests/cases/test_other.py"} <= _select(
+        repo_dir, head + "~1", head, None
+    ).files
+    loaded = _commit(repo_dir, {"tests/cases/conftest.py": "ROWS = open('totals.csv')\n"})
+    head = _commit(repo_dir, {"tests/cases/totals.csv": "a,b\n1,2\n"})
+    assert {"tests/cases/test_reads.py", "tests/cases/test_other.py"} <= _select(repo_dir, loaded, head, None).files
+
+
+QUARANTINE = """{{
+  "default_owner": "owner",
+  "entries": [{entries}]
+}}
+"""
+
+
+def _entry(test: str) -> str:
+    return f'{{"test": "{test}", "reason": "flaky", "added": "2026-10-16", "issue": "#1"}}'
+
+
+def test_a_harness_file_in_the_tests_root_selects_only_the_tests_that_name_it(repo):
+    repo_dir, _ = repo
+    base = _commit(
+        repo_dir,
+        {
+            "tests/test_value_ratchet_frozen.json": "{}\n",
+            "tests/test_ratchet.py": 'FROZEN = "tests/test_value_ratchet_frozen.json"\n\n\ndef test_ratchet(): pass\n',
+        },
+    )
+    head = _commit(repo_dir, {"tests/test_value_ratchet_frozen.json": '{"a": 1}\n'})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/test_ratchet.py" in selection.files
+    assert not {"tests/test_total.py", "tests/test_page.py"} & selection.files
+    assert not selection.full
+    _git(repo_dir, "mv", "tests/test_value_ratchet_frozen.json", "tests/ratchet_baseline.json")
+    _git(repo_dir, "commit", "-q", "-m", "rename")
+    renamed = _git(repo_dir, "rev-parse", "HEAD")
+    assert "tests/test_ratchet.py" in _select(repo_dir, head, renamed, None).files
+
+
+def test_removing_a_quarantine_entry_selects_the_test_file_it_held(repo):
+    repo_dir, _ = repo
+    held = "tests/test_page.py::test_page"
+    kept = "tests/test_kept.py::test_kept"
+    base = _commit(
+        repo_dir,
+        {
+            "tests/quarantine.json": QUARANTINE.format(entries=f"{_entry(held)}, {_entry(kept)}"),
+            "tests/test_kept.py": "def test_kept(): pass\n",
+        },
+    )
+    head = _commit(repo_dir, {"tests/quarantine.json": QUARANTINE.format(entries=_entry(kept))})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/test_page.py" in selection.files
+    assert not {"tests/test_kept.py", "tests/test_total.py"} & selection.files
+
+
+def test_a_data_file_in_a_test_subdirectory_still_selects_its_directory(repo):
+    repo_dir, _ = repo
+    base = _commit(
+        repo_dir,
+        {
+            "tests/fixtures/sample.csv": "a\n",
+            "tests/fixtures/test_sample.py": "def test_sample(): pass\n",
+        },
+    )
+    head = _commit(repo_dir, {"tests/fixtures/sample.csv": "a\n1\n"})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/fixtures/test_sample.py" in selection.files
+    assert "tests/test_total.py" not in selection.files
+
+
+def test_a_hot_scope_runs_its_close_tests_and_one_sampled_test_per_area_only_in_the_pull_request_lane(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setitem(load_rules()["hot_scopes"], "close_footprint", 1)
+    repo_dir = tmp_path / "hot"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    source = "def hub(value):\n    return value\n\n\ndef leaf(value):\n    return hub(value)\n"
+    far = [f"tests/test_{area}.py::test_{area}_{n}" for area in ("alpha", "beta") for n in range(10)]
+    tests = ["tests/test_hub.py::test_direct", "tests/test_gamma.py::test_unit", *far]
+    base = _commit(
+        repo_dir,
+        {
+            "src/hub.py": source,
+            "tests/test_hub.py": "from src.hub import hub\n\n\ndef test_direct():\n    assert hub(1) == 1\n",
+            "tests/test_gamma.py": "def test_unit(): pass\n",
+            "tests/test_alpha.py": "".join(f"def test_alpha_{n}(): pass\n" for n in range(10)),
+            "tests/test_beta.py": "".join(f"def test_beta_{n}(): pass\n" for n in range(10)),
+        },
+    )
+    coverage_map = {
+        **MAP,
+        "tests": tests,
+        "files": {"src/hub.py": {"<module>": [], "hub": list(range(len(tests))), "leaf": [0, *range(2, len(tests))]}},
+    }
+    head = _commit(repo_dir, {"src/hub.py": source.replace("return value", "return value + 0")})
+
+    whole = Selector(Repo(repo_dir, base, head), coverage_map).run()
+    sampled = Selector(Repo(repo_dir, base, head), coverage_map, sample_hot_scopes=True).run()
+
+    assert whole.tests == set(tests)
+    assert {"tests/test_hub.py::test_direct", "tests/test_gamma.py::test_unit"} <= sampled.tests
+    assert sorted(t.split("::", 1)[0] for t in sampled.tests & set(far)) == [
+        "tests/test_alpha.py",
+        "tests/test_beta.py",
+    ]
+    assert sampled.hot == {"src/hub.py::hub": {"covering": len(tests), "close": 2}}
+    again = Selector(Repo(repo_dir, base, head), coverage_map, sample_hot_scopes=True).run()
+    assert again.tests == sampled.tests
+    _git(repo_dir, "rm", "-q", "src/hub.py")
+    _git(repo_dir, "commit", "-q", "-m", "delete")
+    deleted = Selector(Repo(repo_dir, base, _git(repo_dir, "rev-parse", "HEAD")), coverage_map, True).run()
+    assert deleted.tests == set(tests)

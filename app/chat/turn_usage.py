@@ -43,6 +43,7 @@ land between two of three back-to-back ``incr`` calls to split one.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any, Optional
 
@@ -63,6 +64,17 @@ _COUNTER_KINDS = (
     "cache_read_tokens",
     "cache_creation_tokens",
 )
+
+
+_PROMPT_KINDS = ("input_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+
+def last_call_prompt_tokens(session_id: str) -> Optional[int]:
+    try:
+        raw = coordination().kv_get(_key(session_id, "last_call_prompt_tokens"))
+        return int(raw) if raw is not None else None
+    except Exception:
+        return None
 
 
 def _key(session_id: str, kind: str) -> str:
@@ -86,6 +98,11 @@ def add_turn_usage(session_id: str, usage: dict[str, Any]) -> None:
         model = usage.get("model")
         if model:
             coord.kv_set(_key(session_id, "model"), str(model), ttl_s=_TTL_SECONDS)
+        prompt_tokens = sum(int(usage.get(kind) or 0) for kind in _PROMPT_KINDS)
+        if prompt_tokens:
+            coord.kv_set(_key(session_id, "last_call_prompt_tokens"), str(prompt_tokens), ttl_s=_TTL_SECONDS)
+        else:
+            coord.kv_delete(_key(session_id, "last_call_prompt_tokens"))
     except CoordinationUnavailable:
         logger.warning(
             "turn-usage counters unavailable; completion not attributed for session %s",
@@ -112,6 +129,8 @@ def drain_turn_usage(session_id: str) -> Optional[dict[str, Any]]:
                 any_counter = True
             totals[kind] = int(raw) if raw is not None else 0
         totals["model"] = coord.kv_delete(_key(session_id, "model"))
+        with contextlib.suppress(Exception):
+            coord.kv_delete(_key(session_id, "last_call_prompt_tokens"))
     except CoordinationUnavailable:
         logger.warning("turn-usage counters unavailable; turn not hydrated for session %s", session_id)
         return None

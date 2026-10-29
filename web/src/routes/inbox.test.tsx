@@ -14,6 +14,7 @@ import {
   toastShown,
 } from '../test-toasts'
 import { hasOpenDialog } from '../features/notifications/openDialog'
+import { SPLIT_QUERY } from '../patterns/useNarrow'
 import { inboxTiming } from '../features/notifications/InboxPage'
 import { InboxTestProviders } from '../features/notifications/testProviders'
 import { handoff } from './__root'
@@ -106,7 +107,10 @@ beforeEach(() => {
     return handler(req)
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete document.documentElement.dataset.look
+})
 
 function mount(
   needsYou: Item[],
@@ -116,8 +120,19 @@ function mount(
     admin = false,
     updatesUnread = 2,
     needsYouNew = 0,
-  }: { at?: string; admin?: boolean; updatesUnread?: number; needsYouNew?: number } = {},
+    next = true,
+    look = true,
+  }: {
+    at?: string
+    admin?: boolean
+    updatesUnread?: number
+    needsYouNew?: number
+    next?: boolean
+    look?: boolean
+  } = {},
 ) {
+  if (look) document.documentElement.dataset.look = 'next'
+  else delete document.documentElement.dataset.look
   if (!handlers.has(`GET ${LIST}`))
     handlers.set(`GET ${LIST}`, (req) => {
       const params = new URL(req.url).searchParams
@@ -154,6 +169,7 @@ function mount(
       { path: '/me/issues', spa: true, stylesheets: ['/static/css/issues.css?v=1'] },
       { path: '/chat', spa: true },
     ],
+    ...(next ? { switches: { plugins_destination: false, agents_inbox_next: true } } : {}),
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [at] }))
   lastClient = queryClient
@@ -172,8 +188,9 @@ const row = (title: string) => screen.getByText(title).closest('a') as HTMLAncho
 const tab = (name: RegExp) => screen.getByRole('radio', { name })
 const rowTitles = () =>
   Array.from(document.querySelectorAll('[data-inbox-row]:not([data-backlog-row])'), (row) =>
-    row.querySelector('[title]')?.getAttribute('title'),
+    row.getAttribute('title'),
   )
+const quiet = (el: Element) => el.closest('.list-row')?.hasAttribute('data-muted') ?? false
 
 const queue = (id: string, title: string, extra: Partial<Item> = {}) =>
   item(id, title, {
@@ -188,6 +205,28 @@ const queue = (id: string, title: string, extra: Partial<Item> = {}) =>
 
 const backlog = (id: string, title: string, queueKey = 'store_submissions') =>
   queue(id, title, { target_type: 'admin_queue', target_id: queueKey })
+
+function serveFailedAgent() {
+  handlers.set('GET /api/v1/agents/index', () =>
+    json({
+      agents: [
+        {
+          id: 'a1',
+          name: 'Pipeline digest',
+          status: 'ready',
+          is_default: false,
+          failed: true,
+          stuck: false,
+          running: false,
+          asking: 0,
+          updated_at: '2026-10-07T08:00:00Z',
+          ownership: { kind: 'own', owner_active: true },
+        },
+      ],
+    }),
+  )
+  handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+}
 
 describe('Inbox', () => {
   it('says the Inbox needs Postgres when the API answers the typed 501', async () => {
@@ -258,14 +297,10 @@ describe('Inbox', () => {
     )
     mount([], [[]], { needsYouNew: 1 })
     const title = await screen.findByText('Lucie wants access')
-    expect(title).toHaveStyle({ fontWeight: '600' })
+    expect(quiet(title)).toBe(false)
     await userEvent.click(title)
     await waitFor(() => expect(posts()).toContain('/api/notifications/r1/read'))
-    await waitFor(() =>
-      expect(document.querySelector('[data-inbox-row="r1"] [title]')).toHaveStyle({
-        fontWeight: '400',
-      }),
-    )
+    await waitFor(() => expect(quiet(document.querySelector('[data-inbox-row="r1"]')!)).toBe(true))
   })
 
   it('lists admin queues and your own work in one list, newest first', async () => {
@@ -396,7 +431,7 @@ describe('Inbox', () => {
     )
     await userEvent.click(await screenFindRow('Petr wanted access'))
     const region = await screen.findByRole('region', { name: 'Petr wanted access' })
-    expect(within(region).getByText('Handled: Approved by Petr')).toBeInTheDocument()
+    expect(within(region).getByText('Approved by Petr')).toBeInTheDocument()
     expect(within(region).queryByText(/no page to open/)).toBeNull()
     expect(within(region).queryByRole('link')).toBeNull()
     await waitFor(() => expect(posts()).toContain('/api/notifications/m1/read'))
@@ -526,7 +561,7 @@ describe('Inbox', () => {
     expect(router.state.location.search).toEqual({ item: 'r1' })
   })
 
-  it('moves with the arrow keys, opens with Enter and closes with Esc', async () => {
+  it('moves with the arrow keys or j and k, opens with Enter only on a focused row and closes with Esc', async () => {
     const router = mount(
       [
         request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' }),
@@ -535,9 +570,15 @@ describe('Inbox', () => {
       [[]],
     )
     await screen.findByText('First request')
+    await userEvent.keyboard('{Enter}')
+    expect(router.state.location.search).toEqual({})
     await userEvent.keyboard('{ArrowDown}')
     expect(row('First request')).toHaveFocus()
     await userEvent.keyboard('{ArrowDown}')
+    expect(row('Second request')).toHaveFocus()
+    await userEvent.keyboard('k')
+    expect(row('First request')).toHaveFocus()
+    await userEvent.keyboard('j')
     expect(row('Second request')).toHaveFocus()
     await userEvent.keyboard('{Enter}')
     await waitFor(() => expect(router.state.location.search).toEqual({ item: 'r2' }))
@@ -711,7 +752,6 @@ describe('Inbox', () => {
       expect(more).toHaveTextContent('Waiting since before the Inbox')
       expect(more.querySelector('[data-tile-badge]')).toHaveTextContent('+3')
       expect(more.querySelector('time')).not.toBeNull()
-      expect(more).toHaveStyle({ minHeight: '54px' })
     })
 
     it('insets the header like a row, with a hairline above every header but the first', async () => {
@@ -811,7 +851,7 @@ describe('Inbox', () => {
       expect(mark.textContent).toBe('On hold')
     })
 
-    it('marks handled, blocked and expiring rows, and nothing else', async () => {
+    it('marks handled, waiting and expiring rows, and nothing else', async () => {
       mount(
         [
           queue('q1', 'Pack A was blocked', { read_at: null }),
@@ -836,7 +876,7 @@ describe('Inbox', () => {
       await screen.findByText('Lucie wants access')
       const status = (title: string) =>
         row(title).querySelector('[data-status]')?.getAttribute('data-status') ?? null
-      expect(status('Pack A was blocked')).toBe('blocked')
+      expect(status('Pack A was blocked')).toBe('review')
       expect(status('Your artifact expires soon')).toBe('expiring')
       expect(status('Lucie wants access')).toBeNull()
       await userEvent.click(tab(/Updates/))
@@ -881,9 +921,15 @@ describe('Inbox', () => {
       expect(unread('Unread mention')).toBe(true)
       expect(unread('Read mention')).toBe(false)
       expect(unread('Handled elsewhere')).toBe(false)
-      expect(screen.getByText('Unread mention')).toHaveStyle({ fontWeight: '600' })
-      expect(screen.getByText('Read mention')).toHaveStyle({ fontWeight: '400' })
-      expect(screen.getByText('Handled elsewhere')).toHaveStyle({ fontWeight: '400' })
+      expect(quiet(row('Unread mention'))).toBe(false)
+      expect(quiet(row('Read mention'))).toBe(true)
+      expect(quiet(row('Handled elsewhere'))).toBe(true)
+      expect(row('Handled elsewhere').querySelector('[data-kind-tile]')).toHaveAttribute(
+        'data-dimmed',
+      )
+      expect(row('Read mention').querySelector('[data-kind-tile]')).not.toHaveAttribute(
+        'data-dimmed',
+      )
       expect(row('Unread mention').querySelector('[data-new-dot]')).toBeNull()
     })
 
@@ -896,30 +942,11 @@ describe('Inbox', () => {
         [[]],
       )
       await screen.findByText('Lucie wants access')
-      expect(screen.getByText('Lucie wants access')).toHaveStyle({
-        fontWeight: '400',
-        color: 'var(--ds-text-secondary)',
-      })
-      expect(screen.getByText('Marek wants access')).toHaveStyle({
-        fontWeight: '600',
-        color: 'var(--ds-text-primary)',
-      })
-      const detail = (title: string) =>
-        row(title).querySelector('time')?.previousElementSibling as HTMLElement
-      expect(detail('Lucie wants access')).toHaveStyle({ color: 'var(--ds-text-muted)' })
-      expect(detail('Marek wants access')).toHaveStyle({ color: 'var(--ds-text-secondary)' })
-      expect(row('Lucie wants access').querySelector('time')).toHaveStyle({
-        color: 'var(--ds-text-muted)',
-      })
-    })
-
-    it('lays a row out without a dot column', async () => {
-      mount([request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })], [[]])
-      await screen.findByText('Lucie wants access')
-      expect(row('Lucie wants access')).toHaveStyle({
-        gridTemplateColumns: '28px minmax(0, 1fr)',
-        padding: '8px 12px',
-      })
+      expect(quiet(row('Lucie wants access'))).toBe(true)
+      expect(quiet(row('Marek wants access'))).toBe(false)
+      expect(row('Lucie wants access').querySelector('.list-row__sub')).toHaveTextContent(
+        'You own this artifact',
+      )
     })
 
     it('refreshes the counts when a list refetches', async () => {
@@ -944,9 +971,8 @@ describe('Inbox', () => {
         [[]],
         { admin: true },
       )
-      expect(
-        await screen.findByText('3 need you · 1 for you, 2 in admin queues'),
-      ).toBeInTheDocument()
+      expect(await screen.findByText('3 need you')).toBeInTheDocument()
+      expect(screen.getByText('1 for you, 2 in admin queues.')).toBeInTheDocument()
       expect(screen.getByText('move')).toBeInTheDocument()
       expect(screen.getByText('open')).toBeInTheDocument()
       expect(screen.getByText('close')).toBeInTheDocument()
@@ -964,7 +990,7 @@ describe('Inbox', () => {
 
     it('counts unread updates', async () => {
       mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
-      expect(await screen.findByText('2 unread · pick one to read it')).toBeInTheDocument()
+      expect(await screen.findByText('2 unread updates')).toBeInTheDocument()
     })
 
     it('asks for a pick when no update is unread', async () => {
@@ -985,7 +1011,45 @@ describe('Inbox', () => {
     )
     expect(await screen.findByText('Pick an update to see it here')).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: '1 needs you' }))
-    await waitFor(() => expect(router.state.location.search).toEqual({}))
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: 'needs_you' }))
+  })
+
+  it('opens on Updates when nothing needs you and updates are waiting', async () => {
+    mount([], [[item('n1', 'First')]])
+    expect(await screen.findByText('2 unread updates')).toBeInTheDocument()
+    expect(screen.queryByText('Nothing needs you right now')).not.toBeInTheDocument()
+  })
+
+  it('keeps Needs you when the address asks for it, even if it is empty', async () => {
+    mount([], [[item('n1', 'First')]], { at: `${PAGE}?tab=needs_you` })
+    expect(await screen.findByText('Nothing needs you right now')).toBeInTheDocument()
+  })
+
+  it('lists the agents that need you, like Home, and counts them in Needs you', async () => {
+    serveFailedAgent()
+    mount([request('r1', 'Lucie wants access')], [[]])
+    expect(await screen.findByRole('region', { name: 'Agents' })).toBeInTheDocument()
+    expect(screen.getByText('Pipeline digest')).toBeInTheDocument()
+    expect(await screen.findByText('2 need you')).toBeInTheDocument()
+    await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 2, updates_unread: 2 }))
+  })
+
+  it('walks the agents that need you with the arrow keys and opens one with Enter', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    serveFailedAgent()
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    const agents = await screen.findByRole('region', { name: 'Agents' })
+    const agentRow = agents.querySelector<HTMLElement>('[data-inbox-lead]')
+    expect(agentRow).not.toBeNull()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(agentRow).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('Lucie wants access')).toHaveFocus()
+    await userEvent.keyboard('{ArrowUp}')
+    expect(agentRow).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(go).toHaveBeenCalledWith(agentRow?.dataset.inboxLead)
+    go.mockRestore()
   })
 
   it('shows six skeleton rows while the list loads, with the toolbar in place', async () => {
@@ -1081,7 +1145,7 @@ describe('Inbox', () => {
   })
 
   it('re-syncs the bell when the tab becomes visible again', async () => {
-    mount([], [[item('n1', 'First')]])
+    mount([], [[item('n1', 'First')]], { at: `${PAGE}?tab=needs_you` })
     await screen.findByText('Nothing needs you right now')
     synced.length = 0
     document.dispatchEvent(new Event('visibilitychange'))
@@ -1103,9 +1167,9 @@ describe('Inbox', () => {
     expect(await screen.findByText('1 needs you')).toBeInTheDocument()
   })
 
-  it('on a phone shows the list, then the item full screen with Back', async () => {
+  it('on a tablet shows the list, then the item full screen with Back', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: true,
+      matches: query === SPLIT_QUERY,
       media: query,
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
@@ -1125,18 +1189,6 @@ describe('Inbox', () => {
 
 const wrap = (id: string) => document.querySelector<HTMLElement>(`[data-row-wrap="${id}"]`)!
 const read = '2026-10-07T08:00:00Z'
-
-function phoneMedia() {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: true,
-    media: query,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  }))
-}
-
-const touch = (x: number, y: number) => ({ touches: [{ clientX: x, clientY: y }] })
-const touchEnd = (x: number, y: number) => ({ changedTouches: [{ clientX: x, clientY: y }] })
 
 describe('Inbox display per tab', () => {
   it('groups Needs you into sections and Updates by day by default', async () => {
@@ -1224,7 +1276,7 @@ describe('Inbox status marks', () => {
     )
     await screen.findByText('Q3 plan')
     const label = (id: string) => wrap(id).querySelector('[data-status]')?.textContent
-    expect(label('q1')).toBe('Blocked')
+    expect(label('q1')).toBe('Waiting for admin')
     expect(label('e1')).toBe('Expires soon')
     await userEvent.click(tab(/Updates/))
     await screen.findByText('Petr wanted access')
@@ -1467,12 +1519,15 @@ describe('Inbox requests on load', () => {
 })
 
 describe('Inbox refreshes after changes', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
   const listCalls = () => calls.filter((c) => c.path === LIST).length
 
   it('coalesces a burst of mutations into one refresh', async () => {
     mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
     await screen.findByText('Lucie wants access')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await act(() => vi.advanceTimersByTimeAsync(50))
     const before = listCalls()
     await act(async () => {
       for (let i = 0; i < 5; i += 1)
@@ -1480,7 +1535,7 @@ describe('Inbox refreshes after changes', () => {
     })
     expect(listCalls()).toBe(before)
     await waitFor(() => expect(listCalls()).toBe(before + 2))
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    await act(() => vi.advanceTimersByTimeAsync(600))
     expect(listCalls()).toBe(before + 2)
   })
 
@@ -1494,23 +1549,9 @@ describe('Inbox refreshes after changes', () => {
     cleanup()
     const before = listCalls()
     await new MutationObserver(client, { mutationFn: async () => 2 }).mutate()
-    await new Promise((resolve) => setTimeout(resolve, 600))
+    await act(() => vi.advanceTimersByTimeAsync(600))
     expect(listCalls()).toBe(before)
   })
-})
-
-describe('Inbox status tooltip', () => {
-  it('explains a mark in a tooltip on hover', async () => {
-    mount(
-      [item('e1', 'Q3 plan', { kind: 'artifact_expiry', needs_you: true, read_at: read })],
-      [[]],
-    )
-    await screen.findByText('Q3 plan')
-    fireEvent.pointerMove(wrap('e1').querySelector('[data-status]')!, { pointerType: 'mouse' })
-    expect(await screen.findByRole('tooltip', {}, { timeout: 3000 })).toHaveTextContent(
-      'Expires soon',
-    )
-  }, 15000)
 })
 
 describe('Inbox row actions', () => {
@@ -1544,12 +1585,30 @@ describe('Inbox row actions', () => {
   })
 
   it('shows a ··· button on hover that opens the same menu', async () => {
-    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
-    await screen.findByText('Lucie wants access')
-    expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument()
-    await userEvent.hover(wrap('r1'))
+    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    await userEvent.hover(wrap('m1'))
     await userEvent.click(await screen.findByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menu')).toBeInTheDocument()
+  })
+
+  it('says how long ago an old item arrived, with the exact time on hover', async () => {
+    const old = new Date(Date.now() - 21 * 24 * 60 * 60 * 1000).toISOString()
+    mount([], [[item('m1', 'Old news', { created_at: old })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('Old news')
+    const time = wrap('m1').querySelector('time')!
+    expect(time.textContent).toMatch(/weeks ago/)
+    expect(time.getAttribute('title')).toMatch(/UTC/)
+  })
+
+  it('gives a Needs you row its own verb, which opens the item', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    expect(wrap('r1').querySelector('.list-row')).not.toHaveAttribute('data-action-reveal')
+    await userEvent.click(screen.getByRole('button', { name: 'Review: Lucie wants access' }))
+    await waitFor(() =>
+      expect(wrap('r1').querySelector('.list-row')).toHaveAttribute('data-selected'),
+    )
   })
 
   it('marks a read item unread, and an unread item read, through the menu', async () => {
@@ -1776,82 +1835,7 @@ describe('Inbox row actions', () => {
   })
 })
 
-describe('Inbox on a phone', () => {
-  beforeEach(() => {
-    phoneMedia()
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-  })
-  afterEach(() => vi.useRealTimers())
-
-  it('opens a bottom sheet with the same actions after a long press', async () => {
-    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
-    await screen.findByText('Lucie wants access')
-    fireEvent.touchStart(wrap('r1'), touch(200, 100))
-    await act(async () => vi.advanceTimersByTime(460))
-    const sheet = await screen.findByRole('dialog')
-    expect(within(sheet).getByRole('button', { name: 'Mark as unread' })).toBeInTheDocument()
-    expect(within(sheet).getByRole('button', { name: 'Open full page' })).toBeInTheDocument()
-    expect(within(sheet).getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
-    expect(within(sheet).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
-  })
-
-  it('does not open the sheet when the finger moves more than 10px or lifts early', async () => {
-    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
-    await screen.findByText('Lucie wants access')
-    fireEvent.touchStart(wrap('r1'), touch(200, 100))
-    fireEvent.touchMove(wrap('r1'), touch(200, 115))
-    await act(async () => vi.advanceTimersByTime(600))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    fireEvent.touchStart(wrap('r1'), touch(200, 100))
-    await act(async () => vi.advanceTimersByTime(200))
-    fireEvent.touchEnd(wrap('r1'), touchEnd(200, 100))
-    await act(async () => vi.advanceTimersByTime(600))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
-
-  it('swipes a Needs you row to toggle read, with an Undo toast', async () => {
-    handlers.set('POST /api/notifications/r1/unread', () => json({ id: 'r1', read: false }))
-    handlers.set('POST /api/notifications/r1/read', () => json({ id: 'r1', read: true }))
-    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
-    await screen.findByText('Lucie wants access')
-    fireEvent.touchStart(wrap('r1'), touch(300, 100))
-    fireEvent.touchMove(wrap('r1'), touch(200, 105))
-    expect(wrap('r1').querySelector('[data-swipe-reveal]')).toHaveTextContent('Mark as unread')
-    fireEvent.touchEnd(wrap('r1'), touchEnd(200, 105))
-    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/unread'))
-    await toastShown('Marked as unread')
-    clickToastAction('Marked as unread', 'Undo')
-    await waitFor(() => expect(posts()).toContain('/api/notifications/r1/read'))
-  })
-
-  it('swipes an Updates row to delete it, with an Undo window', async () => {
-    handlers.set('DELETE /api/notifications/m1', () => new Response(null, { status: 204 }))
-    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
-    await screen.findByText('First')
-    fireEvent.touchStart(wrap('m1'), touch(300, 100))
-    fireEvent.touchMove(wrap('m1'), touch(190, 100))
-    expect(wrap('m1').querySelector('[data-swipe-reveal]')).toHaveTextContent('Delete')
-    fireEvent.touchEnd(wrap('m1'), touchEnd(190, 100))
-    expect(screen.queryByText('First')).not.toBeInTheDocument()
-    await toastShown('Deleted')
-    expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
-  })
-
-  it.each([
-    ['starts within 24px of the screen edge', 10, 100, -150, 0],
-    ['moves less than 40px', 300, 100, -30, 0],
-    ['is not mostly horizontal', 300, 100, -80, 50],
-    ['goes left to right', 300, 100, 120, 0],
-  ])('ignores a swipe that %s', async (_name, x, y, dx, dy) => {
-    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
-    await screen.findByText('First')
-    fireEvent.touchStart(wrap('m1'), touch(x, y))
-    fireEvent.touchMove(wrap('m1'), touch(x + dx, y + dy))
-    fireEvent.touchEnd(wrap('m1'), touchEnd(x + dx, y + dy))
-    expect(screen.getByText('First')).toBeInTheDocument()
-    expect(shownToasts()).toEqual([])
-  })
-
+describe('Inbox rows on a touch screen', () => {
   it('keeps vertical scrolling on the row', async () => {
     mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
@@ -1863,3 +1847,243 @@ async function screenFindRow(title: string) {
   await screen.findByText(title)
   return row(title)
 }
+
+describe('Inbox resolves in place', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
+  const DECISION = 'POST /api/artifacts/access-requests/req_1/decision'
+  const access = () =>
+    request('r1', 'Churn drivers', { target_id: 'req_1', body: 'Wants access · Lucie Novak' })
+
+  it('approves a request from its row, says who gets what, and decides after the Undo window', async () => {
+    handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
+    mount([access()], [[]])
+    await screen.findByText('Churn drivers')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
+    await toastShown('Approved · Lucie Novak can open “Churn drivers”')
+    await waitFor(() => expect(tab(/Needs you/).textContent).not.toContain('1'))
+    await act(async () => vi.advanceTimersByTime(4900))
+    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+    await act(async () => vi.advanceTimersByTime(300))
+    await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
+  })
+
+  it('keeps the Undo window when the Inbox is left, and decides once it ends', async () => {
+    handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
+    mount([access()], [[]])
+    await screen.findByText('Churn drivers')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
+    await toastShown(/^Approved/)
+    cleanup()
+    await act(async () => vi.advanceTimersByTime(1000))
+    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+    expect(shownToastTexts()).toContain('Approved · Lucie Novak can open “Churn drivers”')
+    await act(async () => vi.advanceTimersByTime(4200))
+    await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
+  })
+
+  it('sends a pending decision with keepalive when the page closes after leaving the Inbox', async () => {
+    const keepalive: boolean[] = []
+    handlers.set(DECISION, (req) => {
+      keepalive.push(req.keepalive)
+      return json({ id: 'req_1', status: 'approved' })
+    })
+    mount([access()], [[]])
+    await screen.findByText('Churn drivers')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
+    await toastShown(/^Approved/)
+    cleanup()
+    window.dispatchEvent(new Event('pagehide'))
+    await waitFor(() => expect(keepalive).toEqual([true]))
+  })
+
+  it('keeps the request when Undo is used', async () => {
+    handlers.set(DECISION, () => json({ id: 'req_1', status: 'declined' }))
+    mount([access()], [[]])
+    await screen.findByText('Churn drivers')
+    await userEvent.click(screen.getByRole('button', { name: 'Decline: Churn drivers' }))
+    await toastShown(/^Declined/)
+    clickToastAction('Declined · Lucie Novak does not get “Churn drivers”', 'Undo')
+    await act(async () => vi.advanceTimersByTime(6000))
+    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+    expect(screen.getByRole('button', { name: 'Approve: Churn drivers' })).toBeVisible()
+  })
+
+  it('approves with the a key on a focused request', async () => {
+    handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
+    mount([access()], [[]])
+    await screen.findByText('Churn drivers')
+    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard('a')
+    await toastShown(/^Approved/)
+  })
+
+  it('answers an agent question in a box under its row', async () => {
+    let sent: unknown = null
+    handlers.set('POST /api/v1/agent-questions/q_1/answer', async (req) => {
+      sent = await req.json()
+      return json({ status: 'accepted' })
+    })
+    mount(
+      [
+        item('n1', 'Renewals radar asks you', {
+          kind: 'agent_question',
+          target_type: 'agent_question',
+          target_id: 'q_1',
+          body: 'Which region should the summary cover?',
+          needs_you: true,
+        }),
+      ],
+      [[]],
+    )
+    await screen.findByText('Renewals radar asks you')
+    await userEvent.click(screen.getByRole('button', { name: 'Answer: Renewals radar asks you' }))
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Answer: Renewals radar asks you' }),
+      'EMEA only',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await toastShown('Answer sent · the agent carries on')
+    expect(sent).toEqual({ text: 'EMEA only' })
+  })
+
+  it('retries a failed agent task from its row', async () => {
+    handlers.set('POST /api/v1/agent-tasks/t_1/retry', () => json({ id: 't_1', state: 'queued' }))
+    mount(
+      [
+        item('n2', 'Task for Acme could not be finished', {
+          kind: 'agent_task_failed',
+          target_type: 'agent_task',
+          target_id: 't_1',
+          needs_you: true,
+        }),
+      ],
+      [[]],
+    )
+    await screen.findByText('Task for Acme could not be finished')
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Retry: Task for Acme could not be finished' }),
+    )
+    await toastShown('Trying the task again')
+    expect(posts()).toContain('/api/v1/agent-tasks/t_1/retry')
+  })
+
+  it('keeps the classic notification-only Inbox and count while both switches are off', async () => {
+    serveFailedAgent()
+    mount([access()], [[]], { next: false, look: false })
+    await screen.findByText('Churn drivers')
+    expect(document.querySelector('.list-row')).toBeNull()
+    expect(document.querySelector('[data-kind-tile]')).toHaveStyle({ width: '28px' })
+    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Approve: Churn drivers' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Agents' })).toBeNull()
+    expect(screen.queryByText('Pipeline digest')).toBeNull()
+    expect(calls.some((c) => c.path === '/api/v1/agents/index')).toBe(false)
+    await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 1, updates_unread: 2 }))
+    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard('a')
+    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+    expect(calls.map((c) => c.path)).not.toContain('/api/v1/agent-runs/recent')
+  })
+})
+
+describe('Inbox fixes an agent in place', () => {
+  const agent = {
+    id: 'a1',
+    name: 'Pipeline digest',
+    slug: 'pipeline-digest',
+    status: 'ready',
+    is_default: false,
+    failed: true,
+    stuck: false,
+    running: false,
+    asking: 0,
+    updated_at: '2026-10-07T08:00:00Z',
+    ownership: { kind: 'own', owner_active: true },
+  }
+  const asking = {
+    id: 'sch_1',
+    agent_id: 'a1',
+    agent_name: 'Pipeline digest',
+    agent_slug: 'pipeline-digest',
+    agent_initials: 'PD',
+    agent_is_draft: false,
+    agent_kind: 'named',
+    attention_count: 1,
+    attention_run_ids: ['run_1'],
+    attention_summary: {
+      all_failed: true,
+      count: 1,
+      last_status: 'failed',
+      last_error_code: 'rate_limit',
+      last_message: 'The model was busy',
+      fix: { kind: 'retry', label: 'Try again — the model was busy', href: null },
+    },
+    connection_issues: [],
+    enabled: true,
+    name: 'Morning',
+    run_count: 3,
+    schedule: 'daily 06:00',
+  }
+
+  beforeEach(() => {
+    handlers.set('GET /api/v1/agents/index', () => json({ agents: [agent] }))
+    handlers.set('GET /api/v1/agent-schedules', () => json({ data: [asking] }))
+    handlers.set('GET /api/v1/agent-runs/recent', () =>
+      json({
+        since: '2026-10-22T00:00:00Z',
+        data: [
+          {
+            id: 'run_1',
+            agent_id: 'a1',
+            trigger_kind: 'schedule',
+            trigger_ref: 'sch_1',
+            status: 'failed',
+            needs_attention: true,
+            usage: {},
+            started_at: CREATED_AT,
+          },
+        ],
+      }),
+    )
+  })
+
+  it('retries a failed agent from its row and sums up today above the agents', async () => {
+    handlers.set('POST /api/v1/agents/pipeline-digest/schedules/sch_1/runs', () =>
+      json({ run_id: 'run_2' }),
+    )
+    handlers.set('POST /api/v1/agents/pipeline-digest/runs/run_1/acknowledge', () =>
+      json({ id: 'run_1' }),
+    )
+    mount([], [[]])
+    const agents = await screen.findByRole('region', { name: 'Agents' })
+    expect(await within(agents).findByRole('region', { name: 'Today' })).toHaveTextContent(
+      '1 failed',
+    )
+    await userEvent.click(within(agents).getByRole('button', { name: 'Retry: Pipeline digest' }))
+    await toastShown('Running Pipeline digest again')
+    expect(posts()).toEqual(
+      expect.arrayContaining([
+        '/api/v1/agents/pipeline-digest/schedules/sch_1/runs',
+        '/api/v1/agents/pipeline-digest/runs/run_1/acknowledge',
+      ]),
+    )
+    expect(posts()).not.toContain('/api/v1/agent-runs/attention/acknowledge')
+  })
+
+  it('marks an agent done with Undo before anything is sent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    handlers.set('POST /api/v1/agent-runs/attention/acknowledge', () =>
+      json({ acknowledged: 1, count: 0 }),
+    )
+    mount([], [[]])
+    await screen.findByRole('region', { name: 'Agents' })
+    await userEvent.click(screen.getByRole('button', { name: 'Mark done: Pipeline digest' }))
+    await toastShown('Marked done · Pipeline digest')
+    clickToastAction('Marked done · Pipeline digest', 'Undo')
+    await act(async () => vi.advanceTimersByTime(6000))
+    expect(posts()).not.toContain('/api/v1/agent-runs/attention/acknowledge')
+    vi.useRealTimers()
+  })
+})

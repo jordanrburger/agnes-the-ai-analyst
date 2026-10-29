@@ -1043,7 +1043,8 @@
   // never flashes open on load.
   railSectionsSync();
 
-  if (window.railAgents) window.railAgents.reload();
+  const afterEmbeddedPaint = window.agnesAfterEmbeddedPaint || ((run) => run());
+  if (window.railAgents) afterEmbeddedPaint(() => window.railAgents.reload());
 
   if (document.body.classList.contains("chat-page-body")) return;
 
@@ -1214,6 +1215,10 @@
     railSectionsSync();
   }
 
+  function railFailed(what, err) {
+    if (window.appToast) window.appToast({ msg: `${what}: ${err && err.message}`, kind: "error" });
+  }
+
   function announceChange(change) {
     document.dispatchEvent(new CustomEvent("agnes:chat-session-changed", { detail: change }));
   }
@@ -1224,8 +1229,9 @@
         method: "PUT",
         body: JSON.stringify({ pinned }),
       });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed(`Could not ${pinned ? "pin" : "unpin"}`, err);
+      return;
     }
     announceChange({ id, pinned });
     await load(); // re-fetch so the row moves into (or out of) the Pinned group
@@ -1250,8 +1256,9 @@
         method: "PUT",
         body: JSON.stringify({ title }),
       });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed("Could not rename", err);
+      return;
     }
     announceChange({ id: s.id, title });
     await load();
@@ -1276,8 +1283,9 @@
     }
     try {
       await api(`/api/chat/sessions/${id}`, { method: "DELETE" });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed("Could not archive", err);
+      return;
     }
     announceChange({ id, archived: true });
     await load();
@@ -1285,7 +1293,14 @@
 
   async function load() {
     try {
-      const sessions = await api("/api/chat/sessions");
+      const pending = api(document.documentElement?.dataset?.look === "next" ? "/api/chat/sessions?collapse=1" : "/api/chat/sessions");
+      const seen = { at: 0, promise: pending };
+      window.agnesSessionsSeen = seen;
+      const sessions = await pending.catch((err) => {
+        if (window.agnesSessionsSeen === seen) window.agnesSessionsSeen = null;
+        throw err;
+      });
+      seen.at = Date.now();
       // A retry that succeeds must clear a failed state left over from an
       // earlier attempt — otherwise a transient blip stays on screen forever.
       if (failedEl) failedEl.hidden = true;
@@ -1310,7 +1325,7 @@
     if (retryBtn) retryBtn.addEventListener("click", load);
   }
 
-  load();
+  afterEmbeddedPaint(load);
 
   // See the note at the top of this file: the one hook another page needs to
   // keep this feed honest. Merged into whatever the rail already published

@@ -1,8 +1,10 @@
-import { Button, FormGroup, Label, Select } from '@keboola/design'
+import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useState } from 'react'
+import { AppLink } from '../../patterns/AppLink'
 import { DialogShell } from '../../patterns/DialogShell'
 import { StateView } from '../../patterns/StateView'
 import { plural } from './model'
+import { packageSlug } from './packageModel'
 import type { PackageOption } from './types'
 
 export function AssignDialog({
@@ -13,6 +15,7 @@ export function AssignDialog({
   error,
   busy,
   onSubmit,
+  onCreate,
   onCancel,
 }: {
   count: number
@@ -22,11 +25,16 @@ export function AssignDialog({
   error: Error | null
   busy: boolean
   onSubmit: (packageId: string) => void
+  onCreate?: (name: string) => void
   onCancel: () => void
 }) {
   const [picked, setPicked] = useState(initialPackage)
   const pkg = picked || packages[0]?.id || ''
+  const [newName, setNewName] = useState('')
   const ready = !loading && !error
+  const typed = newName.trim()
+  const creating = typed !== ''
+  const badName = creating && packageSlug(typed) === ''
   return (
     <DialogShell
       open
@@ -37,7 +45,9 @@ export function AssignDialog({
           : loading
             ? `Pick the package the ${plural(count, 'table', 'tables')} should join.`
             : packages.length === 0
-              ? 'There is no data package yet. Create one first, then add tables to it.'
+              ? onCreate
+                ? 'There is no data package yet. Type a name below to create one.'
+                : 'There is no data package yet. Create one first, then add tables to it.'
               : `The ${plural(count, 'table', 'tables')} will reach everyone the package is granted to.`
       }
       initialFocusId="tables-assign-package"
@@ -47,9 +57,13 @@ export function AssignDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          {ready && packages.length === 0 ? (
+          {ready && packages.length === 0 && !onCreate ? (
             <Button onClick={() => window.location.assign('/admin/data-packages/new')}>
               New data package
+            </Button>
+          ) : creating && onCreate ? (
+            <Button onClick={() => onCreate(typed)} disabled={!ready || badName || busy}>
+              {busy ? 'Creating…' : 'Create and add'}
             </Button>
           ) : (
             <Button onClick={() => onSubmit(pkg)} disabled={!ready || pkg === '' || busy}>
@@ -61,17 +75,39 @@ export function AssignDialog({
     >
       {loading ? (
         <StateView state="loading" message="Loading data packages" />
-      ) : ready && packages.length > 0 ? (
-        <FormGroup>
-          <Label htmlFor="tables-assign-package">Data package</Label>
-          <Select
-            id="tables-assign-package"
-            sizing="medium"
-            items={packages.map((p) => ({ value: p.id, label: p.name }))}
-            value={pkg}
-            onValueChange={(value) => setPicked(String(value ?? ''))}
-          />
-        </FormGroup>
+      ) : ready ? (
+        <>
+          {packages.length > 0 && (
+            <FormGroup>
+              <Label htmlFor="tables-assign-package">Data package</Label>
+              <Select
+                id="tables-assign-package"
+                items={packages.map((p) => ({ value: p.id, label: p.name }))}
+                value={pkg}
+                disabled={creating && !!onCreate}
+                onValueChange={(value) => setPicked(String(value ?? ''))}
+              />
+            </FormGroup>
+          )}
+          {onCreate && (
+            <FormGroup>
+              <Label htmlFor="tables-assign-new-package">Or create a new package</Label>
+              <TextInput
+                id="tables-assign-new-package"
+                value={newName}
+                placeholder="Package name"
+                disabled={busy}
+                onChange={(event) => setNewName(event.target.value)}
+              />
+              {badName && (
+                <FormGroup.Error role="alert">
+                  That name has no letters or digits to make a URL slug from — give it some.
+                </FormGroup.Error>
+              )}
+            </FormGroup>
+          )}
+          <AppLink href="/admin/data-packages/new">Open the full builder</AppLink>
+        </>
       ) : null}
     </DialogShell>
   )

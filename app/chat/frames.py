@@ -1,0 +1,481 @@
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+
+class _Frame(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Open(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class _Stamped(_Frame):
+    seq: int | None = None
+    id: str | None = None
+
+
+class _TurnStamped(_Stamped):
+    turn_id: str | None = None
+
+
+ApprovalDecision = Literal["allow", "allow_session", "deny"]
+ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended"]
+QuestionResolution = Literal["answered", "dismissed", "timeout", "unattended", "cancelled"]
+ToolPartState = Literal["input-available", "output-available", "output-error"]
+
+
+class ReadyFrame(_Stamped):
+    """The stream is attached; the per-sink variant says whether a turn is already running."""
+
+    type: Literal["ready"]
+    turn_in_flight: bool | None = None
+    heartbeat: bool | None = None
+
+
+class RunnerReadyFrame(_Stamped):
+    type: Literal["runner_ready"]
+
+
+class PongFrame(_Frame):
+    type: Literal["pong"]
+    turn_in_flight: bool | None = None
+
+
+class FullRefreshFrame(_Stamped):
+    """The replay buffer cannot fill the gap since ``last_seq``; reload the transcript."""
+
+    type: Literal["full_refresh"]
+
+
+class SessionRenamedFrame(_Stamped):
+    type: Literal["session_renamed"]
+    chat_id: str
+    title: str
+
+
+class SessionParticipant(_Frame):
+    email: str
+
+
+class SessionParticipantsFrame(_Stamped):
+    type: Literal["session_participants"]
+    participants: list[SessionParticipant]
+
+
+class HistoryMessageFrame(_Frame):
+    """A persisted user message replayed to a sink that attached with history."""
+
+    type: Literal["user_msg"]
+    content: str
+    sender_email: str | None = None
+
+
+class UserMessageAckFrame(_Frame):
+    """The submit is persisted (``message_id``) or was already persisted (``duplicate``)."""
+
+    type: Literal["user_message_ack"]
+    client_msg_id: str | None = None
+    message_id: str | None = None
+    duplicate: bool | None = None
+
+
+class UserMessageNackFrame(_Frame):
+    """The submit was refused before it was persisted."""
+
+    type: Literal["user_message_nack"]
+    reason: str
+    client_msg_id: str | None = None
+
+
+class ErrorFrame(_TurnStamped):
+    """A refusal or a failed turn; ``kind`` names which, ``persisted`` whether the submit was kept."""
+
+    type: Literal["error"]
+    kind: str
+    message: str | None = None
+    client_msg_id: str | None = None
+    persisted: bool | None = None
+    message_id: str | None = None
+    resumable: bool | None = None
+    retry_after_seconds: int | None = None
+    reason: str | None = None
+    request_id: str | None = None
+    card_state: str | None = None
+    auto_respawn: bool | None = None
+    max_chars: int | None = None
+
+
+class TokenFrame(_TurnStamped):
+    type: Literal["token"]
+    text: str
+
+
+class ActivityFrame(_Stamped):
+    """What the engine is doing before any answer text exists."""
+
+    type: Literal["activity"]
+    kind: Literal["starting", "thinking", "compacting", "tool_input"]
+    tool: str | None = None
+    tool_use_id: str | None = None
+
+
+class AttachmentProgressFrame(_Stamped):
+    type: Literal["attachment_progress"]
+    message: str
+
+
+class ToolCallFrame(_TurnStamped):
+    type: Literal["tool_call"]
+    tool_use_id: str | None = None
+    tool: str
+    args: dict[str, JsonValue]
+    emitted_at: float | None = None
+    approval: ApprovalResolution | None = None
+
+
+class ToolResultFrame(_TurnStamped):
+    """A tool's outcome, paired with its call on ``tool_use_id``; ``result`` may carry a data-app directive."""
+
+    type: Literal["tool_result"]
+    tool_use_id: str | None = None
+    tool: str | None = None
+    result: JsonValue = None
+    is_error: bool | None = None
+    emitted_at: float | None = None
+
+
+class TextPart(_Open):
+    type: Literal["text"]
+    text: str
+
+
+class ToolPart(_Open):
+    type: Literal["tool"]
+    tool_use_id: str
+    tool: str
+    args: dict[str, JsonValue] = Field(default_factory=dict)
+    state: ToolPartState
+    result: JsonValue = None
+    is_error: bool | None = None
+    approval: str | None = None
+
+
+MessagePart = Annotated[TextPart | ToolPart, Field(discriminator="type")]
+
+
+class StoredToolCall(_Open):
+    tool: str | None = None
+    args: dict[str, JsonValue] | None = None
+    interrupted: bool | None = None
+    reason: str | None = None
+
+
+class SourceClaim(_Frame):
+    kind: str
+    ref: str
+    verified: bool | None = None
+    origin: str | None = None
+    why: str | None = None
+    title: str | None = None
+    url: str | None = None
+    share_id: str | None = None
+    version: int | None = None
+    query: str | None = None
+    refreshed_at: str | None = None
+
+
+class AnswerSources(_Frame):
+    declared: bool
+    claims: list[SourceClaim]
+
+
+class ConversationArtifact(_Frame):
+    artifact_id: str
+    share_id: str | None = None
+    title: str
+    url: str | None = None
+    version: int | None = None
+    roles: list[str]
+    new_version: int | None = None
+    head_version: int | None = None
+    comment_url: str | None = None
+
+
+class AssistantMessageFrame(_TurnStamped):
+    """A finished answer: its ordered ``parts``, verified ``sources`` and the conversation's artifacts."""
+
+    type: Literal["assistant_message"]
+    content: str
+    parts: list[MessagePart] | None = None
+    tool_calls: list[StoredToolCall] | None = None
+    sources: AnswerSources | None = None
+    artifacts: list[ConversationArtifact] | None = None
+    sender_email: str | None = None
+    interrupted_reason: str | None = None
+    interrupted_message: str | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
+    model: str | None = None
+    llm_calls: int | None = None
+    llm_duration_ms: int | None = None
+    llm_ttfb_ms: int | None = None
+
+
+class DoneFrame(_TurnStamped):
+    type: Literal["done"]
+    completion: Literal["executor_end", "not_submitted", "unverified"] | None = None
+
+
+class CancelledFrame(_TurnStamped):
+    type: Literal["cancelled"]
+
+
+class CancelResultFrame(_Frame):
+    """What a ``cancel`` reached: the running turn, a turn that already changed, or nothing."""
+
+    type: Literal["cancel_result"]
+    outcome: Literal["delivered", "turn_changed", "published", "no_runner", "not_running"]
+
+
+class ConfirmationRequiredFrame(_TurnStamped):
+    type: Literal["confirmation_required"]
+    reason: Literal["tool_call_budget"]
+    budget: int
+    attended: bool | None = None
+
+
+class ApprovalRequestFrame(_TurnStamped):
+    """A tool call held for a person's decision; ``preview`` is the artifact-write card when present."""
+
+    type: Literal["approval_request"]
+    request_id: str
+    tool: str
+    command: str
+    reason: str
+    timeout_seconds: int
+    plan: str | None = None
+    tool_use_id: str | None = None
+    attended: bool | None = None
+    allow_session: bool | None = None
+    preview: dict[str, JsonValue] | None = None
+
+
+class ApprovalResolvedFrame(_TurnStamped):
+    type: Literal["approval_resolved"]
+    request_id: str
+    decision: ApprovalResolution
+    remembered: bool | None = None
+    tool_use_id: str | None = None
+    reason: str | None = None
+
+
+class QuestionOption(_Open):
+    label: str
+    description: str | None = None
+
+
+class Question(_Open):
+    question: str
+    header: str | None = None
+    options: list[QuestionOption] = Field(default_factory=list)
+    multiSelect: bool | None = None
+
+
+class QuestionRequestFrame(_TurnStamped):
+    type: Literal["question_request"]
+    request_id: str
+    questions: list[Question]
+    timeout_seconds: int
+    attended: bool | None = None
+
+
+class QuestionResolvedFrame(_TurnStamped):
+    type: Literal["question_resolved"]
+    request_id: str
+    decision: QuestionResolution
+    answers: dict[str, str] | None = None
+    reason: str | None = None
+
+
+class QuestionAnswerRefusedFrame(_Frame):
+    type: Literal["question_answer_refused"]
+    request_id: str
+    reason: str
+
+
+class TurnStateFrame(_Stamped):
+    """A durable turn's lifecycle moved: its outcome, execution state, completion evidence or stop."""
+
+    type: Literal["turn_state"]
+    turn_id: str
+    outcome: str | None = None
+    exec_state: Literal["reserved", "delivered", "ambiguous", "ended", "quiesced"] | None = None
+    evidence: str | None = None
+    stop: Literal["requested", "confirmed", "unconfirmed"] | None = None
+    late: bool | None = None
+
+
+class StandingInstructionChange(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    status: str
+    action: str
+    agent_id: str | None = None
+    message_id: str | None = None
+    turn_id: str | None = None
+    instruction_id: str | None = None
+    revision_id: str | None = None
+    text: str | None = None
+
+
+class StandingInstructionFrame(_TurnStamped):
+    """A chat command changed the reader's standing instructions."""
+
+    type: Literal["standing_instruction"]
+    changes: list[StandingInstructionChange]
+
+
+ServerFrame = Annotated[
+    ReadyFrame
+    | RunnerReadyFrame
+    | PongFrame
+    | FullRefreshFrame
+    | SessionRenamedFrame
+    | SessionParticipantsFrame
+    | HistoryMessageFrame
+    | UserMessageAckFrame
+    | UserMessageNackFrame
+    | ErrorFrame
+    | TokenFrame
+    | ActivityFrame
+    | AttachmentProgressFrame
+    | ToolCallFrame
+    | ToolResultFrame
+    | AssistantMessageFrame
+    | DoneFrame
+    | CancelledFrame
+    | CancelResultFrame
+    | ConfirmationRequiredFrame
+    | ApprovalRequestFrame
+    | ApprovalResolvedFrame
+    | QuestionRequestFrame
+    | QuestionResolvedFrame
+    | QuestionAnswerRefusedFrame
+    | TurnStateFrame
+    | StandingInstructionFrame,
+    Field(discriminator="type"),
+]
+
+
+class ArtifactAttachment(_Frame):
+    ref: str
+
+
+class UserMsgFrame(_Frame):
+    """A prompt; ``selection`` is the artifact passage it is about, owner socket only."""
+
+    type: Literal["user_msg"]
+    text: str = ""
+    client_msg_id: str | None = None
+    artifacts: list[ArtifactAttachment] | None = None
+    selection: dict[str, JsonValue] | None = None
+    about: dict[str, JsonValue] | None = None
+
+
+class CancelFrame(_Frame):
+    type: Literal["cancel"]
+
+
+class ApprovalDecisionFrame(_Frame):
+    type: Literal["approval_decision"]
+    request_id: str
+    decision: ApprovalDecision
+
+
+class QuestionAnswerFrame(_Frame):
+    type: Literal["question_answer"]
+    request_id: str
+    answers: dict[str, str] | None = None
+    dismissed: bool | None = None
+
+
+class PingFrame(_Frame):
+    type: Literal["ping"]
+
+
+ClientFrame = Annotated[
+    UserMsgFrame | CancelFrame | ApprovalDecisionFrame | QuestionAnswerFrame | PingFrame,
+    Field(discriminator="type"),
+]
+
+
+class SessionStatusFrame(_Frame):
+    """One conversation's state changed; ``outcome`` is set only at ``idle``."""
+
+    type: Literal["session_status"]
+    chat_id: str
+    state: Literal["idle", "running", "awaiting_approval", "awaiting_answer"]
+    outcome: Literal["completed", "error", "budget", "cancelled"] | None = None
+    turn_id: str | None = None
+    at: str
+
+
+class VoiceCallFrame(_Open):
+    type: Literal["voice_call"]
+    call_id: str | None = None
+    agent_id: str | None = None
+    agent_slug: str | None = None
+    channel: str | None = None
+    state: str | None = None
+    connected_at: str | None = None
+    end_reason: str | None = None
+    chat_session_id: str | None = None
+    at: str | None = None
+
+
+StatusStreamFrame = Annotated[
+    ReadyFrame | PongFrame | SessionStatusFrame | VoiceCallFrame,
+    Field(discriminator="type"),
+]
+
+
+class DataAppPreviewDirective(_Open):
+    render: Literal["data_app_preview"]
+    slug: str
+    url: str | None = None
+
+
+class DataAppRefreshDirective(_Open):
+    render: Literal["data_app_preview_refresh"]
+    slug: str
+
+
+class DataAppCloseDirective(_Open):
+    render: Literal["data_app_preview_close"]
+    slug: str
+
+
+class DataAppCredentialsDirective(_Open):
+    render: Literal["data_app_credentials"]
+    slug: str
+    url: str | None = None
+    password: str | None = None
+
+
+DataAppDirective = Annotated[
+    DataAppPreviewDirective | DataAppRefreshDirective | DataAppCloseDirective | DataAppCredentialsDirective,
+    Field(discriminator="render"),
+]
+
+PROTOCOL_UNIONS: dict[str, object] = {
+    "ServerFrame": ServerFrame,
+    "ClientFrame": ClientFrame,
+    "StatusStreamFrame": StatusStreamFrame,
+    "DataAppDirective": DataAppDirective,
+}

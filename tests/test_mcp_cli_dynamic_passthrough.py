@@ -99,7 +99,7 @@ def test_registered_callable_posts_to_invoke_endpoint():
     assert posted == [
         (
             "/api/mcp/passthrough/tools/test-upstream.lookup/call",
-            {"arguments": {"query": "Alice", "limit": 5}},
+            {"arguments": {"query": "Alice", "limit": 5}, "for_model": True},
         )
     ]
 
@@ -125,7 +125,7 @@ def test_registered_kwargs_fallback_for_unsafe_prop_names():
     assert posted == [
         (
             "/api/mcp/passthrough/tools/test-upstream.weird/call",
-            {"arguments": {"some-thing": "x"}},
+            {"arguments": {"some-thing": "x"}, "for_model": True},
         )
     ]
 

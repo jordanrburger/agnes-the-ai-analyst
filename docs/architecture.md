@@ -9,18 +9,36 @@ platform diagram, the analyst loop, and query routing, in
 
 ```
 agnes-the-ai-analyst/
-├── src/                  Core engine (db, orchestrator, rbac, profiler, repositories)
-├── connectors/           Pluggable data connectors (keboola, bigquery, jira, databricks, snowflake, sharepoint, mcp, internal, llm)
-├── app/                  FastAPI application (API + web UI)
-│   ├── api/              REST API routers
-│   ├── auth/             Auth providers (JWT, Google OAuth, email magic link, password)
-│   └── web/              HTML dashboard routes
-├── services/             Standalone background services (scheduler, telegram_bot, …)
+├── src/                  Core engine
+│   ├── db.py             DuckDB schema (system.duckdb, analytics.duckdb)
+│   ├── orchestrator.py   SyncOrchestrator — ATTACHes extract.duckdb files
+│   ├── repositories/     App-state CRUD (sync_state, table_registry, users, …) behind the *_repo() factory
+│   ├── profiler.py       Data profiling
+│   └── data_apps/        Hosted data-apps registry: config.json + container spec builders
+├── connectors/           Data source connectors (extract.duckdb contract)
+│   ├── keboola/          extractor.py (DuckDB extension) + client.py (Storage API fallback)
+│   ├── bigquery/         extractor.py (remote attach via the DuckDB BQ extension) + materialized SQL
+│   ├── jira/             Webhook + incremental parquet → extract.duckdb
+│   ├── databricks/       SQL-warehouse materialization, per-query remote execution, UC metric-view sync
+│   ├── snowflake/        Materialized extracts + per-query remote execution (DuckDB community extension)
+│   ├── sharepoint/       Document crawl + ACL sync (rows describe documents, not tables)
+│   ├── mcp/              Universal MCP connector: ingests data from any external MCP server
+│   ├── internal/         Agnes serving its own telemetry tables through the same query plumbing
+│   └── llm/              Provider-agnostic structured-extraction LLM client (Anthropic, OpenAI-compatible, Vertex)
+├── app/                  FastAPI application
+│   ├── main.py           App setup, router registration
+│   ├── api/              REST API routers (sync, data, catalog, admin, auth, …)
+│   ├── auth/             Auth providers + access dependencies
+│   └── web/              HTML dashboard routes (+ the SPA shell, app/web/spa.py)
+├── web/                  React SPA pages (see frontend-spa.md)
 ├── cli/                  CLI tool (agnes pull, agnes query, agnes admin)
-├── scripts/              Utility and migration scripts
-├── config/               Instance configuration templates
-├── tests/                Test suite
-└── docs/                 User-facing documentation
+├── services/             Standalone services (scheduler, telegram_bot, slack_bot, apps_runner sidecar, …)
+├── migrations/           Alembic revisions (Postgres app-state)
+├── infra/                Terraform: reusable modules/customer-instance (VM, startup script, systemd units)
+├── scripts/              Utility and migration scripts (ops/ = VM-side host scripts)
+├── config/               Instance configuration templates (instance.yaml.example)
+├── tests/                Test suite (connector tests live beside each connector)
+└── docs/                 Documentation + metric YAML definitions
 ```
 
 ## System Overview
@@ -81,6 +99,22 @@ Every connector writes to the same directory layout:
     └── table_b.parquet
 ```
 
+### Source modes
+
+The per-table `query_mode` decides how a source reaches `extract.duckdb`:
+
+- **Batch pull** (`local`; Keboola, local files) — the DuckDB extension downloads tables
+  to parquet on a schedule.
+- **Remote attach** (`remote`; BigQuery, Snowflake, Databricks, Keboola) — nothing is downloaded;
+  queries go to the external engine (see [Remote query engines](#remote-query-engines)).
+- **Materialized SQL** (`materialized`; BigQuery, Keboola, Databricks, Snowflake) — the scheduler runs admin-registered SQL and writes
+  the result to a parquet under `/data/extracts/<source>/data/`, distributed through the same
+  manifest + `agnes pull` flow as local tables. BigQuery rows run through DuckDB and are
+  capped by `data_source.bigquery.max_bytes_per_materialize`; Databricks rows run on the SQL
+  warehouse through the Statement Execution API (including `MEASURE()` over Unity Catalog
+  metric views), capped by result size with `data_source.databricks.max_bytes_per_materialize`.
+- **Real-time push** (Jira) — webhooks update parquets incrementally.
+
 ### _meta table
 
 Required in every `extract.duckdb`:
@@ -92,7 +126,7 @@ CREATE TABLE _meta (
     rows         BIGINT,
     size_bytes   BIGINT,
     extracted_at TIMESTAMP,
-    query_mode   VARCHAR    -- 'local' or 'remote'
+    query_mode   VARCHAR    -- 'local', 'remote' or 'materialized'
 );
 ```
 
@@ -114,7 +148,10 @@ CREATE TABLE _remote_attach (
 ```
 
 The orchestrator installs/loads the extension, reads the token from the environment, and
-ATTACHes the external source so remote views resolve correctly. This mechanism is generic —
+ATTACHes the external source so remote views resolve correctly. When `token_env` is empty
+the extension has its own auth path instead — for BigQuery the orchestrator fetches an
+access token (from the GCE metadata server on a VM) and creates a session-scoped DuckDB
+`SECRET` before the ATTACH (Snowflake likewise needs a `SECRET`). This mechanism is generic —
 any connector can use it. Auth credentials are never stored in `extract.duckdb`.
 
 **`table_registry` gates the replay, not the file** (`src/remote_attach_gate.py`).
@@ -182,6 +219,26 @@ branches instead of returning `skipped` with the file untouched. The extract
 *directory* is deliberately never removed by the unregister handler — that
 races a concurrent registration of another table under the same source, and a
 wrong delete costs an operator their parquets while a wrong keep costs disk.
+
+---
+
+## Remote query engines
+
+`src/remote_engines.py` decides which external engine executes a `query_mode='remote'`
+statement, and nothing else: it finds the registered remote rows a statement references
+per engine (`referenced_remote_rows`) and refuses a statement that touches two engines
+(`resolve_single_engine` → `CrossEngineError`, reason `remote_cross_engine_unsupported`).
+Execution stays with each engine, because their cost controls cannot share an interface:
+
+- **BigQuery** — `app/api/query.py`: a dry-run cost cap before anything runs, then
+  push-down of all the statement's BigQuery rows into one `bigquery_query()` call
+  (`_bq_remote_execution_plan`).
+- **Databricks** — `connectors/databricks/remote.py`: the Statement Execution API has no
+  dry run, so `data_source.databricks.max_bytes_per_remote_query` caps the *returned* bytes
+  through the API's `byte_limit`, and a truncated result is refused rather than returned
+  short. A Databricks remote statement cannot join server-side data unless the experimental
+  Unity Catalog ATTACH (`data_source.databricks.attach_enabled`, off by default) gives
+  DuckDB a local view.
 
 ---
 
@@ -439,6 +496,21 @@ POST /api/sync/trigger (admin)
 - Cost guardrail: BQ dry-run via `app.api.v2_scan._bq_dry_run_bytes` (single source of truth for cost-estimate logic). `data_source.bigquery.max_bytes_per_materialize` (default 10 GiB; `0` disables). Fail-open when dry-run errors (DuckDB three-part syntax the native BQ client can't parse) — log warning + proceed.
 - Distribution: result parquet rides the same manifest + `agnes pull` flow as Keboola tables. Per-user RBAC unchanged (`resource_grants(group, ResourceType.TABLE, table_id)`). That flow optionally gains a bucket-mirror + presigned-URL hop — see [Distribution: signed-URL object store mirror](#distribution-signed-url-object-store-mirror) below.
 
+### Databricks — Materialized SQL and Remote
+
+- `connectors/databricks/extractor.py` materializes registered SQL on a SQL warehouse
+  (Statement Execution API → Arrow → parquet, no SDK). `query_mode='local'` is rejected at
+  registration; a full-table pull is a materialized row.
+- `connectors/databricks/remote.py` ships an analyst's statement to the warehouse per query
+  for `query_mode='remote'` rows (see [Remote query engines](#remote-query-engines)).
+- `connectors/databricks/attach.py` + `extract_init.py` optionally ATTACH Unity Catalog into
+  DuckDB (`uc_catalog` + `delta` community extensions; opt-in, experimental) so remote rows
+  can be joined locally.
+- Unity Catalog metric views reach the semantic layer through the standard semantic-source
+  pipeline: `connectors/databricks/semantic_ossie.py::DatabricksMetricViewAdapter` composes
+  one Ossie document per view (`source='ossie_connection'`); `semantic_layer.py` resolves the
+  workspace credentials and owns the semantic source row (`ensure_semantic_source`).
+
 ### Jira — Real-Time Push
 
 `app/api/jira_webhooks.py` → `connectors/jira/service.py` → `incremental_transform.py` → `extract_init.py`
@@ -464,6 +536,16 @@ Background supplements:
 Files NOT to modify: `connectors/jira/file_lock.py`.
 
 ---
+
+## Distribution: `agnes pull` and `agnes push`
+
+`agnes pull` (`cli/lib/pull.py`) is the canonical analyst-side distribution path. It
+fetches the caller's RBAC-filtered manifest from `GET /api/sync/manifest`, downloads each
+parquet whose MD5 changed (skipping `query_mode='remote'` rows, which have no parquet), and
+rebuilds the local DuckDB views over them. `agnes push` is the upload direction: it sends
+new or grown session transcripts (`*.jsonl`) and `CLAUDE.local.md` to the server. The
+workspace hooks that run both are described in
+[initial-workspace-override.md](initial-workspace-override.md#what-agnes-installs-vs-what-your-repo-provides).
 
 ## Distribution: signed-URL object store mirror
 
@@ -519,13 +601,16 @@ other.
 ### system.duckdb — `{DATA_DIR}/state/system.duckdb`
 
 Current schema version: **124** (auto-migrated from any earlier version on startup — see `src/db.py`; the authoritative constant is `SCHEMA_VERSION` there).
+The DuckDB app-state ladder is frozen at `FROZEN_DUCKDB_SCHEMA_VERSION`: new app-state
+tables and columns are Alembic revisions on Postgres only — see
+[migrations.md](migrations.md#the-pg-first-ratchet-a3).
 
 | Table | Purpose |
 |-------|---------|
 | `schema_version` | Tracks applied migration version |
 | `users` | Registered users: id, email, name, password_hash, setup/reset tokens, active flag, `must_change_password` (forces rotation of seeded/admin-set passwords) |
 | `user_groups` | Named groups (`Admin`, `Everyone` seeded as `is_system=TRUE`; admin-managed and Google-synced groups) |
-| `user_group_members` | `(user_id, group_id, source)` — `source ∈ {admin, google_sync, system_seed}` |
+| `user_group_members` | `(user_id, group_id, source)` — `source ∈ {admin, google_sync, microsoft_sync, system_seed}` |
 | `resource_grants` | Generic per-`(group, resource_type, resource_id)` grants (replaces `dataset_permissions` + `plugin_access`) |
 | `sync_state` | Per-table sync status: last_sync, rows, file_size_bytes, hash, status |
 | `sync_history` | Historical sync runs with duration and error |
@@ -573,10 +658,15 @@ validates the JWT and loads the user from `users` in `system.duckdb`.
 
 | Provider | Available when | Flow |
 |----------|---------------|------|
-| `google.py` | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set | Google OAuth 2.0 / OIDC (Authlib). Domain restriction via `allowed_domains` in `instance.yaml`. Callback issues JWT cookie. |
+| `google.py` | `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` set | Google OAuth 2.0 / OIDC (Authlib). Domain restriction via `auth.allowed_domain` in `instance.yaml`. Workspace group memberships are pulled at sign-in (`source='google_sync'`; setup: [`auth-groups.md`](auth-groups.md)). Callback issues JWT cookie. |
 | `microsoft.py` | `MICROSOFT_TENANT_ID` + `MICROSOFT_CLIENT_ID` + `MICROSOFT_CLIENT_SECRET` set, **and** the tenant is a directory GUID / verified domain | Microsoft Entra ID OIDC (Authlib), single-tenant only — `common`/`organizations`/`consumers` are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`), off by default (`auth.microsoft.group_sync_enabled`); without it users land in `Everyone`. Setup + trust model: [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md). |
 | `email.py` | `SMTP_HOST` set | Magic link: `POST /auth/email/send-link` generates a token stored in `users.setup_token`; `POST /auth/email/verify` exchanges it for a JWT. SMTP relay is the only mail transport (SendGrid & co. via their relay host). |
-| `password.py` | Always registered | Email + password with hashed credentials. |
+| `keboola.py` | Keboola OAuth client + stack URL configured, bound to a project (or a multi-project discovery mode) | Keboola OAuth against the stack; the access token is verified at `/tokens/verify`, and project membership, not `allowed_domain`, is the trust boundary. Separately, `app/auth/keboola_header.py` accepts an `X-StorageApi-Token` header as API auth for existing users only, behind the `keboola_token_header` switch (`auth.keboola.allow_token_header`, off by default). |
+| `sso.py` | Postgres backend + an enabled `sso_config` row with a client secret and an email-domain allowlist | Runtime-configured external Entra ID OIDC login (`/api/admin/sso/*`), read live from the database. |
+| `password.py` | Always registered | Email + password with hashed credentials. `POST /auth/password/login` is the programmatic route: the CLI and the desktop client exchange credentials for a bearer JWT there. |
+
+`auth.providers` in `instance.yaml` (or `AGNES_AUTH_PROVIDERS`) narrows which of the
+available providers an instance offers (`app/auth/provider_registry.py`).
 
 ### RBAC
 
@@ -683,7 +773,7 @@ Docker Compose service.
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
 | `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`, as is the hourly `corporate-memory-improve` when corporate memory is on; `GET /api/health` every 5 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
-| `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
+| `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling, `/status` command, notification script execution. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
@@ -847,7 +937,16 @@ Agnes then evaluates RBAC as **owner ∩ viewer**, live per request — never a
 straight swap to the viewer's own grants, and no admin god-mode on either
 side — and binds a table access policy's `$user_email`/`$user_id`/
 `$user_groups` (see [`docs/table-access-policies.md`](table-access-policies.md))
-to the viewer rather than the owner. Default mode (`owner`) is unchanged from
+to the viewer rather than the owner. When a PAT authenticated the proxied
+request, or a preview credential minted from one, the token carries those
+credential ids (`parent_token_ids`) and is refused as soon as any of them is
+revoked, deleted or expired. When a browser session authenticated it, the
+token carries the session's subject, issue time and expiry (`parent_session`);
+when an MCP connector token did, that token's hash
+(`parent_oauth_token_hash`). The viewer token then ends when the session
+expires or is revoked (the revocation check needs Postgres), or when the
+connector token is revoked or expires; an in-chat preview credential carries
+the same claims from the credential that requested it. Default mode (`owner`) is unchanged from
 today's behavior: no such header is ever sent. Switching modes redeploys the
 app (the new
 `AGNES_DATA_IDENTITY` env is baked into the container spec, same as
@@ -918,6 +1017,60 @@ rejected or normalized. A browser cannot forge `Host` for a cross-origin request
 so this is a deployment-correctness requirement rather than a browser-reachable
 bypass; when `subdomain_base` is unset the marker is never set regardless of
 `Host`.
+
+**Session cookie on app subdomains** (accepted residual risk): with
+`subdomain_base` set, `session_cookie_domain()` (`app/instance_config.py`)
+scopes the `access_token` session cookie to the parent of `subdomain_base`, so
+the browser also sends it to `<slug>.<subdomain_base>`, where
+`_resolve_proxy_caller` (`app/api/data_apps_proxy.py`) uses it to authenticate
+the viewer. The proxy keeps an app's HTTP responses from touching that cookie
+(#5582): it drops an app `Set-Cookie` that names an Agnes cookie (`access_token`,
+`web_csrf`, `agnes_*`, `adp_preview*`), drops one whose `Domain` is not the
+app's own host, and drops `Clear-Site-Data`. It cannot stop the app's own
+script. JavaScript on the app host can write
+`document.cookie = "access_token=<value>; domain=<D>; path=/"` for a parent
+domain `D` other than the real cookie's own. A write for the real cookie's own
+domain is ignored, because the real cookie is `HttpOnly`. The browser keeps the
+planted cookie as a second `access_token` and sends it after the older real
+one. Starlette keeps the last value, so the planted cookie wins on every host
+under `D`:
+- With the recommended `subdomain_base` of `apps.<DOMAIN>`, `D` is the parent of
+  `DOMAIN`, and the main host is hit. For example, on `agnes.example.com` that is
+  `example.com`.
+- With an apex `DOMAIN`, the parent is a public suffix, so the main host is out
+  of reach. `D` = `subdomain_base` still hits every other app host, where the
+  proxy authenticates viewers from it.
+
+With an invalid value, the viewer is signed out. With a valid token of the
+app's author, the viewer is signed in as the author, and this also works on a
+browser that has no Agnes session (login CSRF). Signing in again without
+signing out does not help: the new sign-in replaces the real cookie but keeps
+its original creation time, so the planted one is still sent last. Signing out
+first does help, until the app plants the cookie again; so does clearing the
+site's cookies for `D`. The same write can plant `agnes_elevation`
+(`app/auth/elevation.py`), un-pausing an admin's elevation, which is a consent
+gate rather than a boundary. The in-chat preview cookie is closed to this
+write. Over HTTPS (`cookie_secure()`), `POST /api/data-apps/{slug}/preview-grant`
+sets it as `__Host-adp_preview_<slug>`, and `_resolve_proxy_caller` reads only
+that name. A browser accepts a `__Host-` cookie only host-only, `Secure` and
+with `Path=/`, so an app host cannot plant it for the main host. Without this,
+an app could plant its author's preview token, optionally with the author's
+session, and get itself served on the main origin with the viewer's session,
+bypassing the origin isolation above. Over plain HTTP the bare names are still
+read, because browsers refuse the prefix there; subdomain serving over plain
+HTTP is for local development only.
+
+This risk is accepted: authors who can build and deploy apps
+are trusted to this degree, and an instance whose app authors are not should
+leave `subdomain_base` unset and keep `data_apps.allow_same_origin` off, which
+serves apps only as the in-chat preview. Closing it needs one of these:
+- a host-only `__Host-` session cookie on the main host, plus a one-time
+  per-app sign-in handoff, like the artifacts reader's `/_handoff`;
+- serving apps from a separate registrable domain, so the browser never shares
+  cookies between the app host and Agnes;
+- as a partial step, treating a request that carries more than one
+  `access_token` as unauthenticated. That turns the takeover into a sign-out
+  but leaves login CSRF open.
 
 **Deploy-time exposure check** (#1946, warn-first): `POST
 /api/data-apps/{slug}/deploy` runs a pure, best-effort static scan
@@ -1009,7 +1162,8 @@ substitute for a narrowly-scoped SA.
 ### App-owned tables
 
 A hosted app can declare tables and append rows to them, giving a
-survey/form app somewhere Agnes-governed to write its collected data —
+survey/form app somewhere Agnes-governed to write its collected data; this
+is the only sanctioned write-back path for a hosted app —
 `PUT /api/data-apps/{slug}/tables/{table}` (declare/evolve) and
 `POST /api/data-apps/{slug}/tables/{table}/rows` (append); CLI `agnes app
 tables …`, MCP `data_app_table*`. Rows are **append-only**: the server stamps
@@ -1043,8 +1197,13 @@ declaration that would exceed it is refused (`422 table_id_too_long`,
 reporting the remaining budget) rather than silently truncated.
 
 A declare writes the schema part and the `extract.duckdb` `_meta` row/inner
-view synchronously, then triggers one `SyncOrchestrator().rebuild_source()`
-so the new master view exists immediately. An append publishes its parquet
+view, the registry row and the declaration under the per-app lock, and answers
+without refreshing the master views: the refresh it owes goes to a
+`data-app-tables-rebuild` job (HEAVY lane), which runs `rebuild_source()` (a
+full `rebuild()` after a delete) once the analytics rebuild lock is free, so a
+declaration never waits behind a scheduled sync or another app's rebuild. Until
+the job lands the table takes appends but its master view does not exist yet
+(`"rebuild": "pending"` on the declare and `GET` responses). An append publishes its parquet
 part and then bumps the declaration's counters in Postgres; if that second
 step fails the part is withdrawn again (under the table lock) so the failed
 request leaves nothing behind, and a client-chosen `idempotency_key` makes a
@@ -1058,15 +1217,17 @@ refresh is best-effort (a same-process RW open of `extract.duckdb` can
 transiently collide with the read path's own attach; the nightly compaction
 sweep is the authoritative refresh). On the **DuckLake** analytics backend,
 which is copy-ingest rather than ATTACH, an append instead schedules a
-debounced per-source `rebuild_source()` (at most once per 60 s per source) —
-so a just-appended row can lag briefly before it is queryable there. Every
-rebuild the platform still *owes* (a declare/append/delete whose refresh
-failed, or a debounce timer a worker restart discarded) is also recorded as a
-marker file under `extracts/.data_app_rebuild_pending/<source>`: the next
-append or declaration on that source and the nightly compaction sweep pick the
-marker up and clear it once a rebuild succeeds, and the declare/delete
-responses and audit rows report `"rebuild": "pending"` rather than a silent
-success.
+debounced per-source `rebuild_source()` (at most once per 60 s per source, on
+a timer thread, never in the request), so a just-appended row can lag
+briefly before it is queryable there. Every rebuild the platform still *owes*
+is recorded as a marker file under `extracts/.data_app_rebuild_pending/<source>`:
+a declare/delete stamps a fresh token before its writes and again after them
+(a delete's marks it full), an append writes a plain `append` marker. A rebuild clears
+the marker only if it still holds the token read before the rebuild started, so
+a change stamped while a rebuild runs stays owed. The marker survives a worker
+restart; the queued job, the next append or declaration on that source and the
+nightly compaction sweep pick it up, and the declare/delete responses and audit
+rows report `"rebuild": "pending"` rather than a silent success.
 Declaring too many tables, too many columns, too large a request, or too
 much total data all fail with a typed error (`tables_quota_exceeded`,
 `too_many_columns`, `request_too_large`, …) rather than silently degrading.
@@ -1317,8 +1478,10 @@ them.
 
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
-unset defaulting to heavy+light+agent (the extraction lane is opt-in; see
-below). A process that lists lanes explicitly and omits `agent` never runs
+unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
+below). The `ingest` lane (4 slots) runs no jobs: it drains the telemetry inbox
+(`otlp_inbox`) with its own capacity, so session telemetry processing never
+queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
 `agent_response` jobs. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
@@ -1669,5 +1832,5 @@ Jinja pages use the design-system page shell (see **Web UI** above):
 
 Reference adopters: `profile.html` (on `base_page`) and `memory_domain_detail.html` (on
 `base_ds`). Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
-pages still carry are intentional *content* widths inside the 1280px `.container`, not a
+pages still carry are intentional *content* widths inside the page-width `.container` (`--width-page`, 1400px), not a
 pattern to copy for new pages.

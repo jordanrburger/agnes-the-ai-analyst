@@ -16,6 +16,7 @@ that factory call raises ``RequiresPostgresBackend`` (translated to a
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -74,6 +75,13 @@ class CorpusFileSourcesPgRepository:
                 {**readable.params, "ids": list(corpus_file_ids)},
             ).all()
         return {row[0]: row[1] for row in rows}
+
+    def set_source_modified_at(self, corpus_file_id: str, modified_at: datetime | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE corpus_file_sources SET source_modified_at = :at WHERE corpus_file_id = :id"),
+                {"at": modified_at, "id": corpus_file_id},
+            )
 
     def set_source_url(self, corpus_file_id: str, source_url: str | None) -> None:
         with self._engine.begin() as conn:
@@ -180,7 +188,9 @@ class CorpusFileSourcesPgRepository:
             ).all()
         return [r[0] for r in rows]
 
-    def pending_extraction_candidates(self, corpus_ids: list[str]) -> list[dict[str, Any]]:
+    def pending_extraction_candidates(
+        self, corpus_ids: list[str], *, excluded_path_likes: Sequence[str] = ()
+    ) -> list[dict[str, Any]]:
         """Every indexed, source-anchored file across ``corpus_ids``,
         projected to ``{file_id, sha256}`` — ONE query, regardless of how
         many files the corpora hold (TCRD-296 gap #72).
@@ -201,14 +211,16 @@ class CorpusFileSourcesPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT cf.id AS file_id, cf.sha256 AS sha256 "
+                        "SELECT cf.id AS file_id, cf.sha256 AS sha256, cf.path AS path, cf.filename AS filename, "
+                        "cfs.source_modified_at AS source_modified_at "
                         "FROM corpus_files cf "
                         "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
                         "WHERE cf.corpus_id = ANY(:corpus_ids) "
                         "AND cf.processing_status = 'indexed' "
                         "AND cfs.source_doc_id IS NOT NULL"
+                        + (" AND (cf.path IS NULL OR NOT cf.path ILIKE ANY(:likes))" if excluded_path_likes else "")
                     ),
-                    {"corpus_ids": list(corpus_ids)},
+                    {"corpus_ids": list(corpus_ids), "likes": list(excluded_path_likes)},
                 )
                 .mappings()
                 .all()

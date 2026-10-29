@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import ast
 import html as html_lib
-import os
 import re
 import shutil
 import subprocess
@@ -44,7 +43,6 @@ TEXT_LEAVES = (
     "favicon",
     "logo_svg",
     "logo_mark_svg",
-    "overview",
     "support",
 )
 
@@ -74,6 +72,7 @@ NOT_TEXT = {
     "brand_file": "a path to a brand file on the server",
     "infra_repo_url": "read by the admin config-surface API as data; not rendered on a page",
     "privacy_policy_url": "an href: its scheme is checked at write time and at render (below)",
+    "overview": "operator markup shown on /home, sanitized server-side into GET /api/home `overview_html`",
     "custom_scripts": "raw markup by design: listed in _DANGER_FIELDS (swept separately below)",
     "custom_preamble": "text prepended to the install prompt, not markup (see the note beside _DANGER_FIELDS)",
 }
@@ -82,9 +81,8 @@ NOT_TEXT = {
 PAGES = (
     ("/login", None),
     ("/privacy", None),
-    ("/home", "analyst_token"),
     ("/mcp-connect", "analyst_token"),
-    ("/admin/data-sources", "admin_token"),
+    ("/_legacy/admin/data-sources", "admin_token"),
     ("/admin/mcp-sources", "admin_token"),
 )
 
@@ -171,7 +169,7 @@ def test_text_leaves_are_escaped_unless_they_are_the_raw_markup_ones(seeded_app,
         "`~` concat that is then `| safe`), or, if the leaf is meant to be raw markup, add it to the gate."
     )
     # The sweep must be able to see a raw sink, or a clean result proves nothing.
-    assert {"logo_svg", "support", "overview", "custom_scripts"} <= raw, sorted(raw)
+    assert {"logo_svg", "support", "custom_scripts"} <= raw, sorted(raw)
     blind = sorted(set(TEXT_LEAVES) - NOT_RENDERED_YET - rendered)
     assert not blind, f"leaf(s) {blind} are rendered on none of the tested pages — add a page that shows them"
 
@@ -437,19 +435,6 @@ HOSTILE_WORKSPACE_DIRS = [
 ]
 
 
-@pytest.mark.parametrize("value", HOSTILE_WORKSPACE_DIRS)
-def test_a_workspace_dir_that_the_guides_unquoted_commands_cannot_carry_is_not_used(
-    value, seeded_app, tmp_path, monkeypatch
-):
-    """HTML escaping does not make a shell command safe, so the resolver falls back to the name derived from the
-    brand instead of honouring the override."""
-    _write_overlay(tmp_path, monkeypatch, {"brand": "Acme", "workspace_dir": value})
-    import app.instance_config as ic
-
-    assert ic.get_workspace_dir_name() == "Acme"
-    html = _get(seeded_app, "/home", "analyst_token")
-    assert "touch /tmp/pwned" not in html
-    assert f"~/{value}" not in html
 
 
 @pytest.mark.parametrize("value", ["FoundryAI", "agnes-workspace", "a.b_c-d"])
@@ -466,35 +451,6 @@ def _guide_command(page: str, element_id: str) -> str:
     return html_lib.unescape(match.group(1)).strip()
 
 
-@pytest.mark.parametrize("shell", ["bash", "zsh"])
-def test_the_guides_command_cannot_run_code_whatever_workspace_dir_says(shell, seeded_app, tmp_path, monkeypatch):
-    """The name reaches a real shell here, not a regex: the command the page prints is run for every hostile
-    name (and one fine one) with a `marker` executable on PATH that leaves a file behind if it is ever run. The
-    zsh case is the one the first allowlist failed: `.(e0marker pwned0)` is a glob qualifier that runs code."""
-    if shutil.which(shell) is None:
-        pytest.skip(f"{shell} is not installed")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    ran = tmp_path / "marker-ran"
-    marker = bin_dir / "marker"
-    marker.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
-    marker.chmod(0o755)
-    monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme")
-    for index, name in enumerate([*HOSTILE_WORKSPACE_DIRS, "Acme-Data.2026_x"]):
-        monkeypatch.setenv("AGNES_WORKSPACE_DIR_NAME", name)
-        command = _guide_command(_get(seeded_app, "/home", "analyst_token"), "install-cmd-mkdir-unix")
-        home = tmp_path / f"home{index}"
-        home.mkdir()
-        subprocess.run(
-            [shell, "-c", command],
-            cwd=home,
-            env={"HOME": str(home), "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert not ran.exists(), f"{shell} ran code from workspace_dir={name!r}: {command!r}"
-        assert len(list(home.iterdir())) == 1, f"{command!r} made {sorted(p.name for p in home.iterdir())}"
 
 
 #: Values that could look like a script scheme to a browser: a digit or symbol before the word, invisible characters,

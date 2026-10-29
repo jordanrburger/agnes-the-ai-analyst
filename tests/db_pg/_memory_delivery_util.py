@@ -107,7 +107,7 @@ def _manifest_domains(world: MemoryWorld, user_id: str) -> list[dict]:
 
 
 def consumer_texts(world: MemoryWorld, user_id: str) -> dict[str, str]:
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
     from app.chat.memory_rules import render_memory_rule_files
 
     email = f"{user_id}@example.com"
@@ -122,7 +122,7 @@ def consumer_texts(world: MemoryWorld, user_id: str) -> dict[str, str]:
     session = SimpleNamespace(
         id=f"chat-{user_id}", user_email=email, agent_id=None, is_co_session=False, started_at=None
     )
-    engine = _memory_rule_members(session, None, owner)
+    engine = _session_memory_members(session, None, owner)
     bodies = []
     for entry in _manifest_domains(world, user_id):
         body = world.client.get("/api/memory/bundle", params={"domain": entry["slug"]}, headers=world.headers(user_id))

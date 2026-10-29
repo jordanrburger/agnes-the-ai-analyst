@@ -3,17 +3,26 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.chat.headless import run_one_shot
+from app.chat.provider import SandboxCapacityError
+from src.repositories.memory_checks_pg import CONCURRENCY_CAP, SANDBOX_FULL
 
 logger = logging.getLogger(__name__)
 
-EXECUTOR_ERRORS = ("budget_exhausted", "concurrency_cap", "turn_failed", "timeout")
-DAILY_BUDGET = "daily_budget"
+EXECUTOR_ERRORS = ("chat_limit", CONCURRENCY_CAP, "turn_failed", "timeout", SANDBOX_FULL)
+CHAT_LIMIT = "chat_limit"
+TURN_FAILED = "turn_failed"
+_CODE = re.compile(r"[a-z0-9_.-]{1,64}")
+_LIMIT_REASONS = frozenset(
+    {"daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded", "message_too_long"}
+)
+_LIMIT_KINDS = frozenset({"daily_budget", "max_session_tokens", "rate_limit", "message_too_long"})
 WAIT_MARGIN_S = 60
 CLOSE_TIMEOUT_S = 60
 
@@ -31,8 +40,6 @@ class TurnOutcome:
 class TurnExecutor(Protocol):
     def run(self, *, question: str, on_session_created: Callable[[str], None], timeout_s: int) -> TurnOutcome: ...
 
-    def chat_cap_reached(self) -> bool: ...
-
 
 def _as_dict(message: Any) -> dict:
     if isinstance(message, dict):
@@ -42,14 +49,32 @@ def _as_dict(message: Any) -> dict:
     return dict(vars(message))
 
 
+def _coded(code: str, detail: object) -> str:
+    text = str(detail or "")
+    return f"{code}:{text}" if _CODE.fullmatch(text) else code
+
+
 def _error_code(exc: BaseException) -> str:
     from app.chat.manager import ConcurrencyCapHit
 
     if isinstance(exc, ConcurrencyCapHit):
-        return "concurrency_cap"
-    if DAILY_BUDGET in str(exc):
-        return "budget_exhausted"
-    return "turn_failed"
+        return CONCURRENCY_CAP
+    if isinstance(exc, SandboxCapacityError):
+        logger.info("memory check: no sandbox was free for the chat turn: %s", exc)
+        return SANDBOX_FULL
+    if str(exc) in _LIMIT_REASONS:
+        return _coded(CHAT_LIMIT, exc)
+    logger.warning("memory check: the chat turn raised %s", type(exc).__name__, exc_info=exc)
+    return TURN_FAILED
+
+
+def _result_error_code(error: object) -> str:
+    kind = str(error.get("kind") or "") if isinstance(error, dict) else ""
+    if kind in _LIMIT_KINDS:
+        return _coded(CHAT_LIMIT, kind)
+    message = str(error.get("message") or "")[:200] if isinstance(error, dict) else ""
+    logger.warning("memory check: the chat engine reported %s: %s", kind or "an error", message)
+    return _coded(TURN_FAILED, kind)
 
 
 def _session_cost(chat_id: str) -> float:
@@ -103,13 +128,13 @@ class ChatTurnExecutor:
                     messages = [_as_dict(m) for m in self._manager._repo.list_messages(created[0])]
                 except Exception:
                     logger.exception("memory check: reading session %s failed", created[0])
-                    error = error or "turn_failed"
+                    error = error or TURN_FAILED
         finally:
             if created:
                 await asyncio.shield(self._close(created[0]))
         timed_out = bool(result.get("timed_out"))
         if error is None and result.get("error"):
-            error = "budget_exhausted" if DAILY_BUDGET in str(result.get("error")) else "turn_failed"
+            error = _result_error_code(result.get("error"))
         if error is None and timed_out:
             error = "timeout"
         return TurnOutcome(
@@ -120,14 +145,6 @@ class ChatTurnExecutor:
             error=error,
             cost_usd=_session_cost(created[0]) if created else 0.0,
         )
-
-    def chat_cap_reached(self) -> bool:
-        from app.chat.manager import daily_spend_usd
-
-        cap = float(self._manager.config.daily_anthropic_spend_usd)
-        if cap <= 0:
-            return False
-        return daily_spend_usd(self._manager._repo, MEMORY_CHECK_RUNNER_USER_EMAIL) >= cap
 
     def run(self, *, question: str, on_session_created: Callable[[str], None], timeout_s: int) -> TurnOutcome:
         created: list[str] = []

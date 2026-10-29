@@ -1,4 +1,4 @@
-import { Badge, Button, ButtonInline, Collapsible, copyToClipboard } from '@keboola/design'
+import { Button, ButtonInline, Collapsible, copyToClipboard } from '@keboola/design'
 import { useId, useState, type ReactNode } from 'react'
 import { errorDetail } from '../../api/errors'
 import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note, StateView } from '../../patterns'
@@ -59,7 +59,7 @@ export function ManualSetup({
   }
 
   return (
-    <Collapsible>
+    <Collapsible id="manual-setup">
       <Collapsible.Trigger asChild>
         <Button type="button" variant="secondary" className="tw:self-start">
           Manual setup (step-by-step)
@@ -89,12 +89,10 @@ export function ManualSetup({
               I'm already set up
             </Button>
           </div>
-          <div className="tw:flex tw:flex-wrap tw:gap-2">
-            <Badge color="blue">5 steps</Badge>
-            <Badge>~15 min total</Badge>
-            <Badge>One-time setup</Badge>
-            <Badge>Reversible — remove with one command</Badge>
-          </div>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            <strong className="tw:text-foreground">5 steps</strong> · ~15 min total · One-time setup
+            · Reversible — remove with one command
+          </p>
 
           <Step number={1} title="Install Claude Code on your computer">
             <p className="tw:m-0">

@@ -16,6 +16,7 @@ from src.artifacts import action_links
 logger = logging.getLogger(__name__)
 
 AGNES_TOOL_PREFIX = "mcp__agnes__"
+EXECUTION_RETIRED = "Report actions no longer make changes on their own; open the action in chat instead."
 MAX_DEPTH = 12
 DEFAULT_APPROVAL_TTL_SECONDS = 300
 DEFAULT_CALL_MAX_BYTES = 16384
@@ -187,72 +188,19 @@ def resolve_policy_tool(
     return None
 
 
+def retire_legacy_run(run: dict[str, Any]) -> None:
+    from src.artifacts.action_runs import retire_queued_start
+
+    if run["status"] == "running":
+        retire_queued_start(run["id"])
+    _repo().retire_open_for_run(run["id"], "execution_retired")
+
+
 def admit(session_id: str, frame: dict[str, Any], generation: int) -> Admission:
-    from app.api.mcp_policy import ActionPolicyUnavailable
-    from src.agent_action_policy import argument_violation
-    from src.repositories import chat_session_repo
-
     run = _runs().get_by_session(session_id)
-    if run is None or run["status"] != "running":
-        return _refuse_admission("This action is no longer running.")
-    session = chat_session_repo().get_session(session_id)
-    agent_id = getattr(session, "agent_id", None)
-    name = frame.get("tool")
-    if not agent_id or not isinstance(name, str) or not name.startswith(AGNES_TOOL_PREFIX):
-        return _refuse_admission("This tool is not part of the action.")
-    try:
-        resolved = resolve_policy_tool(str(agent_id), name[len(AGNES_TOOL_PREFIX) :])
-    except ActionPolicyUnavailable:
-        return _refuse_admission("The action policy could not be checked right now.")
-    if resolved is None:
-        return _refuse_admission("This tool is not allowed by the agent's action policy.")
-    tool, source, constraints = resolved
-    try:
-        normalized = normalize_arguments(frame.get("arguments"))
-    except ArgumentsRefused as exc:
-        return _refuse_admission(f"The call cannot be approved: {exc}.")
-    if not is_mutating(tool):
-        return Admission("allow_read")
-    if contains_secret(normalized.value):
-        return _refuse_admission("The call carries a credential as an argument; connections supply their own.")
-    if len(normalized.canonical.encode("utf-8")) > call_max_bytes():
-        return _refuse_admission("The call is too large to show in full, so it cannot be approved.")
-    if argument_violation(constraints, normalized.value):
-        return _refuse_admission("The arguments are outside the agent's action policy.")
-    preview = {
-        "source": source.get("name") or source["id"],
-        "tool": tool["exposed_name"],
-        "tool_id": tool["tool_id"],
-        "arguments": normalized.value,
-        "args_hash": normalized.digest,
-    }
-    outcome, row = _repo().register_pending(
-        run_id=run["id"],
-        session_id=session_id,
-        approval_id=str(frame.get("request_id") or ""),
-        runner_generation=generation,
-        source_id=source["id"],
-        tool_id=tool["tool_id"],
-        args_hash=normalized.digest,
-        arguments=normalized.value,
-        preview=preview,
-        ttl_seconds=_runner_window(frame),
-    )
-    if outcome == "registered" and row is not None:
-        return Admission("register", external_call=preview)
-    if outcome == "spent":
-        return _refuse_admission("This action already made its one change.")
-    if outcome == "busy":
-        return _refuse_admission("Another change is already waiting for approval in this action.")
-    return _refuse_admission("This approval request was already seen.")
-
-
-def _runner_window(frame: dict[str, Any]) -> int:
-    configured = approval_ttl_seconds()
-    announced = frame.get("timeout_seconds")
-    if isinstance(announced, int) and not isinstance(announced, bool) and announced > 0:
-        return min(configured, announced)
-    return configured
+    if run is not None:
+        retire_legacy_run(run)
+    return _refuse_admission(EXECUTION_RETIRED)
 
 
 def approval_view(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -298,95 +246,6 @@ def write_state(run_id: str) -> str | None:
     if row.get("attempt_finished_at") is not None and row.get("is_error") is False:
         return "confirmed"
     return "uncertain"
-
-
-async def _deliver(
-    manager: Any, session_id: str, approval_id: str, decision: str, sender_email: str
-) -> tuple[bool, str]:
-    if manager is not None:
-        delivery = await manager.deliver_approval_decision(
-            session_id, approval_id, decision, sender_email=sender_email, action_run=True
-        )
-        return bool(delivery.delivered), str(delivery.outcome.value)
-    from app.chat import inbound, routing
-
-    owner = await asyncio.to_thread(routing.owner_of, session_id)
-    if owner is None:
-        return False, "no_destination"
-    try:
-        await inbound.publish_control(
-            session_id,
-            "approval",
-            extra={"request_id": approval_id, "decision": decision, "sender": sender_email},
-        )
-    except inbound.InboundPublishFailed:
-        return False, "failed"
-    return True, "published"
-
-
-async def answer(
-    manager: Any,
-    artifact: dict,
-    reader: dict,
-    run_id: str,
-    approval_id: str,
-    decision: str,
-    http_request: Any = None,
-) -> dict[str, Any]:
-    from src.artifacts import action_runs, actions
-
-    def check() -> dict[str, Any]:
-        actions.require_enabled()
-        run = _runs().get(run_id)
-        if run is None or run["artifact_id"] != artifact["id"] or run["reader_user_id"] != str(reader["id"]):
-            raise action_runs._refuse("action_run_not_found", 404, "no such action run")
-        if run["status"] != "running" or not run.get("session_id"):
-            raise action_runs._refuse("action_run_not_active", 409, "this action is not waiting for anything")
-        if not action_runs.payload_allowed(artifact, reader, http_request):
-            raise action_runs._refuse(
-                "action_access_changed", 403, "you no longer have access to the numbers this action was built from"
-            )
-        version = action_runs._head_version(artifact)
-        if int(version["number"]) != int(run["version_number"]):
-            raise action_runs._refuse(
-                "action_version_changed", 409, "the report was republished after this action started"
-            )
-        declared = action_runs._declared(version, run["action_id"])
-        action_runs._check_template(declared, reader, frozen_fingerprint=run["template_fingerprint"])
-        row = _repo().get_by_approval(run["session_id"], approval_id)
-        if row is None or row["run_id"] != run_id:
-            raise action_runs._refuse("approval_not_found", 404, "no such approval")
-        return {"run": run, "row": row}
-
-    checked = await asyncio.to_thread(check)
-    run, row = checked["run"], checked["row"]
-    session_id = run["session_id"]
-    if decision == "allow":
-        authorized = await asyncio.to_thread(_repo().authorize, session_id, approval_id)
-        if authorized is None:
-            raise action_runs._refuse(
-                "approval_not_pending", 409, "this approval was already answered, has expired or was withdrawn"
-            )
-    else:
-        retired = await asyncio.to_thread(_repo().retire, session_id, approval_id, "denied")
-        if retired is None:
-            raise action_runs._refuse(
-                "approval_not_pending", 409, "this approval was already answered, has expired or was withdrawn"
-            )
-    delivered, outcome = await _deliver(manager, session_id, approval_id, decision, reader["email"])
-    if decision == "allow" and not delivered:
-        await asyncio.to_thread(_repo().retire, session_id, approval_id, "delivery_failed")
-    if decision == "deny" and not delivered:
-        await asyncio.to_thread(_repo().note_undelivered_denial, session_id, approval_id)
-    final = await asyncio.to_thread(_repo().get_by_approval, session_id, approval_id)
-    return {
-        "approval_id": approval_id,
-        "decision": decision,
-        "delivered": delivered,
-        "outcome": outcome,
-        "state": (final or row)["state"],
-        "resolved": bool(final and final.get("runner_decision")),
-    }
 
 
 class DispatchGuard:
@@ -501,21 +360,13 @@ def prepare_guard(
     session_id = getattr(authority, "session_id", None)
     if not session_id:
         raise DispatchRefused("action_session_unknown", "This call does not belong to a running action.")
+    from src.workflows.agent_claims import note_step_refusal
+
+    note_step_refusal(session_id, "execution_retired", str(tool.get("tool_id") or "") or None)
     run = _runs().get_by_session(session_id)
-    if run is None or run["status"] != "running":
-        raise DispatchRefused("action_not_running", "This action is no longer running.")
-    try:
-        normalized = normalize_arguments(arguments)
-    except ArgumentsRefused as exc:
-        raise DispatchRefused("arguments_refused", f"The call cannot be made: {exc}.") from exc
-    return DispatchGuard(
-        session_id=session_id,
-        run_id=run["id"],
-        tool=tool,
-        source=source,
-        normalized=normalized,
-        recheck=recheck,
-    )
+    if run is not None:
+        retire_legacy_run(run)
+    raise DispatchRefused("execution_retired", EXECUTION_RETIRED)
 
 
 def action_recheck(authority: Any) -> Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], None]:

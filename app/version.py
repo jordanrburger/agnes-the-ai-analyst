@@ -44,6 +44,7 @@ SERVER_CAPABILITIES = "session-gzip,session-retract,session-private,query-dry-ru
 CAPABILITY_SWITCHES = (
     ("claude_http_mcp", "claude-http-mcp"),
     ("mcp_fast_start_windows", "mcp-fast-start-windows"),
+    ("agnes_private_everywhere", "agnes-private-everywhere"),
 )
 
 

@@ -58,6 +58,7 @@ class MemorySignal(Base):
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index(

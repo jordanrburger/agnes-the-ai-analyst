@@ -231,6 +231,8 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         "/api/data-apps/{slug}/secrets/{name}",
         "/api/notifications",
         "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}",
+        "/api/v1/agents/{agent_id}/avatar",
+        "/api/artifacts/working-copies/{working_copy_id}/assist/chat",
         # Symmetric with the linking POST at the same path: both return the
         # model's current `package_ids` so the CLI/UI can redraw without a
         # follow-up GET. response_model=SemanticModelPackageIds.
@@ -334,6 +336,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # path renders the confirmation form (security audit F2 CSRF fix).
         "/slack/bind",
         "/api/v1/agents/{agent_id}/pause",
+        "/api/metric-approvals/{metric_id}/preview",
     }
 )
 
@@ -390,6 +393,7 @@ _PUBLIC_API_PATHS = frozenset(
         # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
         # Mirrors app/main.py's own _PUBLIC_API_PATHS.
         "/api/v1/triggers/{trigger_id}/fire",
+        "/api/v1/workflow-triggers/{artifact_id}/fire",
         "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
         "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}",
     }
@@ -428,6 +432,7 @@ def test_admin_endpoints_all_require_admin(shared_app):
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
+    from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 
     app = shared_app
 
@@ -437,14 +442,15 @@ def test_admin_endpoints_all_require_admin(shared_app):
     # `require_admin`, so it satisfies this rule (#1979, security review:
     # the access-policy previews moved to it because they return raw,
     # unpolicied rows).
-    _ADMIN_GATES = (require_admin, require_admin_all_surface)
+    _ADMIN_GATES = (require_admin, require_admin_all_surface, require_super_admin)
+    _READ_ONLY_GATES = (require_transcript_access, require_audit_log_access)
 
-    def _has_require_admin(dependant) -> bool:
+    def _has_require_admin(dependant, gates) -> bool:
         """Recursively walk the FastAPI dependant tree for an admin gate."""
         for sub in dependant.dependencies:
-            if sub.call in _ADMIN_GATES:
+            if sub.call in gates:
                 return True
-            if _has_require_admin(sub):
+            if _has_require_admin(sub, gates):
                 return True
         return False
 
@@ -456,7 +462,8 @@ def test_admin_endpoints_all_require_admin(shared_app):
             continue
         if route.path in _PUBLIC_ADMIN_MUTATING and route.methods.isdisjoint({"GET", "HEAD", "OPTIONS"}):
             continue
-        if not _has_require_admin(route.dependant):
+        gates = _ADMIN_GATES + _READ_ONLY_GATES if route.methods <= {"GET", "HEAD"} else _ADMIN_GATES
+        if not _has_require_admin(route.dependant, gates):
             offenders.append(f"{','.join(sorted(route.methods))} {route.path}")
 
     assert not offenders, (

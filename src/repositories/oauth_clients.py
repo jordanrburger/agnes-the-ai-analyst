@@ -182,9 +182,12 @@ class OAuthClientsRepository:
         )
 
     def get_access_token(self, token: str) -> Optional[dict[str, Any]]:
+        return self.get_access_token_by_hash(_hash(token))
+
+    def get_access_token_by_hash(self, token_hash: str) -> dict[str, Any] | None:
         row = self.conn.execute(
             "SELECT * FROM oauth_access_tokens WHERE token = ?",
-            [_hash(token)],
+            [token_hash],
         ).fetchone()
         if row is None:
             return None

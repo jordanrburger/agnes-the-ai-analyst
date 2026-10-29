@@ -40,6 +40,7 @@ from src.session_analysis.naming import (
     ViewCategory,
     ViewTheme,
     batches,
+    disambiguate,
     induction_prompt,
     name_collides,
     naming_prompt,
@@ -53,6 +54,8 @@ from src.session_analysis.naming import (
 logger = logging.getLogger(__name__)
 
 NAME_KIND = "session-taxonomy-name"
+REBUILD_IDEMPOTENCY_KEY = f"{NAME_KIND}:rebuild"
+LIVE_STATUSES = ("active", "dormant")
 FOLLOW_UP_DELAY = timedelta(hours=1)
 MAX_FOLLOW_UPS = 24
 
@@ -68,6 +71,14 @@ def enqueue_naming(run_id: str) -> None:
         jobs_repo().enqueue(NAME_KIND, {"run_id": run_id}, idempotency_key=f"{NAME_KIND}:{run_id}")
     except Exception as exc:  # noqa: BLE001
         logger.warning("session-taxonomy: could not enqueue naming for run %s: %s", run_id, exc)
+
+
+def enqueue_rebuild(actor_user_id: str) -> dict[str, Any] | None:
+    from src.repositories import jobs_repo
+
+    return jobs_repo().enqueue(
+        NAME_KIND, {"mode": "rebuild", "actor_user_id": actor_user_id}, idempotency_key=REBUILD_IDEMPOTENCY_KEY
+    )
 
 
 def _follow_up(run_id: str, payload: dict[str, Any], reason: str) -> bool:
@@ -174,6 +185,7 @@ def _name_topic(
     if proposal is None or proposal.keep_name or not name_collides(proposal.name, taken):
         return proposal
     namer.bump("collisions")
+    best = proposal
     if namer.can_call():
         retry = parse_naming(
             drifted=drifted,
@@ -187,8 +199,10 @@ def _name_topic(
         )
         if retry is not None and (retry.keep_name or not name_collides(retry.name, taken)):
             return retry
-    fallback = (topic["name"] if drifted else topic["provisional_name"]) or proposal.name
-    return NamingProposal(fallback, proposal.description, proposal.category)
+        best = retry or proposal
+    if drifted and topic["name"]:
+        return NamingProposal(topic["name"], best.description, best.category)
+    return NamingProposal(disambiguate(best.name, taken), best.description, best.category)
 
 
 def _taken_names(run_topics: list[dict[str, Any]], exclude: str) -> list[str]:
@@ -339,28 +353,44 @@ def _merge_inductions(target: Induction, extra: Induction) -> None:
 
 
 def _induce_all(
-    namer: _Namer, run_id: str, run_topics: list[dict[str, Any]]
+    namer: _Namer, run_id: str, selected: list[dict[str, Any]], existing: TaxonomyView | None = None
 ) -> tuple[Induction, dict[str, dict[str, Any]]]:
-    unplaced = [t for t in run_topics if t["parent_id"] is None and t["name"]]
-    by_ref = {f"t{i + 1}": topic for i, topic in enumerate(unplaced)}
+    by_ref = {f"t{i + 1}": topic for i, topic in enumerate(selected)}
     items = [
         InductionTopic(ref, topic["name"], topic["description"] or "", int(topic["size"] or 0))
         for ref, topic in by_ref.items()
     ]
     if len(items) <= namer.policy.induction_max_topics:
-        induction = _induce(namer, items, None, f"induction:{run_id}")
+        induction = _induce(namer, items, existing, f"induction:{run_id}")
     else:
         order = similarity_order([by_ref[item.ref]["centroid"] or [] for item in items])
         groups = batches([items[i] for i in order], namer.policy.induction_max_topics)
-        induction = _reconcile(namer, run_id, [_induce(namer, group, None, f"induction:{run_id}") for group in groups])
-    if induction.missing and induction.categories:
+        induction = _reconcile(
+            namer,
+            run_id,
+            [_induce(namer, group, existing, f"induction:{run_id}") for group in groups],
+            existing,
+        )
+    if induction.missing and (induction.categories or (existing is not None and existing.categories)):
         missed = [item for item in items if item.ref in induction.missing]
-        _merge_inductions(induction, _induce(namer, missed, _induced_view(induction), f"induction-retry:{run_id}"))
+        retry_view = _combined_view(existing, _induced_view(induction))
+        _merge_inductions(induction, _induce(namer, missed, retry_view, f"induction-retry:{run_id}"))
         induction.missing = [item.ref for item in items if item.ref not in induction.assignments]
     return induction, by_ref
 
 
-def _reconcile(namer: _Namer, run_id: str, parts: list[Induction]) -> Induction:
+def _combined_view(existing: TaxonomyView | None, induced: TaxonomyView) -> TaxonomyView:
+    if existing is None:
+        return induced
+    theme_ids = {t.id for t in existing.themes}
+    category_ids = {c.id for c in existing.categories}
+    return TaxonomyView(
+        themes=existing.themes + tuple(t for t in induced.themes if t.id not in theme_ids),
+        categories=existing.categories + tuple(c for c in induced.categories if c.id not in category_ids),
+    )
+
+
+def _reconcile(namer: _Namer, run_id: str, parts: list[Induction], existing: TaxonomyView | None = None) -> Induction:
     batch_categories: dict[str, tuple[int, str]] = {}
     items: list[InductionTopic] = []
     merged = Induction()
@@ -373,7 +403,12 @@ def _reconcile(namer: _Namer, run_id: str, parts: list[Induction]) -> Induction:
             batch_categories[ref] = (index, key)
             items.append(InductionTopic(ref, category.name, category.description, sizes.get(key, 0)))
         merged.missing += part.missing
-    final = _induce(namer, items, None, f"induction-reconcile:{run_id}")
+        for topic_ref, category_key in part.assignments.items():
+            if category_key not in part.categories:
+                merged.assignments[topic_ref] = category_key
+    if not items:
+        return merged
+    final = _induce(namer, items, existing, f"induction-reconcile:{run_id}")
     merged.themes = final.themes
     merged.categories = final.categories
     for ref, (index, key) in batch_categories.items():
@@ -453,11 +488,131 @@ def _cold_start(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: l
     named = [t for t in run_topics if t["named_at"] is not None]
     if not named:
         return
-    induction, by_ref = _induce_all(namer, run_id, named)
+    induction, by_ref = _induce_all(namer, run_id, [t for t in named if t["parent_id"] is None and t["name"]])
     if induction.categories:
         _apply_induction(namer, taxonomy, run_id, induction, by_ref)
     else:
         namer.bump("grouping_incomplete")
+
+
+@dataclass
+class _Regrouping:
+    new_nodes: list[dict[str, Any]] = field(default_factory=list)
+    created_events: list[dict[str, Any]] = field(default_factory=list)
+    moves: list[tuple[str, str | None, str]] = field(default_factory=list)
+    retirements: list[str] = field(default_factory=list)
+
+    def create(self, row: dict[str, Any], event: dict[str, Any]) -> None:
+        self.new_nodes.append(row)
+        self.created_events.append(event)
+
+
+def _regroup(
+    induction: Induction, by_ref: dict[str, dict[str, Any]], live: list[dict[str, Any]]
+) -> _Regrouping:
+    plan = _Regrouping()
+    by_id = {node["id"]: node for node in live}
+    assigned = set(induction.assignments.values())
+    kept = {
+        key: category
+        for key, category in induction.categories.items()
+        if key in assigned or by_id.get(key, {}).get("level") == "category"
+    }
+    wanted_themes = {category.theme_ref for category in kept.values()}
+    theme_ids: dict[str, str] = {}
+    for key, theme in induction.themes.items():
+        if key not in wanted_themes:
+            continue
+        if by_id.get(key, {}).get("level") == "theme":
+            theme_ids[key] = key
+            continue
+        theme_ids[key] = str(uuid.uuid4())
+        plan.create(*_created(theme_ids[key], "theme", theme, None))
+    parents = {node["id"]: node["parent_id"] for node in live}
+    category_ids: dict[str, str] = {}
+    for key, category in kept.items():
+        theme_id = theme_ids.get(category.theme_ref) or (
+            category.theme_ref if by_id.get(category.theme_ref, {}).get("level") == "theme" else None
+        )
+        existing = by_id.get(key)
+        if existing is not None and existing["level"] == "category":
+            category_ids[key] = key
+            if not existing["name_pinned"] and theme_id is not None and theme_id != existing["parent_id"]:
+                plan.moves.append((key, existing["parent_id"], theme_id))
+                parents[key] = theme_id
+            continue
+        category_ids[key] = str(uuid.uuid4())
+        plan.create(*_created(category_ids[key], "category", NewNode(category.name, category.description), theme_id))
+        parents[category_ids[key]] = theme_id
+    for ref, topic in by_ref.items():
+        choice = induction.assignments.get(ref)
+        if choice is None:
+            continue
+        target = category_ids.get(choice, choice)
+        if target not in category_ids.values() and by_id.get(target, {}).get("level") != "category":
+            continue
+        if target != topic["parent_id"]:
+            plan.moves.append((topic["node_id"], topic["parent_id"], target))
+            parents[topic["node_id"]] = target
+    used_categories = {parents[n["id"]] for n in live if n["level"] == "topic"}
+    for node in live:
+        if node["level"] == "category" and not node["name_pinned"] and node["id"] not in used_categories:
+            plan.retirements.append(node["id"])
+            parents.pop(node["id"], None)
+    retired = set(plan.retirements)
+    used_themes = {
+        parents.get(n["id"])
+        for n in live
+        if n["level"] == "category" and n["id"] not in retired
+    } | {row["parent_id"] for row in plan.new_nodes if row["level"] == "category"}
+    for node in live:
+        if node["level"] == "theme" and not node["name_pinned"] and node["id"] not in used_themes:
+            plan.retirements.append(node["id"])
+    return plan
+
+
+def _rebuild(
+    payload: dict[str, Any], taxonomy: Any, run: dict[str, Any], extractor_factory: Any
+) -> dict[str, Any]:
+    run_id = run["id"]
+    view = taxonomy.taxonomy_view(run_id)
+    if not view.categories:
+        return _skip("there are no Conversation Categories yet; the first naming pass groups the Topics")
+    movable = [
+        t for t in taxonomy.run_topics(run_id) if t["name"] and t["named_at"] is not None and not t["name_pinned"]
+    ]
+    if not movable:
+        return {"status": "ok", "run_id": run_id, "mode": "rebuild", "calls": 0}
+    policy = get_session_analysis_taxonomy_config()
+    if policy.max_naming_calls_per_run == 0:
+        return {"status": "ok", "run_id": run_id, "mode": "rebuild", "calls": 0, "deferred": len(movable)}
+    extractor = extractor_factory(policy)
+    namer = _Namer(extractor, policy)
+    induction, by_ref = _induce_all(namer, run_id, movable, view)
+    result: dict[str, Any] = {
+        "status": "ok",
+        "run_id": run_id,
+        "mode": "rebuild",
+        "model": extractor_model(extractor),
+        "calls": namer.calls,
+        "failed": namer.failed,
+    }
+    if not induction.assignments:
+        return {**result, "grouping_incomplete": len(movable)}
+    live = taxonomy.nodes(statuses=LIVE_STATUSES)
+    plan = _regroup(induction, by_ref, live)
+    applied = taxonomy.apply_rebuild(
+        run_id=run_id,
+        now=datetime.now(UTC),
+        actor_user_id=payload.get("actor_user_id"),
+        new_nodes=plan.new_nodes,
+        created_events=plan.created_events,
+        moves=plan.moves,
+        retirements=plan.retirements,
+    )
+    if applied is None:
+        return _skip(f"run {run_id} was superseded while the categories were being rebuilt; ask again")
+    return {**result, "unassigned": len(induction.missing), **applied}
 
 
 def _backfill_share(run: dict[str, Any]) -> float:
@@ -477,6 +632,8 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
     run = topics.active_run()
     if run is None:
         return _skip("no active clustering run")
+    if payload.get("mode") == "rebuild":
+        return _rebuild(payload, taxonomy, run, extractor_factory)
     wanted = payload.get("run_id")
     if wanted and wanted != run["id"]:
         return _skip(f"run {wanted} is no longer active; the active run is named by its own job")
@@ -523,4 +680,4 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
     return result
 
 
-__all__ = ["NAME_KIND", "enqueue_naming", "run_name"]
+__all__ = ["NAME_KIND", "REBUILD_IDEMPOTENCY_KEY", "enqueue_naming", "enqueue_rebuild", "run_name"]

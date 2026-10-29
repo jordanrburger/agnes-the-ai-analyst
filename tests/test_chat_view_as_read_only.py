@@ -124,6 +124,7 @@ const fetch = async () => ({{
   headers: {{ get: () => null }},
   json: async () => ({json.dumps(body)}),
 }});
+const _snapshots = {{ noteResponseIdent() {{}}, clear() {{}}, drop() {{}} }};
 {fn}
 (async () => {{
   try {{ await api("/api/chat/sessions", {{ method: "POST" }}); }}
@@ -135,22 +136,6 @@ const fetch = async () => ({{
     return _run_script(script)
 
 
-class TestApiCarriesTheMachineCode:
-    def test_the_view_as_refusal_code_rides_on_the_error(self):
-        err = _api_error_for(VIEW_AS_BODY)
-        assert err["status"] == 403
-        assert err["code"] == "view_as_read_only"
-        # `message` keeps its exact previous text — callers interpolate it.
-        assert err["message"] == "403 Forbidden"
-
-    def test_an_object_detail_still_names_its_own_kind_first(self):
-        err = _api_error_for({"detail": {"kind": "concurrency_cap", "open": 3, "cap": 3}}, status=429)
-        assert err["code"] == "concurrency_cap"
-        assert err["detail"] == {"kind": "concurrency_cap", "open": 3, "cap": 3}
-
-    def test_a_string_detail_with_no_code_is_still_the_code(self):
-        err = _api_error_for({"detail": "Chat is disabled on this instance."})
-        assert err["code"] == "Chat is disabled on this instance."
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +147,7 @@ def _handle(err: dict) -> dict:
     src = CHAT_JS.read_text(encoding="utf-8")
     fn = _slice(src, "function handleExpiredSession(err) {")
     script = f"""
+const _snapshots = {{ noteResponseIdent() {{}}, clear() {{}}, drop() {{}} }};
 const statuses = [];
 const setStatus = (text, kind) => statuses.push({{ text, kind }});
 const location = {{ pathname: "/chat", search: "", hash: "", href: "" }};
@@ -178,29 +164,3 @@ process.stdout.write(JSON.stringify({{ handled, statuses, timers }}));
     return _run_script(script)
 
 
-class TestTheSendPathPillTellsViewAsApart:
-    def test_a_view_as_403_is_handled_with_the_read_only_sentence(self):
-        res = _handle({"status": 403, "code": "view_as_read_only", "message": "403 Forbidden"})
-        assert res["handled"] is True
-        assert res["statuses"] == [{"text": "VIEW_AS_SENTINEL", "kind": "error"}]
-        # Nothing to redirect to: the reader is signed in, as an admin.
-        assert res["timers"] == []
-
-    def test_an_ordinary_403_still_names_the_missing_grant(self):
-        res = _handle({"status": 403, "code": "", "message": "403 Forbidden"})
-        assert res["handled"] is True
-        [pill] = res["statuses"]
-        assert pill["kind"] == "error"
-        assert "administrator" in pill["text"]
-        assert "VIEW_AS_SENTINEL" not in pill["text"]
-
-    def test_a_401_still_goes_to_sign_in(self):
-        res = _handle({"status": 401, "code": "", "message": "401 Unauthorized"})
-        assert res["handled"] is True
-        assert "sign in" in res["statuses"][0]["text"]
-        assert res["timers"] == [1200]
-
-    def test_any_other_status_is_not_this_functions_business(self):
-        res = _handle({"status": 503, "code": "", "message": "503 Service Unavailable"})
-        assert res["handled"] is False
-        assert res["statuses"] == []

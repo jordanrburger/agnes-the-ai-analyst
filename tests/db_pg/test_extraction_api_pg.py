@@ -89,6 +89,36 @@ def test_status_surfaces_an_active_provider_limit_condition_for_this_connections
     assert body["provider_limit"]["reason"] == "quota_exceeded"
 
 
+def test_a_condition_past_its_cooldown_is_not_reported_as_paused(tmp_path, monkeypatch, pg_engine):
+    import sqlalchemy as sa
+
+    from src.repositories import extraction_conditions_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-stale-condition")
+    row = extraction_conditions_repo().record(
+        reason="ocr_http_400",
+        provider="anthropic",
+        model="claude-haiku-4-5",
+        region="global",
+        message="Output blocked by content filtering policy",
+        retry_after_s=None,
+    )
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE extraction_conditions SET last_seen = now() - interval '12 days' WHERE id = :id"),
+            {"id": row["id"]},
+        )
+
+    status = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
+    assert status["provider_limit"] is None
+
+    fleet = client.get(f"{FLEET_URL}?all=1", headers=_auth(token)).json()
+    assert fleet["conditions"] == []
+    fleet_row = next(r for r in fleet["connections"] if r["connection_id"] == conn_id)
+    assert fleet_row["facts"]["provider_limit"] is None
+
+
 def test_status_surfaces_an_exhausted_jobs_run_as_last_failed(tmp_path, monkeypatch, pg_engine):
     """2026-09 incident: a job the worker runtime marked 'failed' closes
     its own `extraction_runs` row (`ExtractionRunsPgRepository.
@@ -740,9 +770,9 @@ def test_fleet_row_cost_sums_crawl_run_and_facts_ingest_without_double_counting(
 
     body = client.get(f"{FLEET_URL}?all=1", headers=_auth(token)).json()
     row = next(r for r in body["connections"] if r["connection_id"] == conn_id)
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
-    expected_facts_ledger_cost = cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=200)
+    expected_facts_ledger_cost = aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=200)
     assert round(row["estimated_cost_usd"], 4) == round(2.0 + expected_facts_ledger_cost, 4)
     assert row["cost_status"] == "priced"
 
@@ -789,9 +819,9 @@ def test_fleet_total_de_duplicates_a_run_shared_by_two_connections_own_collectio
 
     import pytest
 
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
-    expected_run_cost = cost_usd(model="claude-haiku-4-5", input_tokens=1_000_000, output_tokens=200_000)
+    expected_run_cost = aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1_000_000, output_tokens=200_000)
 
     # BOTH rows show the full, un-split figure — neither understates what
     # its own connection's collections can see.
@@ -945,9 +975,9 @@ def test_fleet_total_does_not_deduplicate_two_genuinely_different_runs(tmp_path,
 
     import pytest
 
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
 
-    expected_total = cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=100) + cost_usd(
+    expected_total = aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=100) + aggregate_cost_usd(
         model="claude-haiku-4-5", input_tokens=2000, output_tokens=200
     )
     assert body["totals"]["estimated_cost_usd"] == pytest.approx(expected_total, abs=1e-4)

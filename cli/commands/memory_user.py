@@ -26,11 +26,12 @@ def _fail(resp, what: str) -> None:
 
 def _line(item: dict) -> str:
     domains = ", ".join(_plain(d) for d in item.get("domain_names") or []) or "no domain"
-    dismissed = " (dismissed)" if item.get("dismissed") else ""
+    marks = " (dismissed)" if item.get("dismissed") else ""
+    marks += " (disputed: a newer statement contradicts it, waiting for a decision)" if item.get("disputed") else ""
     count = int(item.get("evidence_count") or 0)
     taught = f"taught in {count} conversation{'' if count == 1 else 's'}"
     return (
-        f"{_plain(item.get('id'))}{dismissed}  {_plain(item.get('title'))} [{domains}; {taught}]\n"
+        f"{_plain(item.get('id'))}{marks}  {_plain(item.get('title'))} [{domains}; {taught}]\n"
         f"    {_plain(item.get('statement'))}"
     )
 
@@ -218,3 +219,33 @@ def notes_remove(note_id: str = typer.Argument(..., help="Note id"), as_json: bo
     if resp.status_code != 204:
         _fail_note(resp, "remove the note")
     typer.echo(_json.dumps({"id": note_id, "status": "archived"}) if as_json else f"Removed {_plain(note_id)}.")
+
+
+@memory_app.command("search-conversations")
+def search_conversations(
+    query: str = typer.Argument(..., help="Words to look for"),
+    limit: int = typer.Option(8, "--limit", min=1, max=25, help="How many turns to show, best match first"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Search your own earlier web chat conversations by keyword."""
+    resp = api_get("/api/me/conversations/search", params={"q": query, "k": limit})
+    if resp.status_code != 200:
+        _fail_note(resp, "search your conversations")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    results = data.get("results") or []
+    if not results:
+        typer.echo(_plain(data.get("hint")) or "Nothing matched.")
+        return
+    for turn in results:
+        title = _plain(turn.get("conversation_title")) or "untitled"
+        typer.echo(
+            f"{_plain(turn.get('created_at'))[:16]}  {_plain(turn.get('conversation_id'))}  {title}  [{_plain(turn.get('role'))}]"
+        )
+        typer.echo(f"    {_plain(turn.get('text'))}")
+    typer.echo(
+        f"[server] searched {int(data.get('searched_turns') or 0)} turns in "
+        f"{int(data.get('searched_conversations') or 0)} conversations"
+    )

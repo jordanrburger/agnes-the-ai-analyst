@@ -40,7 +40,9 @@ Codex limits (the `degraded` cells):
   Agnes's config directories, so the CLI works from a Codex session only after
   a sandbox widening Agnes writes for the workspace (default) or for the user
   (opt-in). The stdio MCP server is started outside the sandbox and needs
-  nothing.
+  nothing. On Windows the widening is the writable roots only, without
+  network, so an `agnes` command that calls the server from a Codex session
+  there needs the user's approval (see the workspace block below).
 
 What has actually been shown to work on each client, with the evidence, is
 recorded in [`client-acceptance-matrix.md`](client-acceptance-matrix.md).
@@ -79,8 +81,9 @@ one of the person's groups (`session_telemetry.required_for_groups`; `GET
 | | Claude Code | Codex |
 |---|---|---|
 | Endpoint | `OTEL_EXPORTER_OTLP_ENDPOINT=<server>/api/otlp` in the `env` of `~/.claude/settings.json` | `endpoint = "<server>/api/otlp/v1/logs"` in `[otel.exporter.otlp-http]` of `$CODEX_HOME/config.toml` |
-| Token | `otelHeadersHelper` = `<agnes> --profile <profile> telemetry headers`; no token in the file | `headers = { Authorization = "Bearer <token>" }` in the same table, file mode 0600 |
+| Token | `otelHeadersHelper` = the profile's `telemetry-headers.sh` (`.cmd` on Windows), which prints `telemetry-headers.json` (mode 0600) beside it without starting `agnes`, plus an `X-Agnes-Folder` fingerprint of the session's folder from the `.sh`; no token in the file | `headers = { Authorization = "Bearer <token>" }` in the same table, file mode 0600 |
 | Content | `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT` set to `1` | `log_user_prompt` and `log_agent_responses` in `[otel]` |
+| Delivery | `OTEL_EXPORTER_OTLP_TIMEOUT=25000` (time for retries) and `CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS=10000` (time to send the last batches on exit) | the exporter's defaults |
 
 Machine-wide variants for fleets:
 [`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md).
@@ -167,6 +170,24 @@ the workspace's clients in `.agnes/workspace.json` and, for Codex, writes:
   `.codex/config.toml` once the folder is trusted, which it asks on first use.
   The Codex feature behind the proxy is marked experimental, so
   `scripts/dev/codex_compat_probe.py` re-measures it on every Codex release.
+
+  **On Windows** the block is `writable_roots` only: no `[features.network_proxy]`
+  and no `network_access`. With the proxy enabled, Codex on a Windows account
+  without administrator rights refused every sandboxed command, even reading a
+  file, and without the proxy Agnes does not open the sandbox's network. An
+  `agnes` command that calls the server from a Codex session on Windows
+  therefore asks for approval, and `agnes doctor` and `agnes global status`
+  report `cli_access` as `degraded` with that hint. Agnes never writes
+  `windows.sandbox`: how Codex sandboxes on Windows is the user's or the
+  administrator's choice. On Windows, `agnes update` and `agnes global enable`
+  take back the proxy and `network_access` values an earlier Agnes version
+  recorded in its grant; values that were there before Agnes stay, and
+  `enabled` stays while the user's own `domains` remain. A proxy that is still
+  enabled there (set by hand, kept for the user's own domains, or written by a
+  build that kept no grant record) is reported as `drifted` with the line to
+  remove, and left as it is. A `network_access = true` set outside Agnes is
+  reported as `ok`: commands then have open network.
+  The same applies to the user-level block written by `--cli-access`.
 - No `.codex/hooks.json`: hooks come from the plugin above.
 
 Adding Codex to an existing Claude workspace does not touch Claude's files:

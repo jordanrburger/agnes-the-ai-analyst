@@ -104,6 +104,11 @@ _EXEMPT: dict[str, str] = {
         "Twilio status callback — same X-Twilio-Signature HMAC and AccountSid check as "
         "/api/voice/twilio/incoming, verified in the handler body"
     ),
+    "/api/voice/twilio/outbound/opening": (
+        "Twilio Gather callback of a workflow phone call - same X-Twilio-Signature HMAC (over the action URL "
+        "including its query) and AccountSid check as /api/voice/twilio/incoming, plus the call correlation, "
+        "numbers and direction, verified in the handler body"
+    ),
     "/api/voice/twilio/extension": (
         "Twilio Gather callback on the switchboard — same X-Twilio-Signature HMAC (over the action URL "
         "including its query) and AccountSid check as /api/voice/twilio/incoming, verified in the handler body"
@@ -166,6 +171,11 @@ _EXEMPT: dict[str, str] = {
         "src/agent_triggers.py, plus the agents.inbound_triggers.enabled gate "
         "(404 when off, default off). Same webhook class as the Slack and "
         "SharePoint receivers. See app/api/agent_triggers.py::fire_trigger"
+    ),
+    "/api/v1/workflow-triggers/{artifact_id}/fire": (
+        "inbound workflow-trigger receiver: an external system is the caller, so there is no session or PAT to "
+        "require. Admission is the delivery's signature under this workflow's own secret, compared with "
+        "hmac.compare_digest on bytes in src/agent_triggers.py, plus the agent_workflows switch (404 when off)"
     ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver — Graph is the caller, so "
@@ -268,6 +278,65 @@ def test_all_routes_authenticated():
         "Depends(require_broker_ticket) to the route, or — only if it is genuinely "
         "public or authenticated outside the Depends chain (webhook signature, "
         "liveness probe) — add it to _EXEMPT above with a documented reason."
+    )
+
+
+_RESOLVED_BEFORE_AUTH_OK: dict[str, str] = {
+    "app.auth.dependencies._get_db": "opens the connection, refuses nothing",
+    "src.request_memo.request_memo_scope": "opens the per-request memo, refuses nothing",
+    "app.auth.provider_registry.require_provider.<locals>._dep": (
+        "sign-in provider state is public anyway: GET /api/auth/login-options lists the enabled providers"
+    ),
+    "app.api.kai._require_mcp_surface": (
+        "503 means the embedded engine is not on this instance; decided before any ticket is inspected on purpose"
+    ),
+}
+
+
+def _resolution_order(dependant, acc):
+    for sub in dependant.dependencies:
+        _resolution_order(sub, acc)
+        acc.append(sub.call)
+    return acc
+
+
+def test_auth_resolves_before_feature_gates():
+    """On an authenticated /api/* route nothing that can refuse the request
+    resolves before authentication, so an anonymous caller gets 401 and
+    never learns which features are switched off (TEAG-549). A feature gate
+    takes ``Depends(get_current_user)`` (or ``require_admin`` on an
+    admin-only surface), as ``require_artifacts_enabled`` does."""
+    from app.api.broker import require_broker_ticket
+    from app.api.kai import _require_session_credential
+    from app.api.otlp import require_otlp_principal
+    from app.auth.access import require_admin
+    from app.auth.dependencies import get_current_user, require_session_token
+
+    auth_calls = (
+        require_admin,
+        get_current_user,
+        require_session_token,
+        require_broker_ticket,
+        _require_session_credential,
+        require_otlp_principal,
+    )
+
+    offenders = []
+    for route in _live_api_routes():
+        if route.path in _EXEMPT or not _is_authenticated(route.dependant, auth_calls):
+            continue
+        for call in _resolution_order(route.dependant, []):
+            if call in auth_calls:
+                break
+            name = f"{call.__module__}.{getattr(call, '__qualname__', repr(call))}"
+            if name not in _RESOLVED_BEFORE_AUTH_OK:
+                offenders.append(f"{sorted(route.methods)} {route.path}: {name}")
+                break
+
+    assert not offenders, (
+        f"{len(offenders)} route(s) resolve a dependency before authentication:\n  "
+        + "\n  ".join(sorted(offenders))
+        + "\n\nGive the dependency a Depends(get_current_user) (or Depends(require_admin)) parameter."
     )
 
 

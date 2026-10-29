@@ -6,16 +6,18 @@ export interface ListSearchProps {
   noun: { one: string; other: string }
   value: string
   onChange: (value: string) => void
+  placeholder?: string
+  id?: string
 }
 
-export function ListSearch({ count, noun, value, onChange }: ListSearchProps) {
+export function ListSearch({ count, noun, value, onChange, placeholder, id }: ListSearchProps) {
   const plural = count === 1 ? noun.one : noun.other
   return (
     <SearchInput
+      id={id}
       type="search"
-      sizing="medium"
       className="list-search"
-      placeholder={`Search ${count.toLocaleString('en-US')} ${plural}`}
+      placeholder={placeholder ?? `Search ${count.toLocaleString('en-US')} ${plural}`}
       aria-label={`Search ${plural}`}
       autoComplete="off"
       value={value}
@@ -62,11 +64,10 @@ export function LongList<T>({
           {found.length.toLocaleString('en-US')} of {rows.length.toLocaleString('en-US')}
         </span>
       )}
-      {!controlled && rows.length > searchFrom && (
+      {!controlled && (rows.length > searchFrom || searching) && (
         <div className="long-list__toolbar">
           <SearchInput
             type="search"
-            sizing="medium"
             className="long-list__search"
             placeholder={`Search ${rows.length.toLocaleString('en-US')} ${plural}`}
             aria-label={`Search ${plural}`}

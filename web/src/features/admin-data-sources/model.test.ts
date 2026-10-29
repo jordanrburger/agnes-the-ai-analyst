@@ -15,13 +15,25 @@ const keboola = (over: Partial<DataSource> = {}): DataSource => ({
   ...over,
 })
 
-const sharepoint = (file_source: DataSource['file_source']): DataSource => ({
+type FileCell = NonNullable<DataSource['file_source']>
+
+const sharepoint = (
+  cell: Pick<FileCell, 'certificate_status' | 'crawl_status' | 'collections_no_group'>,
+): DataSource => ({
   id: 's1',
   name: 'Team documents',
   source_type: 'sharepoint',
   derived: false,
   is_default: false,
-  file_source,
+  file_source: {
+    collections_total: 0,
+    groups_matched: 0,
+    group_names: [],
+    document_permissions: false,
+    extraction_ready: true,
+    facts_extraction_ready: true,
+    ...cell,
+  },
 })
 
 describe('sourceStatus', () => {
@@ -107,7 +119,7 @@ describe('sourceStatus', () => {
       'needs-you',
     ],
   ] as const)('folds a SharePoint cell %o to %s', (cell, tone) => {
-    expect(sourceStatus(sharepoint({ ...cell }))?.tone).toBe(tone)
+    expect(sourceStatus(sharepoint(cell))?.tone).toBe(tone)
   })
 })
 
@@ -163,11 +175,6 @@ describe('sourceCardProps', () => {
         verify: { label: 'Preview a Library', href: '/admin/access?lens=simulate' },
       },
     })
-  })
-
-  it('links a derived source to its settings page', () => {
-    const s = keboola({ derived: true, settings_href: '/admin/server-config#jira' })
-    expect(sourceCardProps(s).href).toBe('/admin/server-config#jira')
   })
 })
 

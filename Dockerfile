@@ -9,6 +9,8 @@
 FROM ghcr.io/astral-sh/uv:latest@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a AS uv
 FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c AS base
 
+ARG BUILD_CACHE_DATE=""
+
 # libreoffice-{core,writer,calc,impress} (headless, --no-install-recommends
 # keeps out the GUI/help-browser/Java deps) + fonts-liberation (metric-
 # compatible with the common Office fonts, so a headless conversion doesn't
@@ -25,29 +27,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=uv /uv /usr/local/bin/uv
 
-ARG AGNES_VERSION=dev
-ARG RELEASE_CHANNEL=dev
-ARG AGNES_COMMIT_SHA=unknown
-ARG AGNES_TAG=unknown
-# The immutable tag of THIS build (CalVer, or sha-<commit>-<suffix> for a
-# variant image). AGNES_TAG above carries the same value at build
-# time, but a deployment's .env sets AGNES_TAG to the tag the instance follows
-# (a channel like `rapid`), and env_file wins over a Dockerfile ENV — so this
-# is the only build identity that survives into a running container.
-ARG AGNES_BUILD_TAG=unknown
-# The bare CalVer build id (`YYYY.MM.N`) of this build, used to stamp the
-# package version so `agnes self-upgrade` sees every push to `main` as newer.
-# Every workflow that PUBLISHES an image passes one (release.yml, and the
-# variant image-rich.yml, which would otherwise freeze its instances'
-# analysts on an old CLI). Empty = do not stamp, which is
-# what a plain local `docker build` wants: it must not advertise a CLI
-# version it did not earn. See scripts/ci/stamp_build_version.py.
-ARG AGNES_BUILD_ID=""
-ENV AGNES_VERSION=${AGNES_VERSION}
-ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}
-ENV AGNES_COMMIT_SHA=${AGNES_COMMIT_SHA}
-ENV AGNES_TAG=${AGNES_TAG}
-ENV AGNES_BUILD_TAG=${AGNES_BUILD_TAG}
 
 # Memory-allocator tuning. BigQuery/DuckDB query churn produces large transient
 # native allocations; glibc's default per-CPU arenas (≈8×cores) retain freed
@@ -64,7 +43,33 @@ ENV MALLOC_TRIM_THRESHOLD_=131072
 
 WORKDIR /app
 
-COPY . .
+COPY pyproject.toml uv.lock ./
+COPY scripts/ci/install-from-lock.sh scripts/ci/install-from-lock.sh
+
+ARG EXTRA_EXTRAS=""
+RUN scripts/ci/install-from-lock.sh --no-dev --no-project server slack-socket telegram extraction session-analysis embeddings $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
+
+ENV HF_HOME=/opt/agnes-models/huggingface
+
+RUN useradd --system --uid 999 --create-home --shell /usr/sbin/nologin agnes && \
+    mkdir -p /data && chown -R agnes:agnes /data && \
+    chown agnes:agnes /app && \
+    mkdir -p "$HF_HOME" && chown -R agnes:agnes /opt/agnes-models
+USER agnes
+
+COPY --chown=agnes:agnes src/__init__.py src/orchestrator_security.py src/
+COPY --chown=agnes:agnes src/ingest/__init__.py src/ingest/embeddings.py src/ingest/
+COPY --chown=agnes:agnes connectors/__init__.py connectors/
+COPY --chown=agnes:agnes connectors/snowflake/__init__.py connectors/snowflake/attach.py connectors/snowflake/
+COPY --chown=agnes:agnes scripts/install-adbc-driver.sh scripts/
+
+RUN python -c "from src.ingest.embeddings import embedding_model_name; from sentence_transformers import SentenceTransformer; SentenceTransformer(embedding_model_name())"
+
+RUN /app/scripts/install-adbc-driver.sh /app
+
+USER root
+
+COPY --chown=agnes:agnes . .
 
 # Bake every host-side artifact at /opt/agnes-host/ — the contract path
 # VM startup uses to extract files via `docker create` + `docker cp`
@@ -103,9 +108,11 @@ COPY . .
 #   shift if /app structure refactors. Stable contract for `docker cp`
 #   consumers.
 RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
+    cp -R /app/scripts/ops/native_runtime /opt/agnes-host/native_runtime && \
     cp /app/scripts/ops/agnes-compose-file.sh \
        /app/scripts/ops/agnes-chat-sandbox-image.sh \
        /app/scripts/ops/agnes-native-runtime-bundle.py \
+       /app/scripts/ops/agnes-chat-runtime-reconcile.py \
        /app/scripts/ops/agnes-metadata-harden.sh \
        /app/scripts/ops/agnes-kai-e2b-key-sync.sh \
        /opt/agnes-host/scripts/ops/ && \
@@ -146,70 +153,32 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
               /opt/agnes-host/scripts/ops/agnes-compose-file.sh \
               /opt/agnes-host/static/maintenance.html
 
+ARG AGNES_BUILD_ID=""
 # Stamp the build id onto the package version BEFORE building the wheel, so
 # the wheel `/cli/latest` advertises is strictly newer on every push to `main`.
 # Without this the version moves only when a human approves the daily
 # release-cut PR, and one that sat unapproved for nine days (#2330) silently
 # froze every analyst's `agnes update` — a no-op whenever installed == latest.
-# Left in place for the rest of the image on purpose: `uv export --frozen`
-# below is unaffected by the project's own version, so the server's installed
-# metadata ends up agreeing with the wheel it serves.
 RUN if [ -n "$AGNES_BUILD_ID" ]; then \
       python3 scripts/ci/stamp_build_version.py --build-id "$AGNES_BUILD_ID"; \
     fi
 
 # Build wheel artifact (served at /cli/download)
-RUN uv build --wheel --out-dir /app/dist
-
-# Install production dependencies from pyproject.toml. The `[server]` extra
-# pulls in connectors-only deps (kbcstorage) that the CLI wheel deliberately
-# omits; `[slack-socket]` adds slack_sdk so the optional Slack Socket Mode
-# inbound transport works out-of-the-box in the server image (HTTP-only
-# deployments simply never enable it; the import stays lazy + fail-closed).
-# See [project.optional-dependencies] in pyproject.toml.
-#
-#   docker build --build-arg EXTRA_EXTRAS=",docling,embeddings" .
-#
-# `.github/workflows/image-rich.yml` does exactly that and publishes it under
-# a `-rich` tag suffix, so an instance opts in by pointing its image_tag at
-# that tag. Note the leading comma — the value is concatenated inside the
-# bracket list.
-ARG EXTRA_EXTRAS=""
-# `extraction` is part of the DEFAULT image since the built-in SharePoint
-# pipeline became the only pipeline: its backends (markitdown, pypdfium2)
-# are megabytes, not the gigabytes that keep docling/embeddings opt-in, and
-# an image that can serve the connector but not convert a document would
-# turn every containerized deploy's first crawl into a typed refusal an
-# operator can do nothing about without a rebuild.
-#
-# The set is installed FROM uv.lock (scripts/ci/install-from-lock.sh: `uv export
-# --frozen` → `uv pip install`), the same pinned set CI tested — not re-resolved
-# from pyproject.toml's ranges at build time, which is how a fresh upstream
-# release used to reach the image untested. The lock is kept in step with
-# pyproject.toml by CI's blocking `lock-check` job. The comma-list ARG is
-# spliced in as extra positional extras; the script skips empty tokens.
-# `session-analysis` carries only langdetect — pure Python, no torch — so the
-# conversation_language facet works on the shipped image instead of being
-# permanently "und".
-RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction session-analysis embeddings $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
-
-ENV HF_HOME=/opt/agnes-models/huggingface
-
-# Run as non-root user for container hardening (C13).
-# uid/gid pinned to 999 so host-side chown in startup-script.sh.tpl can match
-# without parsing /etc/passwd inside the image. Changing this number breaks
-# every existing PD-backed deploy until the operator re-chowns /data.
-RUN useradd --system --uid 999 --create-home --shell /usr/sbin/nologin agnes && \
-    mkdir -p /data && chown -R agnes:agnes /data && \
-    chown -R agnes:agnes /app && \
-    mkdir -p "$HF_HOME" && chown -R agnes:agnes /opt/agnes-models
+RUN uv build --wheel --out-dir /app/dist && \
+    uv pip install --system --no-cache --no-deps . && \
+    chown -R agnes:agnes /app/dist
 USER agnes
 
-RUN python -c "from src.ingest.embeddings import embedding_model_name; from sentence_transformers import SentenceTransformer; SentenceTransformer(embedding_model_name())"
-
-# Pre-stage the ADBC Snowflake driver in DuckDB's extension directory so the
-# ``snowflake`` community extension can load without a runtime network fetch.
-RUN /app/scripts/install-adbc-driver.sh /app
+ARG AGNES_VERSION=dev
+ARG RELEASE_CHANNEL=dev
+ARG AGNES_COMMIT_SHA=unknown
+ARG AGNES_TAG=unknown
+ARG AGNES_BUILD_TAG=unknown
+ENV AGNES_VERSION=${AGNES_VERSION}
+ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}
+ENV AGNES_COMMIT_SHA=${AGNES_COMMIT_SHA}
+ENV AGNES_TAG=${AGNES_TAG}
+ENV AGNES_BUILD_TAG=${AGNES_BUILD_TAG}
 
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
@@ -249,6 +218,7 @@ FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18
 WORKDIR /src/web
 RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+COPY web/patches/ ./patches/
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build

@@ -28,6 +28,14 @@ export function humanize(value: string | null | undefined, fallback = 'unclassif
   return value ? value.replace(/_/g, ' ') : fallback
 }
 
+export function placementLabel(row: {
+  placement?: string | null
+  category_name?: string | null
+}): string {
+  if (row.placement === 'probe') return 'Probe & test'
+  return row.category_name ?? 'Unplaced'
+}
+
 export function plural(count: number, one: string, other: string): string {
   return `${fmtN(count)} ${count === 1 ? one : other}`
 }

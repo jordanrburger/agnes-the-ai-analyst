@@ -32,8 +32,10 @@ default.
 
 from __future__ import annotations
 
+import contextvars
+from collections.abc import Callable
 from contextvars import ContextVar
-from typing import Optional
+from typing import Optional, TypeVar
 
 ELEVATION_COOKIE = "agnes_elevation"
 
@@ -48,6 +50,22 @@ _elevation_paused: ContextVar[bool] = ContextVar("agnes_elevation_paused", defau
 #: Whose pause it is. Stamped once the auth dependency resolves the caller —
 #: the middleware runs before authentication and cannot know it.
 _elevation_caller: ContextVar[Optional[str]] = ContextVar("agnes_elevation_caller", default=None)
+
+
+_T = TypeVar("_T")
+
+
+def run_unnarrowed(fn: Callable[[], _T]) -> _T:
+    from app.auth import admin_gate, view_as
+
+    def isolated() -> _T:
+        admin_gate._closed_subject.set(None)
+        view_as._active.set(None)
+        _elevation_paused.set(False)
+        _elevation_caller.set(None)
+        return fn()
+
+    return contextvars.copy_context().run(isolated)
 
 
 def default_elevation() -> str:
@@ -153,3 +171,29 @@ def elevation_paused(subject_user_id: Optional[str] = None) -> bool:
         return True
     caller = _elevation_caller.get()
     return caller is None or caller == subject_user_id
+
+
+def admin_bypass_paused(subject_user_id: Optional[str] = None) -> bool:
+    from app.switches import switch_value
+
+    if not bool(switch_value("admin_pause_covers_reads")):
+        return False
+    return elevation_paused(subject_user_id)
+
+
+def admin_reach(subject, conn=None, *, rolling_out: bool = False) -> bool:
+    from app.auth.access import is_user_admin
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.rbac import _credential_surface
+
+    if isinstance(subject, PRINCIPAL_TYPES):
+        return False
+    if isinstance(subject, dict):
+        user_id = subject.get("id") or subject.get("email") or ""
+        if _credential_surface(subject) != "all":
+            return False
+    else:
+        user_id = subject or ""
+    if not user_id or not is_user_admin(user_id, conn):
+        return False
+    return not (admin_bypass_paused(user_id) if rolling_out else elevation_paused(user_id))

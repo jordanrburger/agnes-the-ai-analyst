@@ -1,29 +1,34 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, MemoryReader
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
-from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, MemoryReader
+from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 TARGET_KIND_MEMORY = "memory"
 TARGET_KIND_SOURCE_GAP = "source_gap"
+TARGET_KIND_DATA_REQUEST = "data_request"
 SOURCE_GAP_SIGNAL = "source_gap"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KIND_RECHECK = "recheck"
-EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
+EVIDENCE_KIND_REVIEWER = "reviewer"
+EVIDENCE_KINDS = ("signal", "legacy_item", EVIDENCE_KIND_REVIEWER, EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
 NOT_SUPPORT_KINDS = (EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
 STATUS_DRAFTED = "drafted"
 STATUS_EVALUATING = "evaluating"
@@ -31,8 +36,13 @@ STATUS_UNVERIFIED = "unverified"
 STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
+STATUS_OPEN = "open"
+STATUS_MERGED = "merged"
+MERGED_INTO_KEY = "merged_into"
+MERGED_FROM_KEY = "merged_from"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
 REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
+STATEMENT_EDITED_AT_KEY = "statement_edited_at"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECK_VERDICT_REASONS = ("no_lift", "regression")
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
@@ -71,7 +81,9 @@ _UNBACKED_LIST = sa.text(
 )
 _LATEST_CHECK = (
     "(SELECT v.status FROM memory_check_evaluations v WHERE v.proposal_id = p.id AND v.trigger <> 'recheck' "
-    "AND v.status IN ('verified', 'unverified') ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
+    "AND v.status IN ('verified', 'unverified') "
+    "AND (p.payload->>'statement_edited_at' IS NULL "
+    "OR v.started_at > (p.payload->>'statement_edited_at')::timestamptz) ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
 )
 _IMPACT = sa.text(
     "SELECT COUNT(*) AS created, "
@@ -81,7 +93,8 @@ _IMPACT = sa.text(
     f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} = 'verified') AS verified, "
     f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} IS NOT NULL) AS checked "
     "FROM improvement_proposals p "
-    "WHERE p.target_kind = 'memory' AND p.created_at >= :since AND p.created_at < :until "
+    f"WHERE p.target_kind = 'memory' AND p.status <> '{STATUS_MERGED}' "
+    "AND p.created_at >= :since AND p.created_at < :until "
     f"AND {_ORGANISATION_SCOPE}"
 )
 _EVIDENCE_FIELDS = (
@@ -105,8 +118,42 @@ _REPOINTED_FIELDS = tuple(
 )
 
 
+NO_DOMAIN = "none"
+CHECK_KINDS = (
+    "queued",
+    "checking",
+    "verified",
+    "no_gain",
+    "failed",
+    "could_not_check",
+    "decided_without",
+    "not_checked",
+)
+
+
+@dataclass(frozen=True)
+class ProposalFacets:
+    actions: tuple[str, ...] = ()
+    domain_ids: tuple[str, ...] = ()
+    check_kinds: tuple[str, ...] = ()
+
+    def without(self, facet: str) -> ProposalFacets:
+        return replace(self, **{facet: ()})
+
+
+@dataclass(frozen=True)
+class ProposalFacetCounts:
+    action: dict[str, int]
+    domain: dict[str, int]
+    check: dict[str, int]
+
+
 def initial_status(target_kind: str) -> str:
     return STATUS_DRAFTED if target_kind in CHECKED_TARGET_KINDS else STATUS_UNVERIFIED
+
+
+def _empty_evidence_summary() -> dict[str, Any]:
+    return {"evidence_count": 0, "signal_kinds": {}, "people": 0, "conversations": 0, "reviewer_ids": []}
 
 
 def _proposal_id() -> str:
@@ -119,6 +166,10 @@ def _normalised(column) -> sa.ColumnElement:
 
 def normalise_statement(text: Any) -> str:
     return " ".join(str(text or "").split()).lower()
+
+
+def statement_fingerprint(text: Any) -> str:
+    return hashlib.sha256(normalise_statement(text).encode()).hexdigest()[:16]
 
 
 def _evidence_key(evidence: dict[str, Any]) -> str:
@@ -367,25 +418,27 @@ class ImprovementProposalsPgRepository:
         return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=False, statement=statement, conn=conn)
 
     def open_withdrawal_proposals(
-        self, *, source: str, thread_id: str, created_by: str, statement: str | None = None,
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        created_by: str,
+        statement: str | None = None,
         reader: MemoryReader,
     ) -> list[str]:
         reader.require_organisation()
         proposals, evidence = self._proposals, self._evidence
-        candidates = (
-            sa.select(proposals.c.id)
-            .where(
-                proposals.c.created_by == created_by,
-                proposals.c.status.in_(OPEN_STATUSES),
-                reader.proposal_clause(proposals),
-                proposals.c.id.in_(
-                    sa.select(evidence.c.proposal_id).where(
-                        evidence.c.evidence_kind == EVIDENCE_KIND_WITHDRAWAL,
-                        evidence.c.source == source,
-                        evidence.c.thread_id == thread_id,
-                    )
-                ),
-            )
+        candidates = sa.select(proposals.c.id).where(
+            proposals.c.created_by == created_by,
+            proposals.c.status.in_(OPEN_STATUSES),
+            reader.proposal_clause(proposals),
+            proposals.c.id.in_(
+                sa.select(evidence.c.proposal_id).where(
+                    evidence.c.evidence_kind == EVIDENCE_KIND_WITHDRAWAL,
+                    evidence.c.source == source,
+                    evidence.c.thread_id == thread_id,
+                )
+            ),
         )
         stmt = (
             sa.select(evidence.c.proposal_id, evidence.c.source, evidence.c.thread_id, evidence.c.statement)
@@ -417,7 +470,12 @@ class ImprovementProposalsPgRepository:
         return {row[0] for row in conn.execute(stmt)}
 
     def has_open_for_target(
-        self, *, target_id: str, action: str, evidence_kind: str | None = None, conn: Connection,
+        self,
+        *,
+        target_id: str,
+        action: str,
+        evidence_kind: str | None = None,
+        conn: Connection,
         reader: MemoryReader,
     ) -> bool:
         reader.require_organisation()
@@ -436,6 +494,24 @@ class ImprovementProposalsPgRepository:
                 )
             )
         return conn.execute(stmt.limit(1)).first() is not None
+
+    def open_conflicts_on(self, target_id: str, statement_norm: str, *, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.target_id == target_id,
+                proposals.c.action == "resolve_conflict",
+                proposals.c.status.in_(OPEN_STATUSES),
+                _normalised(proposals.c.payload["statement"].astext) == statement_norm,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [row[0] for row in conn.execute(stmt)]
 
     def delete_evidence_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
@@ -457,7 +533,12 @@ class ImprovementProposalsPgRepository:
         return deleted
 
     def handled_statements(
-        self, *, source: str, thread_id: str, include_unconfirmed: bool = True, target_kind: str = TARGET_KIND_MEMORY,
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        include_unconfirmed: bool = True,
+        target_kind: str = TARGET_KIND_MEMORY,
         reader: MemoryReader,
     ) -> set[str]:
         reader.require_organisation()
@@ -478,7 +559,14 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 
-    def open_proposal_with_statement(self, statement_norm: str, *, target_kind: str = TARGET_KIND_MEMORY, reader: MemoryReader) -> str | None:
+    def open_proposal_with_statement(
+        self,
+        statement_norm: str,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        target_id: str | None = None,
+        reader: MemoryReader,
+    ) -> str | None:
         reader.require_organisation()
         evidence, proposals = self._evidence, self._proposals
         stmt = (
@@ -494,10 +582,14 @@ class ImprovementProposalsPgRepository:
             .order_by(proposals.c.created_at, proposals.c.id)
             .limit(1)
         )
+        if target_id is not None:
+            stmt = stmt.where(proposals.c.target_id == target_id)
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
 
-    def rejected_lessons(self, *, limit: int, target_kind: str = TARGET_KIND_MEMORY, reader: MemoryReader) -> list[dict]:
+    def rejected_lessons(
+        self, *, limit: int, target_kind: str = TARGET_KIND_MEMORY, reader: MemoryReader
+    ) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
         reopened = sa.select(proposals.c.payload[REOPENS_PROPOSAL_KEY].astext).where(
@@ -570,7 +662,9 @@ class ImprovementProposalsPgRepository:
         return sa.select(self._proposals.c.id).where(reader.proposal_clause(self._proposals))
 
     def _get(self, conn: Connection, proposal_id: str, reader: MemoryReader | None = None) -> dict | None:
-        stmt = sa.select(self._proposals).where(self._proposals.c.id == proposal_id)
+        stmt = sa.select(self._proposals).where(
+            self._proposals.c.id == proposal_id, self._proposals.c.target_kind != TARGET_KIND_DATA_REQUEST
+        )
         if reader is not None:
             stmt = stmt.where(reader.proposal_clause(self._proposals))
         row = conn.execute(stmt).first()
@@ -612,27 +706,97 @@ class ImprovementProposalsPgRepository:
     def evidence_summary(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_organisation()
         wanted = list(dict.fromkeys(proposal_ids))
-        summary: dict[str, dict[str, Any]] = {pid: {"evidence_count": 0, "signal_kinds": {}} for pid in wanted}
+        summary: dict[str, dict[str, Any]] = {pid: _empty_evidence_summary() for pid in wanted}
         if not wanted:
             return summary
         evidence = self._evidence
-        stmt = (
+        live = sa.and_(
+            evidence.c.proposal_id.in_(wanted),
+            evidence.c.proposal_id.in_(self._admitted(reader)),
+            evidence.c.withdrawn_at.is_(None),
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+        )
+        by_kind = (
             sa.select(evidence.c.proposal_id, evidence.c.evidence_kind, evidence.c.signal_kind, sa.func.count())
-            .where(
-                evidence.c.proposal_id.in_(wanted),
-                evidence.c.proposal_id.in_(self._admitted(reader)),
-                evidence.c.withdrawn_at.is_(None),
-                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
-            )
+            .where(live)
             .group_by(evidence.c.proposal_id, evidence.c.evidence_kind, evidence.c.signal_kind)
         )
+        conversation = sa.case(
+            (
+                sa.and_(evidence.c.thread_id.is_not(None), evidence.c.source.in_(CONVERSATION_SOURCES)),
+                sa.func.concat(evidence.c.source, ":", evidence.c.thread_id),
+            ),
+        )
+        reviewer = sa.case((evidence.c.evidence_kind == EVIDENCE_KIND_REVIEWER, evidence.c.user_id))
+        by_proposal = (
+            sa.select(
+                evidence.c.proposal_id,
+                sa.func.count(sa.distinct(evidence.c.user_id)),
+                sa.func.count(sa.distinct(conversation)),
+                sa.func.array_remove(sa.func.array_agg(sa.distinct(reviewer)), None),
+            )
+            .where(live)
+            .group_by(evidence.c.proposal_id)
+        )
         with self._engine.connect() as conn:
-            for proposal_id, evidence_kind, signal_kind, count in conn.execute(stmt):
+            for proposal_id, evidence_kind, signal_kind, count in conn.execute(by_kind):
                 entry = summary[proposal_id]
                 entry["evidence_count"] += count
                 kind = signal_kind or evidence_kind
                 entry["signal_kinds"][kind] = entry["signal_kinds"].get(kind, 0) + count
+            for proposal_id, people, conversations, reviewer_ids in conn.execute(by_proposal):
+                summary[proposal_id].update(
+                    people=int(people), conversations=int(conversations), reviewer_ids=sorted(reviewer_ids or [])
+                )
         return summary
+
+    def evidence_topics(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return {}
+        evidence = self._evidence
+        paths = sa.table(
+            "session_conversation_paths",
+            sa.column("source"),
+            sa.column("thread_id"),
+            sa.column("placement"),
+            sa.column("topic_id"),
+            sa.column("topic_name"),
+        )
+        conversations = sa.func.count(sa.distinct(sa.tuple_(evidence.c.source, evidence.c.thread_id)))
+        counted = (
+            sa.select(
+                evidence.c.proposal_id,
+                paths.c.topic_id,
+                paths.c.topic_name,
+                conversations.label("conversations"),
+            )
+            .select_from(
+                evidence.join(
+                    paths, sa.and_(paths.c.source == evidence.c.source, paths.c.thread_id == evidence.c.thread_id)
+                )
+            )
+            .where(
+                evidence.c.proposal_id.in_(wanted),
+                evidence.c.proposal_id.in_(self._admitted(reader)),
+                evidence.c.withdrawn_at.is_(None),
+                evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
+                paths.c.placement == "placed",
+            )
+            .group_by(evidence.c.proposal_id, paths.c.topic_id, paths.c.topic_name)
+            .subquery()
+        )
+        stmt = (
+            sa.select(counted)
+            .distinct(counted.c.proposal_id)
+            .order_by(counted.c.proposal_id, counted.c.conversations.desc(), counted.c.topic_id)
+        )
+        with self._engine.connect() as conn:
+            return {
+                row["proposal_id"]: {"topic_id": row["topic_id"], "topic_name": row["topic_name"]}
+                for row in conn.execute(stmt).mappings()
+            }
 
     def get(self, proposal_id: str, *, reader: MemoryReader) -> dict | None:
         with self._engine.connect() as conn:
@@ -679,30 +843,28 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
 
-    def list(
+    def _scoped(
         self,
+        stmt,
         *,
-        target_kind: str = TARGET_KIND_MEMORY,
-        status: str | None = None,
-        domain_ids: Sequence[str] | None = None,
-        include_unassigned: bool = True,
-        limit: int | None = 50,
-        action: str | None = None,
-        include_admin_only: bool = True,
-        metric_ids: Sequence[str] | None = None,
+        target_kind: str,
+        domain_ids: Sequence[str] | None,
+        include_unassigned: bool,
+        action: str | None,
+        include_admin_only: bool,
+        metric_ids: Sequence[str] | None,
         reader: MemoryReader,
-    ) -> list[dict]:
+        query: str | None = None,
+        facets: ProposalFacets | None = None,
+    ):
         proposals = self._proposals
-        stmt = (
-            sa.select(proposals)
-            .where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
-            .order_by(proposals.c.created_at.desc(), proposals.c.id)
-            .limit(limit)
-        )
-        if status is not None:
-            stmt = stmt.where(proposals.c.status == status)
+        stmt = stmt.where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
+        if query:
+            stmt = stmt.where(self._matches(query))
         if action is not None:
             stmt = stmt.where(proposals.c.action == action)
+        if facets is not None:
+            stmt = self._faceted(stmt, facets)
         if not include_admin_only:
             stmt = stmt.where(proposals.c.payload["admin_only"].astext.is_distinct_from("true"))
         if domain_ids is not None:
@@ -717,12 +879,220 @@ class ImprovementProposalsPgRepository:
                 proposals.c.payload["metric_id"].astext.in_(list(metric_ids)),
                 sa.func.coalesce(proposals.c.payload["scope"].astext, "all") == "all",
             )
+        return stmt
+
+    def _domain_ids_array(self):
+        domains = self._proposals.c.payload["domain_ids"]
+        empty = sa.literal_column("'[]'::jsonb", JSONB)
+        return sa.case((sa.func.jsonb_typeof(domains) == "array", domains), else_=empty)
+
+    def _domain_clause(self, domain_ids: Sequence[str]):
+        domains = self._domain_ids_array()
+        named = [domain_id for domain_id in domain_ids if domain_id != NO_DOMAIN]
+        clauses = []
+        if named:
+            clauses.append(domains.has_any(sa.cast(named, ARRAY(sa.String))))
+        if NO_DOMAIN in domain_ids:
+            clauses.append(sa.func.jsonb_array_length(domains) == 0)
+        return sa.or_(*clauses)
+
+    def _latest_check(self, column):
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        edited_at = sa.cast(proposals.c.payload["statement_edited_at"].astext, evaluations.c.started_at.type)
+        return (
+            sa.select(column)
+            .where(
+                evaluations.c.proposal_id == proposals.c.id,
+                sa.or_(edited_at.is_(None), evaluations.c.started_at > edited_at),
+            )
+            .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+            .limit(1)
+            .correlate(proposals)
+            .scalar_subquery()
+        )
+
+    def _check_kind(self):
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        status = self._latest_check(evaluations.c.status)
+        reason = self._latest_check(evaluations.c.reason)
+        return sa.case(
+            (proposals.c.target_kind != TARGET_KIND_MEMORY, "not_checked"),
+            (sa.or_(proposals.c.status == STATUS_EVALUATING, status == "running"), "checking"),
+            (
+                sa.and_(
+                    proposals.c.status.in_((STATUS_APPLIED, STATUS_REJECTED)),
+                    sa.or_(status.is_(None), status == "abandoned"),
+                ),
+                "decided_without",
+            ),
+            (sa.or_(status.is_(None), proposals.c.status == STATUS_DRAFTED), "queued"),
+            (status == STATUS_VERIFIED, "verified"),
+            (status == "abandoned", "could_not_check"),
+            (reason == "no_lift", "no_gain"),
+            (reason == "regression", "failed"),
+            else_="could_not_check",
+        )
+
+    def _faceted(self, stmt, facets: ProposalFacets):
+        proposals = self._proposals
+        if facets.actions:
+            stmt = stmt.where(proposals.c.action.in_(facets.actions))
+        if facets.domain_ids:
+            stmt = stmt.where(self._domain_clause(facets.domain_ids))
+        if facets.check_kinds:
+            stmt = stmt.where(self._check_kind().in_(facets.check_kinds))
+        return stmt
+
+    def facet_counts(
+        self,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        status: str | None = None,
+        domain_ids: Sequence[str] | None = None,
+        include_unassigned: bool = True,
+        include_admin_only: bool = True,
+        metric_ids: Sequence[str] | None = None,
+        reader: MemoryReader,
+        query: str | None = None,
+        facets: ProposalFacets | None = None,
+    ) -> ProposalFacetCounts:
+        proposals = self._proposals
+        kept = facets or ProposalFacets()
+
+        def scoped(stmt, facet: str):
+            stmt = self._scoped(
+                stmt,
+                target_kind=target_kind,
+                domain_ids=domain_ids,
+                include_unassigned=include_unassigned,
+                action=None,
+                include_admin_only=include_admin_only,
+                metric_ids=metric_ids,
+                reader=reader,
+                query=query,
+                facets=kept.without(facet),
+            )
+            return self._with_status(stmt, status)
+
+        actions = scoped(sa.select(proposals.c.action, sa.func.count()), "actions").group_by(proposals.c.action)
+        element = sa.func.jsonb_array_elements_text(self._domain_ids_array()).table_valued("value").lateral("domain")
+        named = scoped(
+            sa.select(element.c.value, sa.func.count()).select_from(proposals.join(element, sa.true())), "domain_ids"
+        ).group_by(element.c.value)
+        unassigned = scoped(sa.select(sa.func.count()), "domain_ids").where(
+            sa.func.jsonb_array_length(self._domain_ids_array()) == 0
+        )
+        kind = self._check_kind().label("kind")
+        checks = scoped(sa.select(kind, sa.func.count()), "check_kinds").group_by(kind)
+        with self._engine.connect() as conn:
+            domain = {str(value): int(count) for value, count in conn.execute(named)}
+            empty = int(conn.execute(unassigned).scalar() or 0)
+            if empty:
+                domain[NO_DOMAIN] = empty
+            return ProposalFacetCounts(
+                action={str(value): int(count) for value, count in conn.execute(actions)},
+                domain=domain,
+                check={str(value): int(count) for value, count in conn.execute(checks)},
+            )
+
+    def _matches(self, query: str):
+        proposals = self._proposals
+        pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        payload = proposals.c.payload
+        fields = [
+            proposals.c.subject,
+            payload["title"].astext,
+            payload["statement"].astext,
+            payload["new_text"].astext,
+            payload["address"].astext,
+            sa.func.translate(payload["address"].astext, "_-", "  "),
+        ]
+        return sa.or_(*(sa.func.coalesce(field, "").ilike(pattern, escape="\\") for field in fields))
+
+    def _with_status(self, stmt, status: str | None):
+        if status == STATUS_OPEN:
+            return stmt.where(self._proposals.c.status.in_(OPEN_STATUSES))
+        if status is not None:
+            return stmt.where(self._proposals.c.status == status)
+        return stmt
+
+    def list(
+        self,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        status: str | None = None,
+        domain_ids: Sequence[str] | None = None,
+        include_unassigned: bool = True,
+        limit: int | None = 50,
+        after: tuple[datetime, str] | None = None,
+        action: str | None = None,
+        include_admin_only: bool = True,
+        metric_ids: Sequence[str] | None = None,
+        reader: MemoryReader,
+        query: str | None = None,
+        facets: ProposalFacets | None = None,
+    ) -> list[dict]:
+        proposals = self._proposals
+        stmt = self._scoped(
+            sa.select(proposals),
+            target_kind=target_kind,
+            domain_ids=domain_ids,
+            include_unassigned=include_unassigned,
+            action=action,
+            include_admin_only=include_admin_only,
+            metric_ids=metric_ids,
+            reader=reader,
+            query=query,
+            facets=facets,
+        )
+        if after is not None:
+            created, last_id = after
+            stmt = stmt.where(
+                sa.or_(
+                    proposals.c.created_at < created,
+                    sa.and_(proposals.c.created_at == created, proposals.c.id > last_id),
+                )
+            )
+        stmt = self._with_status(stmt, status).order_by(proposals.c.created_at.desc(), proposals.c.id).limit(limit)
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def count_by_status(
+        self,
+        *,
+        target_kind: str = TARGET_KIND_MEMORY,
+        domain_ids: Sequence[str] | None = None,
+        include_unassigned: bool = True,
+        action: str | None = None,
+        include_admin_only: bool = True,
+        metric_ids: Sequence[str] | None = None,
+        reader: MemoryReader,
+        query: str | None = None,
+        facets: ProposalFacets | None = None,
+    ) -> dict[str, int]:
+        proposals = self._proposals
+        stmt = self._scoped(
+            sa.select(proposals.c.status, sa.func.count()),
+            target_kind=target_kind,
+            domain_ids=domain_ids,
+            include_unassigned=include_unassigned,
+            action=action,
+            include_admin_only=include_admin_only,
+            metric_ids=metric_ids,
+            reader=reader,
+            query=query,
+            facets=facets,
+        ).group_by(proposals.c.status)
+        with self._engine.connect() as conn:
+            return {status: int(count) for status, count in conn.execute(stmt)}
+
     def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
         row = conn.execute(
-            sa.select(self._proposals).where(self._proposals.c.id == proposal_id).with_for_update()
+            sa.select(self._proposals)
+            .where(self._proposals.c.id == proposal_id, self._proposals.c.target_kind != TARGET_KIND_DATA_REQUEST)
+            .with_for_update()
         ).first()
         return dict(row._mapping) if row is not None else None
 
@@ -751,6 +1121,72 @@ class ImprovementProposalsPgRepository:
                 decided_at=sa.func.now(),
                 updated_at=sa.func.now(),
             )
+        )
+
+    def requeue_with_payload(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(
+                status=STATUS_DRAFTED,
+                payload=sa.cast(payload, JSONB).op("||")(
+                    sa.func.jsonb_build_object(STATEMENT_EDITED_AT_KEY, sa.func.now())
+                ),
+                directive_findings=directive_findings,
+                updated_at=sa.func.now(),
+            )
+        )
+
+    def move_evidence(self, from_id: str, to_id: str, *, conn: Connection) -> int:
+        evidence = self._evidence
+        live = sa.select(evidence.c.evidence_key).where(
+            evidence.c.proposal_id == from_id, evidence.c.withdrawn_at.is_(None)
+        )
+        conn.execute(
+            sa.update(evidence)
+            .where(
+                evidence.c.proposal_id == to_id,
+                evidence.c.withdrawn_at.is_not(None),
+                evidence.c.evidence_key.in_(live),
+            )
+            .values(
+                evidence_kind=EVIDENCE_KIND_WITHDRAWAL,
+                evidence_key=sa.func.left(sa.func.md5(evidence.c.evidence_key + f":superseded-by:{from_id}"), 32),
+            )
+        )
+        kept = sa.select(evidence.c.evidence_key).where(evidence.c.proposal_id == to_id)
+        moved = conn.execute(
+            sa.update(evidence)
+            .where(evidence.c.proposal_id == from_id, evidence.c.evidence_key.notin_(kept))
+            .values(proposal_id=to_id)
+        ).rowcount
+        self._refresh_support(conn, to_id)
+        self._refresh_support(conn, from_id)
+        return int(moved)
+
+    def mark_merged(self, proposal_id: str, *, into: str, decided_by: str | None, conn: Connection) -> None:
+        proposals = self._proposals
+        conn.execute(
+            sa.update(proposals)
+            .where(proposals.c.id == proposal_id)
+            .values(
+                status=STATUS_MERGED,
+                decided_by=decided_by,
+                decision_note=f"Merged into {into}.",
+                policy_decision="review",
+                payload=proposals.c.payload.op("||")(sa.func.jsonb_build_object(MERGED_INTO_KEY, into)),
+                decided_at=sa.func.now(),
+                updated_at=sa.func.now(),
+            )
+        )
+
+    def drop_payload_key(self, proposal_id: str, key: str, *, conn: Connection) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(payload=self._proposals.c.payload.op("-")(key), updated_at=sa.func.now())
         )
 
     def move_to_memory(
@@ -889,6 +1325,45 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def disputed_item_ids(self, *, reader: MemoryReader) -> frozenset[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        conflicts = proposals.c.payload["conflict_item_ids"]
+        is_array = sa.func.jsonb_typeof(conflicts) == "array"
+        conflict_count = sa.case((is_array, sa.func.jsonb_array_length(conflicts)), else_=0)
+        stmt = sa.select(proposals.c.action, proposals.c.target_id, conflicts).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.status.in_(OPEN_STATUSES),
+            sa.or_(proposals.c.action == "resolve_conflict", conflict_count > 0),
+        )
+        disputed: set[str] = set()
+        with self._engine.connect() as conn:
+            for action, target_id, conflict_ids in conn.execute(stmt):
+                if action == "resolve_conflict" and target_id:
+                    disputed.add(target_id)
+                if isinstance(conflict_ids, list):
+                    disputed.update(str(i) for i in conflict_ids if i)
+        return frozenset(disputed)
+
+    def open_for_item(self, item_id: str, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_(OPEN_STATUSES),
+                sa.or_(
+                    proposals.c.target_id == item_id,
+                    proposals.c.payload["conflict_item_ids"].contains([item_id]),
+                ),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
@@ -911,6 +1386,28 @@ class ImprovementProposalsPgRepository:
             sa.update(proposals)
             .where(proposals.c.id == proposal_id, proposals.c.status.in_(OPEN_STATUSES))
             .values(payload=payload, updated_at=sa.func.now())
+        )
+        with self._engine.begin() as conn:
+            return (conn.execute(stmt).rowcount or 0) == 1
+
+    def add_cosign(self, proposal_id: str, domain_id: str, entry: dict[str, str], *, statement: str) -> bool:
+        proposals = self._proposals
+        empty = sa.cast(sa.literal("{}", sa.Text), JSONB)
+        signed = sa.func.jsonb_build_object(domain_id, sa.cast(sa.literal(json.dumps(entry), sa.Text), JSONB))
+        cosigns = sa.func.coalesce(proposals.c.payload["cosigns"], empty).op("||")(signed)
+        names_domain = sa.cast(sa.literal(json.dumps([domain_id]), sa.Text), JSONB)
+        stmt = (
+            sa.update(proposals)
+            .where(
+                proposals.c.id == proposal_id,
+                proposals.c.status.in_(OPEN_STATUSES),
+                sa.func.coalesce(proposals.c.payload["statement"].astext, "") == statement,
+                proposals.c.payload["domain_ids"].op("@>")(names_domain),
+            )
+            .values(
+                payload=proposals.c.payload.op("||")(sa.func.jsonb_build_object("cosigns", cosigns)),
+                updated_at=sa.func.now(),
+            )
         )
         with self._engine.begin() as conn:
             return (conn.execute(stmt).rowcount or 0) == 1

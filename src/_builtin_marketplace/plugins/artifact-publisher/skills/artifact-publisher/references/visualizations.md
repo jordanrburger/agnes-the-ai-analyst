@@ -356,9 +356,7 @@ bundle uses Mermaid already does this.
   answer for tabular data that doesn't need sorting/filtering — simpler than
   reaching for Tabulator.
 - **Fonts.** Prefer the bundled families:
-  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo,
-  Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono,
-  Manrope, Nunito and Source Serif 4, served from the reader host. Any
+  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans, served from the reader host. Any
   other font must be embedded as a `data:` URI `@font-face`. A Google Fonts
   `<link>` (which a design-system bundle may list) does NOT load — the
   policy refuses external stylesheets — so the font stack's fallback

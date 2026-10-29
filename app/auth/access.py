@@ -216,15 +216,27 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
         # alternative of silently granting elevated access.
         logger.warning("is_user_admin: Admin group missing in user_groups; denying access")
         return False
-    return admin_id in _user_group_ids(user_id, conn=conn)
+    if admin_id in _user_group_ids(user_id, conn=conn):
+        return True
+    return _is_super_admin_in_mode(user_id)
+
+
+def _reaches_private_content(user_id: str) -> bool:
+    from app.auth.super_admin import user_reaches_private_content
+
+    return user_reaches_private_content(user_id)
+
+
+def _is_super_admin_in_mode(user_id: str) -> bool:
+    from app.auth.super_admin import is_super_admin_in_mode
+
+    return is_super_admin_in_mode(user_id)
 
 
 def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
-        return False
-    from src.rbac import _credential_surface
+    from app.auth.elevation import admin_reach
 
-    return bool(is_user_admin(user.get("id") or user.get("email") or "", conn) and _credential_surface(user) == "all")
+    return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +370,7 @@ def can_access(
     """
     group_ids = _user_group_ids(user_id, conn=conn)
     admin_id = _get_group_id_by_name(SYSTEM_ADMIN_GROUP, conn=conn)
-    if admin_id is not None and admin_id in group_ids:
+    if (admin_id is not None and admin_id in group_ids) or _is_super_admin_in_mode(user_id):
         from app.auth.elevation import elevation_paused
 
         if not elevation_paused(user_id):
@@ -714,7 +726,11 @@ def require_admin_all_surface(
     return user
 
 
-def require_agent_profiles_enabled() -> None:
+def require_agent_profiles_enabled(user: Any = Depends(get_current_user)) -> None:
+    ensure_agent_profiles_enabled()
+
+
+def ensure_agent_profiles_enabled() -> None:
     """Dependency: 403 the whole request when the instance-level Agent
     profiles toggle is off.
 
@@ -745,7 +761,7 @@ def require_agent_profiles_enabled() -> None:
         )
 
 
-def require_graph_enabled() -> None:
+def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     """Dependency: 404 the whole request when ``graph.enabled`` is off.
 
     Mounted as a router-level ``dependencies=[...]`` entry (not
@@ -810,14 +826,14 @@ def token_graph_disabled(token: str) -> bool:
     return agent_graph_disabled(caller_agent_id(None, verify_token(token)))
 
 
-def require_wallet_spending_enabled() -> None:
+def require_wallet_spending_enabled(user: Any = Depends(get_current_user)) -> None:
     from app.switches import switch_value
 
     if not switch_value("wallet"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
 
 
-def require_voice_calls_enabled() -> None:
+def require_voice_calls_enabled(user: Any = Depends(get_current_user)) -> None:
     from src.voice.config import voice_config
 
     if not voice_config().enabled:
@@ -1050,6 +1066,8 @@ def can_access_collection(
     user_id: str,
     collection_id: str,
     conn: Optional[duckdb.DuckDBPyConnection] = None,
+    *,
+    admin_sees_all: bool = True,
 ) -> bool:
     """Collection access = admin OR group grant OR ownership.
 
@@ -1060,12 +1078,28 @@ def can_access_collection(
     not in the generic grant primitives — so it never leaks into other
     resource types.
     """
-    if can_access(user_id, ResourceType.COLLECTION.value, collection_id, conn):
+    admin_sees_all = admin_sees_all and _reaches_private_content(user_id)
+    granted = (
+        can_access(user_id, ResourceType.COLLECTION.value, collection_id, conn)
+        if admin_sees_all
+        else collection_id in _allowed_ids_for_user(user_id, ResourceType.COLLECTION.value, conn)
+    )
+    if granted:
         return True
     from src.repositories import file_corpora_repo
 
     row = file_corpora_repo().get(collection_id)
     return bool(row and row.get("created_by") == user_id)
+
+
+def can_user_access_collection(
+    user: dict,
+    collection_id: str,
+    conn: Optional[duckdb.DuckDBPyConnection] = None,
+) -> bool:
+    from src.rbac import _credential_surface
+
+    return can_access_collection(user["id"], collection_id, conn, admin_sees_all=_credential_surface(user) == "all")
 
 
 # Cap for the owned-collections lookup in ``accessible_collection_ids``.
@@ -1077,7 +1111,7 @@ def can_access_collection(
 _OWNED_COLLECTION_SCAN_LIMIT = 100_000
 
 
-def accessible_collection_ids(user, conn=None):
+def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
     """COLLECTION ids the caller may access — group grants (admin => None,
     meaning "all") unioned with the collections they own. ``None`` means
     every collection (admin). The list-surface counterpart to
@@ -1092,6 +1126,12 @@ def accessible_collection_ids(user, conn=None):
     from src.rbac import get_accessible_ids
 
     granted = get_accessible_ids(user, ResourceType.COLLECTION.value, conn)
+    if granted is None and admin_sees_all and isinstance(user, dict) and user.get("id"):
+        from src.rbac import _credential_surface
+
+        admin_sees_all = _reaches_private_content(user["id"]) and _credential_surface(user) == "all"
+    if granted is None and not admin_sees_all:
+        granted = _allowed_ids_for_user(user["id"], ResourceType.COLLECTION.value, conn)
     if granted is None:
         return None  # admin — sees everything
     if isinstance(user, PRINCIPAL_TYPES):
@@ -1162,12 +1202,11 @@ def _collaborating_data_app_ids(user_id: str) -> set[str]:
         RequiresPostgresBackend,
         data_app_collaborators_repo,
         data_apps_repo,
-        user_group_members_repo,
     )
 
     try:
         roots = data_app_collaborators_repo().app_ids_for_user(
-            user_id, user_group_members_repo().list_groups_for_user(user_id)
+            user_id, sorted(_user_group_ids(user_id))
         )
     except RequiresPostgresBackend:
         return set()
@@ -1226,9 +1265,9 @@ def require_collection_access(path_template: str):
             # and no ``user["id"]`` to subscript.
             allowed = can_access_session(user, ResourceType.COLLECTION.value, resource_id)
         else:
-            allowed = can_access_collection(user["id"], resource_id, conn)
+            allowed = can_user_access_collection(user, resource_id, conn)
             if not allowed and _maybe_resync_google_groups(user["id"], user.get("email", "")):
-                allowed = can_access_collection(user["id"], resource_id, conn)
+                allowed = can_user_access_collection(user, resource_id, conn)
         if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

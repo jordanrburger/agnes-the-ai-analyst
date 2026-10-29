@@ -11,6 +11,7 @@ export type Handler = (req: Request) => Response | Promise<Response>
 
 const handlers = new Map<string, Handler>()
 const requests: Request[] = []
+const rendered: ReturnType<typeof createAppRouter>[] = []
 
 export function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -32,7 +33,13 @@ export function stubFetch() {
       return handler(req)
     })
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(async () => {
+    for (const router of rendered.splice(0))
+      await waitFor(() =>
+        expect(router.state.status === 'idle' && !router.state.isLoading).toBe(true),
+      )
+    vi.unstubAllGlobals()
+  })
 }
 
 export async function bodyOf(method: string, path: string) {
@@ -45,7 +52,11 @@ export async function bodyOf(method: string, path: string) {
 export function renderAt(
   path: string,
   routes: Record<string, Handler>,
-  options: { isAdmin?: boolean; canChat?: boolean } = {},
+  options: {
+    isAdmin?: boolean
+    canChat?: boolean
+    memoryReview?: Bootstrap['memory_review']
+  } = {},
 ) {
   handlers.set('GET /api/memory/domains', () =>
     json({ domains: [{ id: 'md_finance', slug: 'finance', name: 'Finance' }] }),
@@ -67,6 +78,7 @@ export function renderAt(
       can_chat: options.canChat,
     },
     csrf_token: 'csrf-test',
+    memory_review: options.memoryReview,
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
     routes: [
@@ -76,6 +88,7 @@ export function renderAt(
     ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
+  rendered.push(router)
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -111,6 +124,8 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     conflict_item_ids: [],
     support_distinct_users: 2,
     evidence_count: 3,
+    evidence_people: 2,
+    evidence_conversations: 3,
     signal_kinds: { user_corrected: 3 },
     shared_with: {
       kind: 'groups',
@@ -127,6 +142,7 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     semantic: null,
     evaluation: null,
     retargeted_from: null,
+    can_decide: true,
     ...overrides,
   }
 }

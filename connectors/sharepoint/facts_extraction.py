@@ -134,6 +134,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from connectors.sharepoint.document_dates import document_date
+from connectors.sharepoint.document_dates import now_iso as _now_iso
+from connectors.sharepoint.facts_ledger import is_up_to_date
+from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
+from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
+
 logger = logging.getLogger(__name__)
 
 #: Characters of document text sent in one call. Above this the tail is
@@ -627,7 +633,7 @@ def active_provider_limit_conditions() -> List[Dict[str, Any]]:
         return []
 
 
-def _condition_still_cooling_down(condition: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
+def condition_still_cooling_down(condition: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
     """Whether ``condition`` (one row from :func:`active_provider_limit_conditions`)
     is still within its cooldown window — its own ``retry_after_s`` past
     ``last_seen`` when the provider gave one, else :data:`PROVIDER_LIMIT_COOLDOWN_S`.
@@ -663,7 +669,7 @@ def streamed_pass_suppressed_by_provider_limit() -> Optional[Dict[str, Any]]:
     :data:`PROVIDER_LIMIT_COOLDOWN_S`.
     """
     for condition in active_provider_limit_conditions():
-        if _condition_still_cooling_down(condition):
+        if condition_still_cooling_down(condition):
             return condition
     return None
 
@@ -1822,23 +1828,6 @@ def save_state(connection_id: str, state: Dict[str, Any]) -> None:
     _state_put("facts", connection_id, state)
 
 
-def is_up_to_date(entry: Optional[Dict[str, Any]], *, sha256: str, model: str, fingerprint: str) -> bool:
-    """True when this document has already been extracted under exactly the
-    same content, model and effective prompt.
-
-    All three, not just the content hash: a prompt edit or a model change
-    is precisely when an operator expects a re-extraction, and a state file
-    keyed on content alone would silently refuse to give them one.
-    """
-    if not isinstance(entry, dict) or entry.get("status") != "done":
-        return False
-    return (
-        entry.get("extracted_sha") == sha256
-        and entry.get("model") == model
-        and entry.get("prompt_fingerprint") == fingerprint
-    )
-
-
 def reset_no_claims_ledger_entries(connection_id: str, *, dry_run: bool = False) -> Dict[str, Any]:
     """The recovery surface for TCRD-296 gap #62's HISTORICAL backlog — an
     admin/CLI action (``POST …/connections/{id}/facts/reset-no-claims``,
@@ -2005,57 +1994,6 @@ def _ontology_models() -> List[Dict[str, Any]]:
             if any(str((d or {}).get("source") or "").startswith("ontology_node_type:") for d in datasets):
                 out.append({"slug": row.get("slug"), "name": row.get("name"), "model": model})
     return out
-
-
-def render_ontology(models: Sequence[Dict[str, Any]]) -> str:
-    """The ontology as the prompt sees it: entity types with their
-    attributes, relationship types with their endpoints, and any guidance
-    the translation folded into ``ai_context``.
-
-    Deliberately a rendering of the STORED document rather than a copy of
-    the producer's ``ontology.yaml``: the document is the owner (see
-    CLAUDE.md, "Semantic layer"), so an ontology edited in the builder
-    changes the next extraction pass without a code change.
-    """
-    lines: List[str] = []
-    for entry in models:
-        model = entry["model"]
-        lines.append(f"# ontology: {model.get('name') or entry.get('name') or 'ontology'}")
-        lines.append("")
-        lines.append("entity types:")
-        for dataset in model.get("datasets") or []:
-            if not isinstance(dataset, dict):
-                continue
-            if not str(dataset.get("source") or "").startswith("ontology_node_type:"):
-                continue
-            name = dataset.get("name")
-            description = (dataset.get("description") or "").strip()
-            lines.append(f"  - {name}" + (f": {description}" if description else ""))
-            attrs = [f.get("name") for f in (dataset.get("fields") or []) if isinstance(f, dict) and f.get("name")]
-            if attrs:
-                lines.append(f"      attrs: {', '.join(str(a) for a in attrs)}")
-        relationships = model.get("relationships") or []
-        if relationships:
-            lines.append("")
-            lines.append("relationship types:")
-            for rel in relationships:
-                if not isinstance(rel, dict):
-                    continue
-                line = f"  - {rel.get('name')}: {rel.get('from', '?')} -> {rel.get('to', '?')}"
-                note = (rel.get("ai_context") or "").strip()
-                if note:
-                    line += f" — {note}"
-                lines.append(line)
-        instructions = ((model.get("ai_context") or {}) if isinstance(model.get("ai_context"), dict) else {}).get(
-            "instructions"
-        )
-        if instructions:
-            lines.append("")
-            lines.append("conventions and rules:")
-            for raw_line in str(instructions).splitlines():
-                lines.append(f"  {raw_line}")
-        lines.append("")
-    return "\n".join(lines).strip()
 
 
 # --------------------------------------------------------------------------
@@ -3063,25 +3001,6 @@ def _bound_failures_for_retry(
 # --------------------------------------------------------------------------
 
 
-def collection_ids_for(connection: Dict[str, Any]) -> List[str]:
-    """The collections this connection's confirmed scopes route into.
-
-    Same definition ``connectors.sharepoint.crawler._confirmed_scopes``
-    uses — a scope with no ``collection_id`` has nowhere to put documents,
-    so it has no documents to extract from either.
-    """
-    scopes = (connection.get("config") or {}).get("scopes")
-    if not isinstance(scopes, list):
-        return []
-    out: List[str] = []
-    for scope in scopes:
-        if isinstance(scope, dict) and scope.get("source_scope_id") and scope.get("collection_id"):
-            collection_id = str(scope["collection_id"])
-            if collection_id not in out:
-                out.append(collection_id)
-    return out
-
-
 def anonymize_marked_collection_ids(connection: Dict[str, Any]) -> set:
     """Collections this connection's wizard marked ``anonymize``.
 
@@ -3123,16 +3042,12 @@ def _document_text(file_id: str) -> Tuple[List[str], str]:
 # --------------------------------------------------------------------------
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 class _Report:
     """The pass's counters. Every document this pass did NOT turn into
     facts is counted under exactly one reason — the same "nothing goes
     un-indexed invisibly" rule the crawl report follows."""
 
-    def __init__(self) -> None:
+    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None) -> None:
         self.started = time.monotonic()
         self.started_at = _now_iso()
         self.docs_seen = 0
@@ -3148,6 +3063,9 @@ class _Report:
         self.docs_skipped_tabular = 0
         self.docs_skipped_no_text = 0
         self.docs_skipped_not_indexed = 0
+        self.docs_skipped_excluded = 0
+        self.facts_dropped_off_ontology = 0
+        self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
         #: A document skipped OUTRIGHT — never sent to the model at all —
         #: because :func:`_looks_garbled` classified its text as binary/
         #: decode-garbage (an xlsx-conversion "symbol soup", the live
@@ -3292,7 +3210,7 @@ class _Report:
         pass (where it is simply unused), the same "resolved regardless of
         whether it matters" posture ``transport`` already takes.
         """
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         elapsed = max(time.monotonic() - self.started, 1e-6)
         priced = dict(usage)
@@ -3302,13 +3220,13 @@ class _Report:
             field: int(usage.get(field, 0)) - int(batch_usage.get(field, 0))
             for field in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         }
-        cost = cost_usd(
+        cost = aggregate_cost_usd(
             model=model,
             input_tokens=sync_portion["input_tokens"],
             output_tokens=sync_portion["output_tokens"],
             cache_read_tokens=sync_portion["cache_read_input_tokens"],
             cache_creation_tokens=sync_portion["cache_creation_input_tokens"],
-        ) + cost_usd(
+        ) + aggregate_cost_usd(
             model=model,
             input_tokens=batch_usage.get("input_tokens", 0),
             output_tokens=batch_usage.get("output_tokens", 0),
@@ -3344,12 +3262,14 @@ class _Report:
             "docs_skipped_tabular": self.docs_skipped_tabular,
             "docs_skipped_no_text": self.docs_skipped_no_text,
             "docs_skipped_not_indexed": self.docs_skipped_not_indexed,
+            "docs_skipped_excluded": self.docs_skipped_excluded,
             "docs_skipped_garbled_text": self.docs_skipped_garbled_text,
             "docs_skipped_too_large_tabular": self.docs_skipped_too_large_tabular,
             "docs_truncated": self.docs_truncated,
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
+            "facts_dropped_off_ontology": self.facts_dropped_off_ontology,
             "facts_quotes_repaired": self.facts_quotes_repaired,
             "facts_retries": self.facts_retries,
             "facts_cache_hits": self.facts_cache_hits,
@@ -3716,6 +3636,7 @@ def _fold_accepted_result(
     # here rather than at each parse site is what stops a third transport
     # from reintroducing it.
     report.facts_evidence_doc_id_rewritten += _normalize_evidence_doc_ids(result.nodes, result.edges, work.doc_id)
+    report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary_for(report, _ontology_models))
     fold_quote_lengths([*result.nodes, *result.edges], report.facts_quote_chars)
     # Folded HERE, not at `_plan_documents`, for the same reason the
     # citation above is: a batch left in flight when a pass's deadline
@@ -3735,6 +3656,7 @@ def _fold_accepted_result(
             "path": work.path,
             "name": work.filename,
             "sha256": work.mapping.get("source_sha256") or work.sha256,
+            "modified": document_date(work.path, work.filename, work.mapping.get("source_modified_at")),
         },
         nodes=result.nodes,
         edges=result.edges,
@@ -3747,6 +3669,7 @@ def _fold_accepted_result(
         "status": "done",
         "doc_id": work.doc_id,
         "extracted_sha": work.sha256,
+        "document_date": document_date(work.path, work.filename, work.mapping.get("source_modified_at")),
         "model": model,
         "prompt_fingerprint": fingerprint,
         "prompt_version": PROMPT_VERSION,
@@ -3912,7 +3835,8 @@ def _plan_documents(
     pass nothing to skip.
     """
     for collection_id in collection_ids_for(connection):
-        for file_row in files_repo.list_for_corpus(collection_id):
+        rows = files_repo.list_for_corpus(collection_id)
+        for file_row in included_files(rows, connection, report, partition, docs_state):
             file_id = str(file_row["id"])
             if partition is not None and partition[1] > 1 and _partition_of(file_id, partition[1]) != partition[0]:
                 continue
@@ -3955,7 +3879,9 @@ def _plan_documents(
                 continue
 
             sha256 = str(file_row.get("sha256") or "")
-            if is_up_to_date(docs_state.get(file_id), sha256=sha256, model=model, fingerprint=fingerprint):
+            dated = document_date(path, filename, mapping.get("source_modified_at"))
+            entry = docs_state.get(file_id)
+            if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, document_date=dated):
                 report.docs_unchanged += 1
                 continue
 
@@ -5038,7 +4964,7 @@ def run_facts_extraction(
 
     llm_cache = _resolve_llm_cache()
 
-    report = _Report()
+    report = _Report(ontology_models)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
     anonymize_marked = anonymize_marked_collection_ids(connection)
     shipper = _BatchShipper(
@@ -5367,7 +5293,7 @@ def _run_batch_pass(
     """
     from src.repositories import corpus_file_sources_repo, corpus_files_repo
 
-    report = _Report()
+    report = _Report(ontology_models)
     state = load_state(connection_id)
     docs_state: Dict[str, Any] = state["docs"]
     batch_attempts: Dict[str, int] = state.setdefault("batch_attempts", {})
@@ -6316,13 +6242,15 @@ def count_pending_documents(connection_id: str) -> int:
     sources_repo = corpus_file_sources_repo()
 
     pending = 0
-    for row in sources_repo.pending_extraction_candidates(collection_ids_for(connection)):
+    corpus_ids = collection_ids_for(connection)
+    for row in sources_repo.pending_extraction_candidates(corpus_ids, **excluded_path_filter(connection)):
         file_id = str(row["file_id"])
         entry = docs_state.get(file_id)
         if isinstance(entry, dict) and entry.get("status") in _TERMINAL_SKIP_STATUSES:
             continue
         sha256 = str(row.get("sha256") or "")
-        if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint):
+        dated = document_date(row.get("path"), row.get("filename"), row.get("source_modified_at"))
+        if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, document_date=dated):
             continue
         pending += 1
     return pending

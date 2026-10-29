@@ -94,7 +94,7 @@ def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_to
     typo = um.remember_from_chat(
         f"Bearer {laptop['pat']}", content="Our fiscal year starts in July.", scope="organizatoin"
     )
-    assert typo == {"ok": False, "code": "invalid_scope"}
+    assert (typo["ok"], typo["code"]) == (False, "invalid_scope")
 
     agent_pat = _mint_pat(ADMIN, typ="agent_pat", agent_id=row["agent_id"])
     assert um.remember_from_chat(f"Bearer {agent_pat}", content="x") == {"ok": False, "code": "not_a_chat_session"}
@@ -113,7 +113,9 @@ def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_to
     from app.auth.jwt import create_access_token
 
     sandbox = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "s1"})
-    connector = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    connector = mint_mcp_oauth_token("admin1", "admin@test.com")
     for token in (sandbox, connector):
         headers = {"Authorization": f"Bearer {token}"}
         blocked = laptop["client"].post("/api/me/memory/notes", json={"content": "x"}, headers=headers)

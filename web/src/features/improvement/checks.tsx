@@ -5,14 +5,16 @@ import {
   FactList,
   ReadMore,
   StateView,
+  StatusMark,
   Timestamp,
   formatTimestamp,
   type Fact,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import type { ImprovementApi } from './api'
-import { checkState, checkText, percent } from './format'
-import type { Check, CheckDetail, CheckListParams } from './types'
+import { checkState } from './check-state'
+import { CheckResult } from './CheckResult'
+import type { Check, CheckDetail, CheckListParams, Verification } from './types'
 
 function AnswerText({
   answer,
@@ -65,15 +67,17 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
   if (detail.isPending) return <StateView state="loading" message="Loading runs" />
   if (detail.isError)
     return <StateView state="failed" message="Could not load this check's runs." />
+  const latest = detail.data.latest?.evaluation_id
+  const earlier = detail.data.runs.filter((run) => run.evaluation_id !== latest)
   return (
     <>
       <FactList layout="columns" facts={checkFacts(detail.data)} />
-      {detail.data.runs.length > 0 && (
+      {earlier.length > 0 && (
         <ActivityList
-          label="Runs"
+          label="Earlier runs"
           layout="table"
           columns={['Run', 'Result', 'When']}
-          items={detail.data.runs.map((run, index) => ({
+          items={earlier.map((run, index) => ({
             id: `${run.evaluation_id}-${run.arm}-${run.role}-${index}`,
             tone:
               run.attempts === 0 && (run.problems ?? []).length > 0
@@ -92,9 +96,13 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
 export function ChecksList({
   client,
   params,
+  emptyText,
+  worse = [],
 }: {
   client: ImprovementApi
   params: CheckListParams
+  emptyText?: string
+  worse?: readonly string[]
 }) {
   const checks = useQuery({
     queryKey: ['improvement', 'checks', params],
@@ -102,44 +110,59 @@ export function ChecksList({
   })
   if (checks.isPending) return <StateView state="loading" message="Loading checks" />
   if (checks.isError) return <StateView state="failed" message="Could not load the checks." />
-  if (checks.data.length === 0) return <p>No checks yet.</p>
+  if (checks.data.length === 0)
+    return emptyText ? <StateView state="empty" message={emptyText} /> : null
   return (
     <CollapsibleList
       label="Checks"
       initialCount={10}
-      items={checks.data.map((check) => ({
-        id: check.id,
-        summary: (
-          <>
-            <strong>{check.title || check.question}</strong>
-            {check.title && check.title !== check.question ? ` — ${check.question}` : null}
-          </>
-        ),
-        detail: <CheckRuns client={client} check={check} />,
-      }))}
+      items={[...checks.data]
+        .sort((a, b) => Number(worse.includes(b.id)) - Number(worse.includes(a.id)))
+        .map((check) => ({
+          id: check.id,
+          defaultOpen: worse.includes(check.id),
+          summary: (
+            <>
+              {worse.includes(check.id) && <StatusMark tone="failed" label="Got worse" />}{' '}
+              <strong>{check.title || check.question}</strong>
+              {check.title && check.title !== check.question ? ` — ${check.question}` : null}
+            </>
+          ),
+          detail: <CheckRuns client={client} check={check} />,
+        }))}
     />
   )
 }
 
-export function evaluationFacts(
-  status: string,
-  evaluation: {
-    status: string
-    reason?: string | null
-    baseline_rate?: number | null
-    candidate_rate?: number | null
-    finished_at?: string | null
+const rightCount = (passes: number, attempts: number): string => `${passes} of ${attempts}`
+
+const rightAnswers = ({
+  baseline_passes,
+  baseline_attempts,
+  candidate_passes,
+  candidate_attempts,
+}: Verification): Fact[] =>
+  baseline_passes != null && candidate_passes != null && baseline_attempts && candidate_attempts
+    ? [
+        {
+          label: 'Right answers',
+          value: `${rightCount(baseline_passes, baseline_attempts)} without it → ${rightCount(candidate_passes, candidate_attempts)} with it`,
+        },
+      ]
+    : []
+
+export const evaluationFacts = (status: string, verification: Verification): Fact[] => [
+  {
+    label: 'Result',
+    value: (
+      <CheckResult
+        state={checkState({ status, target_kind: 'memory', evaluation: verification })}
+        verification={verification}
+      />
+    ),
   },
-) {
-  const state = checkState({ status, evaluation })
-  const { passed } = state
-  return [
-    ...(passed ? [] : [{ label: 'Result', value: checkText(state) }]),
-    { label: 'Without it', value: percent(evaluation.baseline_rate) },
-    { label: 'With it', value: percent(evaluation.candidate_rate) },
-    ...(state.detail && !passed ? [{ label: 'Why', value: state.detail }] : []),
-    ...(evaluation.finished_at
-      ? [{ label: 'Finished', value: <Timestamp value={evaluation.finished_at} /> }]
-      : []),
-  ]
-}
+  ...rightAnswers(verification),
+  ...(verification.finished_at
+    ? [{ label: 'Finished', value: <Timestamp value={verification.finished_at} /> }]
+    : []),
+]

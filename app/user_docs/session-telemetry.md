@@ -24,9 +24,23 @@ shows `required by server: yes`.
 It asks {{ brand }} for a token that only the telemetry endpoint accepts, and
 configures each client it finds:
 
-- **Claude Code**: telemetry settings go into your `~/.claude/settings.json`,
-  and the token is fetched by a helper command (`agnes telemetry headers`), so
-  it is not written into the file.
+- **Claude Code**: telemetry settings go into your `~/.claude/settings.json`.
+  The token is not written into that file. `agnes telemetry enable` writes it
+  as a header into `telemetry-headers.json` next to your Agnes configuration
+  (`~/.config/agnes`, readable by you only), and Claude Code reads it through a
+  small helper script beside it (`telemetry-headers.cmd` on Windows,
+  `telemetry-headers.sh` elsewhere) that `otelHeadersHelper` points at. The
+  helper does not start `agnes`, so telemetry keeps working while the CLI
+  itself cannot start, for example during an upgrade. On macOS and Linux the
+  helper also sends a fingerprint of the folder the session runs in (see
+  Projects below); the Windows helper does not yet. A setup made by an
+  earlier version runs `agnes telemetry headers` instead until the next
+  `agnes telemetry enable` or `agnes update`; if Claude Code's `/status` then
+  says the `otelHeadersHelper` failed with `uv trampoline failed to
+  canonicalize script path`, nothing is sent. On Windows that means the CLI
+  was installed inside the Claude desktop app, and
+  [Troubleshooting](/documentation/troubleshooting#on-windows-agnes-works-only-inside-the-claude-desktop-app)
+  has the fix.
 - **Codex**: an exporter section goes into `$CODEX_HOME/config.toml`
   (`~/.codex/config.toml` by default). Codex keeps the token in that file, which
   is made readable by you only.
@@ -42,6 +56,11 @@ The token never expires, so `agnes telemetry enable` sends it only to an
 `http://localhost:8000`). For any other plain `http://` address it refuses
 before contacting the server and changes nothing.
 
+The token stops working when you revoke it, or when you revoke the personal
+access token `agnes` used to create it or any token that one was created from
+(for `agnes init --as-admin`, the token `agnes init` signed in with). To send
+telemetry again, sign in again and run `agnes telemetry enable`.
+
 Codex has a single configuration file shared by every `agnes` profile, so
 Codex is set up only while the default profile is active; other profiles skip
 it.
@@ -49,7 +68,47 @@ it.
 If you sign in to a different server later, `agnes telemetry enable` refuses
 while a token for the old one is stored: sign in to the old server and run
 `agnes telemetry disable`, or add `--replace` to abandon that token (it stays
-valid on the old server until someone revokes it there).
+valid on the old server until someone revokes it there). The token of one
+server is never sent to another: when `agnes update` points Claude Code at the
+new server, it removes the header file until a token for that server is
+stored.
+
+## When Claude Code sends nothing
+
+When the helper fails, Claude Code sends no telemetry at all and reports it
+at start-up and in `/status` as `otelHeadersHelper failed (OpenTelemetry
+export headers unavailable): exited 1:` followed by the helper's message.
+"No Agnes telemetry token for this server on this machine. Run: agnes
+telemetry enable" means the header file is missing: after `agnes auth logout`,
+after you signed in to a different server, or after it was deleted, and
+`agnes telemetry status` then shows `claude-code` as `no_token`. Run
+`agnes telemetry enable` (with `--replace` after a server change). The header
+file is also removed while `OTEL_EXPORTER_OTLP_ENDPOINT`, or another
+`OTEL_EXPORTER_OTLP_*_ENDPOINT` in your `~/.claude/settings.json`, points
+somewhere other than your {{ brand }} server: the token is never handed to
+another collector, and the `claude-code` row of `enable` and `agnes update`
+says so. Remove or correct that setting; `agnes telemetry enable --force` resets
+`OTEL_EXPORTER_OTLP_ENDPOINT`. Setups made
+by an earlier version, whose helper started `agnes telemetry headers`, move to
+the helper script on the next `agnes telemetry enable` or `agnes update`.
+
+## Check that it arrives
+
+`enabled: True` in `agnes telemetry status` only says that the clients are set
+up on this machine. When your administrator has turned on quiet telemetry,
+`agnes telemetry status` also asks {{ brand }} when your telemetry last
+arrived and prints `last received: <time>`, or `last received: never` when
+none has.
+
+If you hold a telemetry token older than the quiet window (24 hours unless
+your administrator changed it), a Claude Code or Codex session of yours was
+uploaded in that window and no telemetry from you arrived in it, the status
+also prints a warning, and your administrators see you under **Telemetry gone
+quiet**. Their telemetry is not getting through. Run `agnes telemetry headers`: it must print
+an `Authorization` header, and an error there is why Claude Code sends
+nothing. Fix that, run `agnes telemetry enable` and restart Claude Code and
+Codex. The warning clears once telemetry from them arrives again. Using the
+CLI alone, this status check included, never counts.
 
 ## What is sent
 
@@ -58,7 +117,9 @@ token counts, and which operating system the client runs on. Whatever appeared i
 passwords or keys into one.
 
 To keep the content of one session off the server, type `/agnes-private` in it
-(in Codex, ask it to run `agnes mark-private`). The server erases your
+(in Codex, ask it to run `agnes mark-private`). Claude Code offers the command in
+your workspace folder, and in any folder when your administrator has turned that
+on. The server erases your
 messages, the agent's replies and the tool inputs and outputs it already
 received from that session and keeps what the session sends afterwards without
 them; the session stays listed with its token counts, models, timing and which
@@ -74,6 +135,9 @@ turned it on, **Download** on a session in the Activity center saves it as a
 JSONL file, the same format an uploaded session has; nobody else can download
 your sessions there.
 
+Activity charts announce their metric and period to screen readers. Their
+category labels and values are also available in an accessible data table.
+
 ## What it is used for
 
 When your administrator has turned on session analysis, a session that has
@@ -82,14 +146,63 @@ whether it succeeded and, with corporate memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is
 analysed once. See [Privacy and your data](/documentation/privacy-and-your-data).
 
+**Projects** on your home page counts the folders you worked in. For an
+uploaded session the folder comes from its transcript. For a session that is
+only sent, it comes from the folder fingerprint the Claude Code helper sends
+on macOS and Linux. A session sent without one (from Windows, from Codex, or
+from a machine whose `agnes` has not updated its helper yet) has no folder,
+and the tile then says what share of your sessions it counts (for example
+"distinct folders, from 62% of sessions").
+
+## For administrators: is it arriving?
+
+With the `telemetry_health` switch on in [Instance settings](/admin/server-config),
+the menu of the [Telemetry](/admin/telemetry) page opens **Telemetry health**.
+It answers three questions for one period (the last hour, 24 hours, 7 or 30
+days), and every section covers the same minutes:
+
+- **Is anything being refused?** {{ brand }} counts every answer the telemetry
+  receiver gives, per minute, from the moment this version runs, whether or
+  not the page is switched on. The verdict at the top is **Refusing
+  requests** when the receiver refused requests or turned away a token it
+  knows in the period, **Events missing** when batches the receiver already
+  stored could not be processed and wait in the telemetry inbox now (a failed
+  batch is processed again after the next deploy and expires after seven
+  days, and then no longer counts), **Close to the limit** when its slots
+  stay busy or the usage reports fall behind, and **Nothing refused**
+  otherwise. A refused
+  request is retried by the client, so refusing is not the same as losing
+  data, and the page says that missing events are not measured yet. It never
+  says that nothing was lost.
+- **Is the server keeping up?** How busy the receiver's slots got, how long
+  requests waited for a slot and how long storing a batch took, against the
+  point where requests start being refused, with the week's peak beside them.
+  **Report freshness** says how far the usage reports are behind what was
+  received: the reports include everything received until the time shown.
+- **Who is covered?** People who sent in the period, new senders, people
+  required to send (`session_telemetry.required_for_groups`) who never sent,
+  sessions that count toward nobody because they came through a shared token
+  (assign them with `agnes admin telemetry identities --unassigned` and
+  `agnes admin telemetry assign`), and tokens the server refuses, with the
+  owner where the token is known, so you can tell who needs a new one.
+
+The last section, **What this page cannot see**, lists what no count can show:
+batches a client never sent, the last batch of a session, Codex events, and
+requests the reverse proxy answered itself during a restart. Counts are written
+every 10 seconds and kept for 30 days; a process that stops loses the last few
+seconds.
+
+The same answers are in `agnes admin telemetry health [--window 1h|24h|7d|30d]
+[--json]` and the `admin_telemetry_health` tool.
+
 ## Stop
 
 ```bash
 agnes telemetry disable
 ```
 
-This restores both files to what they were, removes only what `enable` wrote,
-and revokes the token. Sessions already sent stay on the server; see
+This restores both files to what they were, removes only what `enable` wrote
+(including the helper script and the header file), and revokes the token. Sessions already sent stay on the server; see
 [Privacy and your data](/documentation/privacy-and-your-data) for how to have
 them removed. If your organization manages these tools centrally, an
 administrator may set telemetry for your machine; see your administrator.

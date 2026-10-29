@@ -221,12 +221,7 @@
     {% set _setup_chain = admin_setup_rail() if session.user.is_admin and 'member' not in dev_preview_on else None %}
 {# "This admin still has instance setup to finish" — the one condition that
    decides which occupant the bottom slot holds, and therefore also which of
-   the analyst checklist's satellites are live. Named once because three
-   places have to agree: the slot itself, the `?` menu's "Start over
-   onboarding" (which would otherwise reset journey state and reveal
-   nothing), and the module mount (which would fetch /api/chat/journey to
-   paint a ring that was never rendered). Three copies of an expression is
-   how two of them drift. #}
+   the analyst checklist's satellites are live. #}
 {% set _setup_pending = _setup_chain and _setup_chain.remaining %}
 {% set _setup_card = _setup_pending and _path != '/admin' %}
 
@@ -296,18 +291,26 @@
                                else (rail_library_bands and _band_on_data_packages) %}
     {% set _on_memory = _path.startswith('/memory') if named_browse_destinations
                         else (rail_library_bands and _band_on_memory) %}
+    {% set _rail_next = look_next() %}
+    {% set _show_plugins = plugins_destination_enabled() and not named_browse_destinations %}
+    {% set _on_plugins = _show_plugins and (
+                             _path.startswith('/plugins') or _path.startswith('/marketplace')
+                             or _path == '/skills' or _path.startswith('/store/')
+                             or _path.startswith('/connections/')) %}
     {% set _on_library = (_path.startswith('/library') or _path == '/artefacts'
                          or (not named_browse_destinations and _on_definitions)
                          or (not named_browse_destinations and (
-                             _path.startswith('/catalog') or _path.startswith('/memory/d') or _path.startswith('/marketplace')
+                             _path.startswith('/catalog') or _path.startswith('/memory/d')
+                             or (not _show_plugins and _path.startswith('/marketplace'))
                          )))
-                         and not (_on_marketplace or _on_data_packages or _on_memory) %}
+                         and not (_on_marketplace or _on_data_packages or _on_memory or _on_plugins) %}
     {# Both halves of the Agents surface light the same row — /agents/schedules
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
-    {% set _on_artifacts = _path.startswith('/artifacts') %}
     {% set _on_apps = _path == '/apps' or _path.startswith('/apps/') %}
+    {% set _on_artifacts = _path.startswith('/artifacts') or (can_artifacts and _on_apps and data_apps_enabled() and artifacts_apps_merged_enabled()) %}
     {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
+    {% set _on_workflows = _path == '/workflows' or _path.startswith('/workflows/') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
        New chat and Chats under the flat layout (`named_browse_destinations`),
@@ -341,6 +344,15 @@
     {% endset %}
     {% set _on_activity = _path.startswith('/me/activity') or _path == '/activity' %}
 
+    {% set _chats_row %}
+        {% if can_chat %}
+        <a class="rail-i {% if not named_browse_destinations %}rail-i--collapsed-only {% endif %}{% if _path.startswith('/chats') %}on{% endif %}"
+           id="nav-chats" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %} data-chats-flyout-trigger>
+            {{ agnes.icon('chats') }}
+            <span class="rail-i-label">Chats</span>
+        </a>
+        {% endif %}
+    {% endset %}
     {% set _search_row %}
         <button type="button" class="rail-i rail-search-row" id="rail-search-trigger"
                 aria-haspopup="dialog" aria-controls="agnes-search" aria-keyshortcuts="Meta+K Control+K">
@@ -409,63 +421,27 @@
             <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-shortcut-key="new-chat">⇧⌘O</kbd>
         </a>
         {% endif %}
-        {{ _inbox_row }}
+        {% if not _rail_next %}{{ _inbox_row }}{% endif %}
         {{ _search_row }}
-        {% if can_chat %}
-        {# Chats — the way to /chats while the rail is COLLAPSED, and only then.
-
-           The conversation region below is text end to end (two labels plus
-           titles), so it has no icon form and the 56px strip cannot show it.
-           This row is that region's glyph: one speech bubble standing in for
-           the whole zone while the rail is narrow, and folded away the moment
-           the rail is expanded, where the real lists answer the same question better. So the zone
-           reads as ONE thing at both widths — never an icon row stacked above
-           the lists that duplicate it.
-
-           `.rail-i--collapsed-only` is what folds it (height + opacity, see
-           rail.css); it is otherwise an ORDINARY `.rail-i`, peer of Library and
-           Agents at the same 1.7 stroke, so the collapsed strip reads as one
-           set. Not a second plus (New chat owns that) and not two bubbles,
-           which reads as "several people" rather than "your own history".
-
-           `.on` on /chats and nowhere else: /chat's pre-conversation state
-           belongs to New chat above, and an open conversation is marked in the
-           list below. #}
-        {# FLYOUT TRIGGER as well as a link ───────────────────────────────
-           Left an <a href="/chats"> on purpose. Without JS, on a middle-click,
-           or on a Cmd/Ctrl-click it is the plain navigation it has always been;
-           with JS, a left-click while the rail is collapsed opens the flyout
-           beside the strip instead (js/rail_menu.js intercepts and
-           preventDefault()s only in that state). A <button> would have bought
-           the popover semantics at the cost of open-in-new-tab and the no-JS
-           path, on the row that is the collapsed rail's only route to the
-           conversations — the exact failure this row exists to prevent.
-
-           `aria-haspopup`/`aria-expanded`/`aria-controls` are written by the
-           script rather than rendered here, for the same reason: they are true
-           only where the flyout is wired and the rail is narrow. #}
-        {# Under `named_browse_destinations` the conversation list below is not
-           rendered (see the `.rail-flat` note in the header comment), so this
-           row is no longer a stand-in for it: it is THE way to the chat list,
-           an ordinary row at every width. `rail-i--collapsed-only` — the
-           fold-away-when-expanded behaviour — is therefore the off-state's
-           alone. #}
-        <a class="rail-i {% if not named_browse_destinations %}rail-i--collapsed-only {% endif %}{% if _path.startswith('/chats') %}on{% endif %}"
-           id="nav-chats" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %} data-chats-flyout-trigger>
-            {{ agnes.icon('chats') }}
-            <span class="rail-i-label">Chats</span>
+        {% if home_dashboard_enabled() %}
+        <a class="rail-i {% if _path == '/dashboard' %}on{% endif %}" id="nav-home" href="/dashboard"{% if _path == '/dashboard' %} aria-current="page"{% endif %}>
+            {{ agnes.icon('home') }}
+            <span class="rail-i-label">Home</span>
         </a>
         {% endif %}
+        {% if _rail_next %}{{ _inbox_row }}{% endif %}
+        {% if named_browse_destinations or not _rail_next %}{{ _chats_row }}{% endif %}
         {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
     </div>
     <div class="rail-nav rail-nav-browse">
+        {% if _rail_next and can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
         {% if can_artifacts %}
         <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             {{ agnes.icon('artifacts') }}
             <span class="rail-i-label">Artifacts</span>
         </a>
         {% endif %}
-        {% if data_apps_enabled() %}
+        {% if data_apps_enabled() and not (can_artifacts and artifacts_apps_merged_enabled()) %}
         <a class="rail-i {% if _on_apps %}on{% endif %}" href="/apps" id="nav-apps"{% if _on_apps %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>
             <span class="rail-i-label">Apps</span>
@@ -477,7 +453,22 @@
             <span class="rail-i-label">Decisions</span>
         </a>
         {% endif %}
-        {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
+        {% if memory_review_nav %}
+        {% set _on_improvement = _path.startswith('/admin/improvement') %}
+        {% set _review_hint = memory_review_nav.ready ~ (' proposal' if memory_review_nav.ready == 1 else ' proposals') ~ ' ready to decide' %}
+        <a class="rail-i {% if _on_improvement %}on{% endif %}" href="/admin/improvement" id="nav-improvement"{% if _on_improvement %} aria-current="page"{% endif %}{% if memory_review_nav.ready %} aria-label="Improvement, {{ _review_hint }}"{% endif %}>
+            {{ agnes.icon('memory') }}
+            <span class="rail-i-label">Improvement</span>
+            {% if memory_review_nav.ready %}<span class="rail-i-count" aria-hidden="true" title="{{ _review_hint }}">{{ memory_review_nav.ready if memory_review_nav.ready < 100 else '99+' }}</span>{% endif %}
+        </a>
+        {% endif %}
+        {% if can_workflows %}
+        <a class="rail-i {% if _on_workflows %}on{% endif %}" href="/workflows" id="nav-workflows"{% if _on_workflows %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><rect x="14.5" y="15" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 6.5H13a2 2 0 0 1 2 2v1.5M12 9.5v3.5a2 2 0 0 0 2 2h.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Workflows</span>
+        </a>
+        {% endif %}
+        {% if not _rail_next and can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
         {% if named_browse_destinations %}
         <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/marketplace" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
             {{ agnes.icon('marketplace') }}
@@ -516,6 +507,13 @@
             <span class="rail-i-label">Wallet</span>
         </a>
         {% endif %}
+        {% if _show_plugins %}
+        <a class="rail-i {% if _on_plugins %}on{% endif %}" href="/plugins" id="nav-plugins"{% if _on_plugins %} aria-current="page"{% endif %}>
+            {{ agnes.icon('plugin') }}
+            <span class="rail-i-label">Plugins</span>
+        </a>
+        {% endif %}
+        {% if _rail_next and not named_browse_destinations %}{{ _chats_row }}{% endif %}
         {% if named_browse_destinations %}
         <div class="rail-divider" aria-hidden="true"></div>
         <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity"{% if _on_activity %} aria-current="page"{% endif %}>
@@ -650,7 +648,7 @@
         </a>
     </div>
     {% endif %}{# /session.user.is_admin #}
-    {% if can_review_memory %}
+    {% if can_review_memory and not memory_review_nav %}
     {% set _on_improvement = _path.startswith('/admin/improvement') %}
     <div class="rail-admin">
         <a class="rail-i {% if _on_improvement %}on{% endif %}" href="/admin/improvement" id="nav-improvement"{% if _on_improvement %} aria-current="page"{% endif %}>
@@ -659,6 +657,15 @@
         </a>
     </div>
     {% endif %}
+    {% for _holder_entry in admin_nav_holder_entries() %}
+    {% set _holder_on = _holder_entry['href'] == admin_nav_active_href(_path) %}
+    <div class="rail-admin">
+        <a class="rail-i {% if _holder_on %}on{% endif %}" href="{{ _holder_entry['href'] }}"{% if _holder_on %} aria-current="page"{% endif %}>
+            {{ ico.icon(_holder_entry['icon'], 18) }}
+            <span class="rail-i-label">{{ _holder_entry['label'] }}</span>
+        </a>
+    </div>
+    {% endfor %}
     {% endif %}
 
     {# ── Topbar-only overflow menu ("…") ──────────────────────────────────
@@ -743,9 +750,7 @@
        If the admin side ever wants a setup journey of its own it belongs in
        /admin's own "Needs you" dashboard (admin_signals.py), where the work is.
 
-       Unlike the conversation region above, nothing is lost by its absence: the
-       checklist is also reachable from the account menu's "Start over
-       onboarding" and from the chat dashboard's "Set up {brand}" door. #}
+       Unlike the conversation region above, nothing is lost by its absence. #}
     {# TWO journeys share this one slot, and which one belongs here is decided
        by whose steps can currently succeed.
 
@@ -848,7 +853,7 @@
             <span class="rail-setupchain-title">Finish setup</span>
             <span class="rail-setupchain-sub">{{ _setup_chain.done }} done · {{ _setup_chain.remaining }} left</span>
             <button type="button" class="cloud-chat-journey-iconbtn" data-rail-popover-collapse
-                    title="Collapse" aria-label="Collapse setup steps">&#8964;</button>
+                    data-tip="Close the setup steps" aria-label="Close the setup steps"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
         <ul class="rail-setupchain-list">
             {% for st in _setup_chain.steps %}
@@ -921,8 +926,7 @@
        hasn't started, and "Continue" is the accurate word for everyone
        else. At 5/5 the row retires itself (rail.css hides `.is-complete`) —
        reached either by finishing the steps or by "Skip onboarding", which
-       lands all five; the profile menu's "Start over onboarding" is the way
-       back to 0/5.
+       lands all five.
 
        Same ids as the row it replaces (`railGetStarted`,
        `rail-getstarted-toggle`, `-panel`, `-count`): they are the seam
@@ -946,9 +950,7 @@
        round to hiding the card (`.is-complete`), and a caller mid-way saw the
        row grow 6px when the empty count line filled in.
 
-       The script still owns every later change — a step landing, "Start over
-       onboarding" — through the same `updateGetStartedIndicator`; on load it
-       now writes the values that are already there. None (a failed read)
+       On load the script now writes the values that are already there. None (a failed read)
        renders the blank card for it to resolve, the honest direction.
        tests/test_rail_onboarding_first_paint.py pins all of this, and that
        the step list here and in the script are one list. #}
@@ -1132,149 +1134,24 @@
                         id="rail-show-setup" aria-controls="{{ 'rail-setupchain-panel' if _setup_card else 'admin-setup' }}">{{ _mi('checklist') }}<span>Show setup steps</span></button>
                 {% elif can_chat and not _admin_page and onboarding_enabled() %}
                 <button type="button" class="rail-help-item has-ico" role="menuitem"
-                        id="rail-restart-onboarding">{{ _mi('checklist') }}<span>Start over onboarding</span></button>
+                        id="rail-restart-onboarding">{{ _mi('checklist') }}<span>Restart getting started</span></button>
+                {% endif %}
+                {% if look_next() %}
+                <div class="rail-help-sep rail-help-foot-sep" role="separator"></div>
+                {% with footer_class = 'rail-help-foot', footer_skip_modal = true, footer_build = (session.user.is_admin and 'member' not in dev_preview_on), footer_build_plain = true %}{% include '_footer.html' %}{% endwith %}
                 {% endif %}
             </div>
             </div>
         </div>
     </div>
 </nav>
-{% set _search_pages = [] %}
-{% macro _sp(label, href, where, keywords='', sub='', offnav=False) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub, 'offnav': offnav}) %}{% endmacro %}
-{% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
-{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Systems', '/artifacts?view=systems', 'Page', 'design systems brand theme colors fonts content systems document types writing styles templates') }}{% endif %}
-{% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
-{% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
-{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}
-{% if named_browse_destinations %}
-{{ _sp('Marketplace', '/marketplace', 'Page', 'plugins skills install') }}{{ _sp('Data packages', '/data-packages', 'Page', 'tables datasets') }}{{ _sp('Memory', '/memory', 'Page', 'knowledge facts') }}
-{% else %}
-{{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
-{% endif %}
-{% if can_review_memory %}{{ _sp('Improvement', '/admin/improvement', 'Page', 'memory proposals review corporate memory curator') }}{% endif %}
-{% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
-{{ _sp('Your activity', '/me/activity', 'Page', 'usage history my activity activity center') }}
-{{ _sp('Settings › Profile', '/settings/profile', 'Settings', 'account profile name display name email password change password') }}
-{{ _sp('Settings › Notifications', '/settings/notifications', 'Settings', 'notifications telegram browser phone alerts channels') }}
-{{ _sp('Settings › Connections', '/settings/connections', 'Settings', 'my connections oauth integrations accounts bigquery') }}
-{% if can_user_memory %}{{ _sp('Settings › Memory', '/settings/memory', 'Settings', 'what agnes remembers memory facts about me remembered') }}{% endif %}
-{{ _sp('Settings › Access', '/settings/access', 'Settings', 'groups permissions resources access admin mode') }}
-{{ _sp('Settings › API & CLI', '/settings/api', 'Settings', 'api tokens personal access token pat key cli troubleshooting') }}
-{% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Settings', 'mcp token editor') }}{% endif %}
-{% if can_artifacts %}{{ _sp('Settings › My watches', '/me/artifact-watches', 'Settings', 'notifications following subscriptions') }}{% endif %}
-{% if can_personal_agent %}{{ _sp('Settings › Your artifact agent', '/me/personal-agent', 'Settings', 'personal agent digest follows rules digest time time zone') }}{% endif %}
-{% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Page', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
-{{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
-{{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}
-{% if can_agnes_features %}{{ _sp('Agnes features', '/features', 'Help', 'features product tour overview what can agnes do') }}{% endif %}
-{{ _sp('Documentation', '/documentation', 'Help', 'help docs guide manual') }}
-{{ _sp('API docs', '/documentation/api', 'Help', 'swagger redoc reference') }}
-{% if can_agnes_features %}{{ _sp('What’s new', '/features/whats-new', 'Help', 'timeline news changes updates') }}{{ _sp('Formal changelog', '/whats-new', 'Help', 'changelog release notes versions') }}{% else %}{{ _sp('What’s new', '/whats-new', 'Help', 'changelog release notes') }}{% endif %}
-{% if can_news %}{{ _sp('News', '/news', 'Help', 'announcements') }}{% endif %}
-{% if can_report_issue %}{{ _sp('My reports', '/me/issues', 'Help', 'issues bugs problems') }}{% endif %}
-{% if session.user.is_admin and 'member' not in dev_preview_on %}
-{% set _admin_keywords = {
-     '/admin': 'dashboard setup needs you',
-     '/admin/users': 'users accounts members invite',
-     '/admin/tokens': 'tokens pat service accounts',
-     '/admin/data-sources': 'connections sources connectors',
-     '/admin/tables': 'tables register',
-     '/admin/access': 'groups permissions grants simulate view as',
-     '/admin/server-config': 'settings configuration instance server config',
-     '/admin/datasource-credentials': 'secrets credentials vault',
-     '/admin/telemetry': 'usage cost',
-     '/admin/activity': 'audit log history',
-     '/admin/corporate-memory': 'memory domains',
-     '/admin/improvement': 'memory proposals review corporate memory',
-   } %}
-{{ _sp(admin_nav_home['label'], admin_nav_home['href'], 'Admin', _admin_keywords.get(admin_nav_home['href'], '')) }}
-{% for section in admin_nav_visible_sections() %}
-{% if section.get('href') %}{{ _sp(section['label'], section['href'], 'Admin', _admin_keywords.get(section['href'], '')) }}{% endif %}
-{% for entry in (section.get('tabs') or section.get('items') or []) %}
-{% if entry['label'] != section['label'] or not section.get('href') %}{{ _sp(section['label'] ~ ' › ' ~ entry['label'], entry['href'], 'Admin', _admin_keywords.get(entry['href'], ''), entry.get('gloss', '')) }}{% endif %}
-{% endfor %}
-{% endfor %}
-{{ _sp('Sync', '/admin/sync', 'Admin', 'sync runs jobs schedule', offnav=True) }}
-{{ _sp('Extraction fleet', '/admin/extraction', 'Admin', 'extraction workers', offnav=True) }}
-{{ _sp('Semantic layer health', '/admin/semantic-layer', 'Admin', 'semantic model definitions metrics', offnav=True) }}
-{{ _sp('Ontology builder', '/admin/ontology', 'Admin', 'ontology entities graph', offnav=True) }}
-{{ _sp('Database backend', '/admin/database', 'Admin', 'database duckdb postgres migrate', offnav=True) }}
-{{ _sp('Store lint', '/admin/store/lint', 'Admin', 'lint checks findings skills', offnav=True) }}
-{% endif %}
-{% set _search_asks = [] %}
-{% set _b = instance_brand_short or 'Agnes' %}
-{% macro _sq(label, area='') %}{% set _ = _search_asks.append({'label': label, 'text': label, 'area': area}) %}{% endmacro %}
-{% if can_chat %}
-{{ _sq('What can ' ~ _b ~ ' do for me?') }}
-{{ _sq('What data can I ask about?') }}
-{{ _sq('How do I ask a good question?') }}
-{{ _sq('How do I share a chat?', 'chats') }}
-{% if can_agent_profiles %}
-{{ _sq('How do agents work?', 'agents') }}
-{{ _sq('How do I run an agent on a schedule?', 'agents') }}
-{% endif %}
-{% if can_artifacts %}
-{{ _sq('How do artifacts work?', 'artifacts') }}
-{{ _sq('How do I share an artifact?', 'artifacts') }}
-{% endif %}
-{{ _sq('What’s in my Library?', 'library') }}
-{{ _sq('How do skills work?', 'library') }}
-{% if session.user.is_admin and 'member' not in dev_preview_on %}
-{{ _sq('Who can see which data?', 'admin') }}
-{{ _sq('Which data is shared with no one?', 'admin') }}
-{{ _sq('How do I give a group access to data?', 'admin') }}
-{% endif %}
-{% endif %}
-<dialog class="agnes-search" id="agnes-search" aria-label="Search"
-        data-can-chat="{{ '1' if can_chat else '0' }}"
-        data-can-artifacts="{{ '1' if can_artifacts else '0' }}"
-        data-can-agents="{{ '1' if can_agent_profiles else '0' }}"
-        data-library-sections="{{ '0' if named_browse_destinations else '1' }}"
-        data-ask-label="Ask {{ instance_brand_short or 'Agnes' }}">
-    <div class="agnes-search-head">
-        <svg class="agnes-search-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <input type="text" id="global-search" class="agnes-search-input"
-               role="combobox" aria-expanded="true" aria-haspopup="listbox"
-               aria-controls="globalSearchResults" aria-autocomplete="list"
-               autocomplete="off" spellcheck="false"
-               aria-label="{% if can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}{% else %}Search{% endif %}"
-               placeholder="{% if can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}">
-        <kbd class="agnes-search-esc">Esc</kbd>
-    </div>
-    <div class="agnes-search-results" id="globalSearchResults" role="listbox" aria-label="Search results"></div>
-    <div class="agnes-search-status" id="globalSearchStatus" role="status" aria-live="polite" hidden></div>
-    <div class="agnes-search-foot" aria-hidden="true">
-        <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
-        <span><kbd>↵</kbd> open</span>
-        {% if can_chat %}<span>Type a question to ask {{ instance_brand_short or 'Agnes' }}</span>{% endif %}
-    </div>
-    <script type="application/json" id="agnes-search-pages">{{ _search_pages | tojson }}</script>
-    <script type="application/json" id="agnes-search-asks">{{ _search_asks | tojson }}</script>
-</dialog>
-<dialog class="rail-shortcuts" id="rail-shortcuts" aria-labelledby="rail-shortcuts-title">
-    <div class="rail-shortcuts-body">
-        <div class="rail-shortcuts-head">
-            <h2 class="rail-shortcuts-title" id="rail-shortcuts-title">Keyboard shortcuts</h2>
-            <button type="button" class="rail-shortcuts-close" data-rail-shortcuts-close aria-label="Close">
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </button>
-        </div>
-        <dl class="rail-shortcuts-list">
-            <div class="rail-shortcuts-row"><dt>Search</dt><dd><kbd data-shortcut-key="search">⌘K</kbd></dd></div>
-            {% if can_chat %}
-            <div class="rail-shortcuts-row"><dt>New chat</dt><dd><kbd data-shortcut-key="new-chat">⇧⌘O</kbd></dd></div>
-            {% endif %}
-            {% if not _admin_mode and nav_style != 'topbar' %}
-            <div class="rail-shortcuts-row rail-shortcuts-row--wide"><dt>Collapse or expand the sidebar</dt><dd><kbd data-shortcut-key="toggle">⌘\</kbd></dd></div>
-            {% endif %}
-            <div class="rail-shortcuts-row"><dt>Open Help</dt><dd><kbd>?</kbd></dd></div>
-        </dl>
-    </div>
-</dialog>
+{% include "_app_rail_overlays.html" %}
 {# Same co-located JS as _app_header.html — id-driven, works for both
    chromes. Defer keeps it non-blocking. #}
 <script src="{{ static_url('app.js') }}" defer></script>
+<script src="{{ static_url('js/rail_tab.js') }}" defer></script>
 <script src="{{ static_url('js/global_search.js') }}" defer></script>
+<script src="{{ static_url('js/goo_tabs.js') }}" defer></script>
 <script src="{{ static_url('js/rail_toggle.js') }}" defer></script>
 {# The rail's two menus (`?` and the account) and the collapsed chat flyout.
    One module because they are one behaviour: open/close, roving arrow-key
@@ -1332,6 +1209,7 @@
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {{ spa_island_tags('src/islands/agent-avatar/main.ts') }}
+{% if can_chat %}{{ spa_island_tags('src/islands/ask-anywhere/main.ts') }}{% endif %}
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {# No topbar-specific history module. In the bar the conversation history is
    not on screen at all: "Chats" sits inside the "…" menu and simply
@@ -1351,12 +1229,7 @@
    card gone there is no #chat-journey to fill, so loading the module would
    fetch /api/chat/journey to paint nothing. `mountJourneyPanel` refuses on its
    own too (the flag is stamped in _app_scripts.html) — this just saves the
-   fetch.
-
-   Same gate as the Help menu's "Start over onboarding", which this module
-   wires: while setup holds the slot that entry is "Show setup steps" instead
-   (wired by rail_setupchain.js), there is no card to mount into, and loading
-   this would only spend a /api/chat/journey read to paint nothing. #}
+   fetch. #}
 {% if can_chat and not _admin_page and onboarding_enabled() and not _setup_pending %}
 <script type="module">
   if (!document.body.classList.contains("chat-page-body")) {

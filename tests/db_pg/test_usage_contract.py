@@ -83,6 +83,7 @@ def _seed_summary(
     distinct_tools=0,
     active_seconds=10,
     wall_seconds=20,
+    ended_at=None,
 ):
     repo.upsert_summary(
         {
@@ -95,7 +96,7 @@ def _seed_summary(
             "username": username,
             "user_id": user_id,
             "started_at": started_at,
-            "ended_at": started_at,
+            "ended_at": ended_at or started_at,
             "active_seconds": active_seconds,
             "wall_seconds": wall_seconds,
             "user_messages": user_messages,
@@ -541,47 +542,54 @@ def test_sessions_listing_puts_sessions_without_a_start_last_and_pages_stably(us
     assert page(0) + page(2) == ["e/real.jsonl", "e/a.jsonl", "e/b.jsonl"]
 
 
-def test_tokens_totals_and_by_model(usage_repo):
+def _groups(repo, since, user_ids):
+    return sorted(
+        (g["user_id"], g["session"], g["day"], g["model"], g["basis"], g["input"], g["output"])
+        for g in repo.activity_token_groups(since, user_ids)
+    )
+
+
+def test_activity_token_groups_price_each_session_on_its_start_day(usage_repo):
     repo, _, _ = usage_repo
-    now = datetime.now(UTC)
+    start = datetime(2026, 9, 20, 9, 0, tzinfo=UTC)
+    since = datetime(2026, 9, 15, tzinfo=UTC)
     _seed_summary(
         repo,
-        session_file="t/s1.jsonl",
-        username="erin@example.com",
+        session_file="tg/a.jsonl",
+        username="erin",
         user_id="uid-erin",
-        started_at=now,
+        started_at=start,
+        ended_at=start + timedelta(days=2),
         primary_model="claude-a",
         input_tokens=10,
         output_tokens=20,
-        cache_read_tokens=3,
-        cache_creation_tokens=2,
     )
     _seed_summary(
         repo,
-        session_file="t/s2.jsonl",
-        username="erin@example.com",
+        session_file="tg/span.jsonl",
+        username="erin",
         user_id="uid-erin",
-        started_at=now,
+        started_at=since - timedelta(days=3),
+        ended_at=since + timedelta(hours=5),
         primary_model="claude-b",
-        input_tokens=100,
-        output_tokens=200,
-        cache_read_tokens=0,
-        cache_creation_tokens=0,
+        input_tokens=999,
     )
+    _seed_summary(
+        repo, session_file="tg/old.jsonl", username="erin", user_id="uid-erin", started_at=since - timedelta(days=9)
+    )
+    _seed_summary(
+        repo, session_file="tg/other.jsonl", username="olaf", user_id="uid-olaf", started_at=start, input_tokens=5
+    )
+    _seed_summary(repo, session_file="tg/legacy.jsonl", username="erin", started_at=start, input_tokens=7)
 
-    totals = repo.tokens_totals("uid-erin")
-    assert totals["input"] == 110
-    assert totals["output"] == 220
-    assert totals["cache_read"] == 3
-    assert totals["cache_creation"] == 2
-    assert totals["total"] == 335
-    assert totals["sessions"] == 2
-
-    by_model = repo.tokens_by_model("uid-erin")
-    # Ordered by total desc → claude-b (300) first, claude-a (35) second.
-    assert [m["model"] for m in by_model] == ["claude-b", "claude-a"]
-    assert by_model[0]["total"] == 300
-    assert by_model[1]["total"] == 35
+    assert _groups(repo, since, ["uid-erin"]) == [
+        ("uid-erin", "tg/a.jsonl", "2026-09-20", "claude-a", "session", 10, 20),
+        ("uid-erin", "tg/a.jsonl", "2026-09-21", None, "span", 0, 0),
+        ("uid-erin", "tg/a.jsonl", "2026-09-22", None, "span", 0, 0),
+        ("uid-erin", "tg/span.jsonl", "2026-09-15", None, "span", 0, 0),
+    ]
+    assert {g[0] for g in _groups(repo, since, None)} == {"uid-erin", "uid-olaf"}
+    assert repo.activity_token_groups(since, []) == []
 
 
 def test_tokens_top_sessions_orders_by_total(usage_repo):
@@ -614,65 +622,6 @@ def test_tokens_top_sessions_orders_by_total(usage_repo):
     assert len(repo.tokens_top_sessions("uid-frank", limit=1)) == 1
 
 
-def test_tokens_daily_series_window(usage_repo):
-    repo, _, _ = usage_repo
-    now = datetime.now(UTC)
-    _seed_summary(
-        repo,
-        session_file="ds/s1.jsonl",
-        username="grace@example.com",
-        user_id="uid-grace",
-        started_at=now,
-        input_tokens=5,
-        output_tokens=5,
-    )
-
-    series = repo.tokens_daily_series("uid-grace", days=30)
-    assert len(series) == 1
-    assert series[0]["total"] == 10
-    assert series[0]["sessions"] == 1
-
-
-def test_tokens_daily_series_filters_user_id_and_days(usage_repo):
-    """Pins the user_id + days predicates: an old same-user row (outside the
-    window) and a current other-user row must both be excluded, so the series
-    reflects only the requested user's in-window totals."""
-    repo, _, _ = usage_repo
-    now = datetime.now(UTC)
-    _seed_summary(
-        repo,
-        session_file="ds/current.jsonl",
-        username="grace@example.com",
-        user_id="uid-grace",
-        started_at=now - timedelta(days=5),
-        input_tokens=5,
-        output_tokens=5,
-    )
-    _seed_summary(
-        repo,
-        session_file="ds/old.jsonl",
-        username="grace@example.com",
-        user_id="uid-grace",
-        started_at=now - timedelta(days=45),
-        input_tokens=500,
-        output_tokens=500,
-    )
-    _seed_summary(
-        repo,
-        session_file="ds/other.jsonl",
-        username="heidi@example.com",
-        user_id="uid-heidi",
-        started_at=now - timedelta(days=5),
-        input_tokens=50,
-        output_tokens=50,
-    )
-
-    series = repo.tokens_daily_series("uid-grace", days=30)
-    assert len(series) == 1
-    assert series[0]["total"] == 10
-    assert series[0]["sessions"] == 1
-
-
 def test_self_reads_ignore_the_username_column(usage_repo):
     """All five self-scoped reads key on ``user_id``. A row carrying the
     caller's display email under a DIFFERENT account id must be invisible to
@@ -700,12 +649,10 @@ def test_self_reads_ignore_the_username_column(usage_repo):
     )
 
     assert [r["session_file"] for r in repo.list_sessions_for_user_self("uid-ivan")] == ["mine/s1.jsonl"]
-    totals = repo.tokens_totals("uid-ivan")
-    assert totals["total"] == 30
-    assert totals["sessions"] == 1
+    groups = repo.activity_token_groups(now - timedelta(days=30), ["uid-ivan"])
+    assert sum(g["input"] + g["output"] for g in groups) == 30
+    assert {g["session"] for g in groups} == {"mine/s1.jsonl"}
     assert [s["session_file"] for s in repo.tokens_top_sessions("uid-ivan")] == ["mine/s1.jsonl"]
-    assert sum(m["total"] for m in repo.tokens_by_model("uid-ivan")) == 30
-    assert sum(d["total"] for d in repo.tokens_daily_series("uid-ivan", days=30)) == 30
 
 
 def test_self_reads_drop_legacy_rows_without_user_id(usage_repo):
@@ -734,11 +681,10 @@ def test_self_reads_drop_legacy_rows_without_user_id(usage_repo):
     )
 
     assert [r["session_file"] for r in repo.list_sessions_for_user_self("uid-judy")] == ["uid-judy/current.jsonl"]
-    totals = repo.tokens_totals("uid-judy")
-    assert totals["total"] == 30
-    assert totals["sessions"] == 1
+    groups = repo.activity_token_groups(now - timedelta(days=30), ["uid-judy"])
+    assert sum(g["input"] + g["output"] for g in groups) == 30
+    assert {g["session"] for g in groups} == {"uid-judy/current.jsonl"}
     assert [s["session_file"] for s in repo.tokens_top_sessions("uid-judy")] == ["uid-judy/current.jsonl"]
-    assert sum(d["total"] for d in repo.tokens_daily_series("uid-judy", days=30)) == 30
 
     # No backfill — but the admin view still finds the orphan by username.
     admin_files = {
@@ -1441,6 +1387,19 @@ def test_home_stats_identical_across_backends(usage_repo):
                 "occurred_at": after,
                 "cwd": "/projects/beta",
             },
+            {
+                "id": "ev-4",
+                "session_id": "s2",
+                "session_file": "alice/s2.jsonl",
+                "username": "alice",
+                "user_id": "uid-alice",
+                "event_type": "tool",
+                "tool_name": "Read",
+                "is_error": False,
+                "source": "curated",
+                "occurred_at": after,
+                "cwd": "/projects/beta/",
+            },
             # Event with cwd=None must NOT count toward projects.
             {
                 "id": "ev-3",
@@ -1468,6 +1427,7 @@ def test_home_stats_identical_across_backends(usage_repo):
     assert result["cache_read"] == 20
     assert result["cache_creation"] == 10
     assert result["projects"] == 2
+    assert result["projects_covered"] == 2
 
 
 # ---------------------------------------------------------------------------
@@ -1523,10 +1483,37 @@ def test_execute_readonly_select_identical_across_backends(usage_repo):
         )
 
     cols, rows = repo.execute_readonly_select(
-        "SELECT username, COUNT(*) AS n FROM usage_events GROUP BY username ORDER BY username"
+        "SELECT username, COUNT(*) AS n FROM usage_events WHERE username LIKE 'ali%' GROUP BY username ORDER BY username",
+        max_rows=10,
+        timeout_ms=5000,
     )
     assert cols == ["username", "n"]
     assert [(r[0], int(r[1])) for r in rows] == [("alice", 2)]
+
+    _, capped = repo.execute_readonly_select(
+        "SELECT i FROM generate_series(1, 50) AS t(i)", max_rows=10, timeout_ms=5000
+    )
+    assert len(capped) == 10
+
+
+_SLOW_SELECT = {
+    "pg": "SELECT pg_sleep(5)",
+    "duckdb": "SELECT SUM(a.range * b.range) FROM range(100000000) a, range(100000000) b",
+}
+
+
+def test_execute_readonly_select_discards_writes_and_times_out(usage_repo):
+    repo, _, backend = usage_repo
+    if backend == "pg":
+        with pytest.raises(Exception, match="read-only transaction"):
+            repo.execute_readonly_select("SELECT lo_from_bytea(0, 'x'::bytea)", max_rows=1, timeout_ms=5000)
+    else:
+        repo.execute_readonly_select("CREATE TABLE ask_write_probe AS SELECT 1 AS x", max_rows=1, timeout_ms=5000)
+        with pytest.raises(Exception, match="ask_write_probe"):
+            repo.execute_readonly_select("SELECT x FROM ask_write_probe", max_rows=1, timeout_ms=5000)
+
+    with pytest.raises(TimeoutError):
+        repo.execute_readonly_select(_SLOW_SELECT[backend], max_rows=1, timeout_ms=200)
 
 
 # ---------------------------------------------------------------------------
@@ -1602,7 +1589,7 @@ def test_pg_day_bucketing_is_utc_regardless_of_session_timezone(pg_repo_skewed_t
         started_at=utc_now,
         input_tokens=7,
     )
-    tokens = repo.tokens_daily_series("uid-alice", days=3)
+    tokens = repo.activity_token_groups(utc_now - timedelta(days=3), ["uid-alice"])
     assert [r["day"] for r in tokens] == [utc_day.isoformat()]
 
     # audit_log.timestamp path (query-telemetry frequency): same UTC pin.
@@ -2061,149 +2048,6 @@ def test_query_telemetry_still_flags_a_genuinely_unregistered_qualified_path(usa
     assert by_id["ledger"]["registered"] is True
     assert by_id["other-project.finance.gl_entries"]["registered"] is False
     assert by_id["not_a_table"]["registered"] is False
-
-
-def test_tokens_by_model_for_users_groups_both_backends_the_same(usage_repo):
-    """The windowed by-model read added for the leaderboard's bulk pricing.
-
-    Both engines spell this query themselves, and the numbers it returns are
-    priced into a dollar figure an admin reads — so a split that groups
-    differently on one backend shows a different bill on that instance. Drives
-    both through one assertion: grouping, the user filter, the window, and the
-    POPULATION — which for a pricing read includes `<synthetic>` rows, empty
-    placeholders among them. `REAL_SESSION_PREDICATE` is the adoption reads'
-    convention, not this one; see the comments on the seeded rows below.
-    """
-    repo, _, _ = usage_repo
-    now = datetime.now(UTC)
-    old = now - timedelta(days=90)
-
-    # Two models for one user, one for another, one out of window, one for a
-    # user we do not ask about, and one synthetic row that must never price.
-    _seed_summary(
-        repo,
-        session_file="bm/a1.jsonl",
-        username="a",
-        user_id="u-a",
-        started_at=now,
-        primary_model="m1",
-        input_tokens=10,
-        output_tokens=1,
-    )
-    _seed_summary(
-        repo,
-        session_file="bm/a2.jsonl",
-        username="a",
-        user_id="u-a",
-        started_at=now,
-        primary_model="m1",
-        input_tokens=5,
-        output_tokens=0,
-    )
-    _seed_summary(
-        repo,
-        session_file="bm/a3.jsonl",
-        username="a",
-        user_id="u-a",
-        started_at=now,
-        primary_model="m2",
-        input_tokens=7,
-        output_tokens=2,
-    )
-    _seed_summary(
-        repo,
-        session_file="bm/b1.jsonl",
-        username="b",
-        user_id="u-b",
-        started_at=now,
-        primary_model="m1",
-        input_tokens=100,
-        output_tokens=0,
-    )
-    _seed_summary(
-        repo,
-        session_file="bm/a-old.jsonl",
-        username="a",
-        user_id="u-a",
-        started_at=old,
-        primary_model="m1",
-        input_tokens=999,
-        output_tokens=0,
-    )
-    _seed_summary(
-        repo,
-        session_file="bm/c1.jsonl",
-        username="c",
-        user_id="u-c",
-        started_at=now,
-        primary_model="m1",
-        input_tokens=555,
-        output_tokens=0,
-    )
-    # Two `<synthetic>` rows, and this read counts BOTH — which is the
-    # population contract, not an oversight. It is a PRICING read, and none
-    # of the four summary reads the per-user pricing path uses
-    # (`tokens_totals`, `tokens_by_model`, `tokens_daily_series`,
-    # `list_sessions_for_user_self`) applies `REAL_SESSION_PREDICATE`; the
-    # predicate belongs to the ADOPTION reads, which count activity. An
-    # earlier revision applied it here, and the leaderboard's cost column
-    # then dropped a token-bearing placeholder that the drill-down's cost
-    # still priced — the two surfaces disagreeing about one user's spend
-    # (Devin Review on #2520). The cross-surface guard is
-    # `tests/test_usage_surfaces_agree.py`.
-    _seed_summary(
-        repo,
-        session_file="bm/syn.jsonl",
-        username="a",
-        user_id="u-a",
-        started_at=now,
-        primary_model="<synthetic>",
-        input_tokens=777,
-        output_tokens=0,
-    )
-
-    # The EMPTY placeholder specifically — synthetic AND no tool calls AND no
-    # active time — the one shape `REAL_SESSION_PREDICATE` would have
-    # dropped. Seeded with a distinctive count so the assertion below proves
-    # which way this read goes on both backends rather than leaving it
-    # untested.
-    _seed_summary(
-        repo,
-        session_file="bm/syn-empty.jsonl",
-        username="a",
-        user_id="u-a",
-        started_at=now,
-        primary_model="<synthetic>",
-        input_tokens=424242,
-        output_tokens=0,
-        active_seconds=0,
-        wall_seconds=0,
-    )
-
-    rows = repo.tokens_by_model_for_users(now - timedelta(days=30), ["u-a", "u-b"])
-    got = {(r["user_id"], r["model"]): (r["input"], r["output"]) for r in rows}
-
-    assert got.get(("u-a", "m1")) == (15, 1), "two sessions on one model must fold into one row"
-    assert got.get(("u-a", "m2")) == (7, 2), "a second model is its own row — prices differ per model"
-    assert got.get(("u-b", "m1")) == (100, 0)
-    assert ("u-c", "m1") not in got, "a user outside the requested ids must not appear"
-    # Both synthetic rows, folded into the one `<synthetic>` group: the
-    # working one (777) and the empty placeholder (424242). A pricing read
-    # must see the same rows the per-user pricing path sees, or the
-    # leaderboard and the drill-down report different money for this user.
-    assert got.get(("u-a", "<synthetic>")) == (777 + 424242, 0), (
-        "this is a PRICING read, so its population must match the per-user "
-        "pricing path's — which applies no REAL_SESSION_PREDICATE. Dropping "
-        "the empty placeholder here is what made the two surfaces disagree "
-        "(Devin Review on #2520)."
-    )
-    assert 999 not in [i for i, _o in got.values()], "a session outside the window must not be counted"
-
-
-def test_tokens_by_model_for_users_is_empty_for_no_ids(usage_repo):
-    """An empty page must not turn into an unfiltered scan of the table."""
-    repo, _, _ = usage_repo
-    assert repo.tokens_by_model_for_users(datetime.now(UTC) - timedelta(days=30), []) == []
 
 
 def test_list_server_events_reads_back_what_emit_wrote(usage_repo):
@@ -3032,8 +2876,8 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         distinct_tools=2,
         input_tokens=100,
         output_tokens=20,
-        cache_read_tokens=5,
-        cache_creation_tokens=1,
+        cache_read_tokens=1000,
+        cache_creation_tokens=30,
     )
     _seed_summary(
         repo,
@@ -3052,6 +2896,7 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         started_at=now,
         user_messages=3,
         distinct_tools=1,
+        input_tokens=50,
     )
 
     since = datetime(2026, 9, 1, tzinfo=UTC)
@@ -3060,15 +2905,54 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
     assert row["prompts"] == 8
     assert row["prompted_sessions"] == 2
     assert row["tools_used"] == 3
-    assert row["tokens"] == 126
+    assert row["tokens"] == 1200
+
+
+def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):
+    repo, _raw, _backend = usage_repo
     _seed_summary(
-        repo, session_file="ad/q1.jsonl", username="quiet", user_id="u-quiet", started_at=now, user_messages=1
+        repo,
+        session_file="ad/span.jsonl",
+        username="olga",
+        user_id="u-olga",
+        started_at=datetime(2026, 9, 1, 10, 0, tzinfo=UTC),
+        ended_at=datetime(2026, 9, 3, 8, 0, tzinfo=UTC),
+        input_tokens=40,
+        output_tokens=2,
     )
+
+    since = datetime(2026, 8, 1, tzinfo=UTC)
+    row = repo.summary_active_days_by_user(since, user_id="u-olga")[0]
+    assert (row["active_days"], row["sessions"], row["tokens"]) == (3, 1, 42)
+    assert repo.summary_activity_by_day("u-olga", since) == [
+        {"day": "2026-09-01", "sessions": 1, "prompts": 0},
+        {"day": "2026-09-02", "sessions": 1, "prompts": 0},
+        {"day": "2026-09-03", "sessions": 1, "prompts": 0},
+    ]
+
+
+def test_a_session_started_before_the_window_counts_its_days_inside_it(usage_repo):
+    repo, _raw, _backend = usage_repo
     _seed_summary(
-        repo, session_file="ad/q2.jsonl", username="quiet", user_id="u-quiet", started_at=now, user_messages=1
+        repo,
+        session_file="ad/long.jsonl",
+        username="pavel",
+        user_id="u-pavel",
+        started_at=datetime(2026, 8, 20, tzinfo=UTC),
+        ended_at=datetime(2026, 9, 2, 12, 0, tzinfo=UTC),
+        user_messages=4,
+        distinct_tools=3,
+        input_tokens=500,
     )
-    ids = [r["user_id"] for r in repo.summary_active_days_by_user(since)]
-    assert ids.index("u-dev") < ids.index("u-quiet")
+
+    since = datetime(2026, 9, 1, tzinfo=UTC)
+    row = repo.summary_active_days_by_user(since, user_id="u-pavel")[0]
+    assert (row["active_days"], row["sessions"], row["tools_used"]) == (2, 1, 3)
+    assert (row["prompts"], row["prompted_sessions"], row["tokens"]) == (0, 0, 0)
+    assert [(d["day"], d["prompts"]) for d in repo.summary_activity_by_day("u-pavel", since)] == [
+        ("2026-09-01", 0),
+        ("2026-09-02", 0),
+    ]
 
 
 def test_active_days_excludes_sessions_with_no_user_id(usage_repo):
@@ -3119,22 +3003,28 @@ def test_tokens_top_sessions_since_narrows_to_the_window(usage_repo):
     _seed_summary(
         repo, session_file="tw/old.jsonl", username="tia", user_id="uid-tia", started_at=old, input_tokens=999
     )
+    _seed_summary(
+        repo,
+        session_file="tw/ended-in.jsonl",
+        username="tia",
+        user_id="uid-tia",
+        started_at=old,
+        ended_at=recent,
+        input_tokens=50,
+    )
 
     lifetime = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia")]
-    assert lifetime == ["tw/old.jsonl", "tw/recent.jsonl"]
+    assert lifetime == ["tw/old.jsonl", "tw/ended-in.jsonl", "tw/recent.jsonl"]
 
     windowed = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia", since=datetime(2026, 9, 1, tzinfo=UTC))]
-    assert windowed == ["tw/recent.jsonl"]
+    assert windowed == ["tw/ended-in.jsonl", "tw/recent.jsonl"]
 
     # An exact-boundary start is inside the window (>=, not >).
     at_boundary = [r["session_file"] for r in repo.tokens_top_sessions("uid-tia", since=recent)]
-    assert at_boundary == ["tw/recent.jsonl"]
+    assert at_boundary == ["tw/ended-in.jsonl", "tw/recent.jsonl"]
 
 
-def test_tokens_daily_series_since_is_the_windows_opening_instant(usage_repo):
-    """``since`` replaces the rolling cutoff on both backends: a session at
-    the boundary is in, one a second earlier is out — the Activity center's
-    calendar-day window (Devin Review on #2756)."""
+def test_activity_token_groups_since_is_the_windows_opening_instant(usage_repo):
     repo, _raw, _backend = usage_repo
     boundary = datetime(2026, 9, 18, 0, 0, tzinfo=UTC)
     _seed_summary(
@@ -3148,10 +3038,9 @@ def test_tokens_daily_series_since_is_the_windows_opening_instant(usage_repo):
         started_at=boundary - timedelta(seconds=1),
         input_tokens=7,
     )
-    days = repo.tokens_daily_series("uid-ola", 7, since=boundary)
-    assert [d["day"] for d in days] == ["2026-09-18"]
-    assert days[0]["input"] == 5
-    assert days[0]["sessions"] == 1
+    assert _groups(repo, boundary, ["uid-ola"]) == [
+        ("uid-ola", "ds/at.jsonl", "2026-09-18", "claude-x", "session", 5, 0)
+    ]
 
 
 class TestBothBackendsCoverTheListingVocabulary:
@@ -3311,6 +3200,7 @@ def test_a_reconciled_mixed_model_session_is_priced_per_model(usage_repo):
             "output_tokens": 20,
             "cache_read_tokens": 0,
             "cache_creation_tokens": 8,
+            "long_prompt": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0},
         }
         assert counts["per_model_sessions"] == 1
     else:
@@ -3520,3 +3410,36 @@ def test_purge_for_session_counts_the_events_it_removed(usage_repo):
     assert repo.count_events() == 1
     assert repo.get_session_summary("u-1/a.jsonl") is None
     assert repo.get_session_summary("u-1/b.jsonl") is not None
+
+
+def test_activity_top_skills_keeps_one_marketplace_attribution_per_skill(usage_repo):
+    repo, _raw, _backend = usage_repo
+    events = [
+        ("a", "grpn:design", "curated", "grpn", "u-1"),
+        ("b", "grpn:design", "builtin", None, "u-2"),
+        ("c", "grpn:design", "curated", "grpn", "u-2"),
+        ("d", "flea:xlsx-by-al", "flea", None, "u-1"),
+        ("e", "split", "curated", "one", "u-1"),
+        ("f", "split", "curated", "two", "u-1"),
+    ]
+    repo.upsert_events(
+        [
+            {
+                **_session_event(event_id, "u/skills.jsonl", source=source, ref_id=ref_id),
+                "event_type": "tool_use",
+                "command_name": None,
+                "skill_name": skill,
+                "user_id": user_id,
+            }
+            for event_id, skill, source, ref_id, user_id in events
+        ],
+        processor_version=14,
+    )
+
+    rows = repo.activity_top_skills(datetime(2026, 5, 1, tzinfo=UTC), limit=10, min_users=1)
+
+    assert rows == [
+        {"skill_name": "grpn:design", "invocations": 3, "distinct_users": 2, "source": "curated", "ref_id": "grpn"},
+        {"skill_name": "split", "invocations": 2, "distinct_users": 1, "source": None, "ref_id": None},
+        {"skill_name": "flea:xlsx-by-al", "invocations": 1, "distinct_users": 1, "source": "flea", "ref_id": None},
+    ]

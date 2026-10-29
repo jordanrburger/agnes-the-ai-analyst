@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import gzip
+import json
+import re
+from datetime import UTC, datetime, time, timedelta
+from types import SimpleNamespace
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+
+from app.instance_config import reset_cache
+from app.secrets_vault import _reset_ephemeral_key_for_tests
+from app.worker.kinds import _run_ops_export
+from src.ops_export import runner
+
+pytestmark = pytest.mark.pg_only
+
+BOOTSTRAP = "b" * 40
+STACK_HOST = "connection.stack.keboola.com"
+ENDPOINT = f"https://{STACK_HOST}"
+BUCKET = "in.c-ops-test"
+PROVISION = "/auth/ops-export/provision"
+ADMIN = "/api/admin/ops-export"
+
+TABLES = {
+    "actions_daily": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "day",
+            "action",
+            "result",
+            "client_kind",
+            "mcp_target",
+            "n",
+            "distinct_users",
+            "p95_ms",
+            "note",
+        ],
+        "primaryKey": ["instance", "day", "action", "result", "client_kind", "mcp_target"],
+    },
+    "users_summary": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "accounts_total",
+            "persons",
+            "active",
+            "inactive",
+            "admins",
+            "new_7d",
+            "new_30d",
+            "pulled_7d",
+            "with_data_packages",
+        ],
+        "primaryKey": ["instance", "as_of"],
+    },
+}
+
+
+class FakeStorage:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict]] = []
+        self.import_status: dict[str, int] = {}
+        self.after_import = None
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        table = path.split("/")[4].rsplit(".", 1)[-1] if path.startswith("/v2/storage/tables/") else None
+        if request.method == "GET" and table is not None and "/rows" not in path:
+            self.calls.append(("describe", table, {}))
+            spec = TABLES.get(table)
+            return httpx.Response(200, json=spec) if spec else httpx.Response(404, json={"error": "missing"})
+        if request.method == "DELETE" and table is not None:
+            form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+            self.calls.append(("delete", table, form))
+            return httpx.Response(202, json={"id": 7})
+        if request.method == "GET" and path == "/v2/storage/jobs/7":
+            return httpx.Response(200, json={"status": "success"})
+        if request.method == "POST" and path == "/write-table":
+            raw = request.content
+            table = re.search(rb'name="tableId"\r\n\r\n[^\r]*\.([a-z_]+)\r\n', raw).group(1).decode()
+            self.calls.append(("import", table, {"csv": self._csv(raw), "host": request.url.host}))
+            if self.after_import is not None:
+                self.after_import()
+            status = self.import_status.get(table, 200)
+            if status != 200:
+                return httpx.Response(status, json={"error": "refused"})
+            return httpx.Response(200, json={"importedRowsCount": 1})
+        return httpx.Response(404)
+
+    @staticmethod
+    def _csv(raw: bytes) -> list[list[str]]:
+        body = raw.split(b"Content-Type: application/gzip\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0]
+        import csv
+        import io
+
+        return list(csv.reader(io.StringIO(gzip.decompress(body).decode())))
+
+    def of(self, kind: str, table: str) -> list[dict]:
+        return [c[2] for c in self.calls if c[0] == kind and c[1] == table]
+
+    def order(self, table: str) -> list[str]:
+        return [c[0] for c in self.calls if c[1] == table]
+
+
+@pytest.fixture
+def env(state_backend, seeded_app_both, monkeypatch):
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("AGNES_BOOTSTRAP_TOKEN", BOOTSTRAP)
+    _reset_ephemeral_key_for_tests()
+    reset_cache()
+    storage = FakeStorage()
+    monkeypatch.setattr(
+        "src.ops_export.http._open",
+        lambda url: (httpx.Client(transport=httpx.MockTransport(storage.handler)), url, {}, {}),
+    )
+    yield SimpleNamespace(
+        c=seeded_app_both["client"],
+        admin={"Authorization": f"Bearer {seeded_app_both['admin_token']}"},
+        storage=storage,
+    )
+    reset_cache()
+    _reset_ephemeral_key_for_tests()
+
+
+def _body(**overrides) -> dict:
+    return {
+        "endpoint": ENDPOINT,
+        "bucket": BUCKET,
+        "instance_slug": "test-instance",
+        "token": "tok-secret",
+        **overrides,
+    }
+
+
+def _provision(env, **overrides):
+    return env.c.post(PROVISION, json=_body(**overrides), headers={"X-Bootstrap-Token": BOOTSTRAP})
+
+
+def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
+    response = _provision(env)
+    assert response.status_code == 200, response.text
+    assert response.json()["enabled_by_provision"] is True
+
+    today_before = datetime.now(UTC).date()
+    result = _run_ops_export({"force": True, "trigger": "provision"})
+    assert result["status"] == "ok"
+    today_after = datetime.now(UTC).date()
+
+    assert env.storage.order("actions_daily") == ["describe", "delete", "import"]
+    delete = env.storage.of("delete", "actions_daily")[0]
+    assert delete["whereFilters[0][column]"] == "instance" and delete["whereFilters[0][values][]"] == "test-instance"
+    assert delete["whereFilters[1][column]"] == "day" and delete["whereFilters[1][operator]"] == "ge"
+    first_days = {(day - timedelta(days=6)).isoformat() for day in (today_before, today_after)}
+    assert delete["whereFilters[1][values][]"] in first_days
+    header, *data = env.storage.of("import", "actions_daily")[0]["csv"]
+    assert header == TABLES["actions_daily"]["columns"]
+    row = dict(zip(header, data[0], strict=True))
+    assert row["instance"] == "test-instance" and row["mcp_target"] == "n/a" and row["note"] == ""
+
+    assert env.storage.order("users_summary") == ["describe", "import"]
+    summary_header, summary = env.storage.of("import", "users_summary")[0]["csv"]
+    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {today_before.isoformat(), today_after.isoformat()}
+    assert env.storage.of("import", "users_summary")[0]["host"] == "import.stack.keboola.com"
+
+    status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
+    assert status["state"] == "ok" and status["tables"]["actions_daily"]["status"] == "ok"
+    assert status["tables"]["llm_daily"]["status"] == "missing" and "tok-secret" not in json.dumps(status)
+
+    assert _provision(env, bucket="in.c-ops-other").status_code == 200
+    repointed = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
+    assert repointed["state"] == "pending" and repointed["bucket"] == "in.c-ops-other"
+    assert repointed["last_success_at"] is None and repointed["last_attempt_at"] is None
+    assert repointed["tables"] == {} and repointed["consecutive_failures"] == 0
+
+
+RECENT_CALLS_TABLE = {
+    "columns": [
+        "instance",
+        "captured_at",
+        "id",
+        "created_at",
+        "workload",
+        "purpose",
+        "model",
+        "status",
+        "error_type",
+        "latency_ms",
+        "cost_usd",
+        "input_tokens",
+        "output_tokens",
+        "trace_id",
+        "span_id",
+        "turn_id",
+        "session_id",
+        "job_id",
+    ],
+    "primaryKey": ["instance", "id"],
+}
+
+
+def test_recent_rows_follow_the_export_window_and_widen_with_days(env, monkeypatch):
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.repositories import llm_calls_repo
+
+    def call(days_ago: int) -> dict:
+        return build_record(
+            kind="completion",
+            context=LlmCallContext(user_id="admin1", workload="chat", purpose="chat_turn"),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested="claude-sonnet-5",
+            model_response=None,
+            usage={"input_tokens": 1, "output_tokens": 1},
+            latency_ms=1,
+            status="ok",
+            error_type=None,
+            created_at=datetime.now(UTC) - timedelta(days=days_ago),
+        ).to_row()
+
+    from src.db_pg import get_engine
+
+    monkeypatch.setitem(TABLES, "llm_calls_recent", RECENT_CALLS_TABLE)
+    window_start = datetime.combine(datetime.now(UTC).date() - timedelta(days=6), time.min, tzinfo=UTC)
+    edge = call(1)
+    edge["created_at"] = window_start + timedelta(hours=1)
+    llm_calls_repo().insert_batch([call(1), edge, call(20)])
+    assert _provision(env).status_code == 200
+
+    monkeypatch.setenv("PGTZ", "America/New_York")
+    get_engine().dispose()
+    try:
+        assert runner.tick(force=True)["status"] == "ok"
+    finally:
+        monkeypatch.delenv("PGTZ")
+        get_engine().dispose()
+    assert len(env.storage.of("import", "llm_calls_recent")[0]["csv"]) - 1 == 2
+    assert env.storage.of("delete", "llm_calls_recent") == []
+
+    assert runner.tick(force=True, days=30)["status"] == "ok"
+    assert len(env.storage.of("import", "llm_calls_recent")[1]["csv"]) - 1 == 3
+
+
+@pytest.mark.parametrize(
+    ("overrides", "headers", "expected"),
+    [
+        (
+            {"endpoint": "https://connection.evilkeboola.com"},
+            {"X-Bootstrap-Token": BOOTSTRAP},
+            (422, "endpoint_refused"),
+        ),
+        ({"endpoint": f"http://{STACK_HOST}"}, {"X-Bootstrap-Token": BOOTSTRAP}, (422, "endpoint_refused")),
+        ({}, {"X-Bootstrap-Token": "wrong"}, (403, "forbidden")),
+    ],
+)
+def test_provision_refuses_foreign_hosts_and_bad_bootstrap_tokens(env, overrides, headers, expected):
+    response = env.c.post(PROVISION, json=_body(**overrides), headers=headers)
+    assert (response.status_code, response.json()["detail"]["error"]) == expected
+    assert env.storage.calls == []
+    assert env.c.get(f"{ADMIN}/token", headers=env.admin).json() == {"has_value": False}
+
+
+def test_clearing_the_token_is_an_opt_out_provisioning_never_overwrites(env):
+    assert _provision(env).status_code == 200
+    assert env.c.delete(f"{ADMIN}/token", headers=env.admin).status_code == 204
+
+    again = _provision(env)
+    assert again.status_code == 409 and again.json()["detail"]["error"] == "opted_out"
+    assert runner.tick(force=True)["status"] == "disabled"
+    status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
+    assert status["enabled"] is False and status["token_set"] is False
+    assert env.storage.calls == []
+
+
+def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
+    _provision(env)
+    assert runner.tick(force=True)["status"] == "ok"
+    first = env.c.get(f"{ADMIN}/status", headers=env.admin).json()["tables"]["actions_daily"]["last_success_at"]
+
+    env.storage.import_status["actions_daily"] = 400
+    result = runner.tick(force=True)
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 1
+
+    status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
+    assert status["state"] == "failing" and status["consecutive_failures"] == 1
+    failed = status["tables"]["actions_daily"]
+    assert (failed["status"], failed["step"], failed["http_status"]) == ("failed", "import", 400)
+    assert failed["last_success_at"] == first
+    assert status["tables"]["users_summary"]["status"] == "ok"
+    assert status["tables"]["users_summary"]["last_success_at"] != first
+
+
+def test_the_destination_is_fixed_once_provisioned(env):
+    from src.repositories import ops_export_repo
+
+    assert _provision(env).status_code == 200
+    assert runner.tick(force=True)["status"] == "ok"
+    calls_before = len(env.storage.calls)
+
+    refused = env.c.post(
+        "/api/admin/server-config",
+        json={"sections": {"ops_export": {"instance_slug": "another-instance"}}},
+        headers=env.admin,
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "ops_export_destination_locked"
+    assert env.c.post(f"{ADMIN}/setup", json=_body(), headers=env.admin).json()["detail"]["error"] == (
+        "already_provisioned"
+    )
+
+    from app.api.admin import _load_raw_overlay, _overlay_write_lock, _write_overlay_sections
+    from app.secrets import _state_dir
+
+    with _overlay_write_lock:
+        _write_overlay_sections(_state_dir() / "instance.yaml", {"ops_export": {"instance_slug": "another-instance"}})
+    reset_cache()
+    assert _load_raw_overlay()["ops_export"]["instance_slug"] == "another-instance"
+    result = runner.tick(force=True)
+    assert result["status"] == "failing" and result["reason"] == "slug_mismatch"
+    assert len(env.storage.calls) == calls_before
+    assert ops_export_repo().state()["provisioned_slug"] == "test-instance"
+
+
+def test_a_second_run_is_refused_while_a_claim_is_held(env):
+    from src.repositories import ops_export_repo
+
+    assert _provision(env).status_code == 200
+    repo = ops_export_repo()
+    assert repo.claim_run("another-runner", now=datetime.now(UTC), ttl_s=600)
+    assert runner.tick(force=True)["status"] == "running"
+    assert env.storage.calls == []
+    repo.release_run("another-runner")
+    assert runner.tick(force=True)["status"] == "ok"
+
+
+def test_withdrawing_consent_mid_run_stops_the_export(env):
+    assert _provision(env).status_code == 200
+    env.storage.after_import = lambda: env.c.delete(f"{ADMIN}/token", headers=env.admin)
+    result = runner.tick(force=True)
+    assert result == {"status": "disabled", "reason": "switch_off"}
+    assert env.storage.order("actions_daily") == ["describe", "delete", "import"]
+    assert [c[0] for c in env.storage.calls].count("describe") == 1

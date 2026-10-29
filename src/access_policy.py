@@ -50,6 +50,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+import duckdb
 import sqlglot
 from sqlglot import exp
 
@@ -218,6 +219,8 @@ def assert_policied_reads_unique(conn, policied_table_ids, principal) -> None:
             continue
         try:
             described = conn.execute(f"DESCRIBE ({catalog_relation_sql(relation)})", relation.params).fetchall()
+        except duckdb.InterruptException:
+            raise
         except Exception as exc:
             raise PolicyError(table_id) from exc
         assert_unique_output_columns([r[0] for r in described], table_id)
@@ -567,16 +570,9 @@ def is_admin_bypass(principal) -> bool:
     user dict can be admin; a restricted ``Principal`` (agent/session) is
     "never admin" — the same rule ``can_access_table`` applies.
     """
-    if not isinstance(principal, dict):
-        return False
-    user_id = principal.get("id")
-    if not user_id:
-        return False
+    from app.auth.elevation import admin_reach
 
-    from app.auth.access import is_user_admin
-    from src.rbac import _credential_surface
-
-    return is_user_admin(user_id) and _credential_surface(principal) == "all"
+    return isinstance(principal, dict) and admin_reach(principal, rolling_out=True)
 
 
 def _resolve_identity(principal, *, table_id: str):
@@ -663,6 +659,75 @@ def _policy_variable_usage(policy_sql: str, *, table_id: str) -> tuple[set[str],
     return referenced, variables_in_pattern_position(statement)
 
 
+_IDENTITY_ONLY_FILTER_NODES = (
+    exp.Placeholder,
+    exp.Literal,
+    exp.Boolean,
+    exp.Null,
+    exp.Not,
+    exp.And,
+    exp.Or,
+    exp.Paren,
+    exp.EQ,
+    exp.NEQ,
+    exp.GT,
+    exp.GTE,
+    exp.LT,
+    exp.LTE,
+    exp.In,
+    exp.Is,
+    exp.ArrayContains,
+    exp.ArrayOverlaps,
+    exp.Array,
+    exp.Tuple,
+    exp.Lower,
+    exp.Upper,
+    exp.Coalesce,
+)
+
+_IDENTITY_ONLY_REJECTED_CLAUSES = (
+    "joins",
+    "laterals",
+    "group",
+    "having",
+    "qualify",
+    "order",
+    "limit",
+    "offset",
+    "distinct",
+    "with",
+    "with_",
+)
+
+
+def policy_filters_by_identity_only(policy_sql: str) -> bool:
+    try:
+        statement = sqlglot.parse_one(policy_sql, read="duckdb")
+    except sqlglot.errors.SqlglotError:
+        return False
+    if not isinstance(statement, exp.Select):
+        return False
+    if any(statement.args.get(clause) for clause in _IDENTITY_ONLY_REJECTED_CLAUSES):
+        return False
+    source = statement.args.get("from") or statement.args.get("from_")
+    if not isinstance(source, exp.From) or not isinstance(source.this, exp.Table):
+        return False
+    for projection in statement.expressions:
+        if isinstance(projection, exp.Star):
+            if any(projection.args.get(arg) for arg in ("replace", "rename")):
+                return False
+        elif not isinstance(projection, exp.Column) or isinstance(projection.this, exp.Star):
+            return False
+    from src.access_policy_schema import masked_output_columns
+
+    if masked_output_columns(policy_sql):
+        return False
+    where = statement.args.get("where")
+    if where is None:
+        return True
+    return all(isinstance(node, _IDENTITY_ONLY_FILTER_NODES) for node in where.this.walk())
+
+
 # ---------------------------------------------------------------------------
 # Task 6 -- AST substitution for SQL read surfaces (§5.2). The other
 # consumer of `policied_relation` (Task 8's `table_id`-shaped FROM builder)
@@ -737,12 +802,16 @@ def catalog_relation_sql(relation: PoliciedRelation) -> str:
     return policied_from_sql(relation, table_name=relation.name, source_sql=quote_ident(relation.view_name))
 
 
+_TABLE_NAME_ARGS = frozenset({"this", "db", "catalog", "alias"})
+
+
 def rewrite_sql(
     sql: str,
     principal,
     *,
     resolve=policied_relation,
     dialect: str = "duckdb",
+    fallback_dialect: str | None = None,
 ) -> tuple[str, dict, list[str]]:
     """Substitute every policied table reference in ``sql`` with its resolved
     relation (§5.2) -- the AST-rewrite half of the resolver's two consumers
@@ -785,8 +854,6 @@ def rewrite_sql(
 
     ``dialect`` is the flavor the CALLER's statement is parsed and re-rendered
     in; it does not touch the policy body, which is spliced as literal text.
-    ``"duckdb"`` (the default) keeps every pre-existing caller -- the local
-    SQL surfaces and the BigQuery remote path -- byte-identical. The
     Databricks remote path passes ``"databricks"`` because it must: a
     Databricks statement round-tripped through the DuckDB dialect comes out
     *wrong* rather than merely different (``RLIKE`` is rewritten to
@@ -798,6 +865,14 @@ def rewrite_sql(
     try:
         statement = sqlglot.parse_one(sql, read=dialect)
     except Exception:
+        statement = None
+    if statement is None and fallback_dialect is not None:
+        dialect = fallback_dialect
+        try:
+            statement = sqlglot.parse_one(sql, read=dialect)
+        except (sqlglot.errors.SqlglotError, RecursionError, ValueError):
+            statement = None
+    if statement is None:
         # Rule 3: unparseable SQL is rejected outright when it touches a
         # policied table (the fail-closed property a TEMP VIEW would have
         # given for free, §5.1) and left alone otherwise, so a query
@@ -807,7 +882,9 @@ def rewrite_sql(
             raise PolicyError(table_id)
         return sql, {}, []
 
-    table_nodes = list(statement.find_all(exp.Table))
+    table_nodes = [
+        table for table in statement.find_all(exp.Table) if dialect != "bigquery" or not (table.db or table.catalog)
+    ]
 
     # Rule 4: a caller-chosen CTE or subquery/derived-table alias spelled
     # identically to a policied table's name -- checked on BOTH node shapes
@@ -878,7 +955,8 @@ def rewrite_sql(
 
         sentinel = f"__agnes_policy_{uuid.uuid4().hex}__"
         sentinel_relation_sql[sentinel] = catalog_relation_sql(relation)
-        table.replace(exp.Subquery(this=exp.Var(this=sentinel), alias=alias_node))
+        modifiers = {key: value for key, value in table.args.items() if value and key not in _TABLE_NAME_ARGS}
+        table.replace(exp.Table(this=exp.to_identifier(sentinel), alias=alias_node, **modifiers))
 
         merged_params.update(relation.params)
         if relation.table_id not in seen_ids:
@@ -887,7 +965,7 @@ def rewrite_sql(
 
     rewritten_sql = statement.sql(dialect=dialect)
     for sentinel, relation_sql in sentinel_relation_sql.items():
-        rewritten_sql = rewritten_sql.replace(sentinel, relation_sql)
+        rewritten_sql = rewritten_sql.replace(sentinel, f"({relation_sql})")
 
     return rewritten_sql, merged_params, policied_table_ids
 
@@ -1545,45 +1623,9 @@ def policy_mapping_statuses(
 # ---------------------------------------------------------------------------
 
 
-def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str | None, tuple[str, ...]]:
-    """``(user_id, user_email, sorted-group-tuple)`` -- the identity
-    component a policied table's response-cache key must carry (§9), so one
-    caller's filtered/masked slice out of ``_sample_cache`` /
-    ``_schema_cache`` is never served to another.
-
-    Reuses ``_resolve_identity``'s own principal-shape handling rather than
-    inventing a second one: a plain user dict binds itself, an
-    ``AgentPrincipal`` binds its CALLER -- the same identity
-    ``policied_relation`` would actually execute the policy as for it, so
-    an agent's cached slice is correctly shared with (and only with) other
-    requests reading as that same caller (never leaked across grantees) --
-    and a ``SessionPrincipal`` raises
-    ``PolicyIdentityUnresolvable`` here exactly as ``policied_relation``
-    would a moment later: refused before a cache lookup ever computes a key
-    from an identity the resolver is about to refuse outright, rather than
-    silently falling back to some shared or guessed key.
-
-    Always includes the caller's LIVE group list, whether or not the
-    table's policy text currently references ``$user_groups`` -- unlike
-    ``policied_relation``'s own lazy ``params`` (only the variables ONE
-    specific policy body references), a cache key must stay correct across
-    an admin editing that policy body to start referencing groups it did
-    not before, without an old, narrower-keyed cache entry ever being
-    mistaken for a hit against the new policy.
-
-    Includes the resolved EMAIL for the same reason, and against a second
-    change an admin can make out from under a warm cache entry: a policy
-    binding ``$user_email`` makes the response a function of the email, so
-    once an account is renamed the pre-rename slice must not keep being
-    served out of ``_sample_cache`` / ``_schema_cache`` for the rest of the
-    TTL. ``user_id`` alone does not cover it -- the id is exactly what
-    survives an email change -- and, as with groups, the email belongs in
-    the key whether or not the policy text references it today, because the
-    policy body an entry was computed under can be edited to start doing so
-    tomorrow.
-    """
+def policy_cache_identity(principal, *, table_id: str) -> tuple[str | None, str | None, tuple[str, ...], bool]:
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=table_id)
-    return (user_id, user_email, tuple(sorted(live_groups())))
+    return (user_id, user_email, tuple(sorted(live_groups())), is_admin_bypass(principal))
 
 
 # ---------------------------------------------------------------------------
@@ -1633,6 +1675,6 @@ def policy_fingerprint(table_id: str, principal) -> str | None:
     if is_admin_bypass(principal):
         return None
 
-    _, user_email, groups = policy_cache_identity(principal, table_id=row["id"])
+    _, user_email, groups, _ = policy_cache_identity(principal, table_id=row["id"])
     digest_input = f"{policy_sql}|{user_email!r}|{sorted(groups)!r}"
     return hashlib.sha256(digest_input.encode()).hexdigest()

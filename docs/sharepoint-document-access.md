@@ -63,18 +63,69 @@ given only to Entra users whose user type is `Member`. Guests do not get them.
 Documents whose origin is `non_sharepoint` (uploads and other sources) keep
 the usual collection rule in both models.
 
-What the person sees follows the same check everywhere: knowledge and
-collection search, the Library, file lists, previews, raw files, chat document
-links, the knowledge graph (an entity exists for a person only when they can
-read at least one of its documents), digests, memory, and `agnes pull` (which
-ships no SharePoint content in document mode). A collection in which the
-person can read no document is **not listed at all**, and every count covers
-only documents they can read. The admin guide has the full list.
+These surfaces follow the check: knowledge and collection search (snippets
+included), the Library and its entity facets, file lists, previews, raw files,
+chat document links, the knowledge graph (an entity exists for a person only
+when they can read at least one of its documents, and every name shown comes
+from a readable document), digests, corporate memory delivered to a person,
+agent memory notes, the workspace prompt, and `agnes pull` (which ships no
+SharePoint content in document mode). REST, CLI, MCP and the web chat agent
+reach documents through the same check. A collection in which the person can
+read no document is **not listed at all**, every count covers only
+documents they can read, and the SharePoint folders a collection's source
+names are only those that hold a document they can read. The admin guide has
+the full list.
 
 The check is in `src/sharepoint_access/predicate.py` and
 `src/sharepoint_access/scope.py`. Readable ACL Sets are cached per person for
 at most 60 seconds; every job that changes access data clears the cache on
 all processes.
+
+### Known gaps
+
+Some features, mostly those that build something new from many documents, do
+not yet follow each person's SharePoint permissions in every case:
+
+- **Owner-run triggers and schedules, Slack channel answers, memory learned
+  outside a web conversation, and continued chats** — #4063 "Security: data
+  access wider than the data's own rules (owner-run triggers, Slack channel
+  answers, admin bypass)". A trigger or schedule runs with the agent owner's
+  access. A Slack answer uses the access of the person who asked, and
+  everyone in the channel can read it. Knowledge from a session on an
+  analyst's laptop, a note written outside an Agnes conversation, and memory
+  items made before the document model have no record of the documents they
+  came from, so they are delivered as before. A continued chat still has the
+  earlier answers after the person lost access.
+- **Documents whose SharePoint origin is not proven** — #4670 "SharePoint
+  Origin: GLOSSARY promises fail-closed for unproven origin, classifier marks
+  only four cases". Such a document follows the collection rule only.
+- **Paused admin mode while `admin_pause_covers_reads` is off** — the
+  document read scope follows the pause only with that rollout switch on
+  ([`feature-flags.md`](feature-flags.md#current-flags), #4737); with it off,
+  the default, an admin who paused admin mode still gets the admin bypass.
+- **Memory review** — #4063, [sixth to eighth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Curators and admins see the text of memory proposals and
+  items, with their history and evidence, without the document check. A
+  proposal that contradicts existing items copies their text into a decision
+  request for the domain's owners and voters. The note counts in "remembered
+  notes" notifications and in the admin summary count all notes.
+- **Copies** — #4063, [ninth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729), already decided in the #3787 design (D17). A chat file saved to the Library and a collection file
+  published as an artifact are new content with their own access. Agnes does
+  not record which SharePoint documents they came from; the person who saves
+  or publishes the copy is responsible for who can read it.
+- **Admin views of conversations** — #4063, [third case, extended](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Session transcripts, session analysis and
+  the conversation export are admin-only (with super admin mode on, they need
+  Transcript access instead), and they show tool results with document
+  passages without the document check, also to a reader whose credential is
+  limited to the data stack.
+- **Collection name and description** — #5243. A person who can read one document of a
+  collection sees its name and description in full. For a collection an admin created
+  from a SharePoint scope they carry that scope's folder path, and a collection fed
+  by several scopes can carry another scope's.
+
+In the `collection` model, Library entity facets and typeahead can show names
+from collections the person cannot read and ignore corrections — #4341
+"Library entity facets and typeahead show names from unreadable collections
+and ignore corrections". The document model does not have this gap.
 
 ### Fail-closed cases
 
@@ -84,9 +135,11 @@ admin with the `all` surface, see below) when:
 | Case | Shows up as |
 |---|---|
 | the person has no Entra SSO link | no snapshot exists for them, so they are not counted in `membership_snapshots` |
+| their snapshot belongs to an Entra object that none of their sign-in identities names | `membership_snapshots.no_identity` |
 | their snapshot never completed | `membership_snapshots.never_complete` |
 | their snapshot is older than `max_age_hours` | `membership_snapshots.stale` |
 | their Entra account is disabled or deleted | `membership_snapshots.disabled` |
+| Agnes does not know whether their Entra account is enabled | `membership_snapshots.state_unknown` |
 | the document has no binding, or only an `unverified` one | `unbound_sharepoint_files`, `readiness.files_not_ready` |
 | its ACL Set failed to read (`partial`) or is older than `max_age_hours` | `acl_sets` by status per drive |
 | its library was never walked, or its permission data is older than `max_age_hours` | drive `not ready`, `not_walked_scopes` |
@@ -115,6 +168,27 @@ stale, adds no one, but the other entries of the same ACL Set still count.
   owner. The rest of the ACL Set still counts, because SharePoint item
   permissions only grant and never deny. The panel counts ignored entries by
   reason; each is logged with site, library, item and permission ids.
+- **A person entry without its Entra user (`siteUser:login`).** Graph returns
+  a person entry with only the SharePoint site-user part
+  (`grantedToV2.siteUser`, login `i:0#.f|membership|<upn>`) and without the
+  Entra user (`grantedToV2.user`). Agnes matches people by their Entra id, so
+  it cannot map the entry and ignores it with reason `unmapped_shape`. Two
+  causes are known, both verified on a test tenant:
+  - **The Entra account was deleted.** SharePoint keeps its own site-user
+    record and the old permissions. Graph drops the `user` part about 4
+    minutes after the deletion and returns it about 3.5 minutes after a
+    restore. A disabled account keeps its `user` part. A deleted site
+    collection admin is a common case: its entry then appears on every item
+    of the site.
+  - **A guest who has not accepted the invitation yet** (the login contains
+    `#ext#`).
+
+  The effect only takes access away: the person cannot sign in to SharePoint
+  either, so Agnes hides nothing that SharePoint would show them. Agnes
+  deliberately does not match the entry by UPN, because a UPN can later be
+  given to a new person, who would then get the old person's access. An
+  admin does not need to do anything. To clean the entry up, remove the old
+  permission, or the site collection admin entry, in SharePoint.
 - **Restricted site access and restricted content discovery** (SharePoint
   Advanced Management) cannot be read with read-only consent, so a site counts
   as not restricted. Custom permission levels without "Open Items" may be
@@ -372,6 +446,7 @@ every use, no restart.
 | `max_age_hours` | 24 | 1–72 | permission data older than this hides the content (fail closed) |
 | `reconcile_interval_hours` | 3 | 1–24 | how often each library is fully reconciled |
 | `rate_limit_ru_per_minute` | 1000 | 60–100000 | Graph resource units Agnes may use per minute per tenant |
+| `drive_lock_wait_ms` | 2000 | 100–10000 | how long a change notification or scheduled check waits for a library a permission walk is committing before it skips; the walk's own commit or a following scheduled check makes up the skipped read later |
 
 A save is refused with `sharepoint_access_invalid` unless
 `refresh_interval_hours × 1.2 + 5 minutes < max_age_hours` (20 % jitter on
@@ -445,7 +520,7 @@ no readiness numbers. Before the switch, for every connection:
 | `not_walked_scopes` | empty |
 | `readiness.drives_walked`, `readiness.drives_fresh` | `true` |
 | `readiness.unbound_sharepoint_files`, `readiness.files_not_ready` | 0, or a number you understand |
-| `membership_snapshots` | `complete` equals the number of people who should read |
+| `membership_snapshots` | `complete` equals the number of people who should read; each snapshot is counted once, in the first state that applies (see *Fail-closed cases*), and only `complete` ones can read |
 | `entries.ignored_total`, redeemed organization links | numbers you understand (they grant nothing) |
 | `site_groups` | `forbidden` groups are expected for SharePoint system groups (sharing-link and limited-access groups) |
 | `subscriptions` | one per library, `security: true` |
@@ -542,7 +617,7 @@ admin credential with the `all` surface.
 
 1. Did they sign in through Entra SSO? Without the link there is no snapshot.
 2. `membership_snapshots` in `access status`: is theirs `complete`, or
-   `never_complete` / `stale` / `disabled`? In the `document` read model a new
+   `no_identity` / `never_complete` / `stale` / `disabled` / `state_unknown`? In the `document` read model a new
    person gets one seconds after the first SSO sign-in; otherwise within about
    15 minutes.
 3. Do they use web chat as an admin? Web chat is filtered even for admins.

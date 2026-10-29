@@ -35,7 +35,9 @@ Every `artifact_*` tool and `agnes artifact` command accepts the link
 
 ## Side A — you are the reviewer (someone sent your user a link)
 
-1. **Read it.** `artifact_get(<link>)` for `status` and `head_version`,
+1. **Read it.** `artifact_knowledge(<link>)` when your tool list has it:
+   one call for status, versions, outline, decisions and comments. Else
+   `artifact_get(<link>)` for `status` and `head_version`,
    `artifact_comments(<link>)` so you do not repeat a point already made,
    and the content from `https://<reader host>/p/<share_id>/export/markdown`
    (`agnes artifact links <link>` prints that URL).
@@ -219,7 +221,8 @@ reply, and an Editor can set comment statuses, delete comments, or reopen it
 **Notifications** (an Editor, once per artifact):
 `artifact_webhook_add(<id>, url, events=["comment"])` /
 `agnes artifact webhook add <id> --url … --events comment` — the payload
-never carries the comment; read it back through the API. Details:
+never carries the comment; read it back through the API. A receiver that
+needs its own key gets one auth header (`header_name`, `header_value`). Details:
 `artifact-publisher` skill, `references/notifications.md`.
 
 ---

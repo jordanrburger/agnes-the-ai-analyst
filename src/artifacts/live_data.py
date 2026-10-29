@@ -61,10 +61,12 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, provenance, result_records, verified_metrics
+from src.artifacts import certified_entries, provenance, reader_params, result_records, verified_metrics
+from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.product_events import emit as product_events
+from src.request_memo import memoized
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 
@@ -187,8 +189,10 @@ class LiveDataService:
         if self._catalog is None:
             from src.repositories import table_registry_repo
 
-            self._catalog = table_registry_repo()
-        return self._catalog
+            return table_registry_repo()
+        from src.table_registry_read_scope import within_read_scope
+
+        return within_read_scope(self._catalog)
 
     # ------------------------------------------------------------------
     # reading
@@ -201,6 +205,10 @@ class LiveDataService:
         ``remote`` and ``remote_allowed`` can be switched off while the
         bundle — immutable by design — keeps saying what it said.
         """
+        key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
+        return memoized(key, lambda: self._load_manifest(artifact))
+
+    def _load_manifest(self, artifact: dict) -> Manifest:
         raw = self._stored_manifest(artifact)
         if raw is None:
             from src.artifacts.queries import EMPTY
@@ -213,6 +221,11 @@ class LiveDataService:
     def _reader_capability(self, query: Any) -> dict[str, Any]:
         from app.instance_config import get_metric_governance_enabled
 
+        if query.parameters:
+            if not reader_params.enabled():
+                return {}
+            declared = reader_params.projection(query)
+            return {"parameters": declared} if declared is not None else {}
         if not get_metric_governance_enabled():
             return {}
         capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
@@ -469,29 +482,45 @@ class LiveDataService:
         from src.repositories import RequiresPostgresBackend, metric_execution_policies_repo
 
         metric_queries = [q for q in manifest.queries if q.metric is not None]
-        if not metric_queries:
+        certified_queries = [q for q in manifest.queries if q.certified is not None]
+        if not metric_queries and not certified_queries:
             return set()
         try:
-            allowed = metric_execution_policies_repo().refresh_on_open_ids([q.metric_id for q in metric_queries])
+            allowed = (
+                metric_execution_policies_repo().refresh_on_open_ids([q.metric_id for q in metric_queries])
+                if metric_queries
+                else set()
+            )
+            floor = timedelta(seconds=self._interval(artifact))
+            due: set[str] = set()
+            for query in metric_queries:
+                if query.metric_id not in allowed:
+                    continue
+                approval, metric = verified_metrics.load_pinned(query)
+                if verified_metrics.lapse_reason(query, approval, metric) is not None:
+                    continue
+                if self._older_than(rows.get(query.name), now, floor):
+                    due.add(query.name)
+            registry_rows = self.catalog.list_all() if certified_queries else []
+            for query in certified_queries:
+                row = rows.get(query.name)
+                if self._older_than(row, now, floor) and certified_entries.refreshable_on_open(
+                    query, now, row, registry_rows
+                ):
+                    due.add(query.name)
         except RequiresPostgresBackend:
             return set()
-        floor = timedelta(seconds=self._interval(artifact))
-        due: set[str] = set()
-        for query in metric_queries:
-            if query.metric_id not in allowed:
-                continue
-            approval, metric = verified_metrics.load_pinned(query)
-            if verified_metrics.lapse_reason(query, approval, metric) is not None:
-                continue
-            row = rows.get(query.name) or {}
-            stamps = [
-                stamp
-                for stamp in (_aware(row.get("refreshed_at")), _aware(row.get("last_attempt_at")))
-                if stamp is not None
-            ]
-            if not stamps or now - max(stamps) >= floor:
-                due.add(query.name)
         return due
+
+    @staticmethod
+    def _older_than(row: dict | None, now: datetime, floor: timedelta) -> bool:
+        row = row or {}
+        stamps = [
+            stamp
+            for stamp in (_aware(row.get("refreshed_at")), _aware(row.get("last_attempt_at")))
+            if stamp is not None
+        ]
+        return not stamps or now - max(stamps) >= floor
 
     def auto_refresh_candidates(self, artifact: dict) -> list[str]:
         if (artifact.get("data_mode") or "none") != "shared":
@@ -503,6 +532,7 @@ class LiveDataService:
         due = self._auto_refresh_due(artifact, manifest, rows, datetime.now(UTC))
         return [q.name for q in manifest.queries if q.name in due]
 
+    @read_fresh
     def refresh_shared(
         self,
         artifact: dict,
@@ -565,7 +595,7 @@ class LiveDataService:
             resolution = None
             tables: list[str] | None = None
             try:
-                sql = query.sql
+                sql = reader_params.default_sql(query) if query.parameters else query.sql
                 if query.metric is not None or query.certified is not None:
                     resolution = self._resolve_entry(query, clock)
                     if resolution.lapse is not None:
@@ -721,6 +751,7 @@ class LiveDataService:
             "refreshed": True,
         }
 
+    @read_fresh
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
@@ -1281,7 +1312,7 @@ class LiveDataService:
             if not tables:
                 raise ValueError("a pinned query without a pin names no table")
             return tables
-        return self._query_tables(query.sql)
+        return self._query_tables(reader_params.table_sql(query) if query.parameters else query.sql)
 
     def _tables_of(self, query: Any) -> list[str] | None:
         if query is None:
@@ -1296,7 +1327,7 @@ class LiveDataService:
 
     def _resolve_executable(self, query: Any) -> tuple[str, Any]:
         if query.metric is None and query.certified is None:
-            return query.sql, None
+            return (reader_params.default_sql(query) if query.parameters else query.sql), None
         try:
             resolution = self._resolve_entry(query, datetime.now(UTC))
         except CompileError as exc:
@@ -1582,11 +1613,60 @@ class LiveDataService:
             if not self._can_read(viewer, table_id):
                 from src.rbac import table_not_in_stack_message
 
-                return table_not_in_stack_message(table_id)
+                return table_not_in_stack_message(table_id, viewer)
         policies = result.get("policies") or {}
         for table_id in tables:
             if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
                 return "the access policy on this query's data changed; refresh to see what it allows now"
+        return None
+
+    def _stored_dependencies(self, artifact: dict, query_name: str, found: dict, viewer: dict, runs: Any) -> tuple:
+        result_id = found.get("result_id")
+        entry = None
+        if result_id:
+            raw = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX).get(result_id)
+            try:
+                entry = json.loads(raw) if raw else None
+            except ValueError:
+                entry = None
+            if not isinstance(entry, dict) and runs is not None:
+                return runs.stored_dependencies(str(result_id))
+        if not isinstance(entry, dict):
+            cached = self._viewer_cached(artifact, viewer)
+            entry = ((cached or {}).get("results") or {}).get(query_name)
+        if not isinstance(entry, dict):
+            return None, None
+        return entry.get("tables"), entry.get("policies")
+
+    def entitlement_bindings(
+        self, artifact: dict, query_name: str, found: dict, viewer: dict, runs: Any = None
+    ) -> dict[str, Any]:
+        stored_tables, stored_policies = self._stored_dependencies(artifact, query_name, found, viewer, runs)
+        if not isinstance(stored_tables, list) or not isinstance(stored_policies, dict):
+            raise ValueError("the result carries no record of the policy it was computed under")
+        query = self.manifest(artifact).get(query_name)
+        resolved = self._query_table_ids(query) if query is not None else []
+        tables = list(dict.fromkeys([*stored_tables, *resolved]))
+        for table_id in tables:
+            if table_id not in stored_policies or stored_policies[table_id] != self._policy_revision(table_id, viewer):
+                raise ValueError("the access policy changed after this result was computed")
+        return {"tables": tables, "policies": {t: stored_policies[t] for t in tables}}
+
+    def entitlement_denial(self, viewer: dict, binding: Any) -> str | None:
+        try:
+            tables = binding["tables"]
+            policies = binding["policies"]
+            for table_id in tables:
+                if not self._can_read(viewer, table_id):
+                    from src.rbac import table_not_in_stack_message
+
+                    return table_not_in_stack_message(table_id, viewer)
+            for table_id in tables:
+                if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
+                    return "the access policy on this data changed"
+        except Exception:
+            log.warning("artifacts: could not re-check an action input", exc_info=True)
+            return "your access to this data could not be verified"
         return None
 
     def _entitled(self, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:

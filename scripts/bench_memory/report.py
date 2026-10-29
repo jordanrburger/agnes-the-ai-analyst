@@ -13,7 +13,9 @@ from scripts.bench_memory.items import Item
 from scripts.bench_memory.run import (
     ALL_ARMS,
     ARM_NAMES,
-    E2E_ARM,
+    CAPTURE_ARM,
+    CAPTURE_DATASETS,
+    E2E_ARMS,
     NOTEBOOK_ARMS,
     Settings,
     _answer_row,
@@ -23,8 +25,14 @@ from scripts.bench_memory.run import (
     current_for,
     latest,
     read_jsonl,
+    spend_records,
     verdict_key,
 )
+
+
+KEYWORD_SEARCH_ARM = "a2"
+SEARCH_TOOL = "past_conversations_search"
+NOTES_ARMS = (*NOTEBOOK_ARMS, *E2E_ARMS)
 
 
 def _judged(rows: list[dict], key: str) -> list[dict]:
@@ -100,12 +108,22 @@ def _ingest_summary(settings: Settings, items: list[Item], arm: str) -> dict[str
         summary["failed_items"] += 1 if (directory / "failed.json").exists() else 0
         summary["sessions_ok"] += sum(1 for r in rows if r["status"] == "ok")
         summary["seconds"] += sum(r["seconds"] or 0 for r in rows)
-        summary["cost_usd"] += sum(r["cost"]["cost_usd"] for r in rows)
-        summary["notes"] += rows[-1]["notes_after"]
+        summary["cost_usd"] += sum(r["cost"]["cost_usd"] for r in rows) + _capture(directory).get("cost_usd", 0.0)
         if (directory / "notebook.json").exists():
             meta = json.loads((directory / "notebook.json").read_text())
+            summary["notes"] += meta["active_notes"]
             summary["shadowed_notes"] += meta["shadowed_notes"]
+        else:
+            summary["notes"] += rows[-1]["notes_after"]
+        for key, value in _capture(directory).items():
+            if key != "cost_usd" and isinstance(value, int | float):
+                summary[f"capture_{key}"] += value
     return {d: {k: round(v, 4) for k, v in s.items()} for d, s in by_dataset.items()}
+
+
+def _capture(directory: Path) -> dict[str, Any]:
+    path = directory / "capture.json"
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
 def persist_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> None:
@@ -135,14 +153,15 @@ def engine_models(settings: Settings, items: list[Item]) -> dict[str, int]:
     by_id = {item.item_id: item for item in items}
     rows = [
         r
-        for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl"))
+        for path in sorted(settings.run_dir.glob("b*/items/*/*/ingest.jsonl"))
         if path.parent.name in {_segment(item_id) for item_id in by_id}
         for r in read_jsonl(path)
     ]
     rows += [
         r
-        for r in latest(read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl"))
-        if r.get("item_id") in by_id and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
+        for arm in E2E_ARMS
+        for r in latest(read_jsonl(settings.run_dir / arm / "answers.jsonl"))
+        if r.get("item_id") in by_id and current_for(settings, arm, by_id[r["item_id"]], r)
     ]
     admin = agnes.Admin(settings.base_url, settings.admin_token) if settings.admin_token else None
     seen: Counter = Counter()
@@ -185,7 +204,8 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         "items": Counter(item.dataset for item in items),
         "arms": {},
         "ingest": {},
-        "e2e_cost_usd": None,
+        "e2e_cost_usd": {},
+        "e2e_searched": {},
     }
     for arm in ALL_ARMS:
         by_id = {item.item_id: item for item in items}
@@ -236,18 +256,81 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         summary = _ingest_summary(settings, items, arm)
         if summary:
             result["ingest"][arm] = summary
-    e2e = [r for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl") if r["item_id"] in item_ids]
-    if e2e:
-        result["e2e_cost_usd"] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
+    by_id = {item.item_id: item for item in items}
+    for arm in E2E_ARMS:
+        e2e = [r for r in read_jsonl(settings.run_dir / arm / "answers.jsonl") if r["item_id"] in item_ids]
+        if not e2e:
+            continue
+        result["e2e_cost_usd"][arm] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
+        observed = [
+            r for r in latest(e2e) if r.get("tools") is not None and current_for(settings, arm, by_id[r["item_id"]], r)
+        ]
+        result["e2e_searched"][arm] = {
+            "answers": len(observed),
+            "searched": sum(1 for r in observed if any(SEARCH_TOOL in str(t) for t in r["tools"])),
+        }
+    result["vs_keyword_search"] = vs_keyword_search(current_rows)
     result["harness_llm_cost"] = _harness_cost(settings, ledger)
     result["spend"] = measured_spend(settings, items)
     if settings.tier == "dev":
         result["vs_previous"] = _vs_previous(settings, current_rows)
+    result["cost_per_correct"] = _cost_per_correct(settings, items, result)
+    result["capture_bar"] = capture_bar(result)
     return result
 
 
+def _cost_per_correct(settings: Settings, items: list[Item], result: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for arm in NOTEBOOK_ARMS:
+        for dataset, entry in result["arms"].get(arm, {}).items():
+            headline = entry["headline"]
+            spent = (result["ingest"].get(arm) or {}).get(dataset, {}).get("cost_usd")
+            if headline["j"] is None or spent is None:
+                continue
+            correct = round(headline["j"] * headline["n"] / 100)
+            out.setdefault(arm, {})[dataset] = {
+                "ingest_usd": spent,
+                "correct": correct,
+                "usd_per_correct": round(spent / correct, 4) if correct else None,
+            }
+    return out
+
+
+PARTNER = "about the conversation partner"
+TIME = "temporal"
+
+
+def capture_bar(result: dict[str, Any]) -> dict[str, Any] | None:
+    arms = {arm: data.get("locomo") for arm, data in result["arms"].items()}
+    b2 = arms.get(CAPTURE_ARM)
+    if not b2:
+        return None
+    whole = (arms.get("a1") or {}).get("headline", {}).get("j")
+    instructed = (arms.get("b1i") or {}).get("headline", {}).get("j")
+    captured = b2["headline"]["j"]
+
+    def share(score: float | None) -> float | None:
+        return round(100 * score / whole, 1) if score is not None and whole else None
+
+    partner = (b2.get("by_subject") or {}).get(PARTNER, {}).get("j")
+    time = (b2.get("by_kind") or {}).get(TIME, {}).get("j")
+    checks = {
+        "share": {
+            "b2": share(captured),
+            "b1i": share(instructed),
+            "met": None if share(captured) is None or share(instructed) is None else share(captured) >= share(instructed),
+        },
+        "partner": {"b2": partner, "met": None if partner is None else partner > 0},
+        "time": {"b2": time, "met": None if time is None else time > 0},
+    }
+    verdicts = [check["met"] for check in checks.values()]
+    return checks | {"met": None if None in verdicts else all(verdicts)}
+
+
 def _expected(settings: Settings, arm: str, item: Item) -> list:
-    return _e2e_questions(settings, item) if arm == E2E_ARM else list(item.questions)
+    if E2E_ARMS.get(arm, arm) == CAPTURE_ARM and item.dataset not in CAPTURE_DATASETS:
+        return []
+    return _e2e_questions(settings, item) if arm in E2E_ARMS else list(item.questions)
 
 
 def _unjudged(settings: Settings, items: list[Item], arm: str, judged_ids: set[str]) -> list[dict]:
@@ -265,10 +348,13 @@ def measured_spend(settings: Settings, items: list[Item]) -> dict[str, float]:
     instance = 0.0
     for arm in NOTEBOOK_ARMS:
         for item in items:
-            instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(_item_dir(settings, arm, item) / "ingest.jsonl"))
+            for records in spend_records(_item_dir(settings, arm, item)):
+                instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(records / "ingest.jsonl"))
+                instance += _capture(records).get("cost_usd", 0.0)
     instance += sum(
         (r.get("cost") or {}).get("cost_usd", 0.0)
-        for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl")
+        for arm in E2E_ARMS
+        for r in read_jsonl(settings.run_dir / arm / "answers.jsonl")
         if r["item_id"] in item_ids
     )
     harness = sum(
@@ -299,6 +385,38 @@ def _vs_previous(settings: Settings, current_rows: dict[str, list[dict]]) -> dic
         if arm in NOTEBOOK_ARMS
     }
     return {"run": previous.name, "arms": dev.deltas(before, now)}
+
+
+def vs_keyword_search(current_rows: dict[str, list[dict]]) -> dict[str, Any]:
+    from scripts.bench_memory import dev
+
+    search = {
+        r["question_id"]: r
+        for r in _judged(current_rows.get(KEYWORD_SEARCH_ARM, []), "j")
+        if r["j"]["label"] != "ERROR" and not (r["dataset"] == "locomo" and r.get("abstention"))
+    }
+    result: dict[str, Any] = {}
+    for arm in NOTES_ARMS:
+        pairs: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        for row in _judged(current_rows.get(arm, []), "j"):
+            baseline = search.get(row["question_id"])
+            if baseline is None or row["j"]["label"] == "ERROR":
+                continue
+            pairs[row["dataset"]].append((int(baseline["j"]["correct"]), int(row["j"]["correct"])))
+        for dataset, dataset_pairs in sorted(pairs.items()):
+            n = len(dataset_pairs)
+            notes = 100 * sum(after for _before, after in dataset_pairs) / n
+            keyword = 100 * sum(before for before, _after in dataset_pairs) / n
+            interval = dev._paired_interval(dataset_pairs)
+            result.setdefault(arm, {})[dataset] = {
+                "n": n,
+                "notes": round(notes, 1),
+                "keyword_search": round(keyword, 1),
+                "delta": round(notes - keyword, 1),
+                "ci95": interval,
+                "beyond_chance": not (interval[0] <= 0 <= interval[1]),
+            }
+    return result
 
 
 def _cell(score: dict | None, key: str = "j") -> str:
@@ -401,8 +519,14 @@ def markdown(result: dict[str, Any]) -> str:
                     f"{int(s['sessions_ok'])} | {int(s['notes'])} | {int(s.get('shadowed_notes', 0))} | "
                     f"{round(s['seconds'])} | {s['cost_usd']:.2f} |"
                 )
-    if result.get("e2e_cost_usd") is not None:
-        lines += ["", f"End-to-end answers, instance-side: ${result['e2e_cost_usd']}."]
+    lines += _capture_lines(result)
+    for arm, spent in (result.get("e2e_cost_usd") or {}).items():
+        lines += ["", f"{ARM_NAMES[arm]}, instance-side: ${spent}."]
+        searched = (result.get("e2e_searched") or {}).get(arm)
+        if searched and searched["answers"]:
+            lines += [
+                f"{ARM_NAMES[arm]}, answers that searched past chats: {searched['searched']} of {searched['answers']}."
+            ]
     spend = result.get("spend") or {}
     if spend:
         lines += [
@@ -412,6 +536,27 @@ def markdown(result: dict[str, Any]) -> str:
                 f"(instance-side ${spend['instance_usd']:.2f}, harness-side ${spend['harness_usd']:.2f})."
             ),
         ]
+    against_search = result.get("vs_keyword_search")
+    if against_search:
+        lines += [
+            "",
+            f"## Notes against keyword search — {ARM_NAMES[KEYWORD_SEARCH_ARM]}",
+            "",
+            (
+                "Paired over the questions both setups answered, adversarial questions left out. A difference is "
+                "clearly bigger than chance only when its 95% paired bootstrap interval excludes zero."
+            ),
+            "",
+            "| Notes setup | Dataset | n | Notes | Keyword search | Difference (points) | 95% interval | Bigger than chance |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for arm, datasets in against_search.items():
+            for dataset, d in datasets.items():
+                lines.append(
+                    f"| {ARM_NAMES[arm]} | {dataset} | {d['n']} | {d['notes']} | {d['keyword_search']} | "
+                    f"{d['delta']:+.1f} | {d['ci95'][0]:+.1f} to {d['ci95'][1]:+.1f} | "
+                    f"{'yes' if d['beyond_chance'] else 'no'} |"
+                )
     comparison = result.get("vs_previous")
     if comparison and comparison["arms"]:
         lines += [
@@ -440,6 +585,59 @@ def markdown(result: dict[str, Any]) -> str:
         for purpose, row in sorted(result["harness_llm_cost"].items()):
             lines.append(f"| {purpose} | {int(row['calls'])} | {row['cost_usd']:.2f} |")
     return "\n".join(lines) + "\n"
+
+
+def _verdict(met: bool | None) -> str:
+    return "not measured" if met is None else ("met" if met else "not met")
+
+
+def _capture_lines(result: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    for dataset, s in (result["ingest"].get(CAPTURE_ARM) or {}).items():
+        lines += [
+            "",
+            (
+                f"{ARM_NAMES[CAPTURE_ARM]}, {dataset}: {int(s.get('capture_conversations', 0))} web conversations, "
+                f"{int(s.get('capture_turns', 0))} turns, {int(s.get('capture_jobs', 0))} session-analysis jobs. "
+                f"Notes captured and applied: {int(s.get('capture_captured_active', 0))}; captured and waiting for "
+                f"the person: {int(s.get('capture_captured_waiting', 0))}; saved by the agent itself: "
+                f"{int(s.get('capture_saved_by_agent', 0))}; not attributable to a conversation, so not backdated: "
+                f"{int(s.get('capture_notes_unattributed', 0))}; captured from other conversations, erased: "
+                f"{int(s.get('capture_notes_from_other_conversations_erased', 0))}."
+            ),
+        ]
+    per_correct = result.get("cost_per_correct") or {}
+    if per_correct:
+        lines += ["", "| Arm | Dataset | Ingest (USD) | Correct | USD per correct |", "|---|---|---|---|---|"]
+        for arm, datasets in per_correct.items():
+            for dataset, row in datasets.items():
+                lines.append(
+                    f"| {ARM_NAMES[arm]} | {dataset} | {row['ingest_usd']:.2f} | {row['correct']} | "
+                    f"{row['usd_per_correct'] if row['usd_per_correct'] is not None else '—'} |"
+                )
+    bar = result.get("capture_bar")
+    if bar:
+        share = bar["share"]
+        lines += [
+            "",
+            "## Automatic capture against its bar (LoCoMo, #4846 AC-4)",
+            "",
+            "| Check | B2 | Bar | Verdict |",
+            "|---|---|---|---|",
+            (
+                f"| Share of the whole-history (A1) headline kept | {share['b2'] if share['b2'] is not None else '—'}% | "
+                f"at least B1i's {share['b1i'] if share['b1i'] is not None else '—'}% | {_verdict(share['met'])} |"
+            ),
+            f"| {PARTNER.capitalize()} | {_or_dash(bar['partner']['b2'])} | above 0 | {_verdict(bar['partner']['met'])} |",
+            f"| Temporal questions | {_or_dash(bar['time']['b2'])} | above 0 | {_verdict(bar['time']['met'])} |",
+            "",
+            f"**Bar {_verdict(bar['met'])}.** A share needs A1, B1i and B2 in the same run.",
+        ]
+    return lines
+
+
+def _or_dash(value: float | None) -> str:
+    return "—" if value is None else str(value)
 
 
 def write(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> Path:

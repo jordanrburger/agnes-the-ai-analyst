@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { StateView } from './StateView'
+import { KeyHints, listKeyHints, StateView } from './StateView'
 
 const meta = {
   title: 'Patterns/StateView',
@@ -70,4 +70,51 @@ export const AsTableRow: Story = {
       </table>
     ),
   ],
+}
+
+export const PageNothingHere: Story = {
+  args: {
+    size: 'page',
+    title: 'Nothing needs you right now',
+    message:
+      'Questions from your agents, approvals and access requests land here when they need you.',
+  },
+}
+
+export const PageFirstRun: Story = {
+  args: {
+    size: 'page',
+    title: 'No MCP sources yet',
+    message: 'Connect your first server from the catalog, or add one by its URL.',
+    action: <Button>Connect an MCP server</Button>,
+  },
+}
+
+export const PageNothingSelected: Story = {
+  args: {
+    size: 'page',
+    title: '3 unread updates',
+    message: 'Pick one to read it here.',
+    hint: <KeyHints hints={listKeyHints} />,
+  },
+}
+
+export const PageNothingFound: Story = {
+  args: {
+    state: 'nothing_found',
+    size: 'page',
+    title: 'Nothing matches these filters',
+    message: 'Try a shorter search term, or take a filter off.',
+    action: <Button variant="secondary">Clear search and filters</Button>,
+  },
+}
+
+export const PageFailed: Story = {
+  args: {
+    state: 'failed',
+    size: 'page',
+    title: 'Could not load the Inbox',
+    message: 'The server returned 500.',
+    action: <Button variant="secondary">Try again</Button>,
+  },
 }

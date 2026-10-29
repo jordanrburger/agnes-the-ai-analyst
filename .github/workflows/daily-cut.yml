@@ -2,8 +2,6 @@ name: Release cut
 
 # The cut arithmetic lives in scripts/release_cut.py (pure functions, unit
 # tested in tests/test_release_cut.py); this workflow only wires it up.
-# `[Unreleased]` empty on a given day is not an error — the run is a no-op
-# and no PR is opened.
 #
 # This workflow deliberately does NOT arm auto-merge (see the comment after
 # `gh pr create` below). release-cut-approve.yml approves the PR against the
@@ -38,6 +36,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          fetch-depth: 0
+          fetch-tags: true
 
       # Two open cut PRs would fight over the same CHANGELOG rename, so one at
       # a time is right — but "skip while one is open" on its own has no way
@@ -54,6 +54,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release_cut.py --version "$VERSION" --dry-run --json > /dev/null
+
+      - name: Refuse while a release-branch cut is not merged back
+        run: |
+          set -euo pipefail
+          if ! unreconciled="$(scripts/ci/unreconciled_release_cuts.sh origin/main)"; then
+            echo "::error::$(tr '\n' ' ' <<< "$unreconciled")is released from a release branch but not merged back into main; merge its back-merge PR first, so no fragment ships twice"
+            exit 1
+          fi
 
       - name: Skip, or replace a stale one, if an open release-cut PR exists
         id: existing
@@ -111,6 +119,20 @@ jobs:
           python3 scripts/release_cut.py --version "$VERSION" --json | tee /tmp/plan.json
           echo "noop=$(jq -r .noop /tmp/plan.json)" >> "$GITHUB_OUTPUT"
           echo "version=$(jq -r .version /tmp/plan.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Fail a dispatch that opens no PR
+        if: steps.existing.outputs.count != '0' || steps.plan.outputs.noop == 'true'
+        env:
+          BLOCKED: ${{ steps.existing.outputs.count != '0' }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$BLOCKED" = "true" ]; then
+            echo "::error::an open release-cut PR blocks the cut of $VERSION; merge or close it, then dispatch again"
+          else
+            echo "::error::nothing to cut for $VERSION: no changelog.d fragment and no [Unreleased] bullet since the last cut"
+          fi
+          exit 1
 
       - name: Open the release-cut PR
         if: steps.existing.outputs.count == '0' && steps.plan.outputs.noop == 'false'

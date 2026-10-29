@@ -1,0 +1,69 @@
+import { useQuery } from '@tanstack/react-query'
+import { useMemo, type MouseEvent } from 'react'
+import type { ApiClient } from '../../../api/client'
+import { KindTile, ListRow, OutcomeView, StateView } from '../../../patterns'
+import { improvementApi } from '../../improvement/api'
+import { checkState } from '../../improvement/check-state'
+import { IMPROVEMENT_PATH, proposalPath } from '../../improvement/paths'
+import { proposalTitle } from '../../improvement/proposal-columns'
+import { reviewQueueSummary } from '../../improvement/proposalList'
+import type { NotificationItem } from '../api'
+import { PageLink } from '../PageLink'
+
+export interface ReviewQueuePanelProps {
+  api: ApiClient
+  item: NotificationItem
+  onOpenPage: (item: NotificationItem, href: string) => void
+  onMarkRead: (item: NotificationItem) => void
+}
+
+const SHOWN = 5
+
+export function ReviewQueuePanel({ api, item, onOpenPage, onMarkRead }: ReviewQueuePanelProps) {
+  const client = useMemo(() => improvementApi(api), [api])
+  const queue = useQuery({
+    queryKey: ['improvement', 'proposals', 'inbox-summary'],
+    queryFn: () => reviewQueueSummary(client, SHOWN),
+  })
+  if (queue.isPending) return <StateView state="loading" message="Loading the review queue" />
+  if (queue.isError)
+    return (
+      <StateView
+        state="failed"
+        message="The review queue could not be loaded. Open Review to see it."
+      />
+    )
+  const { total, rows } = queue.data
+  return (
+    <OutcomeView
+      mark={<KindTile kind="memory" size={44} />}
+      title={total === 1 ? '1 proposal waits for review' : `${total} proposals wait for review`}
+      description={total > rows.length ? `The ${rows.length} newest are below.` : undefined}
+      actions={
+        <PageLink
+          item={item}
+          href={IMPROVEMENT_PATH}
+          primary
+          onOpenPage={onOpenPage}
+          onMarkRead={onMarkRead}
+        >
+          Open Review
+        </PageLink>
+      }
+    >
+      {rows.map((row) => (
+        <ListRow
+          key={row.id}
+          href={proposalPath(row.id)}
+          title={proposalTitle(row)}
+          sub={checkState(row).label}
+          onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            onOpenPage(item, proposalPath(row.id))
+          }}
+        />
+      ))}
+    </OutcomeView>
+  )
+}

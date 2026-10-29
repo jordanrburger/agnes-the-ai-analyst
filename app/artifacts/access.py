@@ -192,11 +192,39 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     return level
 
 
+def admin_sees_every_artifact(user: Any) -> bool:
+    from app.auth.super_admin import admin_reaches_private_content
+
+    return _is_admin(user) and admin_reaches_private_content(user)
+
+
+def admin_level_withheld(user: Any) -> bool:
+    from app.auth.super_admin import admin_reaches_private_content
+
+    return _is_admin(user) and not admin_reaches_private_content(user)
+
+
+def _insufficient_level(user: Any, required: str) -> HTTPException:
+    if admin_level_withheld(user):
+        from app.auth.super_admin import super_admin_refusal
+
+        return super_admin_refusal(
+            "With super admin mode on, only a super admin has the admin level on someone else's artifact. "
+            "Ask its owner or a super admin.",
+            required=required,
+        )
+    return HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
+
+
 def _live_level(user: Any, artifact: dict) -> str | None:
     if isinstance(user, PRINCIPAL_TYPES):
         return _principal_level(user, artifact)
-    if _is_admin(user):
+    if admin_sees_every_artifact(user):
         return "admin"
+    return _person_level(user, artifact)
+
+
+def _person_level(user: Any, artifact: dict) -> str | None:
     uid = human_id(user)
     if artifact["owner_user_id"] == uid:
         return "owner"
@@ -337,7 +365,7 @@ def require_artifact_level(required: str):
         if pub is None or level is None:
             raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
         if not at_least(level, required):
-            raise HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
+            raise _insufficient_level(user, required)
         return user, pub, level
 
     _dep.__qualname__ = f"require_artifact_level.<locals>._dep[{required}]"

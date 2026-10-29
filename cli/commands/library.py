@@ -306,11 +306,21 @@ def library_show(
     if row.get("kind") == "data_app_table":
         for column in detail.get("columns") or []:
             typer.echo(f"  {column.get('name')}  {column.get('type')}")
+    if row.get("kind") == "data_package":
+        for table in detail.get("tables") or []:
+            name = table.get("display_name") or table.get("name") or table["id"]
+            label = name if name == table["id"] else f"{name}  {table['id']}"
+            state = table.get("sync_state")
+            typer.echo(f"  {label}  ({state})" if state else f"  {label}")
     if row.get("kind") == "mcp_source":
         for tool in detail.get("tools") or []:
             marker = "changes data" if tool.get("mutating") else "read-only"
             if not tool.get("allowed", True):
                 marker += ", not allowed for your groups"
+            elif tool.get("agents_refusal") == "mutating_not_allowed":
+                marker += ", writes not allowed for your groups: agents you create cannot call it"
+            elif not tool.get("agents_allowed", True):
+                marker += ", not granted to your groups: agents you create cannot call it"
             typer.echo(f"  {tool['name']}  ({marker})  {tool.get('description') or ''}".rstrip())
         connection = row.get("connection") or {}
         if connection.get("state") in ("sign_in_needed", "expired") and connection.get("connect_path"):

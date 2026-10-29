@@ -36,7 +36,11 @@ function Surface({
         </span>
         <h3 className="tw:m-0 tw:flex tw:items-center tw:gap-2 tw:text-lg tw:font-semibold">
           {title}
-          {badge ? <Badge color="blue">{badge}</Badge> : null}
+          {badge ? (
+            <Badge variant="pill" color="gray-inverse">
+              {badge}
+            </Badge>
+          ) : null}
         </h3>
       </div>
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{what}</p>
@@ -55,7 +59,7 @@ function Surface({
     return (
       <Card
         bordered
-        padding="large"
+        padding="small"
         className="tw:flex tw:min-w-0 tw:flex-col tw:gap-6 tw:ring-2 tw:ring-primary tw:md:flex-row"
       >
         {body}
@@ -64,7 +68,7 @@ function Surface({
     )
   }
   return (
-    <Card bordered padding="medium" className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
+    <Card bordered padding="small" className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
       {body}
       {extra}
     </Card>

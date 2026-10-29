@@ -437,6 +437,18 @@ def shutdown_otel(timeout_ms: int = 5000) -> None:
         logger.debug("otel: provider shutdown failed", exc_info=True)
 
 
+def session_content_withheld(session_id: str | None) -> bool:
+    if not session_id:
+        return False
+    try:
+        from src.source_access.session_audience import repository_touched
+
+        return repository_touched(session_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("otel: could not read whether a session read a Personal Knowledge Repository; withholding")
+        return True
+
+
 def capture_content_enabled(workload: str | None = None) -> bool:
     """Content leaves the instance only under a recorded policy
     (``observability.content_export`` — src/observability/content_policy.py:
@@ -588,6 +600,7 @@ def end_generation_span(
     prompt_text: str | None = None,
     completion_text: str | None = None,
     workload: str | None = None,
+    session_id: str | None = None,
 ) -> None:
     """Finish a generation span with the counts ``trace_generation`` collected.
 
@@ -614,7 +627,7 @@ def end_generation_span(
         _set_cost(span, cost_usd)
         if user_id:
             span.set_attribute("agnes.user_id", user_id)
-        if capture_content_enabled(workload):
+        if capture_content_enabled(workload) and not session_content_withheld(session_id):
             _add_generation_content_events(span, prompt_text, completion_text)
         if error_type:
             span.set_attribute("error.type", error_type)
@@ -733,6 +746,7 @@ def end_completion_span(
     summary: CompletionSummary | None = None,
     workload: str | None = None,
     upstream_error_type: str | None = None,
+    session_id: str | None = None,
 ) -> None:
     """Finish a completion span with whatever the forward produced. Never
     raises — the response has already been (or is being) delivered.
@@ -780,7 +794,7 @@ def end_completion_span(
             span.set_attribute("agnes.prompt_chars", described.prompt_chars)
         if described.completion_chars is not None:
             span.set_attribute("agnes.completion_chars", described.completion_chars)
-        if capture_content_enabled(workload):
+        if capture_content_enabled(workload) and not session_content_withheld(session_id):
             # Content goes on EVENTS (see the module docstring): the span's
             # attribute object stays small and parseable however long the
             # conversation is, and each side of the exchange is its own
@@ -1211,6 +1225,48 @@ def emit_feedback_span(
             pass
 
 
+def emit_finished_span(
+    name: str,
+    attributes: Mapping[str, Any],
+    *,
+    start_ns: int,
+    end_ns: int,
+    error: bool = False,
+    link: tuple[str, str] | None = None,
+) -> None:
+    """Record a span for work that already finished: backdated start and end,
+    a root span (never parented under whatever is current), an optional link
+    to a span in another trace, and an ERROR status without a description.
+    Raises on failure; the caller decides what that costs."""
+    if not _OTEL_API:
+        return
+    from opentelemetry.context import Context
+    from opentelemetry.trace import Link, SpanContext, TraceFlags
+
+    links = []
+    if link is not None:
+        links.append(
+            Link(
+                SpanContext(
+                    trace_id=int(link[0], 16),
+                    span_id=int(link[1], 16),
+                    is_remote=True,
+                    trace_flags=TraceFlags(TraceFlags.SAMPLED),
+                )
+            )
+        )
+    span = tracer().start_span(
+        name,
+        kind=SpanKind.INTERNAL,
+        attributes=_clean(attributes),
+        context=Context(),
+        start_time=start_ns,
+        links=links,
+    )
+    span.set_status(StatusCode.ERROR if error else StatusCode.OK)
+    span.end(end_time=end_ns)
+
+
 __all__ = [
     "COMPLETION_EVENT",
     "ENDPOINT_CONFIG_PATH",
@@ -1228,6 +1284,7 @@ __all__ = [
     "endpoint_refusal",
     "describe_completion",
     "emit_feedback_span",
+    "emit_finished_span",
     "end_completion_span",
     "end_generation_span",
     "end_tool_span",

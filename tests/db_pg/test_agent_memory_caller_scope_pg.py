@@ -63,9 +63,9 @@ def shared_agent(state_backend, seeded_app_both):
 
 
 def _notebook(session) -> str:
-    from app.api.kai import _agent_workspace_members
+    from app.chat.session_memory import note_files, select_session_memory
 
-    return _agent_workspace_members(session).get(".claude/rules/agent_memory.md", b"").decode("utf-8")
+    return note_files(select_session_memory(session)).get(".claude/rules/agent_memory.md", "")
 
 
 @pytest.mark.pg_only
@@ -121,6 +121,28 @@ def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared
         headers=_bearer(env["admin_token"]),
     )
     assert OWNER_NOTE not in _notebook(analyst_session)
+
+
+@pytest.mark.pg_only
+def test_a_note_from_a_private_source_is_never_shared_and_the_refusal_is_audited(shared_agent):
+    from src.repositories import audit_repo
+    from tests._notebook import add_note
+
+    env, agent_id, sessions = shared_agent["env"], shared_agent["agent_id"], shared_agent["sessions"]
+    pinned = str(uuid.uuid4())
+    add_note(agent_id, pinned, "Vendor X gets 8%.", status="active", written_by="admin1", private_source=True)
+
+    refused = env["client"].patch(
+        f"/api/v1/agents/{agent_id}/memories/{pinned}",
+        json={"action": "share"},
+        headers=_bearer(env["admin_token"]),
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "private_source_note"
+    assert "Vendor X" not in _notebook(sessions["analyst@test.com"])
+    rows, _ = audit_repo().query(action="agent.memory.share", limit=20)
+    assert [row["result"] for row in rows if row["resource"] == f"agent:{pinned}"] == ["denied:private_source_note"]
 
 
 @pytest.mark.pg_only

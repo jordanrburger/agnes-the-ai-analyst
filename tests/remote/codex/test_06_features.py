@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from tests.remote._admin import delete_action, feature_flags
+from tests.remote._artifacts import remove_artifact
 from tests.remote._client import brief, json_or_none
 from tests.remote._seed import CLEANUP_OK_STATUSES, GRANTED_COLLECTION, SeedError
 from tests.remote.codex._probe import hosted_tools, mcp_probe, probe_results, require_tools
@@ -206,9 +207,7 @@ def test_artifact_create_read_delete(onboarded, admin, analyst_a_session, seeder
         pytest.skip("artifacts need the Postgres app-state backend")
     assert not created.error and created.picked.get("id"), f"artifact_create must publish: {created.message}"
     artifact_id = str(created.picked["id"])
-    seeder.register_cleanup(
-        f"codex artifact ({artifact_id})", delete_action(analyst_a_session, f"{ARTIFACTS}/{artifact_id}/purge")
-    )
+    seeder.register_cleanup(f"codex artifact ({artifact_id})", remove_artifact(analyst_a_session, artifact_id))
     steps = [
         mcp_probe("agnes_server", "artifact_get", {"artifact_id": artifact_id}, needles=(title,)),
         mcp_probe("agnes_server", "artifact_read", {"artifact_id": artifact_id}, needles=(marker,)),

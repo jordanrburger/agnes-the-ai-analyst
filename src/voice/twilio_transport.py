@@ -6,6 +6,7 @@ import binascii
 import contextlib
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -51,6 +52,7 @@ class TwilioTransport:
         self._fallback = False
         self._closed = False
         self._lock = asyncio.Lock()
+        self.on_mark: Callable[[], None] | None = None
 
     async def receive_audio(self) -> bytes | None:
         while not self._closed:
@@ -99,6 +101,8 @@ class TwilioTransport:
                 self._cleared.discard(mark)
             else:
                 self._played.add(mark)
+                if self.on_mark is not None:
+                    self.on_mark()
             return None
         if event == "stop":
             self._stopped = True

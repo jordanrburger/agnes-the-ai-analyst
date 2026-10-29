@@ -18,7 +18,7 @@ API below, so the builder, the CLI and a script can never disagree. The code is
 | **Triggers** | List triggers (verifier, event filter, rate limit, last fired + status); create one (name, verifier, optional provider secret for GitHub/Linear, prompt template, event filter, rate limit); enable/disable, rotate the secret, delete, copy the fire URL, expand the last 20 deliveries. The signing secret appears **once**, after create or rotate, with a copy button — dismiss it once the sender has it. While `agents.inbound_triggers.enabled` is off the section says so (the page reads the switch server-side; no API reports it). | `/api/v1/agents/{slug}/triggers*` |
 | **Unattended approvals** | Every tool the agent can reach that would ask for approval, grouped by MCP source, each with a "run without asking" toggle, plus one toggle per source that approves all of its tools (`source:<id>`). Mutating tools are flagged: they still need an admin's `allow_mutating` grant. Approvals for tools the agent can no longer reach are kept (they are inert) until you clear them. Saved as one replace. | `GET/PUT /api/v1/agents/{id}/tool-approvals` |
 | **Credentials** | The agent's own credentials: kind, target, last update. Add one for an MCP source you can reach (the source must be in the agent's connection scope, and must use a bearer or basic credential) or a github.com token with its allowed repositories. Values are password fields and never shown again; **Replace** writes a new value (changing a git binding's repositories needs the token again, since the stored one is never read back), **Remove** falls back to your own credential. | `/api/v1/agents/{id}/credentials*` |
-| **Execution** | Sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile. | `GET/PUT /api/v1/agents/{id}/execution-profile` |
+| **Execution** | **Runtime** (where its unattended runs execute, see [Agent runtime](#agent-runtime-sandbox-or-tools); shown while the in-process LLM runtime is on), sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine and on the tools runtime; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile and sets the runtime back to `sandbox`. | `GET/PUT /api/v1/agents/{id}/execution-profile`, `PUT /api/v1/agents/{id}` (`runtime`) |
 | **Runs** | The last 20 runs, whatever started them: status, trigger kind, start, duration, cost, a "needs you" marker, a **Transcript** link (`/chat?session=<id>`) when the run reached a conversation, and **Details** with the prompt and any reported external outcome (e.g. the PR it opened was merged). Reading runs needs web-chat access, like running the agent. | `GET /api/v1/agents/{slug}/runs*` |
 
 Writes in these sections need an interactive login, exactly like the API:
@@ -27,6 +27,35 @@ accepts your own full-surface token is the settings update behind
 `agnes agent update` (see [CLI settings](#cli-settings)). On an instance still running the DuckDB
 app-state backend every section answers with one notice — it needs the
 Postgres backend — instead of an error.
+
+## Instruction history
+
+Every write of `agents.system_prompt` records an Instruction Revision in
+`agent_instruction_revisions` (Postgres only), in the same transaction as the
+write: `AgentsPgRepository.create` and `update` take a `revision=RevisionMeta(...)`
+naming the source (`manual`, `proposal`, `rollback`, `import`) and the actor, and
+`src/agent_instruction_history.py::record_revision_on` writes the row and an
+`agent.instructions.revise` audit entry (ids, source and length, never the text).
+Every writer goes through it: agent create and `PUT /api/v1/agents/{id}` (the
+builder, the CLI, the builder conversation, duplicate), the template preview,
+Personal agent provisioning and its built-in-rules refresh, and the seeded
+memory-improvement profile. A write that leaves the text unchanged records
+nothing. An agent with no revision yet, or whose latest revision no longer
+matches its text, gets its current text recorded as `import` before the change.
+The DuckDB twin accepts `revision` and ignores it. `agents.system_prompt` stays
+the live copy, so `build_profile` is unchanged and a restore reaches a
+conversation at its next spawn.
+
+The routes, the CLI (`agnes agent revisions list|show|restore`) and the builder's
+**Instruction history** section (`app/web/static/js/agents_instruction_history.js`,
+owner only) are behind the `agent_instruction_history` rollout switch; the
+revisions are recorded whether it is on or off. A restore uses the same
+who-can rules as `PUT /api/v1/agents/{id}`, refuses a git-bound agent with
+`409 source_owned` and an artifact-following one with
+`409 instructions_follow_artifact` (its rollback is an artifact version) and, on a shared agent, refuses to restore to or away from a
+`proposal` revision (`409 restore_needs_review`) until the two-key review lands.
+API: [`docs/api-reference.md`](api-reference.md), design:
+[`2026-10-22-prompts-as-a-loop-target-design.md`](superpowers/specs/2026-10-22-prompts-as-a-loop-target-design.md) §6.
 
 ## Action policy and action mode
 
@@ -69,8 +98,86 @@ connection (the person who started the session), never the agent's or its
 owner's. A connection that does not sign in per person is refused, and a
 reader who has not connected it (or whose connection expired and cannot be
 renewed) gets the usual connect or reconnect message instead of a fallback.
-Nothing starts an action session yet; the entry point is
+Nothing starts an action session any more: report actions open an ordinary
+pre-filled chat, and every dispatch guard in action mode refuses (and retires
+its run) with `execution_retired`. The entry point remains
 `ChatManager.create_action_session`.
+
+## Agent runtime: sandbox or tools
+
+An agent's **runtime** (`agents.runtime`, Postgres only) says where its
+unattended runs execute: `sandbox` (the default) starts a chat sandbox per
+run, `tools` runs the turn inside the Agnes process on the in-process LLM
+runtime ([`llm-routing.md`](llm-routing.md#in-process-llm-runtime)), with no
+sandbox. Set it with `runtime` on `POST`/`PUT /api/v1/agents*`,
+`agnes agent create|update --runtime`, or **Runtime** in the builder's
+Execution section; every agent row also reports `effective_runtime`, what its
+runs use right now. `tools` is refused with `409 tools_runtime_unavailable`
+while the `inprocess_llm_runtime` switch or `chat.foundation_mcp_enabled` is
+off (`501 requires_postgres_backend` on the DuckDB app-state backend), and an
+agent already set to `tools` runs in a sandbox while either is off. Turning
+either off also stops a tools run in progress at its next tool call or model
+request.
+
+Which runs use it: the agent API (`POST /api/v1/agents/{slug}/responses`, both
+the synchronous call and a background or degraded job), schedules and triggers
+(as `agent_response` jobs, or `agent_run` jobs with `agent_job_durable_runs`
+on), and a delegation to the agent. Chat, Slack, the multi-turn session API
+(AG-UI streaming) and a run with a spending mandate keep the sandbox.
+
+A tools run (`app/chat/tool_runtime.py`, `app/chat/tool_runtime_turn.py`):
+
+- **Tools and authority.** Its only tools are the Agnes MCP tools the agent
+  reaches on the HTTP foundation surface (`/api/mcp/http/`, over
+  `AGNES_MCP_INTERNAL_URL`), called with the credential the native sandbox's
+  foundation server gets for the same session. The server therefore resolves
+  the live `AgentPrincipal` on every call, applies the action policy
+  (`app/api/mcp_policy.py`) and the passthrough gates, closes the admin tools
+  and writes the `mcp.tool_call` audit, exactly as for a sandboxed run. A
+  secret argument (a link password) is blanked in the transcript, as in a
+  chat. There is no shell, file system, web search, skill or plugin. When the
+  agent reaches more than a couple dozen tools, all but the core data tools
+  load on demand through tool search, which keeps the prompt small.
+- **Approvals.** A tool whose `readOnlyHint` is not true asks the agent's
+  unattended approvals (the kai engine's naming, `agnes:<tool>`,
+  `tool:<id>`, `source:<id>`); one nobody approved is refused to the model,
+  audited as `chat.approval_decision` `unattended`, and closes the run
+  `needs_attention`, as in a sandbox. The artifact writes a chat lets through
+  without a card (a new private artifact, an edit of your own) need an approval
+  here too, as they do in a sandboxed agent API run.
+- **Limits.** The prompt passes the sender's chat limits first, as a sandboxed
+  run's message does: the message length, the daily spend cap and the hourly
+  message rate. `chat.concurrency_per_user` counts the sender's running
+  conversations, sandboxed ones included, together with the tools runs in
+  progress in this process, and a run over it is refused with the sandbox's
+  `concurrency_cap`; a sandboxed conversation counts the tools runs of its own
+  process, not those of another one. Where the process hosts the chat manager,
+  both check under its per-user cap lock, so a chat and a tools run started at
+  the same moment cannot both take the last slot. Every model call adds to the sender's
+  daily spend. Then the execution profile's max turns (else the tool-call
+  budget plus one), tool timeout and run budget,
+  `chat.tool_calls_per_turn_budget`, and a deadline of the tool timeout × the
+  tool-call budget. Before every model request a guard checks cancel and pause,
+  the deadline, the turn count, the monthly token budget (`budget_exhausted`)
+  and the run budget (`run_budget_exhausted`); cancel is also checked before
+  every tool call. A run that reaches its turn limit answers with the text it
+  wrote and ends `max_turns`, as a sandboxed run does; one stopped at the
+  deadline records `turn_timeout`, which fails a scheduled or triggered run.
+  Runs execute on a dedicated thread pool, never on the API's event loop
+  executor.
+- **Records.** Every model call lands in `llm_calls` (workload `agent_api`)
+  and `llm_usage`, so usage, cost and both budgets read it as before. The
+  prompt and the answer (with its tool calls as `parts`) are the run session's
+  chat messages, so the Transcript link opens it; the prompt is audited
+  (`chat.user_message`) and counted as a sent message, as in a chat. The
+  run's end facts carry engine `agnes-tools`, so its end reason reads normally.
+- **Prompt.** The persona, tone and the platform rails, with a rail of its own
+  in place of the CLI and file-delivery rails, plus the session's memory (the
+  same organisation rules, personal and agent notes a sandbox gets as files).
+- **Model.** The agent's pinned model, else `chat.llm.model`, else
+  `claude-sonnet-5-5`, served with the chat credentials (API key, workload
+  identity or Vertex). Claude models only, as in a sandbox: a run of an agent
+  pinned to another model ends with `model_unavailable`.
 
 ## CLI settings
 
@@ -82,6 +189,56 @@ still require an interactive session. `agnes agent create` can derive the slug
 and start from `--template`; `agnes agent show` includes the prompt and warns
 when a template repo owns it. See the [API contract](api-reference.md#apiv1agents--agent-management-owner-scoped-crud-scope-agent-pats)
 for the options and status validation.
+
+## Agent profiles: authority model
+
+An agent profile is a named, scoped agent layered over its owner's own stack. It is
+managed at `/api/v1/agents*` (create, update, scope, PAT issuance), with `agnes agent …` and
+the `/agents` builder as clients, and run one-shot with
+`POST /api/v1/agents/{slug}/responses`. Design:
+[`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
+
+- **Authority is enforced per request, not computed once.** A `'selected'`-scoped agent's
+  effective authority is its owner's current grants intersected with the agent's scope, and
+  with the caller's own grants when someone other than the owner runs a shared agent,
+  resolved live on every brokered request through a restricted `AgentPrincipal`
+  (`app/auth/session_principal.py`). The agent, and any PAT issued for it, never reaches
+  beyond its scope and never inherits its owner's Admin short-circuit. The one exception is
+  an item a different admin granted to the agent directly, which is the agent's own
+  authority.
+- **Artifacts follow the owner's reach (switch `agent_artifact_reach`).** With the switch on,
+  the artifact axis of an agent's authority is every non-trashed artifact its owner can reach
+  as a person (owned, shared through the artifact's own sharing, visible to everyone on the
+  instance) plus the owner's artifact grants, never an Admin short-circuit. It is intersected
+  with a different caller's reach, and gives `read` (which allows a comment while comments are
+  open; a comment by a shared agent is posted under the person running it); the agent never
+  edits or publishes a version of an artifact it did not publish itself. Channel intersections
+  carry only tables and collections, so in Slack or team channels an agent still reaches no
+  artifacts. Viewer-specific live data inside an artifact stays unavailable to agents (shared
+  snapshots are readable). An agent whose every mode is `all` already runs with its owner's own
+  sign-in, unchanged. Off: only what the agent published and what an artifact grant names.
+- **The broker enforces model and budget.** The secret broker holds each agent to its
+  pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
+  exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
+  The kai engine provider runs the same check before it sends a turn, so a run of an agent
+  past its budget fails at once with error code `budget_exhausted` (end reason
+  `budget_exhausted`) instead of waiting out the engine's retries.
+- **Private memory.** Each agent keeps a memory notebook, written according to
+  `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
+  spawn, filtered to the run's reader: a non-owner caller gets only the notes their own
+  runs wrote and the ones the owner shared (`written_by_user_id` / `shared_at`, Postgres
+  only). Owners inspect, approve, archive and delete entries through
+  `/api/v1/agents/{id}/memories` or `agnes agent memory …`; the `/agents` builder page has
+  no memory panel yet.
+- **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.
+  It is a plain `/api/v1` caller with no privileged backchannel.
+- **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
+  another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
+  `POST /api/v1/agents/{slug}/delegate`, and `ChatManager.handle_delegation` spawns the
+  delegate as a fresh child session under the original caller's identity, never either
+  agent owner's. Row-level access policies therefore bind to the caller, so a delegation
+  cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
+  limited to one per turn.
 
 ## Inbound triggers
 

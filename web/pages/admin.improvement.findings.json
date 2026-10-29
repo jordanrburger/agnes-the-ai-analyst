@@ -1,0 +1,20 @@
+{
+  "path": "/admin/improvement/findings",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Topic Findings",
+    "chrome": "admin",
+    "guard": "topic_findings",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page behind corporate_memory_v2.enabled and session_analysis.findings.enabled: the findings live in a Postgres-only table, so on this DuckDB-backed gate server the guard redirects home. Covered by its route test under web/src/routes/admin/improvement/."
+  }
+}

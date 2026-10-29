@@ -43,6 +43,12 @@ def test_runner_rate_follows_the_labels():
         "labels": ["macos-14"],
     }
     assert job_cost(job).dollars == 11 * 0.062
+    arc = job_cost({**job, "labels": ["agnes-ci-4gb-1cpu"], "runner_group_name": "Default"})
+    assert (arc.dollars, arc.minutes, arc.self_hosted) == (0.0, 11, True)
+    queued = job_cost({**job, "labels": ["agnes-ci-4gb-1cpu"]})
+    assert queued.self_hosted and queued.dollars == 0.0
+    hosted = job_cost({**job, "labels": ["ubuntu-latest"], "runner_group_name": "GitHub Actions"})
+    assert (hosted.dollars, hosted.self_hosted) == (11 * 0.006, False)
 
 
 def test_run_rate_scales_the_window_to_thirty_days():

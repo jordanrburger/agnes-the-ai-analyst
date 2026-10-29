@@ -12,7 +12,7 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name)
     if (statSync(full).isDirectory()) return sourceFiles(full)
-    return /\.tsx$/.test(name) && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
+    return name.endsWith('.tsx') && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
   })
 }
 

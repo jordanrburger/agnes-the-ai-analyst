@@ -1,0 +1,177 @@
+import { Button, Label, TextInput } from '@keboola/design'
+import { useMutation } from '@tanstack/react-query'
+import { useState } from 'react'
+import {
+  CodeBlock,
+  Note,
+  ResultTable,
+  SidePanelSection,
+  StateView,
+  type ResultCell,
+} from '../../patterns'
+import type { PolicyClient } from './policyApi'
+import { personaOf, previewTable } from './policyModel'
+import { errorText } from './register'
+import { plural } from './model'
+
+function count(n: number | null | undefined): string {
+  return typeof n === 'number' ? n.toLocaleString('en-US') : '—'
+}
+
+export function PolicyPreview({
+  tableId,
+  client,
+  sql,
+  source,
+}: {
+  tableId: string
+  client: PolicyClient
+  sql: string | null
+  source: string
+}) {
+  const [email, setEmail] = useState('')
+  const [groups, setGroups] = useState('')
+  const [missing, setMissing] = useState(false)
+  const single = useMutation({
+    mutationFn: (persona: NonNullable<ReturnType<typeof personaOf>>) =>
+      client.preview(tableId, sql, persona),
+    meta: { errorShownInline: true },
+  })
+  const all = useMutation({
+    mutationFn: () => client.previewGroups(tableId, sql),
+    meta: { errorShownInline: true },
+  })
+  const run = () => {
+    const persona = personaOf(email, groups)
+    setMissing(!persona)
+    if (persona) single.mutate(persona)
+  }
+  const table = single.data && !single.data.mapping_warning ? previewTable(single.data) : null
+  const hidden = single.data?.columns.filter((c) => c.hidden).map((c) => c.name) ?? []
+  const groupRows = all.data?.groups ?? []
+  const seesAll = groupRows.filter(
+    (g) => (all.data?.rows_total ?? 0) > 0 && g.rows_visible === all.data?.rows_total,
+  )
+  return (
+    <>
+      <Note tone="neutral">{source}</Note>
+      <SidePanelSection
+        title="Preview as one person"
+        description="Runs the policy as a real user, or as an ad-hoc set of groups, without saving anything."
+      >
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          <div className="tw:flex tw:flex-col tw:gap-1">
+            <Label htmlFor="policy-preview-email">User email</Label>
+            <TextInput
+              id="policy-preview-email"
+              value={email}
+              onValueChange={setEmail}
+              placeholder="name@example.com"
+            />
+          </div>
+          <div className="tw:flex tw:flex-col tw:gap-1">
+            <Label htmlFor="policy-preview-groups">Or groups, comma-separated</Label>
+            <TextInput
+              id="policy-preview-groups"
+              value={groups}
+              onValueChange={setGroups}
+              placeholder="Finance, Sales Ops"
+            />
+          </div>
+          <div>
+            <Button type="button" onClick={run} isLoading={single.isPending}>
+              Preview
+            </Button>
+          </div>
+          {missing ? (
+            <Note tone="warn">Enter a user email or a list of groups to preview as.</Note>
+          ) : null}
+          {single.isError ? (
+            <Note tone="danger">
+              {`The preview failed: ${errorText(single.error)} Fix the SQL on the Policy tab and try again.`}
+            </Note>
+          ) : null}
+          {single.data?.mapping_warning ? (
+            <Note tone="warn">{single.data.mapping_warning}</Note>
+          ) : null}
+          {table ? (
+            <>
+              <ResultTable
+                label="Rows this persona sees"
+                caption={[
+                  `${count(single.data?.rows_visible)} of ${count(single.data?.rows_total)} rows visible`,
+                  table.dropped > 0
+                    ? `${plural(table.dropped, 'sample row', 'sample rows')} hidden from them`
+                    : null,
+                  hidden.length > 0 ? `Hidden columns: ${hidden.join(', ')}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                columns={table.columns}
+                rows={table.rows as ResultCell[][]}
+                changed={(row, column) => table.changed.has(`${row}:${column}`)}
+                changedLabel="changed by the policy"
+                empty="This persona sees no rows."
+              />
+              {!table.comparable ? (
+                <Note tone="neutral">
+                  These are the rows this persona sees. A before and after comparison isn't
+                  available for this policy, because its sample and the raw sample may cover
+                  different rows.
+                </Note>
+              ) : null}
+              {single.data?.transpiled ? (
+                <CodeBlock
+                  label={`Transpiled for ${single.data.transpiled.dialect}`}
+                  code={single.data.transpiled.relation_sql}
+                />
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </SidePanelSection>
+      <SidePanelSection
+        title="Preview every group"
+        description="Runs the policy once per group, to catch a group that unexpectedly sees everything."
+        end={
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => all.mutate()}
+            isLoading={all.isPending}
+          >
+            Preview every group
+          </Button>
+        }
+      >
+        {all.isPending ? (
+          <StateView state="loading" message="Running the preview for every group…" />
+        ) : null}
+        {all.isError ? (
+          <Note tone="danger">
+            {`The preview failed: ${errorText(all.error)} Fix the SQL on the Policy tab and try again.`}
+          </Note>
+        ) : null}
+        {all.data?.mapping_warning ? <Note tone="warn">{all.data.mapping_warning}</Note> : null}
+        {seesAll.length > 0 ? (
+          <Note tone="warn">
+            {`${seesAll.map((g) => g.group).join(', ')} ${seesAll.length === 1 ? 'sees' : 'see'} every row. Check the policy has an ELSE branch if that isn't intended.`}
+          </Note>
+        ) : null}
+        {all.data && !all.data.mapping_warning ? (
+          <ResultTable
+            label="Rows each group sees"
+            columns={['Group', 'Rows visible']}
+            rows={groupRows.map((g) => [
+              g.group,
+              g.error ?? `${count(g.rows_visible)} of ${count(all.data?.rows_total)}`,
+            ])}
+            changed={(row) => seesAll.includes(groupRows[row]!)}
+            changedLabel="sees every row"
+            empty="There are no groups to preview."
+          />
+        ) : null}
+      </SidePanelSection>
+    </>
+  )
+}

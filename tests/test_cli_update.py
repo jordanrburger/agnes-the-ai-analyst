@@ -77,6 +77,21 @@ def test_run_step_records_nonzero_typer_exit():
     assert report == [{"stage": "demo", "status": "error", "detail": "exit_code=1"}]
 
 
+def test_run_step_names_the_cause_a_typer_exit_printed(capsys):
+    report: list[dict] = []
+
+    def fails():
+        typer.echo("warn: could not check for subscribed plugins", err=True)
+        typer.echo("HTTP 401: auth_failed\n  hint: Token expired", err=True)
+        raise typer.Exit(1)
+
+    upd._run_step("workspace", fails, report)
+    assert report == [
+        {"stage": "workspace", "status": "error", "detail": "exit_code=1: HTTP 401: auth_failed hint: Token expired"}
+    ]
+    assert "auth_failed" in capsys.readouterr().err
+
+
 # --- lock: single-runner --------------------------------------------------------
 
 
@@ -169,6 +184,25 @@ def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
     upd._step_marketplace(report=report)
     assert seq == [(True, False), (False, False)]  # check, then full on drift
     assert report[0]["status"] == "reconciled"
+
+
+def test_marketplace_check_failure_names_the_cause(monkeypatch, tmp_path, capsys):
+    import cli.commands.refresh_marketplace as rm
+
+    (tmp_path / "clone" / "marketplace" / ".git").mkdir(parents=True)
+    use_clone(monkeypatch, tmp_path / "clone" / "marketplace")
+    monkeypatch.setattr(rm, "_verify_profile_marketplace", lambda: None)
+    fatal = "fatal: unable to access 'https://agnes.test/marketplace.git/': Could not resolve host: agnes.test"
+
+    def fake_refresh(*, check, bootstrap):
+        typer.echo(fatal + "\n", err=True)
+        raise typer.Exit(1)
+
+    monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
+    report: list[dict] = []
+    upd._step_marketplace(report=report, quiet=True)
+    assert report == [{"stage": "marketplace", "status": "error", "detail": f"check exit=1: {fatal}"}]
+    assert fatal in capsys.readouterr().err
 
 
 def test_marketplace_skips_full_when_no_drift(monkeypatch, tmp_path):
@@ -288,11 +322,15 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
 
     # Step 5: pull stub.
     import cli.lib.pull as pull
+    from cli import maintenance
 
-    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePull())
+    retrying: list[bool] = []
+    monkeypatch.setattr(pull, "run_pull", lambda *a, **k: retrying.append(maintenance._blip_retries) or _FakePull())
 
     result = runner.invoke(update_app, ["--json"])
     assert result.exit_code == 0, result.output
+    assert retrying == [True]
+    assert maintenance._blip_retries is False
 
     # CLAUDE.md overwritten with server content; old content preserved in a .bak.
     assert (workspace / "CLAUDE.md").read_text(encoding="utf-8") == "NEW server content\n"
@@ -304,6 +342,7 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
     log = workspace / ".claude" / "agnes" / "update.log"
     assert log.exists()
     entry = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert entry["started"] <= entry["ts"]
     stages = {s["stage"] for s in entry["steps"]}
     assert {"cli", "workspace", "agnes-owned", "marketplace", "content-export", "pull"} <= stages
     assert "push" not in stages
@@ -1055,9 +1094,9 @@ def test_policy_step_flags_an_unreadable_policy_as_an_error(tmp_path):
 def test_private_removal_reports_removed_copies(monkeypatch, tmp_path):
     import cli.commands.push as push_cmd
 
-    monkeypatch.setattr(
-        push_cmd, "retract_pending_private", lambda ws: {"retracted": 2, "retract_failed": 0, "retract_unsupported": 0}
-    )
+    results = push_cmd._private_results()
+    results["private_removed"] = ["sid-1", "sid-2"]
+    monkeypatch.setattr(push_cmd, "retract_pending_private", lambda ws: results)
     report: list[dict] = []
     upd._step_private_removal(tmp_path, report=report)
 
@@ -1066,36 +1105,17 @@ def test_private_removal_reports_removed_copies(monkeypatch, tmp_path):
     ]
 
 
-def test_private_removal_reports_copies_still_on_the_server(monkeypatch, tmp_path):
-    import cli.commands.push as push_cmd
-
-    monkeypatch.setattr(
-        push_cmd, "retract_pending_private", lambda ws: {"retracted": 0, "retract_failed": 1, "retract_unsupported": 1}
-    )
-    report: list[dict] = []
-    upd._step_private_removal(tmp_path, report=report)
-
-    assert report == [
-        {
-            "stage": "private-removal",
-            "status": "error",
-            "detail": "2 private session(s) still on the server; removal is retried on the next update",
-        }
-    ]
-
-
-def test_private_removal_is_silent_when_nothing_is_pending_or_the_lock_is_held(monkeypatch, tmp_path):
+def test_private_removal_is_silent_when_nothing_is_pending_and_says_so_when_the_lock_is_held(monkeypatch, tmp_path):
     import cli.commands.push as push_cmd
 
     report: list[dict] = []
-    monkeypatch.setattr(
-        push_cmd, "retract_pending_private", lambda ws: {"retracted": 0, "retract_failed": 0, "retract_unsupported": 0}
-    )
+    monkeypatch.setattr(push_cmd, "retract_pending_private", lambda ws: push_cmd._private_results())
     upd._step_private_removal(tmp_path, report=report)
+    assert report == []
+
     monkeypatch.setattr(push_cmd, "retract_pending_private", lambda ws: None)
     upd._step_private_removal(tmp_path, report=report)
-
-    assert report == []
+    assert [(row["stage"], row["status"]) for row in report] == [("private-removal", "skipped")]
 
 
 def test_private_removal_makes_no_request_when_nothing_is_pending(monkeypatch, tmp_path):

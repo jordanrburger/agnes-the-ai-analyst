@@ -17,14 +17,19 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
-from src.marketplace_filter import granted_store_entity_keys, required_plugin_keys, resolve_allowed_plugins
+from src.marketplace_filter import (
+    granted_store_entity_keys,
+    required_plugin_keys,
+    resolve_allowed_plugins,
+    undelivered_subscriptions,
+)
 from src.repositories import (
     audit_repo,
     user_curated_subscriptions_repo,
@@ -76,9 +81,16 @@ class StoreInstallEntry(BaseModel):
     visibility_status: Optional[str] = None
 
 
+class UndeliveredPlugin(BaseModel):
+    marketplace_id: str
+    plugin_name: str
+    reason: Literal["no_grant", "unavailable"]
+
+
 class MyStackResponse(BaseModel):
     curated: List[CuratedPlugin]
     store: List[StoreInstallEntry]
+    undelivered: List[UndeliveredPlugin] = []
 
 
 class ToggleRequest(BaseModel):
@@ -190,7 +202,9 @@ async def get_my_stack(
             )
         )
 
-    return MyStackResponse(curated=curated, store=store_items)
+    served = {(p["marketplace_id"], p["original_name"]) for p in granted}
+    undelivered = [UndeliveredPlugin(**row) for row in undelivered_subscriptions(conn, user["id"], served, subs)]
+    return MyStackResponse(curated=curated, store=store_items, undelivered=undelivered)
 
 
 @router.put(

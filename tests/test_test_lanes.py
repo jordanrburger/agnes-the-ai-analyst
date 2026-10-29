@@ -33,8 +33,13 @@ from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
     MERGE_MAGNETS,
     REPO_WIDE_GATES,
+    SELECTION_RULES,
     SMOKE_TESTS,
+    guards_selects,
+    guards_tests,
+    impacted_rules,
     is_test_path,
+    rule_tests,
     search_tokens,
     select_for_paths,
 )
@@ -53,6 +58,8 @@ FAST_LANE_RECORDED_BUDGET_SECONDS = 400.0
 FAST_LANE_MIN_SHARE = 0.30
 
 SMOKE_LANE_RECORDED_BUDGET_SECONDS = 400.0
+
+GUARDS_LANE_RECORDED_BUDGET_SECONDS = 300.0
 
 
 class TestFastLanePartition:
@@ -220,6 +227,27 @@ class TestSmokeLane:
         assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_smoke.py", config) is None
 
 
+class TestGuardsLane:
+    def test_every_entry_names_a_test_that_exists(self):
+        entries = (REPO_ROOT / "scripts" / "dev" / "guards_lane.txt").read_text(encoding="utf-8").split()
+        missing = [entry for entry in entries if not (REPO_ROOT / entry.split("::", 1)[0]).is_file()]
+        assert not missing
+        assert guards_tests(REPO_ROOT) == entries
+
+    def test_the_guards_lane_fits_its_recorded_budget(self):
+        entries = guards_tests(REPO_ROOT)
+        durations = load_recorded_durations(REPO_ROOT / ".test_durations")
+        cost = sum(seconds for nodeid, seconds in durations.items() if guards_selects(entries, nodeid))
+        assert cost < GUARDS_LANE_RECORDED_BUDGET_SECONDS
+
+    def test_a_node_id_entry_selects_only_its_own_tests(self):
+        entries = ["tests/test_a.py", "tests/test_b.py::TestKept"]
+        assert guards_selects(entries, "tests/test_a.py::test_x[1]")
+        assert guards_selects(entries, "tests/test_b.py::TestKept::test_y")
+        assert not guards_selects(entries, "tests/test_b.py::TestKeptNot::test_y")
+        assert not guards_selects(entries, "tests/test_b.py::TestOther::test_y")
+
+
 class TestImpactedSelection:
     def test_a_changed_test_file_selects_itself(self):
         paths, _ = select_for_paths(REPO_ROOT, ["tests/test_test_lanes.py"])
@@ -245,6 +273,25 @@ class TestImpactedSelection:
     def test_a_source_module_finds_the_tests_that_name_it(self):
         paths, _ = select_for_paths(REPO_ROOT, ["scripts/dev/impacted_tests.py"])
         assert "tests/test_test_lanes.py" in paths
+
+    def test_a_change_to_a_desktop_cli_producer_selects_the_desktop_contract_test(self):
+        for producer in ("cli/commands/notifications.py", "app/api/chat_channels.py"):
+            paths, reason = select_for_paths(REPO_ROOT, [producer])
+            assert "tests/db_pg/test_desktop_cli_goldens.py" in paths, reason
+
+    def test_only_rules_marked_impacted_select_and_a_repo_without_rules_selects_none(self, tmp_path):
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_contract.py").write_text("")
+        (tmp_path / "tests" / "test_surface.py").write_text("")
+        assert impacted_rules(tmp_path) == []
+        rules = [
+            {"name": "contract", "impacted": True, "paths": ["cli/commands/*.py"], "tests": ["tests/test_contract.py"]},
+            {"name": "surface", "paths": ["cli/commands/*.py"], "tests": ["tests/test_surface.py"]},
+        ]
+        (tmp_path / SELECTION_RULES).parent.mkdir(parents=True)
+        (tmp_path / SELECTION_RULES).write_text(json.dumps({"rules": rules}))
+        assert rule_tests(tmp_path, "cli/commands/a.py", impacted_rules(tmp_path)) == {"tests/test_contract.py"}
+        assert rule_tests(tmp_path, "src/a.py", impacted_rules(tmp_path)) == set()
 
     def test_tokens_cover_both_the_dotted_module_and_the_file_path(self):
         tokens = search_tokens("src/remote_engines.py")
@@ -388,6 +435,7 @@ class TestBroadLocalRunIsRefused:
         "lane,args,impacted,options",
         [
             pytest.param("smoke", ["tests/", "connectors/"], None, {}, id="smoke-lane"),
+            pytest.param("guards", ["tests/", "connectors/"], None, {}, id="guards-lane"),
             pytest.param(
                 "impacted", ["tests/", "connectors/"], (["tests/test_x.py"], "1 file"), {}, id="impacted-that-targets"
             ),

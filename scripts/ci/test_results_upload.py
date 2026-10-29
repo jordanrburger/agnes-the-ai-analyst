@@ -188,6 +188,7 @@ class Storage:
         data: bytes | None = None,
         headers: dict[str, str] | None = None,
         retries: int | None = None,
+        method: str | None = None,
     ) -> dict:
         allowed = self.retries if retries is None else retries
         for attempt in range(allowed + 1):
@@ -195,7 +196,7 @@ class Storage:
             if remaining <= 0:
                 raise UploadError(f"{label}: out of time")
             req = urllib.request.Request(
-                url, data=data, headers=headers or {}, method="POST" if data is not None else "GET"
+                url, data=data, headers=headers or {}, method=method or ("POST" if data is not None else "GET")
             )
             try:
                 with urllib.request.urlopen(req, timeout=min(60, remaining)) as response:
@@ -244,18 +245,22 @@ class Storage:
         if permission not in ("write", "manage") and not verified.get("canManageBuckets"):
             raise UploadError(f"the token has no write permission on bucket {bucket}")
 
-    def upload_file(self, payload: bytes) -> str:
+    def upload_file(
+        self,
+        payload: bytes,
+        name: str = "ci_test_results.csv.gz",
+        tags: tuple[str, ...] = (FILE_TAG,),
+        permanent: bool = False,
+        content_type: str = "application/gzip",
+    ) -> str:
+        fields = [("name", name), ("sizeBytes", str(len(payload))), ("federationToken", "1")]
+        fields += [("tags[]", tag) for tag in tags]
+        if permanent:
+            fields.append(("isPermanent", "1"))
         prepared = self.request(
             "files/prepare",
             f"{self.base}/files/prepare",
-            data=self.form(
-                [
-                    ("name", "ci_test_results.csv.gz"),
-                    ("sizeBytes", str(len(payload))),
-                    ("federationToken", "1"),
-                    ("tags[]", FILE_TAG),
-                ]
-            ),
+            data=self.form(fields),
             headers=self.auth(),
         )
         gcs = prepared.get("gcsUploadParams")
@@ -268,7 +273,7 @@ class Storage:
             data=payload,
             headers={
                 "Authorization": f"Bearer {gcs['access_token']}",
-                "Content-Type": "application/gzip",
+                "Content-Type": content_type,
             },
         )
         return str(prepared["id"])

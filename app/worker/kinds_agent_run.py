@@ -9,7 +9,7 @@ from typing import Any
 
 from app.chat import agent_job_turns, agent_jobs
 from app.worker.registry import ClaimContext, Deferred, HandedOff
-from src.repositories.agent_job_protocol_pg import DISPATCHING, NOT_STARTED, TERMINAL, TURN_ERROR
+from src.repositories.agent_job_protocol_pg import DISPATCHING, NOT_STARTED, TERMINAL, TURN_ERROR, TURN_INTERRUPTED
 from src.repositories.agent_runs_pg import RunDispatchRefused
 
 logger = logging.getLogger(__name__)
@@ -89,7 +89,15 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
         return _later(ADMISSION_RETRY_S)
     handed_off = False
     try:
-        handed_off = _dispatch(manager, loop, payload, claim, run_id=binding.get("run_id"))
+        from app.chat import tool_runtime
+
+        in_process = (
+            None if payload.get("mandate") is not None else tool_runtime.in_process_agent(payload.get("agent_id"))
+        )
+        if in_process is not None:
+            handed_off = tool_runtime.dispatch_job(payload, claim, in_process, run_id=binding.get("run_id"))
+        else:
+            handed_off = _dispatch(manager, loop, payload, claim, run_id=binding.get("run_id"))
     finally:
         if not handed_off:
             agent_job_turns.admission.release(claim.job_id)
@@ -222,7 +230,7 @@ def _dispatch(
         return False
     except TimeoutError:
         logger.warning("agent_run %s: a dispatch step timed out after begin_dispatch; resolving", claim.job_id)
-        agent_jobs.settle_from_outcome(claim.job_id, generation)
+        _resolve_uncertain(repo, claim, chat_id, turn_id, generation, "dispatch_timed_out")
         _reap_created(manager, loop, created)
         return False
     except SessionNotFound as exc:
@@ -250,7 +258,7 @@ def _dispatch(
             _kill_quietly(manager, loop, chat_id)
         else:
             logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
-            agent_jobs.settle_from_outcome(claim.job_id, generation)
+            _resolve_uncertain(repo, claim, chat_id, turn_id, generation, "dispatch_failed")
         return False
     finally:
         _detach_quietly(manager, loop, chat_id, sink)
@@ -270,6 +278,13 @@ def _fail_unsent(
     repo.record_outcome(
         chat_id, turn_id, claim.job_id, generation, TURN_ERROR, error_kind=error_kind, error_message=message
     )
+    agent_jobs.settle_from_outcome(claim.job_id, generation)
+
+
+def _resolve_uncertain(
+    repo: Any, claim: ClaimContext, chat_id: str, turn_id: str, generation: int, error_kind: str
+) -> None:
+    repo.record_outcome(chat_id, turn_id, claim.job_id, generation, TURN_INTERRUPTED, error_kind=error_kind)
     agent_jobs.settle_from_outcome(claim.job_id, generation)
 
 

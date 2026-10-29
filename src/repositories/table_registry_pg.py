@@ -498,6 +498,35 @@ class TableRegistryPgRepository:
             )
         _invalidate_remote_attach_cache()
 
+    def set_retirement(
+        self, table_id: str, retired_at: datetime | None, replaced_by: str | None, note: str | None
+    ) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE table_registry SET retired_at = :at, replaced_by = :by, retired_note = :note WHERE id = :id"
+                ),
+                {"at": retired_at, "by": replaced_by, "note": note, "id": table_id},
+            )
+
+    def list_retired(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id, r.name, r.retired_at, r.replaced_by, r.retired_note, "
+                        "s.id IS NOT NULL AS successor_registered, "
+                        "EXISTS (SELECT 1 FROM table_registry x WHERE lower(x.id) = lower(r.name) "
+                        "AND x.retired_at IS NULL) AS name_shadowed "
+                        "FROM table_registry r LEFT JOIN table_registry s ON s.id = r.replaced_by "
+                        "WHERE r.retired_at IS NOT NULL"
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def set_policy_mapping(self, table_id: str, value: bool) -> None:
         """Postgres mirror of ``TableRegistryRepository.set_policy_mapping``."""
         with self._engine.begin() as conn:
@@ -517,6 +546,20 @@ class TableRegistryPgRepository:
                 .first()
             )
         return self._decode_row(dict(row)) if row else None
+
+    def get_many(self, table_ids: List[str]) -> List[Dict[str, Any]]:
+        if not table_ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM table_registry WHERE id = ANY(:ids) ORDER BY name"),
+                    {"ids": list(table_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return [self._decode_row(dict(r)) for r in rows]
 
     def get_by_name(self, name: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:

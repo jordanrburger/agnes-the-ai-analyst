@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci import flakiness_score, shadow_recall
+from scripts.ci import flakiness_score, recall_slack, shadow_recall
 from scripts.ci.test_data import TABLE_COLUMNS, slice_requests
 from scripts.ci.test_results_upload import Storage, UploadError
 
@@ -169,3 +169,101 @@ def test_storage_refuses_to_send_its_token_to_a_host_outside_keboola(url: str) -
     with pytest.raises(UploadError):
         Storage(url, "token", 10)
     Storage("https://connection.europe-west3.gcp.keboola.com", "token", 10)
+
+
+def test_side_by_side_scores_each_selector_on_the_runs_both_could_evaluate() -> None:
+    def row(run_id: str, current: set[str], coverage: dict | None) -> dict:
+        return {
+            "run_id": run_id,
+            "event": "schedule",
+            "head_sha": "a" * 40,
+            "failing": {"t/test_x.py::a"},
+            "selected_set": current,
+            "share": 0.2,
+            "scope": "impacted",
+            "coverage": coverage,
+        }
+
+    def nodes(*selected: str) -> dict:
+        return {"scope": "coverage", "share": 0.1, "selected_set": set(), "selected_nodes": set(selected)}
+
+    replayed = [
+        row("1", {"t/test_x.py"}, {"scope": "coverage", "share": 0.1, "selected_set": set()}),
+        row("2", set(), {"scope": "coverage", "share": 0.1, "selected_set": {"t/test_x.py"}}),
+        row("3", set(), None),
+        {**row("4", set(), nodes("t/test_billing.py::test_refund")), "failing": {"t/test_billing.py::test_charge"}},
+        {
+            **row("5", set(), nodes("t/test_billing.py::test_charge")),
+            "failing": {"t/test_billing.py::test_charge[eur]"},
+        },
+    ]
+    section = shadow_recall.side_by_side(replayed, 5)
+    assert section["runs_not_evaluated"] == 1
+    assert section["overall"]["change_level_recall"] == 0.5
+    assert section["current_selector_on_same_runs"]["change_level_recall"] == 0.25
+    assert [miss["run_id"] for miss in section["misses"]] == ["1", "4"]
+    assert section["missed_run_ids"] == ["1", "4"]
+    assert section["overall"]["runs_with_missed_tests"] == 2
+    assert section["evaluation_errors"] == 0
+    assert shadow_recall.coverage_complete(section)
+
+
+def test_a_coverage_replay_that_errors_on_a_defect_run_makes_the_comparison_unusable_and_not_green(
+    tmp_path: Path,
+) -> None:
+    def row(run_id: str, failing: set[str], coverage: dict | None) -> dict:
+        return {
+            "run_id": run_id,
+            "event": "schedule",
+            "head_sha": "a" * 40,
+            "failing": failing,
+            "selected_set": {"t/test_x.py"},
+            "share": 0.2,
+            "scope": "impacted",
+            "coverage": coverage,
+        }
+
+    good = {"scope": "coverage", "share": 0.1, "selected_set": {"t/test_x.py"}, "selected_nodes": set()}
+    missing_map = tmp_path / "secret-runner-dir" / "map.json.gz"
+    broken = {"error": shadow_recall.coverage_one(("1", "a" * 40, "b" * 40, str(missing_map)))["error"]}
+    assert broken["error"] == "map_unreadable (FileNotFoundError)"
+    green_only = shadow_recall.side_by_side([row("1", set(), good)], 5)
+    assert shadow_recall.coverage_complete(green_only)
+    defects_skipped = shadow_recall.side_by_side([row("1", set(), good), row("2", {"t/test_x.py::a"}, None)], 5)
+    assert defects_skipped["defect_runs"] == 1
+    assert defects_skipped["defect_runs_evaluated"] == 0
+    assert not shadow_recall.coverage_complete(defects_skipped)
+    with_defect_error = shadow_recall.side_by_side(
+        [row("1", {"t/test_x.py::a"}, good), row("2", {"t/test_x.py::a"}, broken), row("3", set(), broken)], 5
+    )
+    assert with_defect_error["evaluation_errors"] == 2
+    assert with_defect_error["defect_runs_with_errors"] == 1
+    assert with_defect_error["error_reasons"] == {"map_unreadable (FileNotFoundError)": 2}
+    assert with_defect_error["overall"]["runs_with_missed_tests"] == 0
+    assert not shadow_recall.coverage_complete(with_defect_error)
+    nothing_evaluated = shadow_recall.side_by_side([row("1", set(), broken)], 5)
+    assert not shadow_recall.coverage_complete(nothing_evaluated)
+
+    report = {
+        "window_days": 28,
+        "overall": shadow_recall.summarize([row("1", {"t/test_x.py::a"}, None)]),
+        "by_event": {},
+        "misses": [],
+        "missed_run_ids": [],
+        "coverage_selector": {
+            "map_used": True,
+            "green_runs_sampled": 1,
+            "green_sample_cap": 60,
+            **with_defect_error,
+        },
+    }
+    colours = {"green": "#00AA00", "red": "#AA0000"}
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["red"]
+    report["coverage_selector"] = {**report["coverage_selector"], **green_only}
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["green"]

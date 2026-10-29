@@ -11,6 +11,7 @@ from typing import Optional
 
 import typer
 
+from cli.lib.marketplace import undelivered_lines
 from cli.v2_client import V2ClientError, api_get_json
 
 my_stack_app = typer.Typer(
@@ -43,6 +44,11 @@ def show_stack(
             f"  [{flag}] {p['marketplace_id']}/{p['plugin_name']:24s} "
             f"manifest={p['manifest_name']} v{p.get('version') or '?'}"
         )
+    undelivered = body.get("undelivered", [])
+    if undelivered:
+        typer.echo(f"\nSubscribed, not delivered: {len(undelivered)}")
+        for line in undelivered_lines(undelivered):
+            typer.echo(line)
     typer.echo(f"\nFrom Flea Market: {len(store)}")
     for it in store:
         typer.echo(

@@ -13,6 +13,7 @@ Covers:
 - instance.yaml write happens at DATA_DIR/state/instance.yaml.
 """
 
+import base64
 import json
 import os
 
@@ -274,6 +275,40 @@ class TestPostServerConfigAPI:
         assert data["status"] == "ok"
         assert data["restart_required"] is True
         assert "auth" in data["sections_updated"]
+
+    @pytest.mark.parametrize("confirmation", ["yes", "true", "on", "1", 1, 1.0])
+    @pytest.mark.parametrize(
+        "section,key,value",
+        [
+            ("server", "hostname", "verify.localhost"),
+            ("auth", "allowed_domain", "verify.localhost"),
+            ("instance", "logo_svg", "<svg><title>Verify</title></svg>"),
+            ("instance", "logo_mark_svg", "<svg><title>Verify</title></svg>"),
+            ("instance", "support", "<p>Verify</p>"),
+            ("instance", "overview", "<p>Verify</p>"),
+            ("instance", "custom_scripts", '<script type="application/json">{"verify":true}</script>'),
+        ],
+    )
+    def test_post_danger_confirmation_rejects_coercion(
+        self, seeded_app, tmp_path, monkeypatch, section, key, value, confirmation
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(exist_ok=True)
+        overlay = state / "instance.yaml"
+        original = "instance:\n  name: Unchanged\n"
+        overlay.write_text(original)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {section: {key: value}}, "confirm_danger": confirmation},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert any(
+            error["loc"] == ["body", "confirm_danger"] and error["type"] == "bool_type"
+            for error in resp.json()["detail"]
+        )
+        assert overlay.read_text() == original
 
     def test_post_writes_instance_yaml(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -592,6 +627,23 @@ class TestPostServerConfigDailyBackupRetention:
         resp = c.post(
             "/api/admin/server-config",
             json={"sections": {"retention": {"daily_backups_days": bad}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+
+class TestPostServerConfigGraphLibraryReadTimeout:
+    @pytest.mark.parametrize("bad", [0, -1, 2_147_484, 2.5, "lots", True])
+    def test_a_value_the_library_reads_would_refuse_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"graph": {"library_read_timeout_s": bad}}},
             headers=_auth(token),
         )
         assert resp.status_code == 422, resp.text
@@ -1561,6 +1613,27 @@ class TestSinkValueValidation:
     def test_a_plain_workspace_dir_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"workspace_dir": value}})
         assert resp.status_code == 200, resp.text
+
+    def test_an_uploaded_tab_icon_is_saved(self, seeded_app, tmp_path, monkeypatch):
+        path = self._overlay(tmp_path, monkeypatch, instance={"favicon": "img/agnes-orb.png"})
+        icon = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": icon}})
+        assert resp.status_code == 200, resp.text
+        assert yaml.safe_load(path.read_text())["instance"]["favicon"] == icon
+
+    def test_an_embedded_tab_icon_that_is_not_an_image_is_refused(self, seeded_app, tmp_path, monkeypatch):
+        path = self._overlay(tmp_path, monkeypatch, instance={"favicon": "img/agnes-orb.png"})
+        resp = self._post(
+            seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": "data:text/html,<script>alert(1)</script>"}}
+        )
+        assert resp.status_code == 422, resp.text
+        assert yaml.safe_load(path.read_text())["instance"]["favicon"] == "img/agnes-orb.png"
+
+    @pytest.mark.parametrize(("size", "status"), [(50 * 1024, 200), (50 * 1024 + 1, 422)])
+    def test_an_embedded_tab_icon_is_held_to_50_kb(self, size, status, seeded_app, tmp_path, monkeypatch):
+        icon = "data:image/x-icon;base64," + base64.b64encode(b"\0\0\1\0" + b"\0" * (size - 4)).decode()
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": icon}})
+        assert resp.status_code == status, resp.text
 
     @pytest.mark.parametrize(
         "value",

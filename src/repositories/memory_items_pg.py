@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import secrets
+import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -10,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.corporate_memory.scope import MemoryReader, Scope
+from src.corporate_memory.scope import ORGANISATIONAL_KINDS, MemoryReader, Scope
 from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import (
@@ -37,15 +39,6 @@ _DUE_FOR_RECHECK = sa.text(
     "COALESCE(i.last_checked_at, i.updated_at) < CAST(:now AS timestamptz) - make_interval(days => :interval))) "
     "ORDER BY (i.recheck_requested_at IS NULL), COALESCE(i.last_checked_at, i.updated_at), i.id LIMIT :limit"
 )
-_CHAT_CONVERSATIONS = sa.text(
-    "SELECT f.source, f.thread_id, f.task_succeeded, a.topic_id, "
-    "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
-    "AS attributed "
-    "FROM session_facets f "
-    "LEFT JOIN session_topic_assignments a ON a.run_id = :run_id AND a.source = f.source "
-    "AND a.thread_id = f.thread_id "
-    "WHERE f.source = 'chat' AND f.conversation_end >= :since AND f.conversation_end < :until"
-)
 _STALE_WHERE = (
     "i.status = 'active' AND i.scope_kind IN ('all', 'group') AND i.updated_at < :cutoff "
     "AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff) "
@@ -59,6 +52,39 @@ _STALE_CANDIDATES = sa.text(
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
 _STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
+
+
+@dataclass(frozen=True)
+class ItemFilter:
+    status: str | None = None
+    domain_ids: tuple[str, ...] = ()
+    verifications: tuple[str, ...] = ()
+    query: str | None = None
+    visible_domain_ids: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class ItemFacetCounts:
+    status: dict[str, int]
+    domain: dict[str, int]
+    verification: dict[str, int]
+
+
+def _fold(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFD", text) if not unicodedata.combining(ch))
+
+
+def _accent_map() -> tuple[str, str]:
+    letters = [(ch, _fold(ch)) for ch in map(chr, range(0xC0, 0x250))]
+    folded = [(ch, base) for ch, base in letters if len(base) == 1 and base != ch]
+    return "".join(ch for ch, _ in folded), "".join(base for _, base in folded)
+
+
+_ACCENTED, _UNACCENTED = _accent_map()
+
+
+def _contains_pattern(term: str) -> str:
+    return "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def new_item_id() -> str:
@@ -175,11 +201,11 @@ class MemoryItemsPgRepository:
         parsed = Scope.parse(scope)
         with self._conn(conn) as c:
             row = c.execute(
-                sa.select(self._items.c.current_revision, self._items.c.status)
+                sa.select(self._items.c.current_revision, self._items.c.status, self._items.c.scope_kind)
                 .where(self._items.c.id == item_id)
                 .with_for_update()
             ).first()
-            if row is None or row.status != ITEM_ACTIVE:
+            if row is None or row.status != ITEM_ACTIVE or row.scope_kind not in ORGANISATIONAL_KINDS:
                 raise LookupError(item_id)
             domains = self._check_domains(c, domain_ids)
             revision = row.current_revision + 1
@@ -203,12 +229,27 @@ class MemoryItemsPgRepository:
             self._set_domains(c, item_id, domains)
             return self._get(c, item_id)
 
-    def retire(self, item_id: str, *, conn: Connection | None = None) -> bool:
+    def retire(
+        self,
+        item_id: str,
+        *,
+        by: str | None = None,
+        note: str | None = None,
+        proposal_id: str | None = None,
+        conn: Connection | None = None,
+    ) -> bool:
         with self._conn(conn) as c:
             result = c.execute(
                 sa.update(self._items)
                 .where(self._items.c.id == item_id, self._items.c.status == ITEM_ACTIVE)
-                .values(status=ITEM_RETIRED, retired_at=sa.func.now(), updated_at=sa.func.now())
+                .values(
+                    status=ITEM_RETIRED,
+                    retired_at=sa.func.now(),
+                    updated_at=sa.func.now(),
+                    retired_by=by,
+                    retired_note=note,
+                    retired_by_proposal_id=proposal_id,
+                )
             )
             return bool(result.rowcount)
 
@@ -240,6 +281,9 @@ class MemoryItemsPgRepository:
             items.c.created_at,
             items.c.updated_at,
             items.c.retired_at,
+            items.c.retired_by,
+            items.c.retired_note,
+            items.c.retired_by_proposal_id,
             items.c.recheck_requested_at,
             items.c.last_checked_at,
             revisions.c.title,
@@ -333,6 +377,85 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return self._rows(conn, stmt)
 
+    def _current_join(self) -> sa.Join:
+        items, revisions = self._items, self._revisions
+        return items.join(
+            revisions,
+            sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision),
+        )
+
+    def _in_domains(self, domain_ids: Sequence[str]) -> sa.ColumnElement[bool]:
+        domains = self._domains
+        return self._items.c.id.in_(sa.select(domains.c.item_id).where(domains.c.domain_id.in_(list(domain_ids))))
+
+    def _matches_term(self, term: str) -> sa.ColumnElement[bool]:
+        pattern = _contains_pattern(_fold(term))
+        revisions = self._revisions
+        return sa.or_(
+            *(
+                sa.func.translate(column, _ACCENTED, _UNACCENTED).ilike(pattern, escape="\\")
+                for column in (revisions.c.title, revisions.c.statement)
+            )
+        )
+
+    def _filtered(self, stmt: sa.Select, filters: ItemFilter, reader: MemoryReader) -> sa.Select:
+        items = self._items
+        stmt = stmt.where(reader.item_clause(items))
+        if filters.visible_domain_ids is not None:
+            stmt = stmt.where(self._in_domains(filters.visible_domain_ids))
+        if filters.status is not None:
+            stmt = stmt.where(items.c.status == filters.status)
+        if filters.domain_ids:
+            stmt = stmt.where(self._in_domains(filters.domain_ids))
+        if filters.verifications:
+            stmt = stmt.where(items.c.verification.in_(list(filters.verifications)))
+        for term in (filters.query or "").split():
+            stmt = stmt.where(self._matches_term(term))
+        return stmt
+
+    def page_items(
+        self, filters: ItemFilter, *, limit: int, after: tuple[datetime, str] | None = None, reader: MemoryReader
+    ) -> list[dict]:
+        items = self._items
+        stmt = self._filtered(self._select_current(), filters, reader)
+        if after is not None:
+            updated, last_id = after
+            stmt = stmt.where(
+                sa.or_(items.c.updated_at < updated, sa.and_(items.c.updated_at == updated, items.c.id > last_id))
+            )
+        stmt = stmt.order_by(items.c.updated_at.desc(), items.c.id).limit(limit)
+        with self._engine.connect() as conn:
+            return self._rows(conn, stmt)
+
+    def _counts(
+        self,
+        conn: Connection,
+        key: sa.ColumnElement[str],
+        source: sa.FromClause,
+        filters: ItemFilter,
+        reader: MemoryReader,
+    ) -> dict[str, int]:
+        stmt = self._filtered(sa.select(key, sa.func.count()).select_from(source), filters, reader).group_by(key)
+        return {str(value): int(count) for value, count in conn.execute(stmt)}
+
+    def item_facet_counts(self, filters: ItemFilter, *, reader: MemoryReader) -> ItemFacetCounts:
+        items, domains = self._items, self._domains
+        current = self._current_join()
+        with self._engine.connect() as conn:
+            return ItemFacetCounts(
+                status=self._counts(conn, items.c.status, current, replace(filters, status=None), reader),
+                domain=self._counts(
+                    conn,
+                    domains.c.domain_id,
+                    current.join(domains, domains.c.item_id == items.c.id),
+                    replace(filters, domain_ids=()),
+                    reader,
+                ),
+                verification=self._counts(
+                    conn, items.c.verification, current, replace(filters, verifications=()), reader
+                ),
+            )
+
     def existing_ids(self, item_ids: Sequence[str], *, reader: MemoryReader) -> set[str]:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
@@ -340,6 +463,56 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             stmt = sa.select(self._items.c.id).where(self._items.c.id.in_(wanted), reader.item_clause(self._items))
             return {r[0] for r in conn.execute(stmt)}
+
+    def current_many(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict]:
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return {}
+        stmt = self._select_current().where(self._items.c.id.in_(wanted), reader.item_clause(self._items))
+        with self._engine.connect() as conn:
+            return {row["id"]: row for row in self._rows(conn, stmt)}
+
+    def revisions_from_proposals(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict]:
+        wanted = list(dict.fromkeys(i for i in proposal_ids if i))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        stmt = (
+            sa.select(revisions.c.proposal_id, revisions.c.item_id, revisions.c.revision)
+            .where(revisions.c.proposal_id.in_(wanted), reader.revision_clause(revisions))
+            .order_by(revisions.c.proposal_id, revisions.c.revision.desc())
+        )
+        with self._engine.connect() as conn:
+            out: dict[str, dict] = {}
+            for row in conn.execute(stmt):
+                out.setdefault(row.proposal_id, {"item_id": row.item_id, "revision": row.revision})
+            return out
+
+    def current_scopes(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, str]:
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return {}
+        items, revisions = self._items, self._revisions
+        stmt = (
+            sa.select(items.c.id, revisions.c.scope)
+            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .where(items.c.id.in_(wanted), reader.item_clause(items))
+        )
+        with self._engine.connect() as conn:
+            return {row[0]: row[1] for row in conn.execute(stmt)}
+
+    def current_titles(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, str]:
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return {}
+        items, revisions = self._items, self._revisions
+        stmt = (
+            sa.select(items.c.id, revisions.c.title)
+            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .where(items.c.id.in_(wanted), reader.item_clause(items))
+        )
+        with self._engine.connect() as conn:
+            return {row[0]: row[1] for row in conn.execute(stmt)}
 
     def count(self, *, reader: MemoryReader) -> int:
         with self._engine.connect() as conn:
@@ -439,12 +612,6 @@ class MemoryItemsPgRepository:
         )
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
-
-    def chat_conversations(self, *, since: datetime, until: datetime, run_id: str | None, reader: MemoryReader) -> list[dict]:
-        reader.require_organisation()
-        with self._engine.connect() as conn:
-            rows = conn.execute(_CHAT_CONVERSATIONS, {"since": since, "until": until, "run_id": run_id})
-            return [dict(r._mapping) for r in rows]
 
     def conversation_counts(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))

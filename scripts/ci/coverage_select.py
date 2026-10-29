@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -10,7 +11,17 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+from scripts.ci.ci_scope import test_area
 from scripts.ci.coverage_map import MODULE_SCOPE, is_body_scope, load_map, scope_table, test_id
+from scripts.ci.flakiness_score import source_file
+from scripts.ci.name_dependents import (
+    Names,
+    binds_a_literal,
+    changed_names,
+    dependent_scopes,
+    local_aliases,
+    top_level_definitions,
+)
 from scripts.ci.selection_rules import is_full_trigger, load_rules, route_patterns, rule_tests
 from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
@@ -47,6 +58,8 @@ class Selection:
     rules: dict[str, list[str]] = field(default_factory=dict)
     uncovered: list[str] = field(default_factory=list)
     fixed: dict[str, set[str]] = field(default_factory=dict)
+    hot: dict[str, dict[str, int]] = field(default_factory=dict)
+    hot_sample: dict[str, int] = field(default_factory=dict)
 
     def add_fixed(self, component: str, files: set[str]) -> None:
         self.fixed.setdefault(component, set()).update(files)
@@ -69,6 +82,7 @@ class Repo:
         self.root = root
         self.head = head
         self.base = run_git("merge-base", base, head, cwd=root).strip()
+        self.head_sha = run_git("rev-parse", head, cwd=root).strip()
         self._sources: dict[tuple[str, str], str | None] = {}
         self._tables: dict[tuple[str, str], list[str] | None] = {}
         self._listing: list[str] | None = None
@@ -188,6 +202,26 @@ def in_test_tree(path: str) -> bool:
     return path.startswith("tests/") or "/tests/" in path
 
 
+def migration_tables(source: str | None) -> set[str]:
+    if source is None:
+        return set()
+    patterns = load_rules()["migration_tables"]
+    if any(re.search(pattern, source) for pattern in patterns["unresolved"]):
+        return set()
+    tables = {
+        match.group(1)
+        for pattern in [*patterns["operations"], patterns["sql"]]
+        for match in re.finditer(pattern, source)
+    }
+    return tables - set(patterns["ignore"])
+
+
+def quarantine_entries(source: str | None) -> dict[str, dict]:
+    if source is None:
+        return {}
+    return {entry["test"]: entry for entry in json.loads(source)["entries"]}
+
+
 def meaningful(source: str | None, lines: set[int]) -> set[int]:
     if source is None:
         return set()
@@ -202,13 +236,22 @@ def meaningful(source: str | None, lines: set[int]) -> set[int]:
 
 
 class Selector:
-    def __init__(self, repo: Repo, coverage_map: dict | None):
+    def __init__(self, repo: Repo, coverage_map: dict | None, sample_hot_scopes: bool = False):
         self.repo = repo
         self.has_map = coverage_map is not None
         self.map_tests: list[str] = coverage_map["tests"] if coverage_map else []
         self.map_files: dict[str, dict[str, list[int]]] = coverage_map["files"] if coverage_map else {}
         self.sel = Selection()
         self._visited: set[str] = set()
+        self.sample_hot_scopes = sample_hot_scopes and self.has_map
+        self._seconds: dict[str, float] = {}
+        if self.sample_hot_scopes:
+            for node, seconds in read_durations(repo.root).items():
+                key = test_id(node)
+                self._seconds[key] = self._seconds.get(key, 0.0) + seconds
+        self._total_seconds = sum(self._seconds.values())
+        self._hot: dict[tuple[str, str], list[int]] = {}
+        self._is_hot: dict[tuple[str, str], bool] = {}
 
     def run(self) -> Selection:
         listing = set(self.repo.head_files())
@@ -226,6 +269,8 @@ class Selector:
         for change in changes:
             self.select_rules(change)
             self.select_change(change)
+        if self._hot and not self.sel.full:
+            self.select_hot_scopes()
         return self.sel
 
     def select_rules(self, change: Change) -> None:
@@ -239,24 +284,100 @@ class Selector:
                 self.sel.files.update(routes)
                 self.sel.note(change.path, f"route URLs called by {len(routes)} test files")
 
-    def add_scope(self, path: str, scope: str) -> None:
-        self.sel.tests.update(self.map_tests[i] for i in self.map_files[path].get(scope, ()))
+    def add_scope(self, path: str, scope: str, sample: bool = True) -> None:
+        ids = self.map_files[path].get(scope, ())
+        if sample and self.sample_hot_scopes and self.hot(path, scope, ids):
+            self._hot[(path, scope)] = list(ids)
+            return
+        self.sel.tests.update(self.map_tests[i] for i in ids)
+
+    def hot(self, path: str, scope: str, ids: list[int]) -> bool:
+        key = (path, scope)
+        if key not in self._is_hot:
+            rules = load_rules()["hot_scopes"]
+            seconds = sum(self._seconds.get(self.map_tests[i], 0.0) for i in ids)
+            self._is_hot[key] = len(ids) > rules["min_test_share"] * len(self.map_tests) or (
+                self._total_seconds > 0 and seconds > rules["min_runtime_share"] * self._total_seconds
+            )
+        return self._is_hot[key]
+
+    def footprints(self) -> list[int]:
+        counts = [0] * len(self.map_tests)
+        for scopes in self.map_files.values():
+            for ids in scopes.values():
+                for i in ids:
+                    counts[i] += 1
+        return counts
+
+    def select_hot_scopes(self) -> None:
+        rules = load_rules()["hot_scopes"]
+        footprint = self.footprints()
+        rest: set[str] = set()
+        named: dict[str, set[str]] = {}
+        for (path, scope), ids in sorted(self._hot.items()):
+            if path not in named:
+                named[path] = self.named_tests(path)
+            near = named[path] | self.tests_naming(scope.rsplit(".", 1)[-1])
+            close = {
+                self.map_tests[i]
+                for i in ids
+                if footprint[i] <= rules["close_footprint"] or self.map_tests[i].split("::", 1)[0] in near
+            }
+            self.sel.tests.update(close)
+            rest.update(self.map_tests[i] for i in ids)
+            self.sel.hot[f"{path}::{scope}"] = {"covering": len(ids), "close": len(close)}
+            self.sel.note(path, f"hot scope {scope}: {len(close)} of {len(ids)} covering tests are close to it")
+        rest = {t for t in rest if t not in self.sel.tests and t.split("::", 1)[0] not in self.sel.files}
+        sample = self.sample(rest, rules["sample_share"])
+        self.sel.tests.update(sample)
+        self.sel.hot_sample = {"pool": len(rest), "sampled": len(sample)}
+
+    def tests_naming(self, name: str) -> set[str]:
+        hits = {
+            path
+            for path in self.repo.grep_tree(name, ["tests", "connectors"])
+            if is_test_path(path) and in_test_tree(path)
+        }
+        return hits if len(hits) <= MAX_FILES_PER_TOKEN else set()
+
+    def sample(self, tests: set[str], share: float) -> set[str]:
+        areas: dict[str, list[str]] = {}
+        for test in tests:
+            areas.setdefault(test_area(test.split("::", 1)[0]), []).append(test)
+        chosen: set[str] = set()
+        for members in areas.values():
+            ranked = sorted(members, key=lambda t: hashlib.sha256(f"{self.repo.head_sha}:{t}".encode()).hexdigest())
+            weights = [self._seconds.get(t, 0.0) for t in ranked]
+            total = sum(weights)
+            if total <= 0:
+                weights, total = [1.0] * len(ranked), float(len(ranked))
+            spent = 0.0
+            for test, weight in zip(ranked, weights, strict=True):
+                chosen.add(test)
+                spent += weight
+                if spent >= share * total:
+                    break
+        return chosen
 
     def add_whole_file(self, path: str, rule: str) -> None:
         for scope in self.map_files.get(path, {}):
-            self.add_scope(path, scope)
+            self.add_scope(path, scope, sample=False)
         self.sel.note(path, rule)
 
-    def add_named(self, path: str, extra_tokens: tuple[str, ...] = ()) -> None:
+    def named_tests(self, path: str, extra_tokens: tuple[str, ...] = ()) -> set[str]:
         root = self.repo.root
-        found = (
+        return (
             grep_tests(root, [*search_tokens(path), *extra_tokens])
             | convention_siblings(root, path)
             | tree_tests(root, path)
         )
+
+    def add_named(self, path: str, extra_tokens: tuple[str, ...] = ()) -> set[str]:
+        found = self.named_tests(path, extra_tokens)
         if found:
             self.sel.files.update(found)
             self.sel.note(path, "named-by-tests")
+        return found
 
     def select_change(self, change: Change) -> None:
         path = change.path
@@ -264,7 +385,7 @@ class Selector:
             self.sel.full.append(f"{path}: a file every test depends on")
             return
         if path.startswith("migrations/"):
-            self.add_pg_tier(path, "migration")
+            self.select_migration(change)
             self.sel.files.update(p for p in self.repo.test_files_under("") if "migration" in PurePosixPath(p).name)
             self.add_named(path)
             return
@@ -283,6 +404,35 @@ class Selector:
             return
         self.select_other(change)
 
+    def select_migration(self, change: Change) -> None:
+        path = change.path
+        tables = migration_tables(self.repo.show(self.repo.head, path)) | migration_tables(
+            self.repo.show(self.repo.base, change.old_path) if change.old_path else None
+        )
+        if not path.endswith(".py"):
+            self.sel.note(path, "migration bookkeeping: the schema rule and the migration tests")
+            return
+        if change.status not in "AM" or not path.startswith(load_rules()["migration_tables"]["versions"]) or not tables:
+            self.add_pg_tier(path, "migration")
+            return
+        for table in sorted(tables):
+            hits = {
+                test
+                for test in self.repo.grep_tree(table, ["tests", "connectors"])
+                if is_test_path(test) and in_test_tree(test)
+            }
+            if len(hits) > MAX_FILES_PER_TOKEN:
+                self.add_pg_tier(path, f"migration on {table}, named by {len(hits)} test files")
+                return
+            self.sel.files.update(hits)
+        self.add_python_references(
+            path,
+            [f"{quote}{table}{quote}" for table in sorted(tables) for quote in "\"'"],
+            literal_bindings_only=True,
+            skip=tuple(load_rules()["migration_tables"]["skip_sources"]),
+        )
+        self.sel.note(path, f"migration: tests naming and code using {len(tables)} table(s)")
+
     def add_pg_tier(self, path: str, rule: str) -> None:
         self.sel.files.update(self.repo.test_files_under(load_rules()["pg_tier"]["tests"]))
         self.sel.note(path, f"{rule}: full PG tier")
@@ -296,9 +446,7 @@ class Selector:
             return
         module = path[: -len(".py")].replace("/", ".")
         package, _, leaf = module.rpartition(".")
-        before = len(self.sel.files)
-        self.add_named(path, (module, f"{package} import {leaf}", f"import {leaf}"))
-        if len(self.sel.files) == before:
+        if not self.add_named(path, (module, f"{package} import {leaf}", f"import {leaf}")):
             self.sel.files.update(self.repo.test_files_under(directory))
             self.sel.note(path, "test helper no test names: its directory")
 
@@ -316,17 +464,86 @@ class Selector:
                 self.add_named(change.path)
             return
         hit = self.changed_scopes(change)
-        if hit is None or any(is_body_scope(s) for s in hit) or any(s not in entry for s in hit):
-            reason = "unparsable" if hit is None else "module or class body changed, or a scope newer than the map"
-            self.add_whole_file(old_path, f"{reason}: every covering test")
+        if hit is None:
+            self.add_whole_file(old_path, "unparsable: every covering test")
             self.add_named(change.path)
             return
-        for scope in sorted(hit):
+        wide = {scope for scope in hit if is_body_scope(scope) or scope not in entry}
+        for scope in sorted(hit - wide):
             if entry[scope]:
                 self.add_scope(old_path, scope)
             else:
                 self.sel.uncovered.append(f"{change.path}::{scope}")
+        if wide:
+            repo = self.repo
+            sides = [
+                (repo.show(rev, path), repo.table(rev, path), lines)
+                for rev, path, lines in (
+                    (repo.base, change.old_path, change.old_lines),
+                    (repo.head, change.path, change.new_lines),
+                )
+                if path and lines
+            ]
+            self.add_dependents(change.path, sides, wide, "module or class body changed, or a scope newer than the map")
+            self.add_named(change.path)
         self.sel.note(change.path, f"covering tests of {len(hit)} changed scope(s)")
+
+    def add_dependents(
+        self, path: str, sides: list[tuple[str | None, list[str] | None, set[int]]], wide: set[str], rule: str
+    ) -> None:
+        names = Names()
+        for source, table, lines in sides:
+            if source is None or table is None:
+                self.add_whole_file(path, f"{rule}: every covering test")
+                return
+            kept = {n for n in meaningful(source, lines) if (table[n] if n < len(table) else MODULE_SCOPE) in wide}
+            found = changed_names(source, table, kept, load_rules()["pure_calls"])
+            if found is None:
+                self.add_whole_file(path, f"{rule}: every covering test")
+                return
+            names.module |= found.module
+            names.members |= found.members
+            names.whole |= found.whole
+        closure = self.add_name_users(path, names)
+        if closure is None:
+            self.add_whole_file(path, f"{rule}: every covering test")
+            return
+        self.sel.note(path, f"{rule}: covering tests of the scopes using the changed names")
+        exported = closure.module & top_level_definitions(self.repo.show(self.repo.head, path) or "")
+        if exported:
+            self.add_importer_users(path, exported)
+
+    def add_name_users(self, path: str, names: Names, qualified: bool = False) -> Names | None:
+        source = self.repo.show(self.repo.head, path)
+        entry = self.map_files.get(path)
+        if source is None or entry is None:
+            return None
+        found = dependent_scopes(source, names, load_rules()["pure_calls"], qualified)
+        if found is None:
+            return None
+        scopes, closure = found
+        for scope in scopes:
+            if scope in entry:
+                self.add_scope(path, scope)
+        return closure
+
+    def add_importer_users(self, path: str, exported: set[str]) -> None:
+        module = path[: -len(".py")].replace("/", ".").removesuffix(".__init__")
+        package, _, leaf = module.rpartition(".")
+        pathspecs = [f"{root}/*.py" for root in SOURCE_ROOTS]
+        importers: set[str] = set()
+        for token in (module, f"{package} import {leaf}"):
+            hits = self.repo.grep_tree(token, pathspecs)
+            if len(hits) > MAX_FILES_PER_TOKEN:
+                return
+            importers.update(hits)
+        for importer in sorted(importers):
+            if importer == path or in_test_tree(importer) or importer not in self.map_files:
+                continue
+            aliases = local_aliases(self.repo.show(self.repo.head, importer) or "", module, exported)
+            if self.add_name_users(importer, Names(module=exported | aliases), qualified=True) is None:
+                self.add_whole_file(importer, f"uses names {path} changed at import time: every covering test")
+            self.sel.note(path, f"imported by {importer}")
 
     def changed_scopes(self, change: Change) -> set[str] | None:
         repo = self.repo
@@ -351,9 +568,7 @@ class Selector:
             self.sel.note(path, "workflow: smoke")
             return
         if in_test_tree(path):
-            self.sel.files.update(self.repo.test_files_under(str(PurePosixPath(path).parent)))
-            self.sel.note(path, "test data: tests in its directory")
-            self.add_named(path)
+            self.select_test_data(change)
             return
         rules = load_rules()
         docs = rules["docs"]
@@ -376,6 +591,56 @@ class Selector:
         elif not path.startswith(frontend):
             self.add_python_references(path, [path, name])
 
+    def select_test_data(self, change: Change) -> None:
+        tree_data = load_rules()["test_tree_data"]
+        for path in dict.fromkeys(p for p in (change.path, change.old_path) if p):
+            directory = str(PurePosixPath(path).parent)
+            named = self.add_named(path)
+            if directory in tree_data["harness_roots"]:
+                self.sel.note(change.path, "harness file in a test-tree root: the tests that name it")
+                continue
+            helpers = self.helpers_naming(path)
+            for helper in sorted(helpers):
+                self.select_test_support(Change("M", helper, helper))
+                self.sel.note(change.path, f"loaded by {helper}")
+            if not named or helpers:
+                self.sel.files.update(self.repo.test_files_under(directory))
+                self.sel.note(change.path, "test data no test names alone: tests in its directory")
+        if tree_data["quarantine_file"] in (change.path, change.old_path):
+            self.select_quarantine_entries(change)
+
+    def helpers_naming(self, path: str) -> set[str]:
+        found: set[str] = set()
+        for token in dict.fromkeys((path, PurePosixPath(path).name)):
+            hits = {
+                hit
+                for hit in self.repo.grep_tree(token, ["tests", "connectors"])
+                if hit.endswith(".py") and in_test_tree(hit) and not is_test_path(hit) and hit != path
+            }
+            if len(hits) <= MAX_FILES_PER_TOKEN:
+                found |= hits
+        return found
+
+    def select_quarantine_entries(self, change: Change) -> None:
+        sides = []
+        for rev, path in ((self.repo.base, change.old_path), (self.repo.head, change.path)):
+            source = self.repo.show(rev, path) if path else None
+            try:
+                sides.append(quarantine_entries(source))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                self.sel.full.append(f"{path}: unparsable quarantine file, which every gating run loads")
+                return
+        before, after = sides
+        changed = {test for test in before.keys() | after.keys() if before.get(test) != after.get(test)}
+        listing = set(self.repo.head_files())
+        files = {
+            file
+            for file in (source_file(test) for test in changed)
+            if file in listing and is_test_path(file) and in_test_tree(file)
+        }
+        self.sel.files.update(files)
+        self.sel.note(change.path, f"quarantine entries added, removed or changed: {len(files)} test files")
+
     def follow_references(self, path: str, depth: int) -> None:
         if path in self._visited or depth > MAX_REFERENCE_DEPTH:
             return
@@ -387,11 +652,17 @@ class Selector:
         quoted = [f'"{relative}"', f"'{relative}'"]
         if root == static:
             quoted.append(f"/static/{relative}")
+        if root == static and depth:
+            self.add_named(path)
         for token in quoted:
             for referrer in self.repo.grep_tree(token, [templates, static]):
-                if referrer != path:
-                    self.sel.note(path, f"referenced by {referrer}")
-                    self.follow_references(referrer, depth + 1)
+                if referrer == path:
+                    continue
+                if root == static and referrer.startswith(templates):
+                    self.sel.note(path, f"linked from {referrer}, whose rendering does not read it")
+                    continue
+                self.sel.note(path, f"referenced by {referrer}")
+                self.follow_references(referrer, depth + 1)
         if root == static:
             siblings = self.repo.grep_tree(PurePosixPath(relative).name, [static])
             if len(siblings) <= MAX_FILES_PER_TOKEN:
@@ -400,25 +671,36 @@ class Selector:
                         self.follow_references(referrer, depth + 1)
         self.add_python_references(path, quoted)
 
-    def add_python_references(self, path: str, tokens: list[str]) -> None:
+    def add_python_references(
+        self, path: str, tokens: list[str], literal_bindings_only: bool = False, skip: tuple[str, ...] = ()
+    ) -> None:
         pathspecs = [f"{root}/*.py" for root in SOURCE_ROOTS]
         for token in tokens:
             hits = self.repo.grep_tree(token, pathspecs)
             if not hits or len(hits) > MAX_FILES_PER_TOKEN:
                 continue
             for source, lines in hits.items():
-                if in_test_tree(source):
+                if in_test_tree(source) or source in skip:
                     continue
                 entry = self.map_files.get(source)
                 table = self.repo.table(self.repo.head, source)
                 if entry is None or table is None:
                     continue
+                source_text = self.repo.show(self.repo.head, source) or ""
+                if literal_bindings_only:
+                    lines = [
+                        n
+                        for n in lines
+                        if not is_body_scope(table[n] if n < len(table) else MODULE_SCOPE)
+                        or binds_a_literal(source_text, table, n)
+                    ]
                 scopes = {table[n] if n < len(table) else MODULE_SCOPE for n in lines}
-                if any(is_body_scope(s) or s not in entry for s in scopes):
-                    self.add_whole_file(source, f"references {path} outside a function: every covering test")
-                else:
-                    for scope in scopes:
-                        self.add_scope(source, scope)
+                wide = {s for s in scopes if is_body_scope(s) or s not in entry}
+                for scope in scopes - wide:
+                    self.add_scope(source, scope)
+                if wide:
+                    sides = [(source_text, table, set(lines))]
+                    self.add_dependents(source, sides, wide, f"references {path} outside a function")
                 self.sel.note(path, f"used by {source}")
 
 
@@ -467,6 +749,8 @@ def report(selection: Selection, coverage_map: dict | None, durations: dict[str,
             for name, files in sorted(selection.fixed.items())
         },
         "uncovered_changed_scopes": sorted(selection.uncovered),
+        "hot_scopes": selection.hot,
+        "hot_scope_sample": selection.hot_sample,
         "rules": selection.rules,
         "files": sorted(files),
         "tests": sorted(selection.tests),
@@ -492,6 +776,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print what to hand pytest, one per line: whole files where a rule selects the file, test ids otherwise.",
     )
+    parser.add_argument(
+        "--sample-hot-scopes",
+        action="store_true",
+        help="Pull-request lane: for a changed scope most of the suite executes, run the tests close to it and a "
+        "seeded sample of the rest instead of every covering test.",
+    )
     args = parser.parse_args(argv)
 
     root = args.repo.resolve()
@@ -500,7 +790,7 @@ def main(argv: list[str] | None = None) -> int:
         if coverage_map is None:
             print("coverage_select: no coverage map, selecting with the rule layer only", file=sys.stderr)
         repo = Repo(root, args.base, args.head)
-        selection = Selector(repo, coverage_map).run()
+        selection = Selector(repo, coverage_map, args.sample_hot_scopes).run()
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"coverage_select: {exc}", file=sys.stderr)
         return 2

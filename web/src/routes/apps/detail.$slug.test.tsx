@@ -71,24 +71,31 @@ const LINKED_APP = {
   kind: 'linked',
   owner_user_id: 'system',
   owner_email: 'keboola',
+  source_ref: 'conn_1:app_1',
   state: 'linked',
   reachable: false,
   data_package_ids: [],
   description_override: 'pinned text',
 }
 
-function mount(overrides: Record<string, Handler> = {}, userId = 'user_1') {
+function mount(
+  overrides: Record<string, Handler> = {},
+  userId = 'user_1',
+  bootstrapOverrides: Partial<Bootstrap> = {},
+) {
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: userId, email: 'ada@example.com', name: 'Ada', is_admin: false },
+    user: { id: userId, email: 'ada@example.com', name: 'Ada', is_admin: false, can_chat: true },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PILOT,
     routes: [{ path: '/apps/detail/{slug}', spa: true }],
+    switches: { plugins_destination: false, agents_inbox_next: false, data_app_discuss_chat: true },
+    ...bootstrapOverrides,
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
   return render(
@@ -101,14 +108,14 @@ function mount(overrides: Record<string, Handler> = {}, userId = 'user_1') {
 }
 
 describe('DataAppDetailPage', () => {
-  it('shows a hosted app owner, state, sharing badge and data packages', async () => {
+  it('shows a hosted app owner, no status while it is healthy, and data packages', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('App')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /All apps/ })).toHaveAttribute('href', '/apps')
     expect(screen.getByText('a hosted app')).toBeInTheDocument()
-    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(document.querySelector('.page-header')).not.toHaveTextContent('Running')
     const band = screen.getByLabelText('At a glance')
     expect(band).toHaveTextContent('Owner')
     expect(band).toHaveTextContent('ada@example.com')
@@ -122,7 +129,38 @@ describe('DataAppDetailPage', () => {
     expect(screen.queryByText('Actions')).not.toBeInTheDocument()
     const aside = screen.getByText('Who sees what').closest('section, div[id]') as HTMLElement
     expect(aside).toHaveTextContent('Who can open it')
-    expect(aside).toHaveTextContent('Private')
+    expect(aside).toHaveTextContent('Only the owner')
+  })
+
+  it('offers Open only when the server says the app answers', async () => {
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, reachable: false }))
+    const { unmount } = mount()
+    await screen.findByText('My App')
+    expect(screen.queryByRole('link', { name: /Open/ })).not.toBeInTheDocument()
+    unmount()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount()
+    expect(await screen.findByRole('link', { name: /Open/ })).toHaveAttribute(
+      'href',
+      'https://my-app.example.com',
+    )
+  })
+
+  it('follows a deploy until the app is up and then shows it as running', async () => {
+    let calls = 0
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => {
+      calls += 1
+      return json({ ...HOSTED_APP, state: calls === 1 ? 'deploying' : 'running' })
+    })
+    handlers.set(`GET /api/data-apps/${SLUG}/readiness`, () =>
+      json({ state: 'running', ready: true }),
+    )
+    mount()
+    await screen.findByText('My App')
+    await waitFor(() => expect(calls).toBeGreaterThan(1))
+    await waitFor(() =>
+      expect(document.querySelector('.page-header')).not.toHaveTextContent('Deploying'),
+    )
   })
 
   it('offers the owner a way to add a missing description and to edit an existing one', async () => {
@@ -155,7 +193,7 @@ describe('DataAppDetailPage', () => {
     mount({}, 'system')
     await screen.findByText('My App')
     expect(screen.getByText('Keboola')).toBeInTheDocument()
-    expect(screen.getByText('Linked')).toBeInTheDocument()
+    expect(document.querySelector('.page-header')).not.toHaveTextContent('Linked')
   })
 
   it('shows the state_detail error as a warning note', async () => {
@@ -165,7 +203,7 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('boom').closest('.note')).toHaveClass('note--warn')
-    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText('Failed', { selector: '.status-mark__label' })).toBeInTheDocument()
   })
 
   it('does not show a note when there is no error', async () => {
@@ -462,12 +500,53 @@ describe('DataAppDetailPage', () => {
   })
 
   it('does not offer Stop app when the app is already stopped', async () => {
+    const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, state: 'stopped' }))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Discuss in Agnes' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
+  })
+
+  it('hides Discuss in Agnes for a managed linked app', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(LINKED_APP))
+    mount({}, 'system')
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
+  })
+
+  it('hides Discuss in Agnes when its rollout switch is off', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount({}, 'user_1', { switches: { plugins_destination: false, agents_inbox_next: false } })
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
+  })
+
+  it('hides Discuss in Agnes for a caller without chat access', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount({}, 'user_1', {
+      user: {
+        id: 'user_1',
+        email: 'ada@example.com',
+        name: 'Ada',
+        is_admin: false,
+        can_chat: false,
+      },
+    })
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
   })
 
   it('shows the not-found state for a missing app', async () => {
@@ -477,12 +556,16 @@ describe('DataAppDetailPage', () => {
   })
 
   it('hides manage-only sections for a caller who is neither owner nor admin', async () => {
+    const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount({}, 'someone_else')
     await screen.findByText('My App')
     expect(screen.queryByRole('button', { name: 'Redeploy' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Change sharing' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Data identity')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
   })
 
   it('shows the data identity explanation to a viewer who cannot change it', async () => {

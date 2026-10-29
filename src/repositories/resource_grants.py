@@ -206,6 +206,8 @@ class ResourceGrantsRepository:
         requirement: Optional[str] = None,
         source: Optional[str] = None,
         scope: Optional[str] = None,
+        *,
+        conn: Any = None,
     ) -> str:
         """Insert a new grant. Returns the assigned id.
 
@@ -230,6 +232,7 @@ class ResourceGrantsRepository:
         Raises ``duckdb.ConstraintException`` on duplicate
         (group_id, resource_type, resource_id) — caller surfaces as 409.
         """
+        _refuse_caller_conn(conn)
         del scope  # accepted and dropped — see docstring
         grant_id = str(uuid4())
         per_type_col = _PER_TYPE_COLUMN.get(resource_type)
@@ -408,6 +411,10 @@ class ResourceGrantsRepository:
         ).fetchall()
         return len(rows)
 
+    def lock_for_resource(self, resource_type: str, resource_id: str, *, conn: Any) -> int:
+        """Postgres-only: see ``ResourceGrantsPgRepository.lock_for_resource``."""
+        raise RequiresPostgresBackend("resource_grants transactional write")
+
     def delete(self, grant_id: str, *, conn: Any = None) -> bool:
         """Remove a grant by id. Returns True iff a row was removed.
 
@@ -492,7 +499,6 @@ class ResourceGrantsRepository:
         :meth:`count_everyone_scoped`."""
         del resource_type
         raise RequiresPostgresBackend("resource_grants.scope")
-
 
     def reconcile_everyone_scope(self, *, dry_run: bool = False) -> dict:
         """Postgres-only, and not merely unimplemented here.

@@ -1,11 +1,11 @@
 ---
 name: agnes-test-writing
-description: How to decide whether a change needs a test at all, and how to write the few that do. Tests are the exception, not the default (CLAUDE.md); this skill covers the decision (is the feature covered, does the change fall under a named exception), where a test goes (extend the owning test), how many (a handful, never one per line or variant), the shape of a test that can fail, the speed rules (no time.sleep, own create_app() or needless subprocess), what a bug fix adds, and the kinds that are never written. Use before writing or changing any test, when fixing a bug, and when reviewing a PR that adds tests.
+description: How to decide whether a change needs a test at all, and how to write the few that do. Tests are the exception, not the default (CONTRIBUTING.md); this skill covers the decision (is the feature covered, does the change fall under a named exception), where a test goes (extend the owning test), how many (a handful, never one per line or variant), the shape of a test that can fail, the speed rules (no time.sleep, own create_app() or needless subprocess), what a bug fix adds, and the kinds that are never written. Use before writing or changing any test, when fixing a bug, and when reviewing a PR that adds tests.
 ---
 
 # agnes-test-writing
 
-The rule is in `CLAUDE.md` → *Tests are the exception, not the default*. This skill is how to apply
+The rule is in `CONTRIBUTING.md` → *Tests are the exception, not the default*. This skill is how to apply
 it. Most changes need **no new test**: they are verified by running them (the existing tests the lane
 selects, the app, the CLI, the smoke run). A few need one, and those must be able to fail.
 
@@ -129,6 +129,7 @@ assertion, a fixed sleep, a started process, an own app. Never raise a count in
 | One test per field or variant, or a copy with one literal changed | one parametrized table |
 | A docstring narrating the test's history | the issue id in the name or the param id |
 | `time.sleep`, an own `create_app()`, a needless `subprocess` | section 5 |
+| A check at a phone width: a viewport below 768 px, a phone breakpoint, a mocked phone media query | nothing; phone widths are not tested until the mobile interface is supported |
 
 ## 9. Before you push
 

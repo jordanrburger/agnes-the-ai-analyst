@@ -242,3 +242,26 @@ def test_a_topic_the_grouping_misses_stays_unplaced_until_the_follow_up_places_i
     (category,) = _nodes("category")
     assert second["mode"] == "incremental" and second["placed"] == 1
     assert all(t["parent_id"] == category["id"] for t in _nodes("topic"))
+
+
+def test_a_name_that_keeps_colliding_never_falls_back_to_one_conversations_label(world):
+    from app.worker.kinds_session_taxonomy import run_name
+
+    twins = {1: ("late invoices", _vec(0.9, 0.1)), 2: ("late invoices", _vec(0.1, 0.9))}
+    llm = ScriptedLLM()
+    run_name({"run_id": _seed(embedded=True, groups=twins)}, extractor_factory=lambda policy: llm)
+
+    assert sorted(t["name"] for t in _nodes("topic")) == ["Resolve late invoices", "Resolve late invoices (2)"]
+
+
+def test_reconciling_batches_keeps_topics_assigned_to_existing_categories():
+    from app.worker.kinds_session_taxonomy import _Namer, _reconcile
+    from src.session_analysis.naming import Induction, NamingPolicy, TaxonomyView, ViewCategory, ViewTheme
+
+    existing = TaxonomyView(themes=(ViewTheme("th", "Theme", ""),), categories=(ViewCategory("cat", "Cat", "", "th"),))
+    parts = [Induction(assignments={"t1": "cat"}), Induction(assignments={"t2": "cat"})]
+    llm = ScriptedLLM()
+
+    merged = _reconcile(_Namer(llm, NamingPolicy()), "run-1", parts, existing)
+
+    assert merged.assignments == {"t1": "cat", "t2": "cat"} and llm.calls == []

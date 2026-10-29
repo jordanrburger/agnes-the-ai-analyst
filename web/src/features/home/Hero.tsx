@@ -43,7 +43,7 @@ const PILLARS: { kind: KindGlyphName; title: string; desc: string }[] = [
 
 export function Hero({ name, brand, brandShort, onboarded, overviewHtml, support }: HeroProps) {
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6">
+    <div id="home-intro" className="tw:flex tw:flex-col tw:gap-6">
       <DashboardHero>
         <DashboardHero.Body>
           <DashboardHero.Eyebrow>Welcome, {name}</DashboardHero.Eyebrow>

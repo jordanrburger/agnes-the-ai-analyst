@@ -1106,7 +1106,11 @@ terminal. Each connection's own `GET …/extraction/status` gains
 `provider_limit` (the active condition, if any, matching THAT connection's
 resolved facts provider) — the source card's facts line renders it as
 "paused: provider limit" in place of the ordinary "N pending · continuing/
-not running" wording. A condition written by scan OCR (below) carries an
+not running" wording. Every one of these surfaces lists only a condition
+that still suppresses work — uncleared AND within its cooldown, the same
+test the streamed trigger applies. An uncleared row past its cooldown
+pauses nothing, so it is not shown; it stays in the table as a record until
+a clean pass for its provider clears it. A condition written by scan OCR (below) carries an
 `ocr_`-prefixed `reason` (`ocr_workspace_limit`, `ocr_http_400`, …) — the
 only thing distinguishing it from a facts-authored row in that shared,
 kindless table — and every rendering surface reads that prefix to say "OCR
@@ -1141,7 +1145,11 @@ and `POST …/extraction/retry-empty` replays them once an operator fixes the
 provider. The run report's `scan_ocr` block gains `disabled_reason`/
 `provider_error` alongside its triage counters, and the SAME fleet-level
 condition mechanism above is written (`ocr_`-prefixed reason) so the pause
-is visible fleet-wide, not just in that one crawl's own report. A 429
+is visible fleet-wide, not just in that one crawl's own report. The first
+scan-OCR call a provider answers in a run that has not paused itself clears
+the `ocr_`-prefixed conditions for that provider, so an OCR condition does
+not wait for a facts pass that may never run on an instance whose facts
+stage is idle. A 429
 `classify_provider_limit_error` recognizes as `quota_exceeded` still gets
 its full retry ladder first — same as the facts pass — since a 429 is
 retryable-SHAPED and might be a transient spike rather than a zero-
@@ -1244,6 +1252,51 @@ anything. Refuses with `409 facts_extraction_running` while a
 facts-extraction pass — chained or standalone — holds the connection's
 facts-pass lock, since that pass upserts the whole ledger payload on its
 own schedule.
+
+**Keeping folders out of the fact graph.** Some folders hold documents
+that are not the organization's own, such as a diligence data room, whose
+customer lists and contracts would otherwise turn into clients, people and
+tools. With the `facts_exclude_paths` switch on, `agnes admin sharepoint
+facts-config <connection_id> --exclude-path '*/data room/*'` (repeatable;
+the list replaces the stored one, `--clear-exclude-paths` removes it) keeps
+every matching document out of fact extraction; the documents stay
+searchable as text. Patterns are globs matched case-insensitively against
+the whole stored path: `*` is any run of characters, `/` included, and `?`
+one character. On a collection marked anonymize that is the anonymized path.
+Excluded documents are counted as `docs_skipped_excluded` in the pass report
+and marked `skipped-excluded` in the facts ledger, so they stop counting as
+pending; removing the pattern brings them back on the next pass. A new exclusion does not remove
+what those documents already contributed: `agnes admin sharepoint
+facts-prune-excluded <connection_id> --dry-run` counts it, and the same
+command without `--dry-run` deletes those claims in batches, then removes
+the nodes and edges left without evidence. It can be stopped and run again,
+refuses while a facts pass or a submitted batch is in progress for the
+connection, and leaves alone any collection another connection also routes
+into, since that connection's passes extract the same files.
+
+**Dated claims.** Every claim a pass writes carries a `document_date`, which
+the graph's "latest date wins" attribute rule and the newest-first evidence
+order read. It comes from the document's path first: the filename, then each
+folder up from it, is searched for a full date (`2026-05-14`, `20260514`,
+`2026_05_14`) or a year and month (`202605_Project …`, `2026-05`, read as the
+first of that month); an impossible date is ignored. When no path segment
+carries one, the date is the day SharePoint last modified the file
+(`lastModifiedDateTime`), which every crawl records per file in
+`corpus_file_sources.source_modified_at`, including on files whose content
+has not changed. Files ingested before that column existed get their modified
+time on the next crawl that lists them; `agnes admin sharepoint extract
+<connection_id> --resync` lists every file again without downloading any.
+Claims written before this change keep no date until their documents are
+extracted again.
+
+**Only the ontology's types reach the graph.** Before a document's facts
+are sent to ingest, every node whose type is not one of the ontology's
+entity types, every edge whose type is not one of its relationship types,
+and every edge whose endpoint id starts with a type the ontology does not
+have (`for_client:acme`, which ingest would otherwise create as a node of
+type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
+in the pass report. The extraction prompt already asks for this; the check
+makes it hold when the model ignores it.
 
 ## Verifying completeness
 

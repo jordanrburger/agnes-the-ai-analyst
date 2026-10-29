@@ -115,6 +115,7 @@ def _owner_items(user_id):
 
 def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     from app.services.metric_owner_notify import NOTHING_LEFT, run_metric_owner_notifications
+    from src.repositories import improvement_proposals_repo
 
     c = owners["client"]
     finding = _finding()
@@ -134,7 +135,25 @@ def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).json()
     assert (detail["evidence"], detail["evidence_withheld"]) == ([], True)
     assert (detail["evidence_summary"]["conversations"], detail["evidence_summary"]["people"]) == (1, 1)
+    improvement_proposals_repo().add_evidence(
+        finding,
+        [
+            {"evidence_kind": "reviewer", "user_id": "owner_b", "statement": "Refunds are excluded."},
+            {
+                "evidence_kind": "signal",
+                "source": "memory_item",
+                "thread_id": "mitem_1",
+                "user_id": "owner_b",
+                "statement": "Refunds are missing.",
+            },
+        ],
+    )
+    detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).json()
+    summary = detail["evidence_summary"]
+    assert (detail["evidence_conversations"], detail["evidence_people"]) == (summary["conversations"], summary["people"])
+    assert (summary["conversations"], summary["people"], detail["evidence_added_by"]) == (1, 2, [])
     admin_detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["admin"]).json()
+    assert admin_detail["evidence_added_by"] == ["Owner B"]
     assert admin_detail["evidence"][0]["evidence_quote"] == "the March export left the refund rows out"
 
     decided = c.patch(f"/api/memory/proposals/{finding}", json={"decision": "reject"}, headers=owners["owner_a"])
@@ -147,6 +166,64 @@ def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     run_metric_owner_notifications()
     [item] = _owner_items("owner_a")
     assert item["resolution"] == NOTHING_LEFT
+
+
+def test_an_owner_pages_and_counts_only_the_findings_they_can_see(owners):
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+
+    c = owners["client"]
+    visible = {_finding() for _ in range(3)}
+    for _ in range(4):
+        _finding(model="wholesale")
+    run_metric_owner_notifications()
+
+    def listed(**params):
+        response = c.get(
+            "/api/memory/proposals", params={"target_kind": "semantic_model", **params}, headers=owners["owner_a"]
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = listed(status="open", limit=2)
+    rest = listed(status="open", limit=2, cursor=first["next_cursor"])
+    assert (len(first["proposals"]), len(rest["proposals"])) == (2, 1)
+    assert {p["id"] for p in first["proposals"] + rest["proposals"]} == visible
+    assert sum(first["status_counts"].values()) == 3
+    assert all(p["can_decide"] for p in first["proposals"] + rest["proposals"])
+
+
+def test_owner_counts_and_search_never_reach_a_finding_the_owner_may_not_open(owners):
+    import sqlalchemy as sa
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+    from src.repositories import improvement_proposals_repo
+
+    c = owners["client"]
+    visible = _finding()
+    narrowed = _finding(scope="group:g1", new_text="zebra narrowed")
+    other_metric = _finding(model="wholesale", new_text="zebra elsewhere")
+    run_metric_owner_notifications()
+    repo = improvement_proposals_repo()
+    with repo._engine.begin() as conn:
+        for row_id in (narrowed, other_metric):
+            conn.execute(
+                sa.text(
+                    "UPDATE improvement_proposals SET payload = payload || CAST(:patch AS jsonb) WHERE id = :id"
+                ),
+                {"patch": '{"metric_id": "%s"}' % METRIC_A, "id": row_id},
+            )
+
+    def listed(**params):
+        response = c.get(
+            "/api/memory/proposals", params={"target_kind": "semantic_model", **params}, headers=owners["owner_a"]
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    everything = listed()
+    assert [p["id"] for p in everything["proposals"]] == [visible]
+    assert sum(everything["status_counts"].values()) == 1
+    guessed = listed(q="zebra")
+    assert guessed["proposals"] == [] and guessed["status_counts"] == {}
 
 
 def test_with_governance_off_the_finding_stays_with_admins(owners):
@@ -186,7 +263,14 @@ def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_report
     for who in ("analyst", "owner_b"):
         assert c.get(page, headers=owners[who]).status_code == 403
     assert c.get(f"/admin/improvement/proposals/{narrowed}", headers=owners["owner_a"]).status_code == 403
-    assert c.get("/admin/improvement", headers=owners["owner_a"]).status_code == 403
+    shell = c.get("/admin/improvement", headers=owners["owner_a"])
+    assert shell.status_code == 200
+    assert '"memory_review":{"curator":false,"metric_owner":true}' in shell.text.replace(" ", "")
+    detail_shell = c.get(page, headers=owners["owner_a"])
+    assert '"metric_owner":true' in detail_shell.text.replace(" ", "")
+    admin_shell = c.get("/admin/improvement", headers=owners["admin"])
+    assert '"curator":true' in admin_shell.text.replace(" ", "")
+    assert c.get("/admin/improvement", headers=owners["analyst"]).status_code == 403
     assert c.get("/api/metric-catalog/no/such/metric/waiting", headers=owners["admin"]).status_code == 404
     listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=owners["owner_b"])
     assert listed.json()["proposals"] == []

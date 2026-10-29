@@ -445,6 +445,30 @@ class TestLaterChanges:
         assert _grants()["search_issues"] == {sales: False}
 
     @pytest.mark.pg_only
+    def test_a_batch_may_replace_the_last_group_but_not_remove_it(self, pg, upstream):
+        from src.repositories import resource_grants_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        row = next(
+            r for r in resource_grants_repo().list_all(resource_type="mcp_source") if r["resource_id"] == SOURCE_ID
+        )
+        revoke = {"op": "delete", "grant_id": row["id"]}
+
+        r = c.post("/api/admin/grants:batch", json={"items": [revoke]}, headers=_h(token))
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["items"][0]["error"] == "member_access_last_group"
+        assert _source_grant_groups() == {sales}
+
+        add = {"op": "create", "group_id": ops, "resource_type": "mcp_source", "resource_id": SOURCE_ID}
+        r = c.post("/api/admin/grants:batch", json={"items": [add, revoke]}, headers=_h(token))
+        assert r.status_code == 200, r.text
+        assert _source_grant_groups() == {ops}
+
+    @pytest.mark.pg_only
     def test_a_per_tool_revoke_survives_the_next_connect(self, pg, upstream):
         _seed_source()
         sales = _group("Sales", "analyst1")
@@ -623,7 +647,7 @@ class TestOAuthConnect:
     def test_a_member_signs_in_before_any_tool_exists_and_the_callback_finds_them(self, pg, upstream, monkeypatch):
         from urllib.parse import parse_qs, urlparse
 
-        import connectors.mcp.oauth_client as oauth_client
+        from connectors.mcp import oauth_client
         from src.repositories import mcp_source_oauth_clients_repo, mcp_user_oauth_tokens_repo
 
         monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")

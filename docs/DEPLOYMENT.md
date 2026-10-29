@@ -198,7 +198,7 @@ What runs on the host:
 | `http_check` | `/readyz` (status code), `/api/health` (body — that endpoint is always 200), and the port-80 ACME redirect |
 | `tls` | certificate expiry for the domain and any alias |
 | `postgres` | both side-cars, via Autodiscovery on the `postgres` image: liveness, connection headroom, database size, XID wraparound |
-| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image, not with the module |
+| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) and per-endpoint HTTP latency and status counts (`agnes.http.request.duration.sum` / `.count`, `agnes.http.requests.count`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image (the upgrader refreshes `docker-compose.yml` from it), not with the module |
 
 Three things to know:
 
@@ -588,6 +588,12 @@ Run these after the first `up -d` with `CADDY_TLS` set:
 
 ##### Custom domain: when someone else holds the DNS zone
 
+The admin-facing walkthrough of the same move (what the DNS owner adds, what
+users notice, the sign-in redirect addresses) is the user documentation page
+[`admin-custom-domain`](../app/user_docs/admin-custom-domain.md), served on
+every instance at `/documentation/admin-custom-domain`; send that to the
+customer's IT.
+
 A hostname on a domain the operator does not run — the customer's own domain,
 say — needs nothing from its registrar and no zone credential. ACME proves
 **control of the hostname**, not ownership of the domain: HTTP-01 and
@@ -625,6 +631,15 @@ keeps renewing, so settle these with them before `DOMAIN` changes:
   `agnes.example.com` that covers the instance and its apps; on `example.com`
   it is every host anyone ever creates under the domain. Moving off the apex
   later is another full domain migration.
+- **App subdomains trust app authors with viewers' sessions.** With
+  `subdomain_base` set, an app's own script can plant a second `access_token`
+  cookie for a parent domain. That signs a viewer out, or into the author's
+  account. With a dedicated hostname the planted session cookie reaches the
+  main host through its parent domain; with an apex `DOMAIN`, it reaches only
+  the other app hosts. Turn
+  subdomains on only when app authors are trusted that far; see
+  [Hosted Data Apps](architecture.md#hosted-data-apps) → *Session cookie on app
+  subdomains*.
 - **Google sign-in needs the domain verified.** The OAuth consent screen's
   *Authorized domains* must list the redirect URI's registrable domain, and
   Google's brand verification requires proving ownership of it in Search
@@ -704,6 +719,12 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   itself — issuer, token endpoint, every URL inside the discovery documents —
   stays canonical on both hostnames; only the *resource* identifier follows
   whichever hostname the client dialled.
+- **Session telemetry** (`/api/otlp/*`) is passed to the app as well. The
+  OTLP exporters in Claude Code and Codex do not follow redirects, so a 308
+  would drop every batch from a machine still configured with the old address.
+  Repoint `OTEL_EXPORTER_OTLP_ENDPOINT` (and Codex's `endpoint`) at `DOMAIN`
+  anyway: the alias keeps telemetry arriving until then, it does not replace
+  the change.
 - **Everything else** — other API clients, the CLI, `agnes pull` — gets a
   **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
   into a `GET` with the body dropped, breaking `agnes push`).
@@ -1170,6 +1191,23 @@ The app refuses to start otherwise, naming what is missing. Probes:
 `/healthz` (liveness), `/readyz` (readiness — background write-canary with
 hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
+
+With hosted data apps on, something on the `agnes-dataapps-internal` network
+must answer the name `app` on port 8000: app containers clone their
+repository from `http://app:8000` and send their Agnes API calls there
+(`src/data_apps/spec.py::AGNES_INTERNAL_URL`). A split that retires the `app`
+service gives every service that runs the `api` role an `app` alias on that
+network (`api` below; `api1` and `api2` under `docker-compose.mtier.yml`, where
+both replicas take the alias and Docker DNS returns either):
+
+```yaml
+api:
+  networks:
+    agnes-dataapps-internal:
+      aliases: [app]
+```
+
+Without it every deploy fails with `Could not resolve host: app`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),

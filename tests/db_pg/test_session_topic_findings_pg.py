@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tests.db_pg.test_session_taxonomy_health_pg import World
+
+ROOT = "/api/admin/session-analysis/taxonomy/findings"
+NOW = datetime(2026, 10, 20, 12, tzinfo=UTC)
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def world(seeded_app_both, monkeypatch, tmp_path):
+    if seeded_app_both["backend"] != "pg":
+        pytest.skip("Topic Findings are Postgres-only")
+    static = tmp_path / "config"
+    static.mkdir()
+    findings = {
+        "enabled": True,
+        "low_success_min_conversations": 3,
+        "low_success_min_users": 2,
+        "missing_knowledge_min_users": 1,
+    }
+    (static / "instance.yaml").write_text(
+        yaml.safe_dump({"instance": {"name": "Test"}, "session_analysis": {"enabled": True, "findings": findings}})
+    )
+    monkeypatch.setenv("CONFIG_DIR", str(static))
+    from config import loader
+
+    monkeypatch.setattr(loader, "CONFIG_DIR", Path(static))
+    from app.instance_config import reset_cache
+    from src.db_pg import get_engine
+
+    reset_cache()
+    monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
+    w = World(get_engine())
+    w.node("theme", "theme")
+    w.node("billing", "category", parent="theme")
+    w.node("invoices", "topic", parent="billing")
+    w.node("forecasts", "topic", parent="billing")
+    w.run({1: "invoices", 2: "forecasts"})
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        w.conversation(f"inv{i}", cluster=1, user=user, ok=False, failure="misunderstanding")
+    for i in range(12):
+        w.conversation(f"fc{i}", cluster=2, user=f"u{i}")
+    for thread in ("inv0", "inv1", "inv2"):
+        w.signal(thread, "knowledge_missing")
+    return seeded_app_both
+
+
+def _run(now=NOW):
+    from app.worker.kinds_session_topic_findings import run
+
+    return run(now=now)
+
+
+def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world):
+    client, admin = world["client"], _auth(world["admin_token"])
+
+    assert _run() == {
+        "status": "ok",
+        "baseline_conversations": 15,
+        "opened": 3,
+        "held": 0,
+        "resolved": 0,
+    }
+    body = client.get(ROOT, params={"level": "topic"}, headers=admin).json()
+    by_kind = {f["kind"]: f for f in body["findings"]}
+    assert set(by_kind) == {"low_success", "recurring_missing_knowledge"}
+    low = by_kind["low_success"]
+    assert (low["node_id"], low["status"], low["node_name"]) == ("invoices", "open", "invoices")
+    assert low["metrics"]["success_rate"] == 0.0 and low["metrics"]["instance_success_rate"] == 0.8
+    assert sorted(low["evidence"]) == ["chat/inv0", "chat/inv1", "chat/inv2"]
+    assert body["availability"] == {"available": True, "reason": None}
+
+    from src.db_pg import get_engine
+
+    w = World(get_engine())
+    w.conversation("inv9", cluster=1, user="u9", ok=False, failure="misunderstanding", days_ago=0)
+    assert _run(NOW + timedelta(days=1))["held"] == 3
+    held = next(f for f in client.get(ROOT, headers=admin).json()["findings"] if f["id"] == low["id"])
+    assert (held["metrics"], held["evidence"]) == (low["metrics"], low["evidence"])
+    assert held["window_end"] > low["window_end"]
+    dismissed = client.post(f"{ROOT}/{low['id']}/dismiss", headers=admin)
+    assert dismissed.status_code == 200 and dismissed.json()["dismissed_by"] == "admin1"
+    assert client.post(f"{ROOT}/{low['id']}/dismiss", headers=admin).status_code == 409
+    assert client.post(f"{ROOT}/missing/dismiss", headers=admin).status_code == 404
+
+    later = _run(NOW + timedelta(days=60))
+    assert (later["opened"], later["resolved"]) == (0, 2)
+    statuses = {f["kind"]: f["status"] for f in client.get(ROOT, headers=admin).json()["findings"]}
+    assert statuses == {"low_success": "dismissed", "recurring_missing_knowledge": "resolved"}
+
+
+def test_a_non_admin_cannot_read_or_dismiss_findings_and_nobody_can_while_off(world, monkeypatch):
+    client, analyst = world["client"], _auth(world["analyst_token"])
+    _run()
+    finding_id = client.get(ROOT, headers=_auth(world["admin_token"])).json()["findings"][0]["id"]
+
+    assert client.get(ROOT, headers=analyst).status_code == 403
+    assert client.post(f"{ROOT}/{finding_id}/dismiss", headers=analyst).status_code == 403
+
+    monkeypatch.setattr("app.api.admin_session_taxonomy_findings.switch_value", lambda name: False)
+    assert client.get(ROOT, headers=_auth(world["admin_token"])).status_code == 404
+    assert client.post(f"{ROOT}/{finding_id}/dismiss", headers=_auth(world["admin_token"])).status_code == 404
+
+
+def test_the_agent_tool_returns_findings_without_the_conversations_behind_them(world, monkeypatch):
+    import httpx
+
+    import app.api.mcp_http as mcp_mod
+
+    _run()
+    app, real_client = world["client"].app, httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda *a, **k: real_client(transport=httpx.ASGITransport(app=app), base_url="http://t")
+    )
+    token = mcp_mod._current_token.set(world["admin_token"])
+    try:
+        result = asyncio.run(mcp_mod.admin_session_taxonomy(findings=True))
+    finally:
+        mcp_mod._current_token.reset(token)
+
+    findings = result["findings"]
+    assert {f["kind"] for f in findings["open"]} == {"low_success", "recurring_missing_knowledge"}
+    assert findings["counts"]["open"] == {"low_success": 1, "recurring_missing_knowledge": 2}
+    assert {(f["level"], f["node_id"]) for f in findings["open"]} == {("topic", "invoices"), ("category", "billing")}
+    text = repr(result)
+    assert not any(key in text for key in ("inv0", "inv1", "inv2", "fc0", "evidence", "metrics", "u1"))
+
+
+def test_a_conversation_made_private_after_analysis_is_neither_counted_nor_keyed(world):
+    from src.db_pg import get_engine
+    from src.repositories import session_taxonomy_repo
+
+    w = World(get_engine())
+    w.conversation("inv_private", cluster=1, user="u9", ok=False, failure="misunderstanding")
+    w._exec(
+        "INSERT INTO chat_sessions (id, user_email, surface, private_since) VALUES ('inv_private', 'u9@x', 'web', :t)",
+        t=NOW,
+    )
+    client, admin = world["client"], _auth(world["admin_token"])
+
+    assert _run()["baseline_conversations"] == 15
+    low = next(
+        f
+        for f in client.get(ROOT, params={"level": "topic"}, headers=admin).json()["findings"]
+        if f["kind"] == "low_success"
+    )
+    assert "chat/inv_private" not in low["evidence"] and low["metrics"]["conversations"] == 3
+
+    taxonomy = session_taxonomy_repo()
+    health = {
+        row["node_id"]: row for row in taxonomy.node_health(level="topic", since=NOW - timedelta(days=30), until=NOW)
+    }
+    assert (health["invoices"]["conversations"], health["invoices"]["users"]) == (3, 3)
+    tree = taxonomy.tree()
+    counts = {node["id"]: node["conversations"] for node in tree["nodes"]}
+    assert counts["invoices"] == 3 and counts["billing"] == counts["invoices"] + counts["forecasts"] == 15
+    assert tree["placement"]["placed"] == counts["theme"] == 15
+    keys, total = taxonomy.node_conversations("invoices", limit=50)
+    assert total == 3 and "inv_private" not in {row["thread_id"] for row in keys}
+
+    w._exec("INSERT INTO chat_sessions (id, user_email, surface) VALUES ('inv0', 'u1@x', 'web')")
+    w._exec("UPDATE chat_sessions SET private_since = :t WHERE id = 'inv0'", t=NOW)
+    later = next(
+        f for f in client.get(ROOT, params={"level": "topic"}, headers=admin).json()["findings"] if f["id"] == low["id"]
+    )
+    assert "chat/inv0" in low["evidence"] and "chat/inv0" not in later["evidence"]

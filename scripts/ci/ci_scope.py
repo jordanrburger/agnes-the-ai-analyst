@@ -62,7 +62,14 @@ IMPACTABLE_ROOTS = (
     "docs/diagrams/agnes-c4-",
 )
 WEB_ROOT = "web/"
-WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json")
+WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json", "tests/snapshots/chat_frames.json")
+DOCKER_BUILD_INPUTS = (
+    "Dockerfile",
+    ".dockerignore",
+    ".github/workflows/ci.yml",
+    "docker-compose.ci.yml",
+    "scripts/smoke-test.sh",
+)
 MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
 PG_SUITE = (["tests/db_pg"], [])
 DURATIONS = ".test_durations"
@@ -346,7 +353,9 @@ def queue_selected(value: str) -> bool:
     return value == "selected"
 
 
-def coverage_scope(repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None) -> tuple[str, list[str], str]:
+def coverage_scope(
+    repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None, sample_hot_scopes: bool = False
+) -> tuple[str, list[str], str]:
     from scripts.ci.coverage_map import load_map
     from scripts.ci.coverage_select import Repo, Selector
 
@@ -361,7 +370,7 @@ def coverage_scope(repo_dir: Path, base_sha: str, head_sha: str, map_path: Path 
         except (OSError, ValueError, EOFError) as error:
             note = f"coverage map unusable ({error}), rule layer only"
     try:
-        selection = Selector(Repo(repo_dir, base_sha, head_sha), coverage_map).run()
+        selection = Selector(Repo(repo_dir, base_sha, head_sha), coverage_map, sample_hot_scopes).run()
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         return FULL, [], f"coverage selection failed: {error}"
     if selection.full:
@@ -370,10 +379,15 @@ def coverage_scope(repo_dir: Path, base_sha: str, head_sha: str, map_path: Path 
     if not tests:
         return IMPACTED, smoke_tests(repo_dir), f"coverage selector ({note}) selected nothing: the smoke set"
     ids = sum(1 for entry in tests if is_test_id(entry))
+    sampled = (
+        f"; {len(selection.hot)} hot scopes ran their close tests and a seeded sample of the rest"
+        if selection.hot
+        else ""
+    )
     return (
         IMPACTED,
         tests,
-        f"coverage selector ({note}): {len(tests) - ids} test files and {ids} test ids",
+        f"coverage selector ({note}): {len(tests) - ids} test files and {ids} test ids{sampled}",
     )
 
 
@@ -437,6 +451,7 @@ def decide(
     impacted: bool = False,
     selector: str = IMPACTED,
     coverage_map: Path | None = None,
+    sample_hot_scopes: bool = False,
 ) -> tuple[str, list[str], str]:
     for sha in (base_sha, head_sha):
         if not _SHA_PATTERN.match(sha):
@@ -451,7 +466,7 @@ def decide(
         return FULL, [], "empty diff"
     code = [path for path in changed if not is_markdown_only_path(path)]
     if code and impacted and selector == COVERAGE:
-        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map)
+        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map, sample_hot_scopes)
     if code and impacted:
         return impacted_scope(repo_dir, changed, code, head_sha)
     if code:
@@ -462,7 +477,7 @@ def decide(
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
     if consumer and impacted and selector == COVERAGE:
-        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map)
+        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map, sample_hot_scopes)
     if consumer and impacted:
         return impacted_scope(repo_dir, changed, changed, head_sha)
     if consumer:
@@ -502,6 +517,73 @@ def touches_web(paths: Iterable[str]) -> bool:
     return any(path.startswith(WEB_INPUTS) for path in paths)
 
 
+def _dockerignore_regex(pattern: str) -> re.Pattern[str]:
+    out = []
+    i = 0
+    while i < len(pattern):
+        char = pattern[i]
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+            continue
+        if pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+            continue
+        if char == "*":
+            out.append("[^/]*")
+        elif char == "?":
+            out.append("[^/]")
+        elif char == "[":
+            end = pattern.find("]", i + 2)
+            if end == -1:
+                out.append(re.escape(char))
+            else:
+                body = pattern[i + 1 : end]
+                body = "^" + body[1:] if body.startswith("!") else body
+                out.append("[" + body.replace("\\", "\\\\") + "]")
+                i = end
+        elif char == "\\" and i + 1 < len(pattern):
+            i += 1
+            out.append(re.escape(pattern[i]))
+        else:
+            out.append(re.escape(char))
+        i += 1
+    return re.compile("".join(out))
+
+
+def dockerignore_rules(repo_dir: Path) -> list[tuple[bool, re.Pattern[str]]]:
+    ignore = repo_dir / ".dockerignore"
+    if not ignore.exists():
+        return []
+    rules = []
+    for raw in ignore.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        pattern = line[1:].strip() if negated else line
+        pattern = pattern.strip("/")
+        if pattern:
+            rules.append((negated, _dockerignore_regex(pattern)))
+    return rules
+
+
+def in_docker_context(rules: list[tuple[bool, re.Pattern[str]]], path: str) -> bool:
+    parts = path.split("/")
+    prefixes = ["/".join(parts[: n + 1]) for n in range(len(parts))]
+    excluded = False
+    for negated, regex in rules:
+        if any(regex.fullmatch(prefix) for prefix in prefixes):
+            excluded = not negated
+    return not excluded
+
+
+def touches_docker_build(repo_dir: Path, paths: Iterable[str]) -> bool:
+    rules = dockerignore_rules(repo_dir)
+    return any(path in DOCKER_BUILD_INPUTS or in_docker_context(rules, path) for path in paths)
+
+
 def plan(
     repo_dir: Path,
     base_sha: str,
@@ -513,10 +595,17 @@ def plan(
     also: Iterable[str] = (),
     selector: str = IMPACTED,
     coverage_map: Path | None = None,
+    sample_hot_scopes: bool = False,
 ) -> Plan:
     lane = selector if impacted else "full"
     scope, tests, reason = decide(
-        repo_dir, base_sha, head_sha, impacted=impacted, selector=selector, coverage_map=coverage_map
+        repo_dir,
+        base_sha,
+        head_sha,
+        impacted=impacted,
+        selector=selector,
+        coverage_map=coverage_map,
+        sample_hot_scopes=sample_hot_scopes,
     )
     extra = sorted(set(also) - set(tests))
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
@@ -592,6 +681,11 @@ def main(argv: list[str] | None = None) -> int:
         help="merge queue only: 'selected' runs the coverage selector and CQ+; any other value, empty included, plans the full suite",
     )
     parser.add_argument(
+        "--sample-hot-scopes",
+        action="store_true",
+        help="pull requests only: the coverage selector runs a hot scope's close tests and a seeded sample of the rest",
+    )
+    parser.add_argument(
         "--also-file", type=Path, help="test files to add to an impacted or markdown scope, one per line"
     )
     parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
@@ -616,14 +710,21 @@ def main(argv: list[str] | None = None) -> int:
             also=also,
             selector=selector,
             coverage_map=args.coverage_map,
+            sample_hot_scopes=args.sample_hot_scopes,
         )
+        try:
+            docker_build = touches_docker_build(Path.cwd(), changed_paths(Path.cwd(), *args.shas))
+        except (OSError, ValueError, RuntimeError):
+            docker_build = True
     else:
         result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")
+        docker_build = True
     print(f"scope={result.scope}")
     print(f"tests={' '.join(result.tests)}")
     print(f"main_groups={json.dumps(result.main_groups, separators=(',', ':'))}")
     print(f"pg_groups={json.dumps(result.pg_groups, separators=(',', ':'))}")
     print(f"web={'true' if result.web else 'false'}")
+    print(f"docker_build={'true' if docker_build else 'false'}")
     print(f"# reason: {result.reason}")
     print(f"# selector: {result.selector}")
     print(f"# selection: {result.summary}")

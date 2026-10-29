@@ -116,6 +116,10 @@ def test_one_request_with_a_conflicting_and_a_valid_session_stores_only_the_vali
     after = repo.find("codex", "01a102ce-f1b0-7c61-ac9f-134cd38b388c")
     assert after["owner_user_id"] == "u-jane" and after["events"] == codex_session["events"]
 
+    assert repo.mark_private("01a102ce-f1b0-7c61-ac9f-134cd38b388c", "u-jane") is not None
+    private = ingest("logs", codex_body + claude_body, token_user=PERSON, token_id=None, received_at=T0)
+    assert private.conflicts == 1 and private.private == 1 and raw_count() == before + 1
+
 
 SHARED = {"id": "u-fleet", "email": "fleet@service.local", "kind": "service"}
 JANE = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
@@ -222,7 +226,10 @@ def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
 
     mark = repo.mark_private(session["client_session_id"], "u-anna")
 
-    assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches == 5
+    assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches_since is not None
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since) == 5
+    again_mark = repo.mark_private(session["client_session_id"], "u-anna")
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", again_mark.batches_since) == 0
     assert repo.get(session["id"])["events"] == session["events"] and _tokens(repo, session["id"]) == tokens
     assert _conversation(repo, session["id"]) == [] and _tools(repo, session["id"]) == tools
     left = _tool_payloads(repo, session["id"])
@@ -235,20 +242,54 @@ def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
     assert _raw_batches(pg_engine_with_schema) == 0
 
 
+def test_marking_a_short_session_id_private_deletes_only_that_session_s_batches(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    _all("claude_rich", user=JANE)
+    with pg_engine_with_schema.begin() as conn:
+        conn.exec_driver_sql(
+            "update telemetry_batches set session_refs = null where id = (select min(id) from telemetry_batches)"
+        )
+    jane_batches = _raw_batches(pg_engine_with_schema)
+    ingest("logs", claude_prompt_batch("e", "hi"), token_user=PERSON, token_id=None, received_at=T0)
+
+    mark = repo.mark_private("e", "u-anna")
+
+    assert mark is not None and mark.sessions == 1
+    assert repo.purge_private_batches("e", "u-anna", mark.batches_since) == 1
+    assert _raw_batches(pg_engine_with_schema) == jane_batches
+
+
 def test_a_session_marked_before_it_arrives_is_stored_without_its_conversation(
     repo, pg_engine_with_schema, sessions_repo_bound
 ):
     probe = _all("codex_basic")
     session = repo.get(next(iter({c for r in probe for c in r.changed_sessions})))
     with pg_engine_with_schema.begin() as conn:
-        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
-    assert repo.mark_private(session["client_session_id"], "u-anna") == PrivateMark(0, 0, 0)
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches cascade")
+    assert repo.mark_private(session["client_session_id"], "u-anna") == PrivateMark(0, 0)
 
     _all("codex_basic")
 
     stored = repo.find(session["client"], session["client_session_id"])
     assert stored is not None and stored["events"] == session["events"]
     assert _conversation(repo, stored["id"]) == [] and _raw_batches(pg_engine_with_schema) == 0
+
+
+def test_a_private_session_sent_under_another_account_keeps_no_raw_batch(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    results = _all("codex_basic")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+    mark = repo.mark_private(session["client_session_id"], "u-anna")
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since) > 0
+
+    jane = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
+    again = [ingest(s, b, token_user=jane, token_id=None, received_at=T0) for s, b in batches("codex_basic")]
+
+    assert sum(r.conflicts for r in again) >= 1 and _raw_batches(pg_engine_with_schema) == 0
 
 
 def test_another_account_cannot_mark_a_session_private(repo, pg_engine_with_schema, sessions_repo_bound):
@@ -260,8 +301,8 @@ def test_another_account_cannot_mark_a_session_private(repo, pg_engine_with_sche
     assert before and _conversation(repo, session["id"]) == before
 
     with pg_engine_with_schema.begin() as conn:
-        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
-    assert repo.mark_private(session["client_session_id"], "u-jane") == PrivateMark(0, 0, 0)
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches cascade")
+    assert repo.mark_private(session["client_session_id"], "u-jane") == PrivateMark(0, 0)
     _all("codex_multi")
     stored = repo.find(session["client"], session["client_session_id"])
     assert _conversation(repo, stored["id"]) == before

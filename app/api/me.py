@@ -35,8 +35,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
-from app.auth.dependencies import _get_db, get_current_user, require_session_token
+from app.api.admin_telemetry_ingest import require_quiet_telemetry
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential, require_session_token
 from app.auth.password_state import can_change_password, has_password
+from app.auth.super_admin import is_super_admin_session, super_admin_contacts, super_admin_mode
 from src.repositories import audit_repo, usage_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -81,7 +83,7 @@ def _external_identity_for(account_id: str) -> dict | None:
 
 
 @router.get("")
-async def get_me(
+def get_me(
     request: Request,
     user: dict = Depends(get_current_user),
 ):
@@ -91,6 +93,13 @@ async def get_me(
     already evaluates, and the journey — so a client never has to scrape the
     rail to learn whether Agents or News exist for this account.
     """
+    from src.request_memo import request_memo
+
+    with request_memo():
+        return _me_payload(request, user)
+
+
+def _me_payload(request: Request, user: dict) -> dict:
     from app.auth_context import build_auth_context
     from app.instance_config import (
         get_instance_brand,
@@ -119,6 +128,7 @@ async def get_me(
         "first_name": name.split()[0] if name.split() else "",
         "email": auth.email,
         "is_admin": auth.is_admin,
+        "is_super_admin": is_super_admin_session(user) if super_admin_mode() else auth.is_admin,
         "admin_elevated": auth.admin_elevated,
         "credential": auth.credential,
         "features": {**auth.features, **_rail_capabilities(user)},
@@ -209,6 +219,33 @@ class OnboardedResponse(BaseModel):
     onboarded: bool
 
 
+class SuperAdminContact(BaseModel):
+    name: str | None = None
+    email: str
+
+
+class SuperAdminContactsResponse(BaseModel):
+    mode: Literal["on", "off"]
+    super_admins: list[SuperAdminContact]
+
+
+@router.get("/super-admins", response_model=SuperAdminContactsResponse)
+def get_super_admins(user: dict = Depends(require_person_credential)) -> SuperAdminContactsResponse:
+    """Who the super admins are, so a person refused with ``super_admin_required`` knows whom to ask.
+
+    Each super admin's name and email and nothing else: the addresses listed in
+    ``access.super_admins`` and the active members of the Super Admin group.
+    ``mode`` is ``off`` with an empty list while super admin mode is off. Open
+    to any signed-in person with their own session or personal access token;
+    an agent, a service account or a chat or MCP credential gets ``403``.
+    """
+    if not super_admin_mode():
+        return SuperAdminContactsResponse(mode="off", super_admins=[])
+    return SuperAdminContactsResponse(
+        mode="on", super_admins=[SuperAdminContact(**row) for row in super_admin_contacts()]
+    )
+
+
 @router.post("/onboarded", response_model=OnboardedResponse)
 def post_onboarded(
     body: OnboardedRequest = OnboardedRequest(),
@@ -245,6 +282,30 @@ async def get_onboarding_status(user: dict = Depends(get_current_user)):
     return {
         "onboarded": bool(urow.get("onboarded")) if urow else False,
         "last_pull_at": last_pull_at.isoformat() if last_pull_at else None,
+    }
+
+
+class MyTelemetryResponse(BaseModel):
+    telemetry_token: bool
+    token_minted_at: datetime | None
+    last_received_at: datetime | None
+    quiet: bool
+    quiet_after_hours: int
+
+
+@router.get("/telemetry", response_model=MyTelemetryResponse, dependencies=[Depends(require_quiet_telemetry)])
+def get_my_telemetry(user: dict = Depends(get_current_user)) -> dict:
+    """When session telemetry from your account last reached this server (`last_received_at`, `null` when none of your retained sessions carries telemetry) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off."""
+    from src.session_telemetry.quiet import reception
+
+    result = reception([user["id"]])
+    row = result.rows[0] if result.rows else {}
+    return {
+        "telemetry_token": row.get("token_minted_at") is not None,
+        "token_minted_at": row.get("token_minted_at"),
+        "last_received_at": row.get("last_received_at"),
+        "quiet": bool(row.get("quiet")),
+        "quiet_after_hours": result.quiet_after_hours,
     }
 
 
@@ -488,6 +549,7 @@ def compute_home_stats(user: dict, window: str = "24h") -> dict:
             "total": input_t + output_t + cache_read + cache_creation,
         },
         "projects": stats["projects"],
+        "projects_covered": stats["projects_covered"],
     }
 
 
@@ -506,6 +568,7 @@ class HomeStatsResponse(BaseModel):
     prompts: int
     tokens: HomeStatsTokens
     projects: int
+    projects_covered: int
 
 
 @router.get("/home-stats", response_model=HomeStatsResponse)
@@ -760,6 +823,7 @@ class ProfileResponse(BaseModel):
     elevation_paused: bool
     voice_enabled: bool
     preferred_language: str | None = None
+    artifact_comment_emails: Literal["all", "mentions", "none"] | None = None
     telegram: ProfileTelegram
     external_identity: ProfileExternalIdentity | None = None
     google_group_prefix: str | None = None
@@ -802,6 +866,19 @@ def _profile_language(user_id: str) -> tuple[bool, str | None]:
         return True, user_preferences_repo().get_language(str(user_id))
     except Exception:
         return True, None
+
+
+def _profile_artifact_comment_emails(user_id: str) -> str | None:
+    from app.switches import switch_value
+
+    if not switch_value("artifact_comment_emails"):
+        return None
+    try:
+        from src.repositories import user_preferences_repo
+
+        return str(user_preferences_repo().get_artifact_comment_emails(str(user_id)))
+    except Exception:
+        return None
 
 
 def _profile_telegram_linked(user_id: str) -> bool:
@@ -879,6 +956,7 @@ def get_profile(
         elevation_paused=elevation_paused(user["id"]),
         voice_enabled=voice_enabled,
         preferred_language=preferred_language,
+        artifact_comment_emails=_profile_artifact_comment_emails(user["id"]),
         telegram=ProfileTelegram(
             linked=_profile_telegram_linked(user["id"]),
             bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", "").strip() or None,

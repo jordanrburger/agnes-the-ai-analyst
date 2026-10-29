@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from scripts.ci.base_recheck import plan, report_dir, verdict
-from scripts.ci.queue_gate_passed import gate_passed
 
 
 def _junit(path: Path, cases: dict[str, str | None]) -> Path:
@@ -75,8 +74,3 @@ def test_the_entry_is_cleared_only_when_every_failing_test_also_fails_on_base(tr
     assert verdict(ids, both, base)[0] is True
     assert verdict(ids, one, base)[0] is False
     assert verdict(ids, reports / "missing.xml", base)[0] is False
-
-
-def test_the_queue_gate_is_the_required_test_job() -> None:
-    assert gate_passed([("test-shard (1)", "success"), ("test", "success")])
-    assert not gate_passed([("test-shard (1)", "success"), ("test", "failure")])

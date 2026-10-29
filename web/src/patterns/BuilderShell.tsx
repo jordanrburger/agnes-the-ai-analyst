@@ -13,7 +13,7 @@ import {
 import { ChevronRight } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import { builderErrorText, type BuilderConversation } from './builder'
-import { LeaveGuard } from './leaveGuard'
+import { LeaveGuard, type LeaveCopy } from './leaveGuard'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { ProseBlock } from './ProseView'
@@ -33,13 +33,13 @@ export type {
 export { builderErrorText, useBuilderConversation } from './builder'
 
 const BUILDER_STACK_QUERY = '(max-width: 960px)'
-
 interface BuilderShellBase {
   header: PageHeaderProps
   config: ReactNode
   configLabel: string
   configHint?: string
   dirty?: boolean
+  leave?: LeaveCopy
   tabParam?: string
   blocked?: BuilderBlocked
 }
@@ -51,6 +51,8 @@ export interface BuilderConversationLead {
   notes?: ReactNode
   approvals?: ReactNode
   preview?: never
+  chat?: never
+  chatLabel?: never
 }
 
 export interface BuilderPreview {
@@ -66,12 +68,26 @@ export interface BuilderPreviewLead {
   placeholder?: never
   notes?: never
   approvals?: never
+  chat?: never
+  chatLabel?: never
 }
 
-export type BuilderShellProps = BuilderShellBase & (BuilderConversationLead | BuilderPreviewLead)
+export interface BuilderChatLead {
+  chat: ReactNode
+  chatLabel: string
+  conversation?: never
+  preview?: never
+  intro?: never
+  placeholder?: never
+  notes?: never
+  approvals?: never
+}
 
-export type BuilderShellContent = Omit<BuilderShellBase, 'header'> &
-  (BuilderConversationLead | BuilderPreviewLead)
+type BuilderLead = BuilderConversationLead | BuilderPreviewLead | BuilderChatLead
+
+export type BuilderShellProps = BuilderShellBase & BuilderLead
+
+export type BuilderShellContent = Omit<BuilderShellBase, 'header'> & BuilderLead
 
 export interface BuilderBlocked {
   message: ReactNode
@@ -356,29 +372,37 @@ function Pane({
 }
 
 export function BuilderShell(props: BuilderShellProps) {
-  const { header, config, configLabel, configHint, dirty = false, tabParam, blocked } = props
+  const { header, config, configLabel, configHint, dirty = false, leave, tabParam, blocked } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
   if (blocked)
     return (
       <div className="builder-shell">
         <PageHeader {...header} />
         <Blocked blocked={blocked} />
-        <LeaveGuard dirty={dirty} tabParam={tabParam} />
+        <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
       </div>
     )
-  const lead = props.preview ? (
-    <Pane label={props.preview.label} hint={props.preview.hint}>
-      {props.preview.children}
-    </Pane>
-  ) : (
-    <Conversation
-      conversation={props.conversation}
-      intro={props.intro}
-      placeholder={props.placeholder}
-      notes={props.notes}
-      approvals={props.approvals}
-    />
-  )
+  const lead =
+    props.chatLabel !== undefined ? (
+      <section
+        className="builder-shell__chat builder-shell__chat--framed"
+        aria-label={props.chatLabel}
+      >
+        {props.chat}
+      </section>
+    ) : props.preview ? (
+      <Pane label={props.preview.label} hint={props.preview.hint}>
+        {props.preview.children}
+      </Pane>
+    ) : (
+      <Conversation
+        conversation={props.conversation}
+        intro={props.intro}
+        placeholder={props.placeholder}
+        notes={props.notes}
+        approvals={props.approvals}
+      />
+    )
   const pane = (
     <Pane
       label={configLabel}
@@ -388,24 +412,29 @@ export function BuilderShell(props: BuilderShellProps) {
       {config}
     </Pane>
   )
+  const chatVariant = props.chatLabel !== undefined
+  const body = stacked ? (
+    <div className="builder-shell__stack">
+      {lead}
+      {pane}
+    </div>
+  ) : (
+    <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
+      <ResizablePanel defaultSize="42" minSize="28">
+        {lead}
+      </ResizablePanel>
+      <ResizableHandle />
+      <ResizablePanel minSize="30">{pane}</ResizablePanel>
+    </ResizablePanelGroup>
+  )
+  const classes = ['builder-shell']
+  if (chatVariant) classes.push('builder-shell--chat')
+  if (chatVariant && !stacked) classes.push('builder-shell--pinned')
   return (
-    <div className="builder-shell">
+    <div className={classes.join(' ')}>
       <PageHeader {...header} />
-      {stacked ? (
-        <div className="builder-shell__stack">
-          {lead}
-          {pane}
-        </div>
-      ) : (
-        <ResizablePanelGroup orientation="horizontal" className="builder-shell__panes">
-          <ResizablePanel defaultSize="42" minSize="28">
-            {lead}
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel minSize="30">{pane}</ResizablePanel>
-        </ResizablePanelGroup>
-      )}
-      <LeaveGuard dirty={dirty} tabParam={tabParam} />
+      {chatVariant ? <div className="builder-shell__body">{body}</div> : body}
+      <LeaveGuard dirty={dirty} tabParam={tabParam} copy={leave} />
     </div>
   )
 }

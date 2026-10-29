@@ -17,16 +17,16 @@ dashboard doesn't flood audit_log).
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta, timezone
-from typing import Literal, Optional
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
 from app.api.activity import _should_audit
+from app.auth.access import require_admin
 from app.services import usage_stats
-
+from src import connector_activity
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -36,13 +36,7 @@ from src.repositories import (
 router = APIRouter(prefix="/api/admin/adoption", tags=["admin-adoption"])
 logger = logging.getLogger(__name__)
 
-# Window pill values → lookback delta. Unknown values clamp to 7d so the
-# endpoint never 400s on a stale/garbled query string.
-_WINDOW_DELTAS = {
-    "24h": timedelta(hours=24),
-    "7d": timedelta(days=7),
-    "30d": timedelta(days=30),
-}
+_WINDOW_DAYS = {"24h": 1, "7d": 7, "30d": 30}
 _TREND_DAYS = 30
 
 AdoptionWindow = Literal["24h", "7d", "30d"]
@@ -63,6 +57,8 @@ class AdoptionKpisResponse(BaseModel):
     tokens: int
     tool_calls: int
     tool_errors: int
+    connector_calls: int
+    connector_users: int
 
 
 class AdoptionDay(BaseModel):
@@ -74,6 +70,7 @@ class AdoptionDay(BaseModel):
     tokens: int
     skill_invocations: int
     active_users: int
+    connector_calls: int
 
 
 class AdoptionSeriesResponse(BaseModel):
@@ -92,6 +89,7 @@ class AdoptionTopUserRow(BaseModel):
     sessions: int
     prompts: int
     tokens: int
+    connector_calls: int
     last_active: str | None
     cost_usd: float | None
 
@@ -131,6 +129,7 @@ class AdoptionUserKpisResponse(BaseModel):
     tokens: int
     tool_calls: int
     tool_errors: int
+    connector_calls: int
     last_active: str | None
     distinct_tools: int
     distinct_skills: int
@@ -150,6 +149,7 @@ class AdoptionUserDay(BaseModel):
     tokens: int
     skill_invocations: int
     tool_calls: int
+    connector_calls: int
 
 
 class AdoptionUserSeriesResponse(BaseModel):
@@ -177,22 +177,93 @@ class AdoptionUserTopToolsResponse(BaseModel):
     rows: list[AdoptionUserToolRow]
 
 
-
 def _cutoff(window: str) -> datetime:
-    delta = _WINDOW_DELTAS.get(window) or _WINDOW_DELTAS["7d"]
-    return datetime.now(timezone.utc) - delta
+    return usage_stats.period_start(_WINDOW_DAYS.get(window) or _WINDOW_DAYS["7d"])
 
 
 def _norm_window(window: str) -> str:
-    return window if window in _WINDOW_DELTAS else "7d"
+    return window if window in _WINDOW_DAYS else "7d"
 
 
-def _since_days(window: str) -> int:
-    """The KPI window expressed in whole days, which is the unit the shared
-    usage read model windows on. Every pill value is a whole number of days
-    (24h == 1), so this is exact rather than a rounding."""
-    delta = _WINDOW_DELTAS.get(window) or _WINDOW_DELTAS["7d"]
-    return max(1, int(delta.total_seconds() // 86400))
+def _usage(user_ids: list[str] | None, since: datetime) -> dict[str, dict] | None:
+    try:
+        return usage_stats.usage_by_user(user_ids, since)
+    except Exception:
+        logger.exception("token and cost read failed; adoption falls back to session-start tokens, no cost")
+        return None
+
+
+def _prompts_by_day(user_id: str | None, start: date) -> dict[date, int] | None:
+    try:
+        days = usage_repo().summary_activity_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
+    except Exception:
+        logger.exception("prompt read failed; the adoption trend falls back to session-start prompts")
+        return None
+    return {date.fromisoformat(row["day"]): row["prompts"] for row in days}
+
+
+def _connector_calls(since: datetime) -> list[dict]:
+    groups = audit_repo().mcp_tool_call_groups(since)
+    return connector_activity.connector_calls(groups)
+
+
+def _connector_by_user(calls: list[dict]) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for row in calls:
+        totals[row["user_id"]] = totals.get(row["user_id"], 0) + row["calls"]
+    return totals
+
+
+def _connector_by_day(calls: list[dict], user_id: str | None = None) -> dict[date, int]:
+    totals: dict[date, int] = {}
+    for row in calls:
+        if user_id is None or row["user_id"] == user_id:
+            totals[row["day"]] = totals.get(row["day"], 0) + row["calls"]
+    return totals
+
+
+_ALL_ROWS = 2**62
+
+
+def _attribute_connector_calls(rows: list[dict], by_user: dict[str, int]) -> set[str]:
+    consumed: set[str] = set()
+    for r in sorted(rows, key=lambda row: row.get("user_id") is None):
+        uid = r.get("user_id") or r.get("resolved_user_id")
+        calls = by_user.get(uid, 0) if uid and uid not in consumed else 0
+        r["connector_calls"] = calls
+        if calls:
+            consumed.add(uid)
+    return consumed
+
+
+def _connector_only_users(by_user: dict[str, int], consumed: set[str], last_seen: dict[str, datetime]) -> list[dict]:
+    known = {u["id"]: u for u in users_repo().list_all() if u.get("id")}
+    out = []
+    for uid, calls in by_user.items():
+        if uid in consumed:
+            continue
+        user = known.get(uid)
+        out.append(
+            {
+                "user_id": uid,
+                "username": _username_for_user(user) if user else None,
+                "name": user.get("name") if user else None,
+                "email": user.get("email") if user else None,
+                "registered": user is not None,
+                "calls": calls,
+                "last_at": last_seen.get(uid),
+            }
+        )
+    return out
+
+
+def _connector_last_seen(calls: list[dict]) -> dict[str, datetime]:
+    seen: dict[str, datetime] = {}
+    for row in calls:
+        at = row.get("last_at")
+        if at is not None and (row["user_id"] not in seen or at > seen[row["user_id"]]):
+            seen[row["user_id"]] = at
+    return seen
 
 
 def _hours(seconds: int) -> float:
@@ -242,6 +313,7 @@ def _enrich_with_users(rows: list[dict]) -> list[dict]:
             by_local[lp] = None if lp in by_local else u
     for r in rows:
         match = by_id.get(r.get("user_id")) or by_local.get(r.get("username") or "")
+        r["resolved_user_id"] = match.get("id") if match else None
         r["name"] = match.get("name") if match else None
         r["email"] = match.get("email") if match else None
         r["registered"] = match is not None
@@ -267,10 +339,18 @@ def _audit(user: dict, action: str, params: dict) -> None:
 def _trend_start() -> date:
     """First day of the 30-day trend window (inclusive), so the response
     carries exactly _TREND_DAYS entries ending today (UTC)."""
-    return datetime.now(timezone.utc).date() - timedelta(days=_TREND_DAYS - 1)
+    return datetime.now(UTC).date() - timedelta(days=_TREND_DAYS - 1)
 
 
-def _build_series(sessions_map: dict, events_map: dict, start: date, *, per_user: bool = False) -> list[dict]:
+def _build_series(
+    sessions_map: dict,
+    events_map: dict,
+    start: date,
+    connector_map: dict[date, int],
+    prompts_map: dict[date, int] | None,
+    *,
+    per_user: bool = False,
+) -> list[dict]:
     """Zero-filled daily rows over the 30-day window. Missing days surface
     as zeros rather than gaps so the chart x-axis is continuous."""
     out = []
@@ -283,9 +363,12 @@ def _build_series(sessions_map: dict, events_map: dict, start: date, *, per_user
             "active_hours": _hours(s.get("active_seconds", 0)),
             "wall_hours": _hours(s.get("wall_seconds", 0)),
             "sessions": s.get("sessions", 0),
-            "prompts": s.get("prompts", 0),
+            "prompts": s.get("prompts", 0)
+            if prompts_map is None
+            else prompts_map.get(d, 0) + s.get("unattributed_prompts", 0),
             "tokens": s.get("tokens", 0),
             "skill_invocations": e.get("skill_events", 0),
+            "connector_calls": connector_map.get(d, 0),
         }
         if per_user:
             row["tool_calls"] = s.get("tool_calls", 0)
@@ -309,26 +392,37 @@ def adoption_kpis(
 
     ``cost_usd`` prices the window's tokens through the shared read model
     (``app.services.usage_stats``), so the figure here is the same one
-    /me/activity shows its owner. It is ``null`` — not zero — when it cannot be
-    computed: an instance-wide per-model split needs the Postgres-only
-    ``usage_turns`` table, and a DuckDB-backed instance has no equivalent.
+    /me/activity shows its owner.
     """
     window = _norm_window(window)
-    k = usage_repo().adoption_kpis(_cutoff(window))
+    cutoff = _cutoff(window)
+    k = usage_repo().adoption_kpis(cutoff)
+    connector_rows = _connector_calls(cutoff)
+    by_user = _connector_by_user(connector_rows)
+    session_rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    consumed = _attribute_connector_calls(session_rows, by_user)
+    connector_only = [uid for uid in by_user if uid not in consumed]
+    usage = _usage(None, cutoff)
+    unattributed = [r for r in session_rows if not r.get("user_id")]
+    unattributed_tokens = sum(r["tokens"] for r in unattributed)
     _audit(user, "adoption.kpis", {"window": window})
     return {
         "window": window,
-        "cost_usd": usage_stats.cost_usd_for_user(None, _since_days(window)),
-        "active_users": k["active_users"],
+        "cost_usd": None if usage is None else usage_stats.summed_cost(usage.values()),
+        "active_users": k["active_users"] + len(connector_only),
+        "connector_calls": sum(by_user.values()),
+        "connector_users": len(by_user),
         "active_seconds": k["active_seconds"],
         "wall_seconds": k["wall_seconds"],
         "active_hours": _hours(k["active_seconds"]),
         "wall_hours": _hours(k["wall_seconds"]),
         "sessions": k["sessions"],
-        "prompts": k["prompts"],
+        "prompts": k["prompts"]
+        if usage is None
+        else sum(u["prompts"] for u in usage.values()) + sum(r["prompts"] for r in unattributed),
         "skill_invocations": k["skill_invocations"],
         "distinct_skills": k["distinct_skills"],
-        "tokens": k["tokens"],
+        "tokens": k["tokens"] if usage is None else sum(u["total"] for u in usage.values()) + unattributed_tokens,
         "tool_calls": k["tool_calls"],
         "tool_errors": k["tool_errors"],
     }
@@ -343,6 +437,8 @@ def adoption_series(_user: dict = Depends(require_admin)):
         repo.adoption_sessions_series(start),
         repo.adoption_events_series(start),
         start,
+        _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), UTC))),
+        _prompts_by_day(None, start),
     )
     return {"start_date": start.isoformat(), "days": days}
 
@@ -350,7 +446,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
 @router.get("/top-users", response_model=AdoptionTopUsersResponse)
 def adoption_top_users(
     window: str = Query("7d"),
-    q: Optional[str] = None,
+    q: str | None = None,
     limit: int = Query(10, ge=1, le=100),
     _user: dict = Depends(require_admin),
 ):
@@ -360,42 +456,47 @@ def adoption_top_users(
     cards use, rather than a second pricing
     path that could disagree with the card above the table. It is `None` when
     the cost cannot be computed — which the UI must render as "unknown", never
-    as zero.
-
-    The whole page is priced in ONE read per grain
-    (`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per
-    row, and each of those did three reads — one a Python fold over that
-    user's entire session list — so a `limit=100` page issued hundreds of
-    sequential queries.
-
-    The bulk path keeps the drill-down's GRAIN as well as its arithmetic: a
-    user whose `usage_turns` rows account for exactly the tokens the
-    summaries report is priced from the finer turn split, and only a user
-    whose ledger does not reconcile falls back to the summaries' single
-    `primary_model` per session. Without that the two surfaces would disagree
-    for any session spanning two models, which is what the cross-check test
-    beside this endpoint exists to catch. The reconciliation is the
-    drill-down's, warts and all — it compares aggregates windowed on
-    different columns — because making this side stricter on its own is what
-    would put the two figures back out of step."""
+    as zero."""
     window = _norm_window(window)
     cutoff = _cutoff(window)
-    rows = usage_repo().adoption_top_users(cutoff, limit=limit, q=q)
-    rows = _enrich_with_users(rows)
-    # ONE priced read for the whole page. Per-row pricing meant three reads per
-    # row — one of them a fold over that user's entire session list — so a
-    # `limit=100` page issued hundreds of sequential queries (Devin Review on
-    # #2375). The same cutoff the rows came from, so the two cannot disagree
-    # about the window.
-    costs = usage_stats.costs_for_users([r["user_id"] for r in rows if r.get("user_id")], cutoff)
+    connector_rows = _connector_calls(cutoff)
+    by_user = _connector_by_user(connector_rows)
+    rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    consumed = _attribute_connector_calls(rows, by_user)
+    for extra in _connector_only_users(by_user, consumed, _connector_last_seen(connector_rows)):
+        rows.append(
+            {
+                "user_id": extra["user_id"],
+                "username": extra["username"],
+                "name": extra["name"],
+                "email": extra["email"],
+                "registered": extra["registered"],
+                "active_seconds": 0,
+                "sessions": 0,
+                "prompts": 0,
+                "tokens": 0,
+                "connector_calls": extra["calls"],
+                "last_active": extra["last_at"].isoformat() if extra["last_at"] else None,
+            }
+        )
+    needle = (q or "").lower()
+    if needle:
+        rows = [
+            r
+            for r in rows
+            if any(needle in str(r.get(field) or "").lower() for field in ("username", "user_id", "email"))
+        ]
+    rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
+    rows = rows[:limit]
+    usage = _usage([r["user_id"] for r in rows if r.get("user_id")], cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
-        # Keyed on `users.id`, like the drill-down. A row matched only by an
-        # email local-part has no user_id and therefore no attributable cost:
-        # `None` renders as an em dash, which is deliberately NOT `$0` — the
-        # spend is unknown, not zero. The drill-down reports the same gap as a
-        # session count (`cost_unpriced_sessions`).
-        r["cost_usd"] = costs.get(r["user_id"]) if r.get("user_id") else None
+        if usage is not None and r.get("user_id"):
+            r["tokens"] = usage[r["user_id"]]["total"]
+            r["prompts"] = usage[r["user_id"]]["prompts"]
+            r["cost_usd"] = usage_stats.summed_cost([usage[r["user_id"]]])
+        else:
+            r["cost_usd"] = None
     return {"window": window, "rows": rows}
 
 
@@ -458,11 +559,14 @@ def adoption_user_kpis(
     # `username=""` cannot match a stored username, so this is the same read
     # restricted to rows that carry a user_id — exactly what pricing covers.
     id_only = usage_repo().adoption_user_kpis(cutoff, user_id, "")
+    connector_calls = sum(row["calls"] for row in _connector_calls(cutoff) if row["user_id"] == user_id)
     unpriced = max(0, int(k.get("sessions") or 0) - int(id_only.get("sessions") or 0))
     # A count alone cannot tell a trivial legacy session from an expensive one,
     # so the card would warn identically about $0.001 and $40 (Devin Review on
     # #2375). The token magnitude comes from the same pair of reads.
     unpriced_tokens = max(0, int(k.get("tokens") or 0) - int(id_only.get("tokens") or 0))
+    unattributed_prompts = max(0, int(k.get("prompts") or 0) - int(id_only.get("prompts") or 0))
+    usage = _usage([user_id], cutoff)
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
         "window": window,
@@ -471,10 +575,13 @@ def adoption_user_kpis(
         "email": target.get("email"),
         "active_hours": _hours(k["active_seconds"]),
         "wall_hours": _hours(k["wall_seconds"]),
-        "cost_usd": usage_stats.cost_usd_for_user(user_id, _since_days(window)),
+        "connector_calls": connector_calls,
         "cost_unpriced_sessions": unpriced,
         "cost_unpriced_tokens": unpriced_tokens,
         **k,
+        "tokens": k["tokens"] if usage is None else usage[user_id]["total"] + unpriced_tokens,
+        "prompts": k["prompts"] if usage is None else usage[user_id]["prompts"] + unattributed_prompts,
+        "cost_usd": None if usage is None else usage_stats.summed_cost([usage[user_id]]),
     }
 
 
@@ -491,6 +598,11 @@ def adoption_user_series(
         repo.adoption_user_sessions_series(start, user_id, username),
         repo.adoption_user_events_series(start, user_id, username),
         start,
+        _connector_by_day(
+            _connector_calls(datetime.combine(start, datetime.min.time(), UTC)),
+            user_id,
+        ),
+        _prompts_by_day(user_id, start),
         per_user=True,
     )
     return {"start_date": start.isoformat(), "days": days}

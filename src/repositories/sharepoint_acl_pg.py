@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine, RowMapping
 
@@ -108,6 +109,10 @@ def _older_binding(bindings: sa.Table, read_version: int | None) -> sa.ColumnEle
     if read_version is None:
         return sa.true()
     return bindings.c.binding_version <= read_version
+
+
+def _among(column: sa.ColumnElement[Any], values: Iterable[Any]) -> sa.ColumnElement[bool]:
+    return column == sa.any_(sa.bindparam(None, list(values), type_=ARRAY(column.type)))
 
 
 def _now() -> datetime:
@@ -336,7 +341,7 @@ class SharePointAclPgRepository:
             )
             written = {read.root_item_id for read in result.sets}
             bound = self._write_bindings(conn, connection_id, drive_id, result, ids, binding_version, now)
-            unverified = self._unverify_unseen(conn, connection_id, drive_id, result)
+            unverified = self._unverify_unseen(conn, connection_id, drive_id, result, binding_version)
             deleted = self._delete_gone_sets(conn, connection_id, drive_id, written, keep_newer_than=result.reads_at)
             conn.execute(
                 sa.update(d)
@@ -534,7 +539,7 @@ class SharePointAclPgRepository:
         s = self._sets
         stmt = (
             sa.update(s)
-            .where(s.c.id.in_(ids))
+            .where(_among(s.c.id, ids))
             .values(last_attempt_at=_now(), last_attempt_status="failed", error_detail=error[:2000])
         )
         with self._engine.begin() as conn:
@@ -669,7 +674,7 @@ class SharePointAclPgRepository:
                 ).where(
                     self._sets.c.connection_id == connection_id,
                     self._sets.c.drive_id == drive_id,
-                    self._sets.c.root_item_id.in_(sorted(wanted)),
+                    _among(self._sets.c.root_item_id, sorted(wanted)),
                 )
             ).mappings()
         }
@@ -824,7 +829,9 @@ class SharePointAclPgRepository:
         gone = sorted(set(deletes))
         if gone:
             conn.execute(
-                sa.delete(f).where(f.c.connection_id == connection_id, f.c.drive_id == drive_id, f.c.item_id.in_(gone))
+                sa.delete(f).where(
+                    f.c.connection_id == connection_id, f.c.drive_id == drive_id, _among(f.c.item_id, gone)
+                )
             )
 
     def _replace_folder_tree(
@@ -1008,17 +1015,17 @@ class SharePointAclPgRepository:
         conn.execute(stmt, rows)
         return len(rows)
 
-    def _unverify_unseen(self, conn: Connection, connection_id: str, drive_id: str, result: WalkResult) -> int:
+    def _unverify_unseen(
+        self, conn: Connection, connection_id: str, drive_id: str, result: WalkResult, binding_version: int
+    ) -> int:
         b = self._bindings
-        seen = [x.corpus_file_id for x in result.bindings]
         stmt = sa.update(b).where(
             b.c.connection_id == connection_id,
             b.c.drive_id == drive_id,
             b.c.binding_state == "verified",
+            b.c.binding_version < binding_version,
             _older_binding(b, result.reads_binding_version),
         )
-        if seen:
-            stmt = stmt.where(b.c.corpus_file_id.not_in(seen))
         return int(conn.execute(stmt.values(binding_state="unverified")).rowcount or 0)
 
     def _delete_gone_sets(
@@ -1035,7 +1042,7 @@ class SharePointAclPgRepository:
         if keep_newer_than is not None:
             stmt = stmt.where(sa.or_(s.c.fetched_at.is_(None), s.c.fetched_at <= keep_newer_than))
         if keep_ids:
-            stmt = stmt.where(s.c.root_item_id.not_in(sorted(keep_ids)))
+            stmt = stmt.where(sa.not_(_among(s.c.root_item_id, sorted(keep_ids))))
         return int(conn.execute(stmt).rowcount or 0)
 
     def ingested_items(self, collection_ids: Iterable[str]) -> dict[str, list[str]]:

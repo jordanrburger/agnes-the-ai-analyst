@@ -91,13 +91,18 @@ def _reap_dead_pid_leftovers(target_path: str) -> None:
 # network issues and 5xx — 4xx (auth, 404, 400) is NOT retried. Tunable via
 # env for tests; defaults sit in the "one flaky network blip" window.
 _RETRY_ATTEMPTS = int(os.environ.get("AGNES_STREAM_RETRIES", "3"))
-_RETRY_BACKOFFS_S = (0.3, 1.0, 3.0)  # seconds before attempt 2, 3, 4
+_RETRY_BACKOFFS_S = maintenance.BLIP_BACKOFFS_S
 _IDENTITY_ENCODING = {"Accept-Encoding": "identity"}
+
+
+def query_timeout(default: float) -> float:
+    return float(os.environ.get("AGNES_QUERY_TIMEOUT") or default)
+
 
 # Long-running query timeout. /api/query forwards to BigQuery for remote
 # tables, where SELECTs routinely run for minutes. The default 30s HTTP
 # timeout dies long before BQ finishes. Operators tune via AGNES_QUERY_TIMEOUT.
-QUERY_TIMEOUT_S = float(os.environ.get("AGNES_QUERY_TIMEOUT", "300"))
+QUERY_TIMEOUT_S = query_timeout(300)
 
 # Range-chunked parallel download — see `stream_download` docstring. Defaults
 # tuned for the corp-VPN per-flow rate-limiting case (single-stream throttled
@@ -322,11 +327,15 @@ def _translate_transport_error(
         # (the 30s default on `agnes catalog` etc.) it's just confusing.
         if wait_s >= 60:
             hint = (
-                "If this is `agnes query --remote` against a heavy BQ view, "
+                "If this is `agnes query --remote` or `agnes snapshot create` against a heavy BQ view, "
                 "the underlying BQ job took longer than the wait window. Try:\n"
                 "  • narrow the WHERE (especially the partition column from `agnes catalog --json`)\n"
-                "  • `agnes snapshot create <table> ... --estimate` to materialize once + query locally\n"
-                "  • set AGNES_QUERY_TIMEOUT=600 for a longer client-side wait\n"
+                "  • `agnes snapshot create <table> --select ... --where ...` to materialize a narrower slice once "
+                "+ query locally (`--estimate` shows its size first)\n"
+                f"  • set AGNES_QUERY_TIMEOUT={max(1200, int(wait_s) * 2)} (seconds) for a longer client-side wait\n"
+                "  • when the server runs the job through bigquery_query(), it is also cut off at the BigQuery "
+                "query timeout (`data_source.bigquery.query_timeout_ms`, 600 s by default), which an admin "
+                "can raise in Instance settings\n"
                 f"Full traceback: {log}"
             )
         else:
@@ -651,12 +660,11 @@ def error_detail(resp: httpx.Response) -> str:
         body = None
     if isinstance(body, dict) and body.get("detail") is not None:
         detail = body["detail"]
-        if isinstance(detail, dict):
-            from cli.error_render import credential_refusal_text
+        from cli.error_render import credential_refusal_text, super_admin_refusal_text
 
-            refusal = credential_refusal_text(detail)
-            if refusal is not None:
-                return refusal
+        refusal = credential_refusal_text(detail) or super_admin_refusal_text(detail)
+        if refusal is not None:
+            return refusal
         return detail if isinstance(detail, str) else _json.dumps(detail)
     text = " ".join((resp.text or "").split())
     if len(text) > _ERROR_DETAIL_TEXT_CAP:
@@ -848,9 +856,7 @@ def api_post_sse(
 
 def _is_transient(exc: Exception) -> bool:
     """Worth retrying? Network blip or 5xx — yes. Auth / 4xx — no."""
-    if isinstance(
-        exc, (httpx.ConnectError, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError, httpx.TimeoutException)
-    ):
+    if isinstance(exc, (*maintenance.BLIP_ERRORS, httpx.TimeoutException)):
         return True
     if isinstance(exc, httpx.HTTPStatusError):
         return 500 <= exc.response.status_code < 600

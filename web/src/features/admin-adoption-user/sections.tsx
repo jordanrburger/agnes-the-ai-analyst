@@ -55,6 +55,11 @@ function kpiTiles(kpis: AdoptionUserKpis): KpiTile[] {
       value: formatCount(kpis.tool_calls),
       footnote: `${formatCount(kpis.tool_errors)} errors`,
     },
+    {
+      label: 'Connector activity',
+      value: formatCount(kpis.connector_calls),
+      footnote: 'tool calls from Claude connectors',
+    },
     { label: 'Distinct skills', value: formatCount(kpis.distinct_skills), footnote: 'used' },
     { label: 'Distinct tools', value: formatCount(kpis.distinct_tools), footnote: 'used' },
     { label: 'Primary model', value: kpis.models[0]?.model ?? '—', footnote: 'most used' },
@@ -70,6 +75,7 @@ const TRENDS: { metric: TrendMetric; label: string; format: (value: number) => s
   { metric: 'tokens', label: 'Tokens / day', format: formatCount },
   { metric: 'tool_calls', label: 'Tool calls / day', format: formatCount },
   { metric: 'skill_invocations', label: 'Skill invocations / day', format: formatCount },
+  { metric: 'connector_calls', label: 'Connector activity / day', format: formatCount },
 ]
 
 function trendTiles(days: AdoptionUserDay[]): KpiTile[] {
@@ -186,7 +192,7 @@ export function adoptionUserSections(
     {
       id: 'trends',
       title: 'Daily trends',
-      meta: 'last 30 days · per day',
+      meta: 'last 30 calendar days (UTC) · per day',
       frame: false,
       body: <Trends api={api} userId={userId} />,
     },

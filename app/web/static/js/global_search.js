@@ -101,8 +101,13 @@
     };
   }
 
+  function lookNext() {
+    return typeof document !== "undefined" && document.documentElement.dataset.look === "next";
+  }
+
   function pageRow(p) {
-    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where, href: p.href };
+    const where = p.where === "Page" && lookNext() ? "Go to" : p.where;
+    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: where, href: p.href };
   }
 
   const SECTION_KEYWORDS = {
@@ -113,11 +118,24 @@
     files: "documents uploads",
   };
 
+  const PLUGIN_SECTIONS = { skill: "skills", plugin: "plugins", mcp_source: "connections" };
+
   function librarySectionPages(data) {
     const out = [];
     ((data && data.tabs) || []).forEach((tab) => {
       (tab.sections || []).forEach((sec) => {
-        if (!sec || !sec.key || !sec.label) return;
+        const pluginsOn = typeof document !== "undefined" && !!document.getElementById("nav-plugins");
+        if (!sec || !sec.key || !sec.label || (pluginsOn && sec.key === "data_app")) return;
+        if (pluginsOn && PLUGIN_SECTIONS[sec.key]) {
+          out.push({
+            label: "Plugins › " + sec.label,
+            href: "/plugins?view=" + PLUGIN_SECTIONS[sec.key],
+            where: "Page",
+            keywords: SECTION_KEYWORDS[sec.key] || "",
+            sub: "",
+          });
+          return;
+        }
         const anchor = sec.key === "recipe" ? "recipes" : "lib-sec-" + sec.key;
         out.push({
           label: "Library › " + sec.label,
@@ -173,7 +191,7 @@
     if (first === "chats") return "chats";
     if (first === "agents") return "agents";
     if (first === "artifacts") return "artifacts";
-    if (["library", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
+    if (["library", "plugins", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
     return "";
   }
 
@@ -207,7 +225,7 @@
         .map(pageRow),
       query
     ).slice(0, 6);
-    if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });
+    if (pageHits.length) groups.push({ label: lookNext() ? "Places" : "Pages", rows: pageHits });
     const chatHits = titleFirst(chats.filter((s) => matches(s.title, terms)).map(chatRow), query).slice(0, 5);
     if (chatHits.length) groups.push({ label: "Chats", rows: chatHits, tagless: true });
     const agentHits = titleFirst(
@@ -216,6 +234,7 @@
         .map((a) => ({
           key: "agent:" + a.id,
           icon: "agent",
+          avatar: a.id,
           title: a.name || a.slug || "Agent",
           sub: a.description || "",
           where: "Agent",
@@ -281,14 +300,21 @@
   if (!dialog || !input || !list || typeof dialog.showModal !== "function") return;
 
   const askLabel = dialog.dataset.askLabel || "";
-  const railNav = document.querySelector("nav.rail");
-  const inAdmin = !!railNav && railNav.classList.contains("rail-admin-mode");
   const canChat = dialog.dataset.canChat === "1";
   const canArtifacts = dialog.dataset.canArtifacts === "1";
   const canAgents = dialog.dataset.canAgents === "1";
   const wantsLibrarySections = dialog.dataset.librarySections === "1";
   const pages = readJSON("agnes-search-pages");
-  const asks = pickAsks(readJSON("agnes-search-asks"), areaFor(location.pathname, inAdmin));
+  const allAsks = readJSON("agnes-search-asks");
+  let inAdmin = false;
+  let asks = [];
+
+  function readPlace() {
+    const railNav = document.querySelector("nav.rail");
+    inAdmin = !!railNav && railNav.classList.contains("rail-admin-mode");
+    asks = pickAsks(allAsks, areaFor(location.pathname, inAdmin));
+  }
+  readPlace();
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
 
   const DEBOUNCE_MS = 200;
@@ -303,6 +329,7 @@
     library: '<path d="M5 4v16M9.5 6v14M14 6v14M17.2 6.4l3.6 13.2"/>',
     data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
   };
+  const SHARED_ICONS = { chat: "chat", agent: "agents", artifact: "artifacts", library: "library", data: "data" };
 
   let chats = [];
   let libraryPages = [];
@@ -421,7 +448,25 @@
     });
   }
 
-  function icon(name) {
+  function icon(row) {
+    const name = row.icon;
+    const next = document.documentElement.dataset.look === "next";
+    if (next && row.avatar) {
+      const avatar = document.createElement("span");
+      avatar.className = "agnes-search-row-ico agnes-search-row-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.dataset.agentAvatarSize = "16";
+      avatar.dataset.agentAvatar = row.avatar;
+      return avatar;
+    }
+    const shared = next && SHARED_ICONS[name] && window.AgnesIconSvg && window.AgnesIconSvg[SHARED_ICONS[name]];
+    if (shared) {
+      const holder = document.createElement("span");
+      holder.innerHTML = shared;
+      const svg = holder.firstElementChild;
+      svg.classList.add("agnes-search-row-ico");
+      return svg;
+    }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "agnes-search-row-ico");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -479,7 +524,7 @@
         el.setAttribute("role", "option");
         el.setAttribute("aria-selected", "false");
         el.tabIndex = -1;
-        el.appendChild(icon(row.icon));
+        el.appendChild(icon(row));
         const main = document.createElement("span");
         main.className = "agnes-search-row-main";
         if (row.kicker) {
@@ -580,6 +625,7 @@
   function open() {
     if (dialog.open) return;
     returnFocus = document.activeElement;
+    readPlace();
     input.value = "";
     server = emptyServer();
     rows = [];

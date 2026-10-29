@@ -30,8 +30,9 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 from src.repositories import usage_repo, usage_turns_repo
 
 ANALYST_ID = "analyst1"
@@ -50,7 +51,7 @@ OTHER_TOKENS = {"input": 1000, "output": 2000, "cache_read": 3000, "cache_creati
 
 EXPECTED = {k: CLI_TOKENS[k] + CHAT_TOKENS[k] for k in CLI_TOKENS}
 EXPECTED_TOTAL = sum(EXPECTED.values())
-EXPECTED_COST = cost_usd(
+EXPECTED_COST = aggregate_cost_usd(
     model=MODEL,
     input_tokens=EXPECTED["input"],
     output_tokens=EXPECTED["output"],
@@ -118,7 +119,7 @@ def usage_both(seeded_app_both):
 
     repo.upsert_summary(_summary(cli_file, "s-cli", ANALYST_ID, ANALYST_EMAIL, CLI_TOKENS), processor_version=1)
     repo.upsert_summary(
-        _summary(f"{ANALYST_ID}/{chat_file}", f"chat-{CHAT_ID}", ANALYST_ID, ANALYST_EMAIL, CHAT_TOKENS),
+        _summary(f"{ANALYST_ID}/{chat_file}", CHAT_ID, ANALYST_ID, ANALYST_EMAIL, CHAT_TOKENS),
         processor_version=1,
     )
     repo.upsert_summary(
@@ -214,6 +215,184 @@ def test_a_backfill_gap_falls_back_instead_of_underpricing(usage_both, state_bac
         processor_version=1,
     )
     result = usage_stats.token_totals(ANALYST_ID, 30)
-    assert result["tokens_source"] == "summaries"
+    assert result["tokens_source"] == "mixed"
     assert result["input"] == EXPECTED["input"] + CLI_TOKENS["input"]
     assert sum(r["cost_usd"] for r in result["by_model"]) == pytest.approx(result["cost_usd"], abs=USD)
+
+
+def _spanning_session(started_days_ago: int, turn_days_ago: list[int], summary_input: int | None = None) -> dict:
+    now = datetime.now(timezone.utc) - timedelta(seconds=5)
+    session_file = f"{ANALYST_ID}/span.jsonl"
+    turns = [
+        {
+            **_turn(
+                session_file,
+                ANALYST_ID,
+                "claude_code",
+                {"input": 10 * (i + 1), "output": 0, "cache_read": 0, "cache_creation": 0},
+            ),
+            "occurred_at": now - timedelta(days=days_ago),
+        }
+        for i, days_ago in enumerate(turn_days_ago)
+    ]
+    summary = _summary(
+        session_file,
+        "s-span",
+        ANALYST_ID,
+        ANALYST_EMAIL,
+        {
+            "input": summary_input or sum(t["input_tokens"] for t in turns),
+            "output": 0,
+            "cache_read": 0,
+            "cache_creation": 0,
+        },
+    )
+    summary["started_at"] = now - timedelta(days=started_days_ago)
+    summary["ended_at"] = now
+    usage_repo().upsert_summary(summary, processor_version=1)
+    usage_turns_repo().insert_batch(
+        [
+            *turns,
+            {**_turn("chat-unexported.jsonl", ANALYST_ID, "web", CHAT_TOKENS), "occurred_at": now - timedelta(days=1)},
+        ]
+    )
+    return {
+        "in_window_tokens": sum(t["input_tokens"] for t in turns if t["occurred_at"] >= now - timedelta(days=28)),
+        "turn_days": sorted({t["occurred_at"].date().isoformat() for t in turns}),
+    }
+
+
+def _activity(app: dict, days: int) -> dict:
+    resp = app["client"].get(f"/api/me/stats/summary?days={days}", headers=_auth(app["analyst_token"]))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+@pytest.mark.pg_only
+def test_a_session_counts_on_each_day_it_has_a_turn(seeded_app_both, monkeypatch):
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+    seeded = _spanning_session(20, [20, 10, 0])
+
+    body = _activity(seeded_app_both, 30)
+    strip = body["strip"]
+    assert (strip["active_days"], strip["sessions"]) == (3, 1)
+    assert [d["day"] for d in strip["daily"] if d["sessions"]] == seeded["turn_days"]
+    mine = next(r for r in body["leaderboard"]["rows"] if r["is_me"])
+    assert (mine["active_days"], mine["tokens"]) == (3, 60)
+
+
+@pytest.mark.pg_only
+def test_a_merge_that_moves_the_start_out_of_the_window_keeps_the_in_window_tokens(seeded_app_both, monkeypatch):
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+    seeded = _spanning_session(100, [100, 5, 2])
+
+    body = _activity(seeded_app_both, 90)
+    strip = body["strip"]
+    assert (strip["active_days"], strip["sessions"]) == (2, 1)
+    mine = next(r for r in body["leaderboard"]["rows"] if r["is_me"])
+    assert (mine["active_days"], mine["tokens"]) == (2, seeded["in_window_tokens"])
+
+    headers = _auth(seeded_app_both["analyst_token"])
+    sessions = seeded_app_both["client"].get("/api/me/stats/sessions?days=90", headers=headers).json()
+    assert [r["session_id"] for r in sessions["rows"]] == ["s-span"]
+
+
+@pytest.mark.pg_only
+def test_a_session_whose_turns_are_partly_recorded_counts_from_its_summary(seeded_app_both, monkeypatch):
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+    _spanning_session(2, [1], summary_input=100)
+
+    body = _activity(seeded_app_both, 7)
+    assert (body["strip"]["active_days"], body["strip"]["sessions"]) == (3, 1)
+    mine = next(r for r in body["leaderboard"]["rows"] if r["is_me"])
+    assert mine["tokens"] == 100
+
+
+def _transcript(started: datetime, later: datetime) -> list[dict]:
+    def prompt(k: int, at: datetime) -> dict:
+        return {
+            "type": "user",
+            "uuid": f"p{k}",
+            "timestamp": at.isoformat(),
+            "message": {"role": "user", "content": f"question {k}"},
+        }
+
+    def reply(k: int, at: datetime) -> dict:
+        return {
+            "type": "assistant",
+            "uuid": f"a{k}",
+            "timestamp": at.isoformat(),
+            "message": {"id": f"m{k}", "role": "assistant", "model": MODEL, "usage": {"input_tokens": 10 * k}},
+        }
+
+    return [
+        prompt(1, started),
+        prompt(2, started + timedelta(minutes=1)),
+        reply(1, started + timedelta(minutes=2)),
+        prompt(3, later + timedelta(minutes=1)),
+        reply(2, later + timedelta(minutes=2)),
+    ]
+
+
+@pytest.mark.pg_only
+def test_a_session_started_before_the_period_counts_only_its_prompts_inside_it(seeded_app_both):
+    from app.services.usage_stats import period_start
+    from services.session_processors.usage_lib import compute_summary, turn_usage_rows
+    from src.db_pg import get_engine
+
+    today = period_start(1)
+    lines = _transcript(today - timedelta(days=10, hours=-10), today - timedelta(days=1))
+    session_file = f"{ANALYST_ID}/straddle.jsonl"
+    summary = {
+        **compute_summary(lines, []),
+        "session_file": session_file,
+        "session_id": "s-straddle",
+        "username": ANALYST_EMAIL,
+        "user_id": ANALYST_ID,
+    }
+    rows, unanswered = turn_usage_rows(lines)
+    assert (summary["user_messages"], unanswered) == (3, 0)
+    usage_repo().upsert_summary(summary, processor_version=1)
+    usage_turns_repo().insert_batch(
+        [{**row, "session_file": session_file, "session_id": "s-straddle", "user_id": ANALYST_ID} for row in rows]
+    )
+    older = _summary(f"{ANALYST_ID}/older-writer.jsonl", "s-older", ANALYST_ID, ANALYST_EMAIL, CLI_TOKENS)
+    older.update(started_at=today - timedelta(hours=15), ended_at=today - timedelta(hours=14), user_messages=2)
+    usage_repo().upsert_summary(older, processor_version=1)
+    usage_turns_repo().insert_batch(
+        [
+            {
+                **_turn(older["session_file"], ANALYST_ID, "claude_code", CLI_TOKENS),
+                "occurred_at": today + timedelta(hours=1),
+            }
+        ]
+    )
+
+    client = seeded_app_both["client"]
+    admin = _auth(seeded_app_both["admin_token"])
+
+    def prompts(window: str, days: int) -> tuple:
+        activity = _activity(seeded_app_both, days)["strip"]
+        drill = client.get(f"/api/admin/adoption/users/{ANALYST_ID}/kpis?window={window}", headers=admin).json()
+        kpis = client.get(f"/api/admin/adoption/kpis?window={window}", headers=admin).json()
+        top = client.get(f"/api/admin/adoption/top-users?window={window}", headers=admin).json()["rows"]
+        trend = client.get("/api/admin/adoption/series", headers=admin).json()["days"]
+        mine = client.get(f"/api/admin/adoption/users/{ANALYST_ID}/series", headers=admin).json()["days"]
+        return (
+            activity["prompts"]["total"],
+            sum(d["prompts"] for d in activity["daily"]),
+            drill["prompts"],
+            kpis["prompts"],
+            [r["prompts"] for r in top if r.get("user_id") == ANALYST_ID],
+            sum(d["prompts"] for d in trend[-days:]),
+            sum(d["prompts"] for d in mine[-days:]),
+        )
+
+    want = {("7d", 7): (3, 3, 3, 3, [3], 3, 3), ("30d", 30): (5, 5, 5, 5, [5], 5, 5)}
+    for state in ("filled", "emptied", "rebuilt"):
+        if state == "emptied":
+            with get_engine().begin() as conn:
+                conn.execute(sa.text("DELETE FROM usage_turn_days"))
+        if state == "rebuilt":
+            usage_turns_repo().rebuild_turn_days()
+        assert {key: prompts(*key) for key in want} == want, state

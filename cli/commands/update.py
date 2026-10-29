@@ -50,12 +50,15 @@ run.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TextIO, cast
 
 import typer
 
@@ -69,6 +72,48 @@ update_app = typer.Typer(
 
 # Keep the report from growing unbounded across hundreds of SessionStart runs.
 _REPORT_MAX_BYTES = 256 * 1024
+_CAUSE_MAX_CHARS = 300
+
+
+class _StderrTail:
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+        self._last = ""
+        self.encoding = stream.encoding
+        self.errors = stream.errors
+
+    def write(self, text: str) -> int:
+        if text and not text.isspace():
+            self._last = text
+        return self._stream.write(text)
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def isatty(self) -> bool:
+        return self._stream.isatty()
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
+
+    def cause(self) -> str:
+        text = " ".join(self._last.split())
+        return text if len(text) <= _CAUSE_MAX_CHARS else text[: _CAUSE_MAX_CHARS - 3] + "..."
+
+
+@contextlib.contextmanager
+def _stderr_tail() -> Iterator[_StderrTail]:
+    tail = _StderrTail(sys.stderr)
+    with contextlib.redirect_stderr(cast(TextIO, tail)):
+        yield tail
+
+
+def _with_cause(detail: str, cause: str) -> str:
+    return f"{detail}: {cause}" if cause else detail
 
 
 def _agnes_version() -> str:
@@ -210,11 +255,12 @@ def _run_step(name: str, fn: Callable[[], None], report: list[dict]) -> None:
     from cli.client import RedirectHardStop
 
     try:
-        fn()
+        with _stderr_tail() as tail:
+            fn()
     except typer.Exit as exc:  # reused internals signal via exit codes
         code = getattr(exc, "exit_code", 0)
         if code not in (0, None):
-            report.append({"stage": name, "status": "error", "detail": f"exit_code={code}"})
+            report.append({"stage": name, "status": "error", "detail": _with_cause(f"exit_code={code}", tail.cause())})
     except RedirectHardStop as exc:
         # Opting in by name: this does not derive from `Exception`, so the
         # clause below never sees it. Before, it was a `sys.exit(2)` that
@@ -253,6 +299,12 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
                 "detail": su.APP_BUNDLE_MESSAGE,
             }
         )
+        return
+
+    relocation = su.relocate_out_of_package(quiet=quiet)
+    if relocation is not None:
+        status = relocation["status"] if relocation["status"] in ("staged", "deferred") else "error"
+        report.append({"stage": "cli", "status": status, "detail": relocation["detail"]})
         return
 
     info = su._resolve_info(force=False)
@@ -346,7 +398,10 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
             }
         )
     else:
-        report.append({"stage": "cli", "status": "error", "detail": "install failed; rolled back to current"})
+        from cli.upgrade_status import read_status
+
+        reason = read_status().get("last_failure_reason") or "install failed"
+        report.append({"stage": "cli", "status": "error", "detail": reason})
 
 
 # --------------------------------------------------------------------------- #
@@ -488,7 +543,7 @@ def _step_workspace_template(workspace: Path, *, server_url: str, token: str, re
             report.append({"stage": "env", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
         else:
             if env_path is not None:
-                report.append({"stage": "env", "status": "ok", "detail": f"wrote {env_path.name}"})
+                report.append({"stage": "env", "status": "ok", "detail": f"{env_path.name} matches the server"})
             else:
                 report.append(
                     {
@@ -618,23 +673,24 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
     from cli.commands.refresh_marketplace import _EXIT_MARKETPLACE_DRIFT, refresh_marketplace
     from cli.lib.marketplace import clone_dir
 
-    def _invoke(*, check: bool, bootstrap: bool) -> int:
+    def _invoke(*, check: bool, bootstrap: bool) -> tuple[int, str]:
         # refresh_marketplace echoes progress to stdout; under --json/--quiet
         # that corrupts the single-JSON contract (and the quiet-hook promise),
         # so capture and discard its stdout. Its git subprocesses use
         # capture_output=True, so nothing leaks past this at the fd level.
         sink = contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
-        try:
-            with sink:
-                refresh_marketplace(check=check, bootstrap=bootstrap)
-            return 0
-        except typer.Exit as exc:
-            return int(getattr(exc, "exit_code", 0) or 0)
+        with _stderr_tail() as tail:
+            try:
+                with sink:
+                    refresh_marketplace(check=check, bootstrap=bootstrap)
+                return 0, ""
+            except typer.Exit as exc:
+                return int(getattr(exc, "exit_code", 0) or 0), tail.cause()
 
     from cli.commands.refresh_marketplace import _verify_profile_marketplace
 
     if not (clone_dir() / ".git").is_dir():
-        rc = _invoke(check=False, bootstrap=True)
+        rc, cause = _invoke(check=False, bootstrap=True)
         unverified = _verify_profile_marketplace() if rc == 0 else None
         if unverified is not None:
             report.append(
@@ -650,7 +706,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
             {
                 "stage": "marketplace",
                 "status": "bootstrapped" if rc == 0 else "error",
-                "detail": f"clone missing; bootstrap exit={rc}",
+                "detail": _with_cause(f"clone missing; bootstrap exit={rc}", cause),
             }
         )
         return
@@ -665,14 +721,14 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
             }
         )
         return
-    rc = _invoke(check=True, bootstrap=False)
+    rc, cause = _invoke(check=True, bootstrap=False)
     if rc == _EXIT_MARKETPLACE_DRIFT:
-        full = _invoke(check=False, bootstrap=False)
+        full, full_cause = _invoke(check=False, bootstrap=False)
         report.append(
             {
                 "stage": "marketplace",
                 "status": "reconciled" if full == 0 else "error",
-                "detail": f"drift detected; reconcile exit={full}",
+                "detail": _with_cause(f"drift detected; reconcile exit={full}", full_cause),
             }
         )
     elif rc == 0:
@@ -710,7 +766,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         else:
             report.append({"stage": "marketplace", "status": "ok", "detail": "plugins already current"})
     else:
-        report.append({"stage": "marketplace", "status": "error", "detail": f"check exit={rc}"})
+        report.append({"stage": "marketplace", "status": "error", "detail": _with_cause(f"check exit={rc}", cause)})
 
 
 # --------------------------------------------------------------------------- #
@@ -739,7 +795,11 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
         {
             "stage": "global",
             "status": "error" if bad else "ok",
-            "detail": "; ".join(f"{r['stage']}={r['status']}" for r in sub_report),
+            "detail": "; ".join(
+                f"{r['stage']}={r['status']}"
+                + (f" ({r['detail']})" if r["status"] == "error" and r.get("detail") else "")
+                for r in sub_report
+            ),
         }
     )
 
@@ -790,7 +850,7 @@ def _step_telemetry(*, report: list[dict]) -> None:
     token_ok = record is not None and str(record.get("server") or "").rstrip("/") == server
     rows: list[dict] = []
     if isinstance(grants.get("claude-code"), dict):
-        row = telemetry_setup.apply_claude(server, force=False, previous=grants["claude-code"])
+        row = telemetry_setup.install_claude(server, force=False, previous=grants["claude-code"])
         if not token_ok and row["status"] in ("installed", "unchanged"):
             owner = (
                 f"the token belongs to {record.get('server') or 'another server'}"
@@ -868,26 +928,36 @@ def _step_content_export_policy(workspace: Path, *, report: list[dict]) -> None:
 
 def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
     from cli.commands.push import retract_pending_private
+    from cli.lib.removal_outcome import TIMEOUT
+
+    def add(status: str, detail: str) -> None:
+        report.append({"stage": "private-removal", "status": status, "detail": detail})
 
     outcome = retract_pending_private(workspace)
-    if not outcome:
+    if outcome is None:
+        add("skipped", "another push is running; removal is retried on the next update")
         return
-    if outcome["retracted"]:
-        report.append(
-            {
-                "stage": "private-removal",
-                "status": "ok",
-                "detail": f"{outcome['retracted']} private session(s) removed from the server",
-            }
+    unresolved: dict[str, list[dict]] = outcome["private_unresolved"]
+    removed = [sid for sid in outcome["private_removed"] if sid not in unresolved]
+    if removed:
+        add("ok", f"{len(removed)} private session(s) removed from the server")
+    causes = {
+        sid: [failure["cause"] for failure in failures if failure["kind"] != TIMEOUT]
+        for sid, failures in sorted(unresolved.items())
+    }
+    stuck = {sid: reasons for sid, reasons in causes.items() if reasons}
+    if stuck:
+        named = ", ".join(f"{sid} ({'; '.join(reasons)})" for sid, reasons in stuck.items())
+        add(
+            "error",
+            f"{len(stuck)} private session(s) still on the server: {named}; removal is retried by a later update",
         )
-    still_uploaded = outcome["retract_failed"] + outcome["retract_unsupported"]
-    if still_uploaded:
-        report.append(
-            {
-                "stage": "private-removal",
-                "status": "error",
-                "detail": f"{still_uploaded} private session(s) still on the server; removal is retried on the next update",
-            }
+    unconfirmed = [sid for sid in causes if sid not in stuck]
+    if unconfirmed:
+        add(
+            "warning",
+            f"{len(unconfirmed)} private session(s) not confirmed removed, the server did not answer in time: "
+            f"{', '.join(unconfirmed)}; checked again on the next update",
         )
 
 
@@ -975,6 +1045,7 @@ def update(
 ) -> None:
     """Converge the workspace + CLI; safe to run repeatedly and from any cwd."""
     from cli.lib.push_lock import acquire_path_or_skip
+    from cli.maintenance import blip_retries
 
     # Disable nested auto-update detection in this process AND its children
     # (run_pull / refresh-marketplace / the smoke-test `agnes --version`).
@@ -1001,11 +1072,12 @@ def update(
                 typer.echo(f"  [{step['status']}] {step['stage']}: {step['detail']}")
         raise typer.Exit(0)
 
-    with acquire_path_or_skip(lock_file) as lock:
+    with acquire_path_or_skip(lock_file) as lock, blip_retries():
         if lock is None:
             if not quiet and not as_json:
                 typer.echo("Another `agnes update` is already running — exiting.")
             raise typer.Exit(0)
+        started = _utc_stamp()
 
         # `agnes update` is the repair path, so read ALL persisted-config
         # values under the best-effort boundary: get_server_url/get_token AND
@@ -1122,6 +1194,7 @@ def update(
         _run_step("telemetry", lambda: _step_telemetry(report=report), report)
 
         entry = {
+            "started": started,
             "ts": _utc_stamp(),
             "agnes_version": _agnes_version(),
             "workspace": str(workspace) if workspace else None,

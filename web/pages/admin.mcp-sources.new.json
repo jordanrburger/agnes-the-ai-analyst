@@ -7,33 +7,11 @@
     "spa": true,
     "title": "New MCP source",
     "chrome": "admin",
-    "admin": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/mcp-sources/new",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_mcp_builder.html",
-        "app/web/static/js/components/mcp_builder.js",
-        "app/web/static/css/builder.css",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/markdown.css"
-      ],
-      "react": [
-        "web/src/routes/admin/mcp-sources_.new.tsx",
-        "web/src/features/mcp-source-builder/"
-      ]
-    },
-    "shared": []
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".builder-shell",
-      ".ag-builder-mount",
-      ".site-footer"
-    ],
-    "reason": "The builder is rebuilt on the shared BuilderShell (D11): a resizable chat and configuration pair with a page header and collapsible Connection, Authentication, Tools and Access sections, against the legacy builder_shell.js mount with its own back link, example prompts, numbered sections and progress counter. Both heads carry the same capabilities: the name and endpoint fields, the HTTP/SSE/stdio transport and None/Bearer/OAuth authentication choices, the connection check that lists tools, the group grants and Register source. They are worded and arranged differently, so the comparison is covered by the BuilderShell stories and the route tests. The legacy builder hides the app footer while it is open; the React page keeps it."
+    "masks": []
   }
 }

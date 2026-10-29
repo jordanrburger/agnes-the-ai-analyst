@@ -58,6 +58,7 @@ from app.api.mcp_policy import (
     enforce_agent_tool_arguments,
     enforce_driver_grant,
     enforce_passthrough_access,
+    note_denial,
     enforce_per_user_credential,
     enforce_personal_sign_in,
     enforce_source_url_runtime_policy,
@@ -67,6 +68,7 @@ from app.api.mcp_policy import (
     sign_in_plan,
     source_unavailable_text,
     upstream_failure_text,
+    user_may_use_tool,
     uses_personal_login,
     visible_mcp_source_ids,
 )
@@ -82,6 +84,7 @@ from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
 from src.mcp_catalog import match_catalog_entry
+from src.mcp_tooling import cap_passthrough_result
 from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -113,8 +116,15 @@ class PassthroughToolDTO(BaseModel):
     sign_in: Literal["shared", "personal", "personal_oauth"] = "shared"
 
 
+class PassthroughInstructionsDTO(BaseModel):
+    """The approved MCP Source instructions for the sources whose tools the caller sees, composed."""
+
+    instructions: str = ""
+
+
 class InvokeRequest(BaseModel):
     arguments: dict[str, Any] = {}
+    for_model: bool = False
 
 
 class InvokeResponse(BaseModel):
@@ -128,6 +138,8 @@ class SourceToolDTO(BaseModel):
     description: str
     mutating: bool
     allowed: bool
+    agents_allowed: bool
+    agents_refusal: Literal["no_grant", "mutating_not_allowed"] | None = None
 
 
 class SourceDetailDTO(BaseModel):
@@ -291,16 +303,34 @@ def _may_call(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[
     return True
 
 
+def _agents_refusal(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[str]) -> str | None:
+    if not user_may_use_tool(tool, authority.user_id):
+        return "no_grant"
+    try:
+        check_mutating(tool, is_admin=False, group_ids=group_ids)
+    except MutatingNotAllowed:
+        return "mutating_not_allowed"
+    return None
+
+
 def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
+    from app.switches import switch_value
+
     authority = caller_authority(user)
     group_ids = list(_user_group_ids(authority.user_id)) if authority.user_id and not authority.is_admin else []
+    agents_differ = authority.is_admin and bool(switch_value("connection_agent_tool_grants"))
+    agent_group_ids = list(_user_group_ids(authority.user_id)) if agents_differ else []
     tools_by_source: dict[str, list[dict[str, Any]]] = {}
     for tool in _visible_passthrough_tools(authority):
+        allowed = _may_call(tool, authority, group_ids)
+        refusal = _agents_refusal(tool, authority, agent_group_ids) if allowed and agents_differ else None
         entry = {
             "name": tool["exposed_name"],
             "description": tool.get("description") or "",
             "mutating": bool(tool.get("mutating")),
-            "allowed": _may_call(tool, authority, group_ids),
+            "allowed": allowed,
+            "agents_allowed": allowed and refusal is None,
+            "agents_refusal": refusal,
         }
         tools_by_source.setdefault(tool["source_id"], []).append(entry)
     if not tools_by_source:
@@ -385,6 +415,26 @@ async def list_passthrough_tools(
     return docker_listing(authority).entries
 
 
+@router.get("/instructions", response_model=PassthroughInstructionsDTO)
+def list_passthrough_instructions(
+    request: Request,
+    user: dict = Depends(get_current_user),
+) -> PassthroughInstructionsDTO:
+    """The instructions admins approved for the MCP Sources whose tools ``GET /tools`` lists to this caller, as
+    one block the stdio MCP server (``agnes mcp``) adds to its own server instructions."""
+    from src import mcp_source_instructions
+
+    if not mcp_source_instructions.enabled():
+        raise HTTPException(status_code=404, detail="not_found")
+    authority = agent_call_authority(user, _resolve_agent_or_503(user, request))
+    entries = docker_listing(authority).entries
+    names = {entry.source_id: entry.source_name for entry in entries}
+    rows = [{"source_id": entry.source_id, "exposed_name": entry.exposed_name} for entry in entries]
+    visible = mcp_source_instructions.visible_sources(rows, names, prefixed=True)
+    block = mcp_source_instructions.block_for(visible)
+    return PassthroughInstructionsDTO(instructions=block)
+
+
 @router.get("/sources/{source_id}", response_model=SourceDetailDTO)
 async def get_passthrough_source(
     source_id: str,
@@ -450,6 +500,7 @@ async def invoke_passthrough_tool(
     tools_repo = tool_registry_repo()
     tool = tools_repo.get(tool_id)
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
+        note_denial(authority, {"tool_id": tool_id}, "tool_unavailable")
         raise HTTPException(status_code=404, detail="passthrough tool not found")
 
     # Authorization + policy gates (RFC #461 §3), via the one gate stack shared
@@ -485,6 +536,7 @@ async def invoke_passthrough_tool(
     sources_repo = mcp_sources_repo()
     source = sources_repo.get(tool["source_id"])
     if source is None or not source.get("enabled", True):
+        note_denial(authority, tool, "source_unavailable")
         raise HTTPException(
             status_code=409,
             detail=source_unavailable_text(source, tool.get("original_name") or tool_id, tool["source_id"]),
@@ -493,6 +545,7 @@ async def invoke_passthrough_tool(
     try:
         enforce_source_url_runtime_policy(source)
     except SourceUrlRefused as exc:
+        note_denial(authority, tool, "SourceUrlRefused")
         raise _source_url_refused(exc, source, authority) from exc
 
     # Fail-closed guard for per-user sources — shared with the SSE / Streamable
@@ -515,10 +568,13 @@ async def invoke_passthrough_tool(
     try:
         enforce_per_user_credential(source, sign_in_user, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
+        note_denial(authority, tool, "PerUserCredentialMissing")
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except AgentCredentialUnavailable as exc:
+        note_denial(authority, tool, "AgentCredentialUnavailable")
         raise HTTPException(status_code=403, detail=str(SignInUnavailable(source.get("name") or source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
+        note_denial(authority, tool, "PerUserCredentialUnavailable")
         raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     try:
@@ -599,6 +655,10 @@ async def invoke_passthrough_tool(
         data=result.data,
         pii_fields=tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
     )
+    if body.for_model and not result.is_error:
+        redacted_text, redacted_data = cap_passthrough_result(
+            redacted_text, redacted_data, tool_name=tool["original_name"]
+        )
     rode = credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=forwarded_agent_id)
     log_safe(
         user_id=authority.user_id,

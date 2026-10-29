@@ -35,7 +35,9 @@ Fields on both create and update: `html` or `markdown` (exactly one),
 `markdown_source` (with `html` only), `title`, `summary`, `keywords`,
 `design_system` (`<id or slug>@<version>`), `queries` (MCP and REST: the
 array of queries; CLI: a `queries.json` file). Update only: `base_version`
-(required), `note`.
+(required), `note`, `require_head` (default true: a base that is no longer
+the latest version is refused with `409 base_not_head`; false, CLI
+`--no-require-head`, publishes from an older version on purpose).
 
 ## Access and settings
 
@@ -125,6 +127,7 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_knowledge` | `agnes artifact knowledge ID [--max-chars N]` | `GET /api/artifacts/{id}/knowledge` | readers; only where the `artifact_knowledge_spaces` switch is on |
 | `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
 | `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
 
@@ -154,14 +157,14 @@ How to use them: the `artifact-live-data` skill.
 | MCP tool | CLI | REST |
 |---|---|---|
 | `artifact_reads` | `agnes artifact reads ID` | `GET /api/artifacts/{id}/reads` |
-| `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment]` | `POST /api/artifacts/{id}/webhooks` |
+| `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment] [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_list` | `agnes artifact webhook list ID` | `GET /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_test` | `agnes artifact webhook test ID WEBHOOK_ID` | `POST /api/artifacts/{id}/webhooks/{wid}/test` |
-| `artifact_webhook_test_url` | `agnes artifact webhook test-url ID URL` | `POST /api/artifacts/{id}/webhooks/test-url` |
+| `artifact_webhook_test_url` | `agnes artifact webhook test-url ID URL [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks/test-url` |
 | `artifact_webhook_remove` | `agnes artifact webhook remove ID WEBHOOK_ID` | `DELETE /api/artifacts/{id}/webhooks/{wid}` |
-| `artifact_watch_channel_add` | `agnes artifact channel add NAME --agent SLUG --instruction TEXT \| --url URL` | `POST /api/me/artifact-watch-channels` |
+| `artifact_watch_channel_add` | `agnes artifact channel add NAME --agent SLUG --instruction TEXT \| --url URL [--header "Name: value" \| --header-stdin]` | `POST /api/me/artifact-watch-channels` |
 | `artifact_watch_channel_list` | `agnes artifact channel list` | `GET /api/me/artifact-watch-channels` |
-| `artifact_watch_channel_update` | `agnes artifact channel update ...` | `PATCH /api/me/artifact-watch-channels/{cid}` |
+| `artifact_watch_channel_update` | `agnes artifact channel update ... [--header "Name: value" \| --header-stdin \| --clear-header]` | `PATCH /api/me/artifact-watch-channels/{cid}` |
 | `artifact_watch_channel_test` | `agnes artifact channel test ...` | `POST /api/me/artifact-watch-channels/{cid}/test` |
 | `artifact_watch_channel_remove` | `agnes artifact channel remove ...` | `DELETE /api/me/artifact-watch-channels/{cid}` |
 | `artifact_watch_add` | `agnes artifact watch add ID --channel NAME [--events version,comment]` | `POST /api/artifacts/{id}/watches` |

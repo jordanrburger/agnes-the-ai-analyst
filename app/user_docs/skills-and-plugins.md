@@ -23,15 +23,22 @@ decided by your groups, so a colleague may see a different list.
 
 ## Finding and adding them
 
-Open [Library](/library). It lists everything you can have — data, knowledge
-and files as well as skills and plugins. (Some instances keep skills and
-plugins on a separate Marketplace page instead, reached from the navigation.)
+Open [Plugins](/plugins). It has three tabs: **Skills**, **Plugins** (bundles
+of skills) and **Connections** to your other tools. Each row says what it
+does and has one button: **Add** puts a skill or plugin in your stack, and
+**Added** takes it out again; the row stays where it is either way. Items your
+admin requires say **Always on**. A mark after the name says where it comes
+from: **Verified** (published or checked by your organization), **You**, or
+the person who shared it. Verified ones are listed first. Data,
+files and memory stay in the [Library](/library). (Some instances keep skills and plugins on a
+separate Marketplace page instead, reached from the navigation.)
 Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Agents use it**: **Not added** shows what you
   could add, **Added** and **Always on** what you already use.
-- Open a row to read what it does, its use cases and what it contains.
+- Open a row to read what it does, its use cases and what it contains. A
+  plugin's panel lists the skills it includes, each with what it does.
 - Use the row's **Add** button to put it in your stack. Removing
   it works the same way.
 
@@ -40,6 +47,12 @@ stack and cannot be removed.
 
 If you expected to find something and it is not listed, you may not have
 been granted access — ask your admin rather than assuming it does not exist.
+
+Admins can open every plugin, but a plugin reaches your agents only when it is
+granted to one of your groups. Adding one that no group of yours holds is
+refused with "grant it to one of your groups first". A plugin you added before
+its grant went away is listed under **Subscribed, not delivered**, with the
+reason, by `agnes my-stack show` and `agnes refresh-marketplace`.
 
 ## Where they apply
 
@@ -62,25 +75,40 @@ Once something is in your stack, it follows you:
 
 ## Connections to other systems
 
-The [Library](/library) also lists the **connections** your agents can use:
+[Plugins](/plugins) also lists the **connections** your agents can use:
 other systems your admins have linked to {{ brand }}, such as a ticket
 tracker or a document store. Each connection brings a set of tools, and
 opening its row shows them and marks the ones that can change data in that
 system. A tool marked **Writes not allowed** is one your agents cannot call
 until an admin allows writes for one of your groups.
 
+If you are an admin, you can call every connection's tools yourself, in your
+own chats too, but the agents you create cannot: an agent gets only the tools,
+and the permission to change data, granted to its owner's groups, in web chat,
+Slack, scheduled runs and the agent API alike. When an instance has **Show which
+connection tools agents get** turned on, a tool granted to none of your groups
+is marked **Not granted to your groups** (or **Writes not allowed** when only
+the permission to change data is missing), and the connection's row says how
+many of its tools agents you create get. Grant the tool to one of your groups
+in MCP sources to let them use it. With the same setting on, the agent is told
+about the missing tool when a conversation starts, so it says so instead of
+looking for it.
+
 You do not add or remove connections yourself. An admin decides which ones
 your groups get, so if one you expected is missing, ask your admin.
 
 Some connections run on a sign-in shared by your whole workspace. Others run
-on your own: the row says **Sign in needed** until you sign in at
-[Settings › Connections](/settings/connections), or **Sign-in expired** once your sign-in
-lapses, and your agents cannot use that connection until you sign in again.
+on your own: the row says **Sign in needed** until you sign in, or
+**Sign-in expired** once your sign-in lapses, and your agents cannot use that
+connection until you sign in again. On the **Connections** tab these come
+first, under **Needs your sign-in**, each with a **Sign in** or **Reconnect**
+button; you can also sign in at
+[Settings › Connections](/settings/connections).
 
 ## Building your own
 
-Open the [Builder](/skills?type=skill) from the [Library](/library): **Add**,
-then **Build a skill** (on the Skills tab it is a button of its own). To make a
+Open the [Builder](/skills?type=skill) from [Plugins](/plugins): **Add**,
+then **Build a skill**. To make a
 plugin instead, switch the type from the menu next to the Builder's title.
 
 1. **Describe it.** The builder has a conversation: tell it what the skill
@@ -94,22 +122,36 @@ plugin instead, switch the type from the menu next to the Builder's title.
    permission for a tool, Preview shows a card to answer, skip, allow or
    deny, the same way [agent Preview](/documentation/agents) does.
 3. **Choose who can use it:**
-   - **Only me** — it lands in your own Library. Admins on this instance can
+   - **Only me** — it lands on the Skills tab in Plugins, already added for
+     you, so your chats can use it right away. Admins on this instance can
      still see it.
    - **These groups** — shared with the groups you pick.
-   - **Everyone in the organization** — published to the Library for
+   - **Everyone in the organization** — published to Plugins for
      everyone, after an automated review.
 4. **Save.** Drafts are kept in your browser while you work. The name
    your item gets in the store has your username appended, and the builder
    shows it before you save.
 
 Publishing widely goes through review: usually an automated check that takes
-under a minute, and on some instances an admin's approval. If the review
-does not pass, you are told why — fix the draft and save again. Worked
-examples of good submissions are at [Submission examples](/store/examples).
+under a minute, and on some instances an admin's approval. Your skill is added
+for you as soon as it is approved; if you take it out later, a new version does
+not add it back. If the review
+does not pass, you are told why — fix the draft and save again. Where your
+admin has turned on the newer review, you are told which check stopped it:
+
+- **Security check**: the review found a risk, and a second, stronger review
+  agreed. Fix the findings and save again, or ask an admin to override.
+- **Content-quality check**: a description is too vague. Rewrite it (the
+  suggested rewrite is accepted next time) and save again.
+- **Too large to review in full**: the review could not read the whole
+  submission, so an admin reviews it. The size itself needs no fix; you get a
+  notification when the admin decides, and smaller submissions avoid the wait.
+
+Worked examples of good submissions are at
+[Submission examples](/store/examples).
 
 Changed your mind while an upload is still waiting for review? Open its page
-in the Library and choose **Delete** from the page's menu. That withdraws the
+in Plugins and choose **Delete** from the page's menu. That withdraws the
 upload. Once a review has flagged the upload, Delete stays locked.
 
 Already have a packaged plugin (a `.zip`)? Upload it at
@@ -144,7 +186,11 @@ or changed only by you, not by an agent working inside a chat.
 
 A skill, agent template or plugin you published can be updated in place:
 the new version goes through the same review, and people keep getting the
-previous approved version until the new one passes. Its type (skill, agent,
+previous approved version until the new one passes. The same holds for an
+item you keep to yourself (**Only me**): a version the review blocks is never
+used, you keep the last version that passed, and the next one that passes
+replaces it. Passing the review does not publish an item you kept to yourself;
+`agnes store update <id> --access everyone` does. Its type (skill, agent,
 plugin) cannot change.
 
 Plugins that your organization curates in a git repository are updated by
@@ -185,7 +231,7 @@ agnes store mine                         # download a copy of what you have publ
   definitions rather than restating formulas that may drift.
 - **Say what "done" looks like.** The output format, the checks to run
   before answering, and when to stop and ask.
-- **Check for an existing skill first.** Search the Library before writing
+- **Check for an existing skill first.** Search Plugins before writing
   a new one. Improving an existing skill beats publishing a near-copy.
 - **Try it before you publish.** Keep it private, use it in a few real
   chats, then share it with a group or everyone.

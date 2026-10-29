@@ -6,8 +6,8 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-5 below as a **bug**, with the `file:line`
-of the added line. Each one blocks the merge. Section 6 is advice: post it as a
+Report every violation in sections 1-6 and 8 below as a **bug**, with the `file:line`
+of the added line. Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. Judge only lines the pull request adds or
 changes — never flag code the diff does not touch.
 
@@ -55,7 +55,7 @@ drops.
 
 **Rule.** Added or changed lines carry no comments. Code must explain itself
 through names and structure; the why belongs in the PR description.
-Full text: [`CLAUDE.md` → "No comments in code"](CLAUDE.md#no-comments-in-code).
+Full text: [`CONTRIBUTING.md` → "No comments in code"](CONTRIBUTING.md#no-comments-in-code).
 
 **Flag:**
 
@@ -88,7 +88,7 @@ own service needs explicit approval, and the PR description must state how
 on-prem gets the feature: the same code path through a portable seam (the
 default), an on-prem alternative behind the same interface, or deliberately
 unavailable on-prem with a clean failure.
-Full text: [`CLAUDE.md` → "Cloud-agnostic by default — on-prem parity"](CLAUDE.md#cloud-agnostic-by-default--on-prem-parity).
+Full text: [`CONTRIBUTING.md` → "Cloud-agnostic by default — on-prem parity"](CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity).
 
 **Flag** when the PR description does not name the approval and the on-prem
 outcome:
@@ -129,7 +129,7 @@ row named `<feature>/<name>`, read with `system_secrets_repo().get(...)` on
 every call and set through a write-only admin endpoint (`require_admin`, value
 never returned or audited). An admin changes either on a running instance with
 no restart.
-Full text: [`CLAUDE.md` → "New configuration values and secrets"](CLAUDE.md#new-configuration-values-and-secrets--runtime-resolved-no-restart).
+Full text: [`docs/CONFIGURATION.md` → "Adding a configuration value or secret"](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret).
 
 **Flag:**
 
@@ -158,7 +158,7 @@ already has; environment reads in `cli/` (the analyst's laptop) and `tests/`.
 Each need has one sanctioned way. Report an added line that uses the
 **Never** column as a bug, even when existing code does the same — existing
 code is not precedent
-([`CLAUDE.md` → "Existing code is not precedent"](CLAUDE.md#existing-code-is-not-precedent)).
+([`CONTRIBUTING.md` → "Existing code is not precedent"](CONTRIBUTING.md#existing-code-is-not-precedent)).
 
 | Need | Use | Never |
 |---|---|---|
@@ -177,6 +177,7 @@ code is not precedent
 | A setting | `get_value(...)` (`app/instance_config.py`) inside the function, declared in `app/api/admin.py` `_KNOWN_FIELDS` | `os.environ`, a module-level constant, an `lru_cache` |
 | A secret | `system_secrets_repo().get("<feature>/<name>")` + a write-only admin endpoint | an environment variable, Secret Manager, `instance.yaml` |
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
+| Gating a new feature | a rollout `Switch` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) read with `switch_value` | a feature reachable with no switch, a `get_value` pair, a switch with no `issue` |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
 | A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22), on an `IndexPage` that supplies the frame, table, group rows, quiet row actions, details panel and dialogs (D31); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu`; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar, table frame, details drawer, dialog chrome or name cell (D31), an `IndexPage` sections list for kinds that share columns, a `Modal`/`Sheet`/`AlertModal`/`FullScreenModal` import in a feature or route, a new `bespoke.json` route, a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
@@ -209,7 +210,32 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
   those, as advisory;
 - `docs/c4/MODEL.md` and `docs/c4/DIAGRAMS.md`, which are generated.
 
-## 6. Tests are the exception, not the default
+## 6. New features ship behind a rollout switch
+
+**Rule.** A new feature (as `CLAUDE.md` defines it: something a user, admin or
+agent can newly see or use, or a changed behaviour of an existing capability;
+not a bug or security fix, copy, refactor, tooling, test or docs change) is
+gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
+`default=False`, an `issue` and an `introduced` date, and its code path is
+unreachable while the switch is off. When in doubt, it is a feature.
+Full text: [`CONTRIBUTING.md` → "New features ship behind a rollout switch"](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch).
+
+**Flag:**
+
+- a new route, page record, CLI command, MCP tool, agent behaviour, integration
+  or user-visible background job whose code path is reachable with no rollout
+  switch, and no existing switch the PR names as its gate;
+- a new rollout switch that is `default=True` without `default_on_since`, or
+  that has no `issue` or no `introduced`;
+- a switch that gates the feature only in the UI while the API, CLI or MCP path
+  stays reachable.
+
+**Do not flag:** a bug fix, security fix, copy change, refactor, CI or tooling
+change, test, documentation, or a performance change with no behaviour change;
+a PR that flips an existing switch to `default=True` or deletes a switch past
+its window, which is the lifecycle working as designed.
+
+## 7. Tests are the exception, not the default
 
 **Rule.** A change is verified by running it. A new test is allowed as basic
 coverage of a new or uncovered feature (its main use case, one refusal, one
@@ -218,7 +244,7 @@ security or adversarial property, non-obvious logic running the product does
 not exercise, a contract case for an existing frozen DuckDB↔PG pair, or a
 whole-surface sweep that replaces many tests — and the PR description names
 which.
-Full text: [`CLAUDE.md` → "Tests are the exception, not the default"](CLAUDE.md#tests-are-the-exception-not-the-default).
+Full text: [`CONTRIBUTING.md` → "Tests are the exception, not the default"](CONTRIBUTING.md#tests-are-the-exception-not-the-default).
 
 **Flag:**
 
@@ -245,3 +271,35 @@ test; a test updated because the expected outcome of its use case changed on
 purpose; basic coverage of a new feature; a new case in an existing contract
 or parametrized test that fits an exception; a `tests/remote` test for a confirmed RC finding; a detector test
 for `scripts/verify_syncmap.py`.
+
+## 8. Container images come from our private registries
+
+**Rule.** Every image a component, instance, CI job, test harness or
+development environment pulls comes from `agnes-upstream`, `agnes-releases` or
+another private Keboola Artifact Registry repository, and a bumped version
+becomes available there without a person copying it (preferred: the
+keboola/agnes-fleet release and platform manifests). A public image is allowed
+only on a branch before the merge; a manual copy needs the approval of the
+person the author works for.
+Full text: [`CONTRIBUTING.md` → "Container images come from our private registries"](CONTRIBUTING.md#container-images-come-from-our-private-registries),
+details: [`docs/container-images.md`](docs/container-images.md).
+
+**Flag** an added or changed line that:
+
+- references an image on a public registry — `ghcr.io/...`, a bare Docker Hub
+  name (`postgres:16-alpine`, `redis:7-alpine`) or `docker.io/...`, `gcr.io/...`,
+  `quay.io/...`, a public ACR — in a compose file, a Terraform variable
+  default, a startup or host script, a `FROM` line, a workflow, or code that
+  pulls an image at runtime, including as a `${VAR:-default}` fallback;
+- adds or bumps a private image reference without the pull request
+  description naming the mechanism that makes that version available in the
+  registry (a fleet manifest, the app build, or a copy workflow with a check);
+- relies on a manual copy without the approval recorded in the pull request
+  description and a row in the register in `docs/container-images.md`.
+
+**Do not flag:**
+
+- documentation that tells an on-prem customer how to point the image
+  overrides at their own registry;
+- a reference listed in `docs/container-images.md` → *References that still
+  break the rule* that the diff does not touch.

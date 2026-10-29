@@ -29,6 +29,7 @@ def fresh_db(monkeypatch):
         monkeypatch.setenv("TESTING", "1")
         monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-key-minimum-32-chars!!")
         from src.db import close_system_db
+
         close_system_db()
         yield tmp
         close_system_db()
@@ -44,9 +45,7 @@ def _seed_admin():
     try:
         uid = str(uuid.uuid4())
         UserRepository(conn).create(id=uid, email="admin@test", name="Admin")
-        admin_gid = conn.execute(
-            "SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]
-        ).fetchone()[0]
+        admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
         UserGroupMembersRepository(conn).add_member(uid, admin_gid, source="system_seed")
         return uid, create_access_token(user_id=uid, email="admin@test")
     finally:
@@ -182,7 +181,7 @@ def test_admin_groups_template_uses_mapped_email_in_subtitle(fresh_db):
     client = TestClient(app)
     _, token = _seed_admin()
     resp = client.get(
-        "/admin/access",
+        "/_legacy/admin/access",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )
@@ -238,7 +237,7 @@ def test_admin_groups_template_renders_origin_pill_and_mapped_email(fresh_db, mo
     client = TestClient(app)
     _, token = _seed_admin()
     resp = client.get(
-        "/admin/access",
+        "/_legacy/admin/access",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )
@@ -277,15 +276,13 @@ def test_user_groups_payload_carries_origin(fresh_db, monkeypatch):
         ug_repo = UserGroupsRepository(conn)
         custom_g = ug_repo.create(name="data-team", created_by="admin@test")
         gsync_g = ug_repo.create(name="eng@workspace.test", created_by="system:google-sync")
-        admin_gid = conn.execute(
-            "SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]
-        ).fetchone()[0]
-        everyone_gid = conn.execute(
-            "SELECT id FROM user_groups WHERE name = ?", [SYSTEM_EVERYONE_GROUP]
-        ).fetchone()[0]
+        admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
+        everyone_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_EVERYONE_GROUP]).fetchone()[0]
         target_uid = str(uuid.uuid4())
         UserRepository(conn).create(
-            id=target_uid, email="t@test", name="T",
+            id=target_uid,
+            email="t@test",
+            name="T",
         )
         members = UserGroupMembersRepository(conn)
         members.add_member(target_uid, admin_gid, source="google_sync")
@@ -327,12 +324,12 @@ def test_user_memberships_payload_carries_origin(fresh_db, monkeypatch):
         ug_repo = UserGroupsRepository(conn)
         custom_g = ug_repo.create(name="data-team", created_by="admin@test")
         gsync_g = ug_repo.create(name="legal@workspace.test", created_by="system:google-sync")
-        admin_gid = conn.execute(
-            "SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]
-        ).fetchone()[0]
+        admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
         target_uid = str(uuid.uuid4())
         UserRepository(conn).create(
-            id=target_uid, email="t@test", name="T",
+            id=target_uid,
+            email="t@test",
+            name="T",
         )
         members = UserGroupMembersRepository(conn)
         members.add_member(target_uid, admin_gid, source="google_sync")
@@ -370,15 +367,16 @@ def test_add_user_to_group_response_carries_origin(fresh_db):
 
     conn = get_system_db()
     try:
-        admin_gid = conn.execute(
-            "SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]
-        ).fetchone()[0]
+        admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
         custom_g = UserGroupsRepository(conn).create(
-            name="data-team", created_by="admin@test",
+            name="data-team",
+            created_by="admin@test",
         )
         target_uid = str(uuid.uuid4())
         UserRepository(conn).create(
-            id=target_uid, email="t@test", name="T",
+            id=target_uid,
+            email="t@test",
+            name="T",
         )
     finally:
         conn.close()
@@ -427,15 +425,16 @@ def test_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
     # data-team has one. The endpoint should list the data-team grant.
     conn = get_system_db()
     try:
-        admin_gid = conn.execute(
-            "SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]
-        ).fetchone()[0]
+        admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
         custom_g = UserGroupsRepository(conn).create(
-            name="data-team", created_by="admin@test",
+            name="data-team",
+            created_by="admin@test",
         )
         target_uid = str(uuid.uuid4())
         UserRepository(conn).create(
-            id=target_uid, email="t-admin@test", name="T",
+            id=target_uid,
+            email="t-admin@test",
+            name="T",
         )
         members = UserGroupMembersRepository(conn)
         members.add_member(target_uid, admin_gid, source="admin")
@@ -482,10 +481,13 @@ def test_my_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
     conn = get_system_db()
     try:
         custom_g = UserGroupsRepository(conn).create(
-            name="data-team", created_by="admin@test",
+            name="data-team",
+            created_by="admin@test",
         )
         UserGroupMembersRepository(conn).add_member(
-            admin_uid, custom_g["id"], source="admin",
+            admin_uid,
+            custom_g["id"],
+            source="admin",
         )
         ResourceGrantsRepository(conn).create(
             group_id=custom_g["id"],
@@ -548,55 +550,6 @@ def test_admin_user_detail_template_drops_full_access_pill(fresh_db):
     assert "ea-admin-pill" not in body
 
 
-def test_user_detail_dropdown_hides_google_managed_groups(fresh_db):
-    """The "Add to group" dropdown on /admin/users/{id} must skip any
-    row with `is_google_managed=true` — membership for those groups is
-    owned by Workspace and the API 409s on POST anyway. Pin the JS
-    contract so a regression that drops the filter (and floods the
-    picker with un-grantable options) surfaces in CI."""
-    from app.main import app
-
-    client = TestClient(app)
-    _, token = _seed_admin()
-    target_uid = _create_user("victim2@test")
-    resp = client.get(
-        f"/_legacy/admin/users/{target_uid}",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.text
-    # The filter sits inside the picker-population loop.
-    assert "g.is_google_managed" in body
-
-
-def test_admin_user_detail_template_uses_color_coded_chips(fresh_db):
-    """Detail page must declare the same chip CSS classes + reference
-    `m.origin` and `deriveDisplayName` in the membership renderer so a
-    regression that drops the rebuild surfaces in CI."""
-    from app.main import app
-
-    client = TestClient(app)
-    _, token = _seed_admin()
-    target_uid = _create_user("victim@test")
-    resp = client.get(
-        f"/_legacy/admin/users/{target_uid}",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.text
-    # Color classes match the user list's chip vocabulary.
-    assert ".group-chip.is-admin" in body
-    assert ".group-chip.is-everyone" in body
-    assert ".group-chip.is-google_sync" in body
-    assert ".group-chip.is-custom" in body
-    # JS reads m.origin to pick the chip class.
-    assert "m.origin" in body
-    # google_sync chip text runs through deriveDisplayName.
-    assert "deriveDisplayName" in body
-
-
 def _create_user(email: str) -> str:
     """Inline helper for the membership UI test — not reused above."""
     import uuid as _uuid
@@ -611,35 +564,3 @@ def _create_user(email: str) -> str:
         return uid
     finally:
         conn.close()
-
-
-def test_admin_users_template_renders_color_coded_chips(fresh_db):
-    """Pin the JS contract: the user list assigns chip classes based on
-    name (Admin / Everyone) first and falls back to `is-${origin}` so
-    google_sync chips go green and custom chips go purple. A renderer
-    regression that drops the consult on g.origin would surface here.
-    Also pin the deriveDisplayName shortening for google-sync chips —
-    they must show "Legal" rather than the raw Workspace email so the
-    membership cell stays readable."""
-    from app.main import app
-
-    client = TestClient(app)
-    _, token = _seed_admin()
-    resp = client.get(
-        "/_legacy/admin/users",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200
-    body = resp.text
-    # The four chip-color classes that style the pills.
-    assert ".group-chip.is-admin" in body
-    assert ".group-chip.is-everyone" in body
-    assert ".group-chip.is-google_sync" in body
-    assert ".group-chip.is-custom" in body
-    # JS reads g.origin to pick the class for non-Admin / non-Everyone rows.
-    assert "g.origin" in body
-    # google_sync chips run their name through deriveDisplayName so the
-    # cell shows "Legal" rather than the full Workspace email; the raw
-    # email goes into the chip's `title` (hover reveal).
-    assert "deriveDisplayName" in body

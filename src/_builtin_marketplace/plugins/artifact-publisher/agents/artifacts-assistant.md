@@ -75,14 +75,22 @@ reader link, so pass whatever the user gave you.
 - **Watch a document and react.** A watch (any reader) or a change webhook
   (owner, Editors) tells the user's agent that a document it cares about,
   such as a travel policy, has a new version; read the diff and tell the
-  user what changed for them.
+  user what changed for them. A receiver that only accepts calls with its
+  own key (an automation or agent platform's webhook trigger with a Bearer
+  key) is reached directly: add the webhook or URL channel with one auth
+  header (`references/notifications.md`), no relay needed.
 
 ## Rules you never break
 
-- Read before you write: `artifact_get`, `artifact_versions` and
-  `artifact_comments` before commenting or publishing.
+- Read before you write: `artifact_knowledge` when your tool list has it
+  (one call for details, outline, decisions, comments, links and versions),
+  else `artifact_get`, `artifact_versions` and `artifact_comments`, before
+  commenting or publishing.
 - Every new version sends `base_version`, `markdown_source` alongside any
   HTML, a `summary` and a few `keywords` — a version inherits none of these.
+  A base that is no longer the latest version is refused (`409
+  base_not_head`): re-read the latest, re-apply the change, publish against
+  it; never re-send the same call.
   It does inherit the base version's `design_system` and live-data
   `queries`: omit them unless the user asks to change or remove them.
 - On a `final` artifact, do not publish; reading, exporting, commenting,

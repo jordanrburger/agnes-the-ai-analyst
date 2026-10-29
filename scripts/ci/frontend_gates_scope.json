@@ -1,0 +1,106 @@
+{
+  "inputs": [
+    "web/**",
+    "app/**",
+    "src/**",
+    "connectors/**",
+    "config/**",
+    "static/**",
+    "pyproject.toml",
+    "uv.lock",
+    "tests/snapshots/openapi.json",
+    "scripts/list_web_routes.py",
+    ".github/workflows/frontend-gates.yml",
+    "scripts/ci/frontend_gates_scope.py",
+    "scripts/ci/frontend_gates_scope.json"
+  ],
+  "inert": [
+    "web/**/*.test.ts",
+    "web/**/*.test.tsx",
+    "web/**/*.stories.tsx",
+    "web/**/*.md",
+    "web/.storybook/**",
+    "web/src/test-setup.ts",
+    "web/src/test-toasts.ts",
+    "web/src/api/schema.d.ts",
+    "app/**/*.md"
+  ],
+  "everything": [
+    "web/gates/**",
+    "web/playwright.config.ts",
+    "web/package.json",
+    "web/pnpm-lock.yaml",
+    "web/pnpm-workspace.yaml",
+    "web/vite.config.ts",
+    "web/tsconfig.json",
+    "web/index.html",
+    "web/src/build-plugins/**",
+    "web/src/main.tsx",
+    "web/src/router.ts",
+    "web/src/routeTree.gen.ts",
+    "web/src/routes/__root.tsx",
+    "web/src/styles.css",
+    "web/src/bootstrap.ts",
+    "web/src/patterns/**",
+    "web/src/theme/**",
+    "app/web/**/*.py",
+    "app/main.py",
+    "app/middleware/**/*.py",
+    "app/branding.py",
+    "app/auth/dependencies.py",
+    "config/**",
+    "static/**",
+    "pyproject.toml",
+    "uv.lock",
+    "scripts/list_web_routes.py",
+    ".github/workflows/frontend-gates.yml",
+    "scripts/ci/frontend_gates_scope.py",
+    "scripts/ci/frontend_gates_scope.json"
+  ],
+  "generated": ["web/src/routeTree.gen.ts"],
+  "web_src": "web/src",
+  "routes_dir": "web/src/routes",
+  "pages_dir": "web/pages",
+  "openapi_snapshot": "tests/snapshots/openapi.json",
+  "api_routers": "app/api/**/*.py",
+  "backend_python": ["src/**/*.py", "connectors/**/*.py", "app/**/*.py"],
+  "page_asset_suffixes": [
+    ".html", ".jinja", ".js", ".mjs", ".css", ".png", ".svg", ".ico", ".jpg", ".jpeg", ".gif", ".webp",
+    ".avif", ".woff", ".woff2", ".ttf", ".otf"
+  ],
+  "page_asset_markers": ["/static/", "favicon"],
+  "page_asset_prefixes": ["static/", "/static", "templates/"],
+  "route_wiring": [
+    "add_api_route", "add_api_websocket_route", "add_route", "add_websocket_route", "include_router", "mount",
+    "add_middleware", "middleware", "exception_handler", "add_exception_handler", "dependency_overrides",
+    "FastAPI", "Starlette", "Mount", "Route", "WebSocketRoute", "Host", "Router",
+    "BaseHTTPMiddleware", "ASGIApp"
+  ],
+  "page_rendering": [
+    "TemplateResponse", "Jinja2Templates", "StaticFiles", "HTMLResponse", "FileResponse", "RedirectResponse",
+    "templates", "url_for"
+  ],
+  "jinja_tree": "app/web",
+  "legacy_prefix": "/_legacy",
+  "api_users": {
+    "app/user_docs/**": ["/api/documentation"]
+  },
+  "spec_pages": {
+    "bulk-bar-clearance.spec.ts": ["/chats"],
+    "chat-flow.spec.ts": ["/chat"],
+    "shared-globals.spec.ts": ["/admin/users", "/admin/adoption"],
+    "data-packages-filters.spec.ts": ["/admin/data-packages"],
+    "spa-portal-tokens.spec.ts": ["/admin/data-packages"]
+  },
+  "selected_always": [
+    "instance\\.setup\\.ts",
+    "guards\\.spec\\.ts",
+    "layout: detection",
+    "structure: extraction",
+    "parity: compare pipeline",
+    "a11y: allowlist only names pages this gate audits"
+  ],
+  "max_selected_share": 0.4,
+  "full_shards": 2,
+  "selected_shards": 1
+}

@@ -70,6 +70,7 @@ class Agent(Base):
     memory_write_mode: Mapped[str] = mapped_column(String, server_default=text("'propose'"), nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     graph_mode: Mapped[str] = mapped_column(String, server_default=text("'all'"), nullable=False)
+    runtime: Mapped[str] = mapped_column(String, server_default=text("'sandbox'"), nullable=False)
     allow_in_channels: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
     memory_auto_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # v110: paper-theme agent-builder superset. role/tone/greeting are authored
@@ -95,6 +96,7 @@ class Agent(Base):
     __table_args__ = (
         UniqueConstraint("owner_user_id", "slug", name="uq_agents_owner_slug"),
         CheckConstraint("graph_mode IN ('all', 'none')", name="ck_agents_graph_mode"),
+        CheckConstraint("runtime IN ('sandbox', 'tools')", name="ck_agents_runtime"),
     )
 
 

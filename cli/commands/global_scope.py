@@ -26,8 +26,6 @@ from cli.config import get_token, load_config, save_config
 from cli.error_render import render_error
 from cli.lib.launcher_quote import quote_launcher
 from cli.lib.user_scope import (
-    GLOBAL_CONTEXT_HOOK_CMD,
-    GLOBAL_UPDATE_HOOK_CMD,
     global_context_hook_cmd,
     global_update_hook_cmd,
     install_user_session_hook,
@@ -39,6 +37,7 @@ from cli.lib.user_scope import (
     user_claude_md_path,
     user_session_hook_state,
 )
+from cli.lib.workspace_resolve import is_workspace_shaped, workspace_anchor
 
 global_app = typer.Typer(help="Manage the user-scope (all-repositories) Agnes layer")
 
@@ -109,27 +108,50 @@ def _agnes_binary() -> str:
     return str(Path(sys.argv[0]).resolve())
 
 
-def _mcp_get(name: str) -> tuple[str, dict[str, str]]:
+def _redacted(text: str) -> str:
+    from cli.commands.doctor import _scrub
+    from cli.profile import WorkspaceProfileMismatch
+
+    try:
+        token = get_token() or ""
+    except (OSError, ValueError, WorkspaceProfileMismatch):
+        token = ""
+    return _scrub(text, (token,))
+
+
+def _claude_failure(result: subprocess.CompletedProcess) -> str:
+    tail = _redacted(" ".join(((result.stderr or "").strip() or result.stdout or "").split())[-200:])
+    if result.returncode in (_MCP_TIMEOUT_RETURNCODE, 127) and tail:
+        return tail
+    return f"exited {result.returncode}: {tail}" if tail else f"exited {result.returncode} with no output"
+
+
+def _exception_detail(exc: Exception, context: str) -> str:
+    from cli.client import _log_traceback
+
+    _log_traceback(exc, context=context)
+    return _redacted(" ".join(f"{type(exc).__name__}: {exc}".split())[:300])
+
+
+def _mcp_get(name: str) -> tuple[str, dict[str, str], str]:
     base = _claude_cmd()
     if base is None:
-        return "unknown", {}
+        return "unknown", {}, "`claude` CLI not on PATH"
     result = _run_claude_mcp([*base, "mcp", "get", name], timeout=_MCP_PROBE_TIMEOUT_S, attempts=2)
-    if result.returncode == _MCP_TIMEOUT_RETURNCODE:
-        return "unknown", {}
     if result.returncode != 0:
         combined = f"{result.stdout or ''}\n{result.stderr or ''}"
         if f'No MCP server named "{name}"' in combined:
-            return "absent", {}
-        return "unknown", {}
+            return "absent", {}, ""
+        return "unknown", {}, _claude_failure(result)
     fields: dict[str, str] = {}
     for line in (result.stdout or "").splitlines():
         key, sep, value = line.strip().partition(":")
         if sep and key and " " not in key:
             fields.setdefault(key, value.strip())
-    return "found", fields
+    return "found", fields, ""
 
 
-def _mcp_entry_info() -> tuple[str, str | None]:
+def _mcp_entry_info() -> tuple[str, str | None, str]:
     """(`'ours' | 'foreign' | 'unclassified' | 'absent' | 'unknown'`, path).
 
     `claude mcp get agnes` prints "Scope: <scope>", "Command: <path>" and
@@ -162,9 +184,9 @@ def _mcp_entry_info() -> tuple[str, str | None]:
     else non-zero is a failed probe rather than an answer. The plugin path
     already draws this line with `installed is None`; this is its sibling.
     """
-    status, fields = _mcp_get(mcp_server_name())
+    status, fields, failure = _mcp_get(mcp_server_name())
     if status != "found":
-        return status, None
+        return status, None, failure
     command = fields.get("Command") or None
     args = fields.get("Args")
     scope = fields.get("Scope")
@@ -180,15 +202,15 @@ def _mcp_entry_info() -> tuple[str, str | None]:
     # forced. A non-user scope IS classified (scopes coexist, so a project-level
     # entry is simply not the all-repositories one) and stays `absent`.
     if scope is None:
-        return "unclassified", command
+        return "unclassified", command, ""
     if not scope.lower().startswith("user config"):
-        return "absent", None
+        return "absent", None, ""
     is_ours = (
         command is not None
         and Path(command).name.lower() in ("agnes", "agnes.exe", "agnes.cmd")
         and _args_are_mcp(args, _profile())
     )
-    return ("ours" if is_ours else "foreign"), command
+    return ("ours" if is_ours else "foreign"), command, ""
 
 
 def _args_are_mcp(args: str | None, profile: str | None = None) -> bool:
@@ -236,17 +258,17 @@ def _http_mcp_payload(url: str) -> str:
     return json.dumps({"type": "http", "url": url, "headersHelper": helper})
 
 
-def _http_mcp_info() -> tuple[str, str | None]:
-    status, fields = _mcp_get(http_mcp_server_name())
+def _http_mcp_info() -> tuple[str, str | None, str]:
+    status, fields, failure = _mcp_get(http_mcp_server_name())
     if status != "found":
-        return status, None
+        return status, None, failure
     url = fields.get("URL") or None
     scope = fields.get("Scope")
     if scope is None:
-        return "unclassified", url
+        return "unclassified", url, ""
     if not scope.lower().startswith("user config"):
-        return "absent", None
-    return ("ours" if _recorded_http_mcp_is_ours() else "foreign"), url
+        return "absent", None, ""
+    return ("ours" if _recorded_http_mcp_is_ours() else "foreign"), url, ""
 
 
 def _run_claude_mcp(
@@ -271,7 +293,8 @@ def _run_claude_mcp(
         args=argv,
         returncode=_MCP_TIMEOUT_RETURNCODE,
         stdout="",
-        stderr=f"`claude mcp {argv[argv.index('mcp') + 1]}` timed out after {timeout:g}s",
+        stderr=f"`claude mcp {argv[argv.index('mcp') + 1]}` timed out after {timeout:g}s"
+        + (f" ({attempts} attempts)" if attempts > 1 else ""),
     )
 
 
@@ -300,7 +323,7 @@ def _converge_http_mcp_disabled(report: list[dict]) -> None:
     if base is not None and _recorded_http_mcp_is_ours():
         rm = _http_mcp_run(base, "remove", http_mcp_server_name(), "-s", "user")
         if rm.returncode != 0:
-            report.append({"stage": "mcp_server", "status": "error", "detail": f"remove exited {rm.returncode}"})
+            report.append({"stage": "mcp_server", "status": "error", "detail": f"remove {_claude_failure(rm)}"})
             return
     report.append(
         {"stage": "mcp_server", "status": "disabled", "detail": "features.claude_http_mcp is off on this instance"}
@@ -319,7 +342,7 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
             {"stage": "mcp_server", "status": "missing", "detail": "no Agnes server configured; run `agnes auth login`"}
         )
         return
-    state, current = _http_mcp_info()
+    state, current, failure = _http_mcp_info()
     if state == "ours" and current == url:
         report.append({"stage": "mcp_server", "status": "ok", "detail": "user-scope http entry present"})
         return
@@ -337,7 +360,7 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
             {
                 "stage": "mcp_server",
                 "status": "error",
-                "detail": f"`claude mcp get {http_mcp_server_name()}` did not answer — entry left untouched",
+                "detail": f"`claude mcp get {http_mcp_server_name()}` failed ({failure}); entry left untouched",
             }
         )
         return
@@ -352,7 +375,7 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
                 {
                     "stage": "mcp_server",
                     "status": "error",
-                    "detail": (removed.stderr or "").strip()[:200] or f"remove exited {removed.returncode}",
+                    "detail": f"remove {_claude_failure(removed)}",
                 }
             )
             return
@@ -367,7 +390,7 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
 
 
 def _remove_http_mcp(report: list[dict], left_behind: list[str]) -> None:
-    state, _url = _http_mcp_info()
+    state, _url, failure = _http_mcp_info()
     base = _claude_cmd()
     if state == "ours" and base:
         rm = _http_mcp_run(base, "remove", http_mcp_server_name(), "-s", "user")
@@ -377,7 +400,7 @@ def _remove_http_mcp(report: list[dict], left_behind: list[str]) -> None:
             {
                 "stage": "mcp_server",
                 "status": "removed" if rm.returncode == 0 else "error",
-                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove exited {rm.returncode}",
+                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove {_claude_failure(rm)}",
             }
         )
     elif state == "foreign":
@@ -396,7 +419,9 @@ def _remove_http_mcp(report: list[dict], left_behind: list[str]) -> None:
             {
                 "stage": "mcp_server",
                 "status": "unknown",
-                "detail": f"`claude mcp get {http_mcp_server_name()}` gave no usable answer — nothing removed",
+                "detail": f"`claude mcp get {http_mcp_server_name()}` gave no usable answer"
+                + (f" ({failure})" if failure else "")
+                + "; nothing removed",
             }
         )
 
@@ -417,7 +442,7 @@ def _status_http_mcp() -> dict:
             "state": "missing",
             "detail": "no Agnes server configured; run `agnes auth login`",
         }
-    state, current = _http_mcp_info()
+    state, current, failure = _http_mcp_info()
     if state == "ours":
         verdict = "ok" if current == url else "drifted"
     else:
@@ -425,7 +450,7 @@ def _status_http_mcp() -> dict:
     return {
         "artifact": "mcp_server",
         "state": verdict,
-        "detail": f"`claude mcp get {http_mcp_server_name()}` -> {state}",
+        "detail": f"`claude mcp get {http_mcp_server_name()}` -> {state}" + (f" ({failure})" if failure else ""),
     }
 
 
@@ -573,7 +598,13 @@ def run_convergence(
                 want_hook=want_hook, cli_access=cli_access, mcp_required=mcp_required, force=force
             )
         except Exception as exc:  # noqa: BLE001 — convergence must not abort
-            report.append({"stage": f"{cid}/adapter", "status": "error", "detail": str(exc)})
+            report.append(
+                {
+                    "stage": f"{cid}/adapter",
+                    "status": "error",
+                    "detail": _exception_detail(exc, f"{cid} global convergence"),
+                }
+            )
             continue
         report.extend(_row_to_dict(cid, r) for r in rep.rows)
 
@@ -608,6 +639,7 @@ def _row_to_dict(client_id: str, row) -> dict:
 
 
 def _user_scope_plugin_owner() -> str | None:
+    from cli.commands.refresh_marketplace import _CLAUDE_PLUGIN_LIST_TIMEOUT_S
     from cli.profile import PROFILE_NAME_RE
 
     base = _claude_cmd()
@@ -621,9 +653,10 @@ def _user_scope_plugin_owner() -> str | None:
             encoding="utf-8",
             errors="replace",
             check=False,
+            timeout=_CLAUDE_PLUGIN_LIST_TIMEOUT_S,
         )
         payload = json.loads(result.stdout or "") if result.returncode == 0 else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     if not isinstance(payload, list):
         return None
@@ -805,14 +838,16 @@ def _converge_user_plugins(report: list[dict]) -> None:
                 }
             )
         except Exception as exc:  # noqa: BLE001 — convergence must not abort
-            report.append({"stage": "plugins", "status": "error", "detail": str(exc)})
+            report.append(
+                {"stage": "plugins", "status": "error", "detail": _exception_detail(exc, "global plugins convergence")}
+            )
 
 
 def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -> None:
     _converge_plugins_stage(report)
 
     # 2 — MCP entry (via the claude CLI only — spec §6.4)
-    state, registered_cmd = _mcp_entry_info()
+    state, registered_cmd, failure = _mcp_entry_info()
     if state == "ours" and registered_cmd and not Path(registered_cmd).exists():
         # Launcher moved since enable (pipx→uv reinstall, new venv): the
         # registered path is dead — re-register with the live binary
@@ -823,11 +858,13 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
         else:
             _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
             result = _run_claude_mcp(_mcp_add_argv(base))
+            ok = result.returncode == 0
             report.append(
                 {
                     "stage": "mcp",
-                    "status": "repaired" if result.returncode == 0 else "error",
-                    "detail": f"registered binary was missing ({registered_cmd}); re-added",
+                    "status": "repaired" if ok else "error",
+                    "detail": f"registered binary was missing ({registered_cmd}); "
+                    + ("re-added" if ok else f"re-add failed ({_claude_failure(result)})"),
                 }
             )
     elif state == "ours":
@@ -865,7 +902,7 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
             {
                 "stage": "mcp",
                 "status": "error" if _claude_cmd() is not None else "unknown",
-                "detail": "`claude mcp get` did not answer — entry left untouched",
+                "detail": f"`claude mcp get {mcp_server_name()}` failed ({failure}); entry left untouched",
             }
         )
     else:
@@ -950,6 +987,24 @@ def _print_report(report: list[dict], *, as_json: bool, trailer: str | None = No
         typer.echo(trailer)
 
 
+def _reanchor_command() -> str:
+    from cli.config import resolve_server_url
+    from cli.profile import profile_server
+
+    prefix = "agnes" if _profile() == "default" else f"agnes --profile {_profile()}"
+    server = profile_server(_profile()) or resolve_server_url() or "<server>"
+    return f"{prefix} init --force --server-url {server}"
+
+
+def _workspace_anchor_state() -> tuple[str, Path | None]:
+    anchor = workspace_anchor()
+    if anchor is None:
+        return "missing", None
+    if not is_workspace_shaped(anchor):
+        return "drifted", anchor
+    return "ok", anchor
+
+
 @global_app.command("enable")
 def enable(
     client: list[str] | None = typer.Option(
@@ -988,15 +1043,7 @@ def enable(
     targets = list(dict.fromkeys([*base, *added]))
     if "claude-code" in targets and _claude_cmd() is None:
         typer.echo(
-            render_error(
-                0,
-                {
-                    "detail": {
-                        "kind": "partial_state",
-                        "hint": "`claude` CLI not found on PATH — install Claude Code first, or pass `--client codex`.",
-                    }
-                },
-            ),
+            "Error: `claude` CLI not found on PATH. Install Claude Code first, or pass `--client codex`.",
             err=True,
         )
         raise typer.Exit(1)
@@ -1015,9 +1062,18 @@ def enable(
         )
         raise typer.Exit(1)
 
-    if not load_config().get("workspace_root"):
+    anchor_state, anchor = _workspace_anchor_state()
+    if anchor_state == "missing":
         typer.echo(
-            "note: no anchored workspace yet — local-data MCP tools resolve nothing until `agnes init` runs.",
+            "note: no anchored workspace yet — outside a workspace, local-data MCP tools find nothing until "
+            "`agnes init` runs.",
+            err=True,
+        )
+    elif anchor_state == "drifted":
+        typer.echo(
+            f"note: {anchor} is no longer an Agnes workspace (moved or deleted?) — outside a workspace, "
+            f"local-data MCP tools find nothing until `{_reanchor_command()}` runs in the workspace's current "
+            "folder.",
             err=True,
         )
 
@@ -1073,6 +1129,12 @@ def enable(
             )
         ),
     )
+    if anchor_state == "ok" and not as_json:
+        typer.echo(
+            f"Your workspace at {anchor} stays as it is. Other folders read its local data unless they are a "
+            "workspace themselves, and only sessions run in it or in its git worktrees are uploaded. If you "
+            f"move it, run `{_reanchor_command()}` in its new place."
+        )
     if failed:
         raise typer.Exit(1)
 
@@ -1113,7 +1175,7 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
     else:
         report.append({"stage": "plugins", "status": "ok", "detail": "no user-scope stack plugins installed"})
 
-    state = _mcp_entry_state()
+    state, _cmd, failure = _mcp_entry_info()
     if state == "ours" and base:
         rm = _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
         if rm.returncode != 0:
@@ -1122,7 +1184,7 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
             {
                 "stage": "mcp",
                 "status": "removed" if rm.returncode == 0 else "error",
-                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove exited {rm.returncode}",
+                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove {_claude_failure(rm)}",
             }
         )
     elif state == "ours" and not base:
@@ -1135,7 +1197,11 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
     elif state == "unknown":
         left_behind.append("mcp: entry state could not be determined")
         report.append(
-            {"stage": "mcp", "status": "unknown", "detail": "`claude mcp get` did not answer — nothing removed"}
+            {
+                "stage": "mcp",
+                "status": "unknown",
+                "detail": f"`claude mcp get {mcp_server_name()}` failed ({failure}); nothing removed",
+            }
         )
     elif state == "unclassified":
         left_behind.append("mcp: entry ownership could not be established")
@@ -1195,7 +1261,13 @@ def disable(
             try:
                 rep = client_registry.get(cid).remove_global()
             except Exception as exc:  # noqa: BLE001
-                report.append({"stage": f"{cid}/adapter", "status": "error", "detail": str(exc)})
+                report.append(
+                    {
+                        "stage": f"{cid}/adapter",
+                        "status": "error",
+                        "detail": _exception_detail(exc, f"{cid} global removal"),
+                    }
+                )
                 left_behind.append(f"{cid}: {exc}")
                 continue
             report.extend(_row_to_dict(cid, r) for r in rep.rows)
@@ -1269,7 +1341,7 @@ def _status_claude_code(cfg: dict) -> list[dict]:
             }
         )
 
-    mcp_state, registered_cmd = _mcp_entry_info()
+    mcp_state, registered_cmd, failure = _mcp_entry_info()
     if mcp_state == "ours" and registered_cmd and not Path(registered_cmd).exists():
         # Spec §6.3: "present + binary path exists" — a dead launcher path
         # is drift, repaired by the next convergence run.
@@ -1289,7 +1361,7 @@ def _status_claude_code(cfg: dict) -> list[dict]:
                 "state": {"ours": "ok", "foreign": "drifted", "unclassified": "drifted", "absent": "missing"}.get(
                     mcp_state, "unknown"
                 ),
-                "detail": f"`claude mcp get {mcp_server_name()}` -> {mcp_state}",
+                "detail": f"`claude mcp get {mcp_server_name()}` -> {mcp_state}" + (f" ({failure})" if failure else ""),
             }
         )
     artifacts.append(_status_http_mcp())
@@ -1345,6 +1417,19 @@ def status(
         artifacts.extend(
             {"artifact": f"{cid}/{r.capability}", "state": r.state, "detail": r.detail or r.hint} for r in rows
         )
+    anchor_state, anchor = _workspace_anchor_state()
+    artifacts.append(
+        {
+            "artifact": "workspace",
+            "state": anchor_state,
+            "detail": {
+                "ok": str(anchor),
+                "missing": "no anchored workspace — run `agnes init` in your workspace folder",
+                "drifted": f"{anchor} is no longer an Agnes workspace — run `{_reanchor_command()}` in its "
+                "current folder",
+            }[anchor_state],
+        }
+    )
     artifacts.append(
         {
             "artifact": "flag",
@@ -1359,5 +1444,5 @@ def status(
         width = max(8, *(len(r["artifact"]) for r in artifacts))
         for row in artifacts:
             typer.echo(f"  {row['artifact']:<{width}} {row['state']:<10} {row['detail']}")
-        if any(r["state"] not in ("ok", "disabled") for r in artifacts):
+        if any(r["state"] not in ("ok", "disabled") for r in artifacts if r["artifact"] != "workspace"):
             typer.echo("Repair: agnes global enable")

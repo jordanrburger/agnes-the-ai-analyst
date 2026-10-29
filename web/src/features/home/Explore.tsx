@@ -75,16 +75,20 @@ export function Explore({ brandShort, isAdmin }: { brandShort: string; isAdmin: 
       />
       <div className="tw:grid tw:gap-4 tw:sm:grid-cols-2 tw:lg:grid-cols-3">
         {destinations.map((destination) => (
-          <Card bordered padding="medium" key={destination.href}>
+          <Card bordered padding="small" key={destination.href}>
             <IndexCardLink
               href={destination.href}
               title={
-                <span className="tw:flex tw:flex-col tw:gap-3">
-                  <span className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                    {destination.mark}
-                    {destination.isNew ? <Badge color="blue">New</Badge> : null}
+                <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
+                  <span className="tw:flex tw:items-center tw:gap-2">
+                    {destination.title} →
+                    {destination.isNew ? (
+                      <Badge variant="pill" color="gray-inverse">
+                        New
+                      </Badge>
+                    ) : null}
                   </span>
-                  <span>{destination.title} →</span>
+                  {destination.mark}
                 </span>
               }
               description={destination.desc}

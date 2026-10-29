@@ -6,9 +6,14 @@ paths: ["src/llm_pricing.py", "src/observability/**", "app/chat/**", "src/chat_c
 One model-aware, cache-aware price table is the only place token counts
 become USD — input, output, cache read (0.1x input by default; a model's
 row overrides it where Anthropic prices reads lower, e.g. 0.05x on Opus 5.5 and Sonnet 5.5)
-and cache write (1.25x input), resolved by exact id then longest known prefix, with an unknown
+and cache write (1.25x input), resolved by exact id then longest known prefix, then (for a
+model that is not Claude, only where a caller asks with `external_rates=True`, which the in-process
+LLM runtime's write-time records do) the bundled `genai-prices` snapshot, with an unknown
 model priced at the most expensive general-purpose tier (a guardrail that
-must guess should guess in the direction that stops sooner). Two budget
+must guess should guess in the direction that stops sooner). A long-prompt
+tier applies per call: `call_cost_usd` prices one call, `aggregate_cost_usd`
+a sum of calls at the normal rate except the tokens its caller names as
+coming from calls that crossed. Two budget
 surfaces share ONE definition of a chargeable token via `budget_tokens()`:
 `input + output + cache_creation`, cache reads excluded. The chat path
 records all four kinds per message (`chat_messages.cache_read_tokens` /

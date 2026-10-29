@@ -182,11 +182,21 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.api.admin_sharepoint_models import (
+    SCOPE_RESPONSE,
+    SCOPES_RESPONSE,
+    SEARCH_RESPONSE,
+    TREE_RESPONSE,
+    ScopeCollectionRef,
+    ScopeRemovalOut,
+)
+
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
 from src.audit_helpers import log_safe
+from connectors.sharepoint.access.gates import ExtractionOutcome, all_drives_content_managed
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
 from connectors.sharepoint.graph_client import (
     SharePointGraphError,
@@ -227,7 +237,7 @@ GRANT_SOURCE = "sharepoint_wizard"
 logger = logging.getLogger(__name__)
 
 
-def _require_sharepoint_enabled() -> None:
+def _require_sharepoint_enabled(admin: dict = Depends(require_admin)) -> None:
     """Router-level dependency: refuse the whole SharePoint admin surface
     with a typed ``409 feature_disabled`` when the ``sharepoint`` switch
     (``app/switches.py``) is off.
@@ -342,24 +352,6 @@ class ConfirmScopeBody(BaseModel):
     # ``400 invalid_min_modified`` for anything that is not a parseable ISO
     # date.
     min_modified: Optional[str] = None
-
-
-class ScopeCollectionRef(BaseModel):
-    """The collection a scope maps to — same trio ``_scope_out`` projects."""
-
-    id: str
-    slug: str
-    name: str
-
-
-class ScopeRemovalOut(BaseModel):
-    """What untick did to the scope's collection (see :func:`remove_scope`):
-    ``collection_kept=True`` carries the kept collection's ref so the wizard
-    can point the admin at the Library for the deliberate delete; ``False``
-    means it was empty and tidied away (or already gone)."""
-
-    collection_kept: bool
-    collection: Optional[ScopeCollectionRef] = None
 
 
 class AddManualSiteBody(BaseModel):
@@ -1251,10 +1243,9 @@ def _extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
         }
 
     try:
-        import markitdown  # noqa: F401
-        import pypdfium2  # noqa: F401
+        from src.ingest.convert import import_conversion_backends
 
-        import src.ingest.convert  # noqa: F401
+        import_conversion_backends()
     except ImportError:
         return False, {
             "error": "extraction_dependencies_missing",
@@ -1332,7 +1323,7 @@ def _extraction_schedule_config() -> Optional[str]:
     return raw or None
 
 
-def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> bool:
+def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetime) -> ExtractionOutcome | None:
     """Evaluate one SharePoint connection against the extraction cadence
     and, if due, enqueue ``corpus-extraction`` for it.
 
@@ -1350,25 +1341,23 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
     (:func:`src.scheduler.is_table_due`) against THIS connection's own
     ``config.extraction.last_run_at`` — no second scheduling mechanism.
 
-    Returns ``True`` iff this call actually consumed the tick (a fresh
-    enqueue OR a dedup against an already in-flight job for this connection
-    — the "backlog" case, mirroring ``app/api/agent_schedules.py::
-    _dispatch_if_due``'s same-shape guard so a stuck previous run doesn't
-    get re-logged every tick); ``False`` when off, or not due yet.
     """
     from connectors.sharepoint.crawler import CRAWL_SCHEDULE_INSTANCE, CRAWL_SCHEDULE_OFF, resolve_crawl_schedule
     from src.scheduler import is_table_due
 
     own_schedule, _source = resolve_crawl_schedule(row)
     if own_schedule == CRAWL_SCHEDULE_OFF:
-        return False
+        return None
     if own_schedule != CRAWL_SCHEDULE_INSTANCE:
         schedule = own_schedule
 
     extraction_state = (row.get("config") or {}).get("extraction") or {}
     last_run_at = extraction_state.get("last_run_at")
     if not is_table_due(schedule, last_run_at, now=now):
-        return False
+        return None
+
+    if all_drives_content_managed(row):
+        return ExtractionOutcome.CONTENT_MANAGED
 
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
@@ -1387,7 +1376,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
             job["id"],
         )
     _record_extraction_dispatch(row, job["id"])
-    return True
+    return ExtractionOutcome.DISPATCHED
 
 
 # ---------------------------------------------------------------------------
@@ -1395,7 +1384,7 @@ def _dispatch_extraction_if_due(row: Dict[str, Any], schedule: str, now: datetim
 # ---------------------------------------------------------------------------
 
 
-@router.get("/connections/{connection_id}/tree")
+@router.get("/connections/{connection_id}/tree", **TREE_RESPONSE)
 async def browse_tree(
     connection_id: str,
     site_id: Optional[str] = None,
@@ -1626,7 +1615,7 @@ _SEARCH_MAX_VISITED_CAP = 20000
 _SEARCH_TRUNCATED_HINT = "Scope the search to a site or folder, or narrow the pattern."
 
 
-@router.get("/connections/{connection_id}/tree/search")
+@router.get("/connections/{connection_id}/tree/search", **SEARCH_RESPONSE)
 async def search_tree(
     connection_id: str,
     q: str = Query(..., min_length=2),
@@ -1762,8 +1751,8 @@ def read_acl_snapshot(
     return result
 
 
-@router.get("/connections/{connection_id}/scopes")
-async def list_scopes(
+@router.get("/connections/{connection_id}/scopes", **SCOPES_RESPONSE)
+def list_scopes(
     connection_id: str,
     user: dict = Depends(require_admin),
 ):
@@ -1833,8 +1822,8 @@ def facts_graph_counts(
     return {"facts": nodes_count, "edges": edges_count, "graph_counts_kind": "approximate"}
 
 
-@router.post("/connections/{connection_id}/scopes", status_code=201)
-async def confirm_scope(
+@router.post("/connections/{connection_id}/scopes", status_code=201, **SCOPE_RESPONSE)
+def confirm_scope(
     connection_id: str,
     body: ConfirmScopeBody,
     user: dict = Depends(require_admin),
@@ -5101,13 +5090,10 @@ async def run_due_extraction(
     ``extraction.schedule`` is configured (absent/empty = off, same
     default posture as ``sharepoint.enabled``).
 
-    A clean, typed no-op (never an error) when the feature isn't usable —
-    ``sharepoint.enabled`` is false, the ``extraction`` extra is missing, or
-    no schedule is configured — since this endpoint, once registered, fires
-    UNCONDITIONALLY on its own cadence; the JOB HANDLER
-    (``_run_corpus_extraction``) raises on the same conditions because a
-    ``corpus-extraction`` job only ever exists because something explicitly
-    enqueued it, but this sweep is what decides whether to enqueue at all.
+    A clean, typed no-op (never an error) when the feature isn't usable or
+    no schedule is configured. With ``read_model: document``, a due
+    connection whose drives the content delta all manages is listed under
+    ``skipped_connections`` instead of being crawled.
     """
     usable, error = _extraction_readiness()
     schedule = _extraction_schedule_config()
@@ -5121,16 +5107,20 @@ async def run_due_extraction(
 
     now = datetime.now(timezone.utc)
     dispatched: List[str] = []
+    skipped: list[dict[str, str]] = []
     for row in source_connections_repo().list(source_type="sharepoint"):
         try:
-            if _dispatch_extraction_if_due(row, schedule, now):
+            outcome = _dispatch_extraction_if_due(row, schedule, now)
+            if outcome is ExtractionOutcome.DISPATCHED:
                 dispatched.append(row["id"])
+            elif outcome is ExtractionOutcome.CONTENT_MANAGED:
+                skipped.append({"connection_id": row["id"], "reason": outcome.value})
         except Exception:
             # Never let one bad connection abort the sweep — mirrors
             # app/api/agent_schedules.py::run_due_agent_schedules.
             logger.exception("extraction:run-due — connection %s failed; continuing sweep", row.get("id"))
 
-    return {"dispatched": dispatched, "count": len(dispatched)}
+    return {"dispatched": dispatched, "count": len(dispatched), "skipped_connections": skipped}
 
 
 # ---------------------------------------------------------------------------

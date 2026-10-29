@@ -1,0 +1,92 @@
+{
+  "row": {
+    "key": "files:<file_id>",
+    "kind": "files",
+    "id": "<file_id>",
+    "backing": {
+      "service": "stack_artefacts",
+      "type": "files"
+    },
+    "name": "pricing-notes",
+    "description": "A private file — searchable by your agents.",
+    "owner": {
+      "kind": "me",
+      "label": "You",
+      "name": null,
+      "is_me": true
+    },
+    "sharing": {
+      "kind": "private",
+      "label": "Private"
+    },
+    "access": {
+      "member": false,
+      "requirement": "available",
+      "label": "Agents can use this",
+      "actions": {
+        "add": {
+          "available": true,
+          "reason": null,
+          "label": "Add to my agents"
+        },
+        "remove": {
+          "available": false,
+          "reason": "not_member",
+          "label": null
+        }
+      }
+    },
+    "detail_path": "/library/pricing-notes"
+  },
+  "detail": {
+    "id": "<file_id>",
+    "slug": "pricing-notes",
+    "name": "pricing-notes",
+    "description": null,
+    "source": null,
+    "created_by": "admin1",
+    "created_at": "<timestamp>",
+    "updated_at": "<timestamp>",
+    "files": [
+      {
+        "file_id": "cf_<hex>",
+        "corpus_id": "<file_id>",
+        "filename": "pricing-notes.txt",
+        "sha256": "<hex>",
+        "file_type": "txt",
+        "size_bytes": 24,
+        "parent_file_id": null,
+        "path": null,
+        "processing_status": "indexed",
+        "processing_detail": {
+          "tier": 1,
+          "kind": "document",
+          "chunk_count": 1,
+          "embedded": false,
+          "image_count": 0
+        },
+        "created_at": "<timestamp>",
+        "source_url": null
+      }
+    ],
+    "files_total": 1,
+    "files_truncated": false
+  },
+  "access": {
+    "member": false,
+    "requirement": "available",
+    "label": "Agents can use this",
+    "actions": {
+      "add": {
+        "available": true,
+        "reason": null,
+        "label": "Add to my agents"
+      },
+      "remove": {
+        "available": false,
+        "reason": "not_member",
+        "label": null
+      }
+    }
+  }
+}

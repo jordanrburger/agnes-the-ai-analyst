@@ -63,6 +63,7 @@ from app.auth.view_as import (
     VIEW_AS_COOKIE,
     reset_for_request,
     set_active_for_request,
+    stash_on_scope,
     verify_ticket,
 )
 
@@ -137,6 +138,7 @@ class ViewAsReadOnlyMiddleware:
             await self._refuse(send)
             return
 
+        stash_on_scope(scope, ticket)
         token = set_active_for_request(ticket)
         try:
             await self.app(scope, receive, send)

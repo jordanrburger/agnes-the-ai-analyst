@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -93,6 +93,8 @@ afterEach(() => {
 })
 
 function mount() {
+  if (window.parent !== window) document.documentElement.dataset.embedded = 'pane'
+  else delete document.documentElement.dataset.embedded
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -104,6 +106,17 @@ function mount() {
 const open = (detail: unknown) =>
   act(() => {
     window.dispatchEvent(new CustomEvent(CONVERSATION_EVENT, { detail }))
+    ;(window as { __agnesPaintedChat?: string }).__agnesPaintedChat = (
+      detail as { sessionId?: string } | null
+    )?.sessionId
+    if (window.parent !== window)
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'agnes:agent-context', agent: shown, schedules: [] },
+          origin: window.location.origin,
+          source: window.parent as unknown as MessageEventSource,
+        }),
+      )
   })
 
 describe('AgentConversation', () => {
@@ -150,7 +163,7 @@ describe('AgentConversation', () => {
     })
     await userEvent.click(await screen.findByRole('button', { name: /Vendor invoices/ }))
     expect(await screen.findByRole('menuitem', { name: 'Mark topic done' })).toBeInTheDocument()
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         { type: 'agnes:agent-conversation-session', agentId: 'a1', sessionId: 't1', pinned: true },
         window.location.origin,
@@ -255,7 +268,7 @@ describe('AgentConversation', () => {
       readOnly: false,
       liveSessionId: 's2',
     })
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         { type: 'agnes:agent-conversation-session', agentId: 'a1', sessionId: 's2', pinned: false },
         window.location.origin,

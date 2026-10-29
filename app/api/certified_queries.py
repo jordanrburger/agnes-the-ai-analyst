@@ -60,6 +60,10 @@ class CertifiedQueryOwnerBody(BaseModel):
     owner: str = Field(min_length=1, max_length=320)
 
 
+class CertifiedQueryRefreshPolicyBody(BaseModel):
+    refresh_on_open: bool
+
+
 class CertifiedQueryCertifyBody(BaseModel):
     reference_params: dict[str, Any] = Field(default_factory=dict)
     expected_result: dict[str, Any]
@@ -107,6 +111,11 @@ class CertifiedQuerySummary(BaseModel):
     )
     owner: OwnerRef | None = None
     definition_hash: str
+    refresh_on_open: bool = Field(
+        default=False,
+        description="Whether a report refreshes this query's numbers when a reader opens it, while the "
+        "certification is current and its daily check is healthy.",
+    )
     created_by: str
     created_by_email: str | None = None
     created_at: datetime
@@ -223,7 +232,7 @@ class _Reach:
             raise _invalid(exc) from None
         for table in tables:
             if table not in self.allowed_set:
-                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, self.user))
 
 
 def can_manage(user: Any, query: dict[str, Any]) -> bool:
@@ -291,6 +300,7 @@ def _summary(
         "metric_id": query.get("metric_id"),
         "owner": {"user_id": owner_id, "email": emails.get(owner_id)} if owner_id else None,
         "definition_hash": query["definition_hash"],
+        "refresh_on_open": bool(query.get("refresh_on_open")),
         "created_by": query["created_by"],
         "created_by_email": emails.get(query["created_by"]),
         "created_at": query["created_at"],
@@ -576,6 +586,34 @@ def update_certified_query(
         fields=sorted(fields),
         previous_definition_hash=query["definition_hash"],
         definition_hash=row["definition_hash"],
+    )
+    return _detail(row, user, reach)
+
+
+@router.put("/api/certified-queries/{query_id}/refresh-policy", response_model=CertifiedQueryDetail)
+def set_certified_query_refresh_policy(
+    query_id: str,
+    body: CertifiedQueryRefreshPolicyBody,
+    user: dict = Depends(_pg_ready),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Set whether reports refresh this query's numbers when a reader opens them (owner or admin).
+
+    The setting sits outside the definition hash: changing it never touches the
+    certification. A report entry is refreshed on open only while the certification
+    is current and its daily check is healthy.
+    """
+    reach = _Reach(user, conn)
+    query = _load_managed(query_id, user, reach)
+    row = certified_queries_repo().set_refresh_on_open(query["id"], body.refresh_on_open)
+    if row is None:
+        raise _coded(404, "certified_query_not_found", "no such certified query")
+    _audit(
+        user,
+        "certified_query.refresh_policy_update",
+        row["id"],
+        refresh_on_open=bool(row["refresh_on_open"]),
+        previous_refresh_on_open=bool(query.get("refresh_on_open")),
     )
     return _detail(row, user, reach)
 

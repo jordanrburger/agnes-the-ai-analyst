@@ -15,7 +15,8 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-from scripts.ci import ci_scope
+from scripts.ci import ci_scope, coverage_select
+from scripts.ci import coverage_map as coverage_map_module
 from scripts.ci.flakiness_score import (
     DEFAULT_MIN_EVENTS,
     DEFAULT_MIN_SCORE,
@@ -38,6 +39,8 @@ DEFAULT_WINDOW_DAYS = 28
 DEFAULT_EVENTS = ("schedule", "workflow_dispatch", "push", "merge_group", "workflow_run")
 DEFAULT_MAX_RUNS = 400
 DEFAULT_MISSES_SHOWN = 15
+DEFAULT_COVERAGE_DEFECT_RUNS = 200
+DEFAULT_COVERAGE_GREEN_SAMPLE = 60
 PLACEHOLDER_SHA = "0" * 40
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 
@@ -131,17 +134,98 @@ def replay(jobs: list[tuple[str, str, list[str]]], workers: int) -> list[dict[st
         return list(pool.map(replay_one, jobs, chunksize=4))
 
 
+COVERAGE_ERRORS = (RuntimeError, OSError, ValueError)
+_COVERAGE_CACHE: dict[str, tuple[dict | None, dict[str, float]]] = {}
+
+
+def cached_coverage_inputs(map_path: str) -> tuple[dict | None, dict[str, float]]:
+    if map_path not in _COVERAGE_CACHE:
+        loaded = coverage_map_module.load_map(Path(map_path)) if map_path else None
+        _COVERAGE_CACHE[map_path] = (loaded, coverage_select.read_durations(REPO))
+    return _COVERAGE_CACHE[map_path]
+
+
+def coverage_one(job: tuple[str, str, str, str]) -> dict[str, Any]:
+    run_id, base_sha, head_sha, map_path = job
+    stage = "map_unreadable"
+    try:
+        loaded, durations = cached_coverage_inputs(map_path)
+        stage = "commit_unresolvable"
+        repo = coverage_select.Repo(REPO, base_sha, head_sha)
+        stage = "selector_failed"
+        selection = coverage_select.Selector(repo, loaded).run()
+        nodes: list[str] = []
+        if selection.full:
+            selected = sorted(repo.test_files_under(""))
+            share = 1.0
+            scope = "full"
+        else:
+            selected = sorted(selection.files)
+            nodes = sorted(selection.tests)
+            total = sum(durations.values())
+            share = coverage_select.estimate_seconds(selection, durations) / total if total else 0.0
+            scope = "coverage" if loaded is not None else "rules"
+    except COVERAGE_ERRORS as error:
+        return {"run_id": run_id, "error": f"{stage} ({type(error).__name__})"}
+    return {"run_id": run_id, "scope": scope, "selected": selected, "nodes": nodes, "share": share}
+
+
+def has_commit(sha: str) -> bool:
+    try:
+        impacted_tests.run_git("cat-file", "-e", f"{sha}^{{commit}}", cwd=REPO)
+    except RuntimeError:
+        return False
+    return True
+
+
+def fetch_missing_commits(shas: set[str]) -> int:
+    missing = sorted(sha for sha in shas if sha and not has_commit(sha))
+    if not missing:
+        return 0
+    try:
+        impacted_tests.run_git("fetch", "--no-tags", "--quiet", "origin", *missing, cwd=REPO)
+    except RuntimeError:
+        for sha in missing:
+            try:
+                impacted_tests.run_git("fetch", "--no-tags", "--quiet", "origin", sha, cwd=REPO)
+            except RuntimeError:
+                continue
+    return sum(1 for sha in missing if has_commit(sha))
+
+
+def replay_coverage(jobs: list[tuple[str, str, str, str]], workers: int) -> list[dict[str, Any]]:
+    if workers <= 1:
+        return [coverage_one(job) for job in jobs]
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(coverage_one, jobs, chunksize=4))
+
+
 def percentile(values: list[float], fraction: float) -> float:
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, int(len(ordered) * fraction))]
 
 
+def is_selected(row: dict[str, Any], test: str) -> bool:
+    return source_file(test) in row["selected_set"] or coverage_map_module.test_id(test) in row.get(
+        "selected_nodes", ()
+    )
+
+
+def missed_tests(row: dict[str, Any]) -> list[str]:
+    return sorted(test for test in row["failing"] if not is_selected(row, test))
+
+
+def missed_run_ids(replayed: list[dict[str, Any]]) -> list[str]:
+    return sorted(row["run_id"] for row in replayed if missed_tests(row))
+
+
 def summarize(replayed: list[dict[str, Any]]) -> dict[str, Any]:
     with_failures = [row for row in replayed if row["failing"]]
-    caught = [row for row in with_failures if any(source_file(test) in row["selected_set"] for test in row["failing"])]
-    strict = [row for row in with_failures if all(source_file(test) in row["selected_set"] for test in row["failing"])]
+    caught = [row for row in with_failures if any(is_selected(row, test) for test in row["failing"])]
+    strict = [row for row in with_failures if all(is_selected(row, test) for test in row["failing"])]
+    runs_with_misses = sum(1 for row in with_failures if missed_tests(row))
     failing_total = sum(len(row["failing"]) for row in with_failures)
-    failing_hit = sum(1 for row in with_failures for test in row["failing"] if source_file(test) in row["selected_set"])
+    failing_hit = sum(1 for row in with_failures for test in row["failing"] if is_selected(row, test))
     shares = [row["share"] for row in replayed]
     scopes: dict[str, int] = defaultdict(int)
     for row in replayed:
@@ -153,6 +237,7 @@ def summarize(replayed: list[dict[str, Any]]) -> dict[str, Any]:
         "change_level_recall_all_failures": len(strict) / len(with_failures) if with_failures else None,
         "test_level_recall": failing_hit / failing_total if failing_total else None,
         "failing_tests": failing_total,
+        "runs_with_missed_tests": runs_with_misses,
         "selection_share_median": statistics.median(shares) if shares else None,
         "selection_share_p90": percentile(shares, 0.9) if shares else None,
         "scopes": dict(scopes),
@@ -162,7 +247,7 @@ def summarize(replayed: list[dict[str, Any]]) -> dict[str, Any]:
 def misses(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
     rows = []
     for row in replayed:
-        missed = sorted(test for test in row["failing"] if source_file(test) not in row["selected_set"])
+        missed = missed_tests(row)
         if missed:
             rows.append(
                 {
@@ -175,6 +260,49 @@ def misses(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
                 }
             )
     return rows[:shown]
+
+
+def spread(items: list[Any], count: int) -> list[Any]:
+    if count <= 0:
+        return []
+    if len(items) <= count:
+        return list(items)
+    return [items[(index * len(items)) // count] for index in range(count)]
+
+
+def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
+    attempted = [row for row in replayed if row.get("coverage") is not None]
+    failed = [row for row in attempted if "error" in row["coverage"]]
+    evaluated = [row for row in attempted if "error" not in row["coverage"]]
+    swapped = [{**row, **row["coverage"]} for row in evaluated]
+    reasons: dict[str, int] = defaultdict(int)
+    for row in failed:
+        reasons[row["coverage"]["error"]] += 1
+    return {
+        "runs_not_evaluated": len(replayed) - len(attempted),
+        "runs_evaluated": len(evaluated),
+        "defect_runs": sum(1 for row in replayed if row["failing"]),
+        "defect_runs_evaluated": sum(1 for row in evaluated if row["failing"]),
+        "evaluation_errors": len(failed),
+        "defect_runs_with_errors": sum(1 for row in failed if row["failing"]),
+        "error_reasons": dict(sorted(reasons.items(), key=lambda item: (-item[1], item[0]))),
+        "missed_run_ids": missed_run_ids(swapped),
+        "overall": summarize(swapped),
+        "current_selector_on_same_runs": summarize(evaluated),
+        "by_event": {
+            event: summarize([row for row in swapped if row["event"] == event])
+            for event in sorted({row["event"] for row in swapped})
+        },
+        "misses": misses(swapped, shown),
+    }
+
+
+def coverage_complete(section: dict[str, Any]) -> bool:
+    return (
+        section["runs_evaluated"] > 0
+        and section["defect_runs_with_errors"] == 0
+        and (section["defect_runs"] == 0 or section["defect_runs_evaluated"] > 0)
+    )
 
 
 def percent(value: float | None) -> str:
@@ -213,6 +341,36 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"- run {miss['run_id']} ({miss['event']}, `{miss['head_sha'][:10]}`, scope {miss['scope']}): "
                 f"{miss['missed_count']} tests, e.g. `{miss['missed'][0]}`"
             )
+    section = report.get("coverage_selector")
+    if section:
+        used = "rule layer plus coverage map" if section["map_used"] else "rule layer only, no coverage map yet"
+        lines += [
+            "",
+            f"### Coverage selector ({used})",
+            "",
+            (
+                f"Evaluated: every run with a real defect plus {section['green_runs_sampled']} sampled green runs "
+                f"(cap {section['green_sample_cap']}); not evaluated: {section['runs_not_evaluated']}; "
+                f"failed to evaluate: {section['evaluation_errors']} ({section['defect_runs_with_errors']} with a real defect)."
+            ),
+            "",
+            "| Selector on the same runs | Runs with real failures | Change-level recall | Test-level recall | Median size |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for label, row in [("coverage", section["overall"]), ("current", section["current_selector_on_same_runs"])]:
+            lines.append(
+                f"| {label} | {row['runs_with_real_failures']} | {percent(row['change_level_recall'])} "
+                f"| {percent(row['test_level_recall'])} | {percent(row['selection_share_median'])} |"
+            )
+        if not coverage_complete(section):
+            lines += ["", "Coverage comparison incomplete, not usable for the switching gate."]
+        for reason, count in section["error_reasons"].items():
+            lines.append(f"- evaluation error ({count} runs): {reason}")
+        for miss in section["misses"]:
+            lines.append(
+                f"- coverage miss: run {miss['run_id']} ({miss['event']}, `{miss['head_sha'][:10]}`): "
+                f"{miss['missed_count']} tests, e.g. `{miss['missed'][0]}`"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -224,6 +382,11 @@ def build_report(
     workers: int,
     max_runs: int,
     shown: int,
+    coverage_map: Path | None = None,
+    evaluate_coverage: bool = False,
+    coverage_max_defect_runs: int = DEFAULT_COVERAGE_DEFECT_RUNS,
+    coverage_green_sample: int = DEFAULT_COVERAGE_GREEN_SAMPLE,
+    source_label: str = "keboola",
 ) -> dict[str, Any]:
     failures = new_failures(runs)
     fill_bases(runs)
@@ -241,8 +404,8 @@ def build_report(
         kept.append(run)
     outputs = replay(jobs, workers)
     excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "test_file_gone": 0}
-    replayed = []
-    for run, output in zip(kept, outputs, strict=True):
+    counted_by_run: dict[str, set[str]] = {}
+    for run in kept:
         counted = set()
         for test in run.failing:
             if test in excluded:
@@ -253,9 +416,41 @@ def build_report(
                 excluded_counts["test_file_gone"] += 1
             else:
                 counted.add(test)
+        counted_by_run[run.run_id] = counted
+    coverage_outputs: dict[str, dict[str, Any]] = {}
+    sampled_green = 0
+    if evaluate_coverage:
+        evaluable = [run for run in kept if run.base_sha and run.head_sha]
+        defect_runs = [run for run in evaluable if counted_by_run[run.run_id]]
+        defect_runs = defect_runs[len(defect_runs) - min(len(defect_runs), coverage_max_defect_runs) :]
+        green_runs = spread([run for run in evaluable if not counted_by_run[run.run_id]], coverage_green_sample)
+        sampled_green = len(green_runs)
+        chosen = {run.run_id for run in defect_runs + green_runs}
+        coverage_jobs = [
+            (run.run_id, run.base_sha, run.head_sha, str(coverage_map) if coverage_map else "")
+            for run in evaluable
+            if run.run_id in chosen
+        ]
+        fetch_missing_commits({sha for job in coverage_jobs for sha in job[1:3]})
+        coverage_outputs = {out["run_id"]: out for out in replay_coverage(coverage_jobs, workers)}
+    replayed = []
+    for run, output in zip(kept, outputs, strict=True):
+        counted = counted_by_run[run.run_id]
+        found = coverage_outputs.get(run.run_id)
+        coverage = None
+        if found is not None and "error" in found:
+            coverage = {"error": found["error"]}
+        elif found is not None:
+            coverage = {
+                "scope": found["scope"],
+                "share": found["share"],
+                "selected_set": set(found["selected"]),
+                "selected_nodes": set(found["nodes"]),
+            }
         replayed.append(
             {
                 **output,
+                "coverage": coverage,
                 "event": run.event,
                 "head_sha": run.head_sha,
                 "failing": counted,
@@ -265,6 +460,15 @@ def build_report(
     by_event: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in replayed:
         by_event[row["event"]].append(row)
+    coverage_section = None
+    if evaluate_coverage:
+        coverage_section = {
+            "map_used": coverage_map is not None,
+            "green_runs_sampled": sampled_green,
+            "green_sample_cap": coverage_green_sample,
+            "defect_run_cap": coverage_max_defect_runs,
+            **side_by_side(replayed, shown),
+        }
     return {
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window_days": window_days,
@@ -273,6 +477,9 @@ def build_report(
         "overall": summarize(replayed),
         "by_event": {event: summarize(rows) for event, rows in by_event.items()},
         "misses": misses(replayed, shown),
+        "missed_run_ids": missed_run_ids(replayed),
+        "source": source_label,
+        "coverage_selector": coverage_section,
     }
 
 
@@ -284,6 +491,13 @@ def excluded_tests(
     return {test for test in by_test if test in flaky_ids or is_quarantined(test, quarantine)}
 
 
+def non_negative(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"{value} is negative")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Replay the current selector over recorded full-result CI runs.")
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
@@ -293,6 +507,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--misses", type=int, default=DEFAULT_MISSES_SHOWN)
     parser.add_argument("--quarantine", type=Path, default=REPO / "tests" / "quarantine.json")
     parser.add_argument("--flaky-report", type=Path, help="a flakiness_score.py JSON report; scored here when absent")
+    parser.add_argument(
+        "--coverage-select",
+        action="store_true",
+        help="also replay scripts/ci/coverage_select.py over the same runs, side by side",
+    )
+    parser.add_argument(
+        "--coverage-max-defect-runs",
+        type=non_negative,
+        default=DEFAULT_COVERAGE_DEFECT_RUNS,
+        help="most recent runs with a real defect the coverage selector evaluates",
+    )
+    parser.add_argument(
+        "--coverage-green-sample",
+        type=non_negative,
+        default=DEFAULT_COVERAGE_GREEN_SAMPLE,
+        help="runs without a real defect, spread over the window, the coverage selector evaluates for size",
+    )
+    parser.add_argument(
+        "--coverage-map", type=Path, help="gzipped map for --coverage-select; the rule layer alone without"
+    )
     parser.add_argument("--from-dir", type=Path, help="read <table>.csv exports from this directory instead of Keboola")
     parser.add_argument("--json", type=Path, default=Path("shadow-recall.json"))
     parser.add_argument("--markdown", type=Path, default=Path("shadow-recall.md"))
@@ -319,6 +553,11 @@ def main(argv: list[str] | None = None) -> int:
         max(1, args.jobs),
         args.max_runs,
         args.misses,
+        args.coverage_map if args.coverage_map and args.coverage_map.is_file() else None,
+        args.coverage_select,
+        args.coverage_max_defect_runs,
+        args.coverage_green_sample,
+        "csv export" if args.from_dir else "keboola",
     )
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     args.markdown.write_text(render_markdown(report), encoding="utf-8")

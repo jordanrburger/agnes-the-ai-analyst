@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ConfirmationRequired, SetupSessionExpired, type FirstTimeSetupApi } from './api'
-import type { AdminTablesClient } from '../admin-tables/api'
+import type { RegisterClient } from '../admin-tables/registerApi'
 import { FirstTimeSetupWizard } from './FirstTimeSetupWizard'
 
 function fakeClient(overrides: Partial<FirstTimeSetupApi> = {}): FirstTimeSetupApi {
@@ -26,7 +26,7 @@ async function renderWizard(client: FirstTimeSetupApi) {
       <FirstTimeSetupWizard
         brand="Agnes"
         client={client}
-        tablesClient={() => ({}) as AdminTablesClient}
+        tablesClient={() => ({}) as RegisterClient}
       />
     ),
   })

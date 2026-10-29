@@ -1,6 +1,7 @@
-import { Button, Kbd, ToggleGroup } from '@keboola/design'
+import { Button, Kbd } from '@keboola/design'
 import { CopyValue, Note } from '../../patterns'
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import { Segmented } from '../../patterns/Segmented'
 
 export type Os = 'unix' | 'windows'
 
@@ -21,16 +22,16 @@ export function useOs() {
 export function OsTabs() {
   const { os, setOs } = useOs()
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       aria-label="Operating system"
       value={os}
       onValueChange={(value: string) => value && setOs(value as Os)}
     >
-      <ToggleGroup.Item value="unix">macOS / Linux</ToggleGroup.Item>
-      <ToggleGroup.Item value="windows">Windows (PowerShell)</ToggleGroup.Item>
-    </ToggleGroup>
+      <Segmented.Item value="unix">macOS / Linux</Segmented.Item>
+      <Segmented.Item value="windows">Windows (PowerShell)</Segmented.Item>
+    </Segmented>
   )
 }
 
@@ -118,7 +119,7 @@ export function Terminal({ title, text }: { title: string; text: string }) {
         <span className="tw:size-3 tw:rounded-full tw:bg-error-500" />
         <span className="tw:size-3 tw:rounded-full tw:bg-warning-500" />
         <span className="tw:size-3 tw:rounded-full tw:bg-green-500" />
-        <span className="tw:ml-2 tw:font-mono tw:text-xs tw:text-neutral-400">{title}</span>
+        <span className="tw:ml-2 tw:font-mono tw:text-xs">{title}</span>
       </div>
       <div className="tw:overflow-x-auto tw:px-4 tw:pb-4 tw:font-mono tw:text-[13px] tw:leading-relaxed tw:whitespace-pre-wrap">
         {text}

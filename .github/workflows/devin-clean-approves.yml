@@ -1,4 +1,4 @@
-name: Devin clean verdict approves org members' PRs
+name: Devin clean verdict approves eligible PRs
 
 # Why (#2295): `main`'s ruleset requires one approving review before a PR can
 # enter the merge queue, and the queue evaluates that rule as ITSELF — a
@@ -31,20 +31,6 @@ name: Devin clean verdict approves org members' PRs
 # and never re-reviews a merge of `main` into a branch, since the PR's diff
 # does not change.
 #
-# Membership is never inferred from `author_association` (Devin finding,
-# CWE-863: CONTRIBUTOR does not prove membership). A same-repository branch
-# needs write access, and write access minus the repository's outside
-# collaborators (`GET /repos/{repo}/collaborators?affiliation=outside`) is
-# exactly the organization members — both facts come from repo-scoped API
-# calls the Actions token can make. Bots (Devin, Copilot, the release-cut
-# author github-actions[bot]) are excluded by type. The release cut is handled
-# by its own workflow instead, `release-cut-approve.yml`: a generated diff can
-# be checked structurally (it may touch nothing outside CHANGELOG.md,
-# pyproject.toml, server.json, uv.lock and changelog.d/), which is a stronger
-# gate than any judgement about whether a bot is trustworthy, and it approves
-# with a separate identity because GitHub will not let an account approve its
-# own pull request.
-#
 # Safety: nothing is checked out; the step only calls the GitHub API.
 #
 # Who may hold the approving credential is the whole game. `workflow_dispatch`
@@ -76,6 +62,8 @@ on:
         type: string
 
 permissions:
+  actions: read
+  contents: read
   pull-requests: write
   statuses: read   # commit statuses ("did Devin analyse this head?") — without it the lookup 403s
 
@@ -98,7 +86,7 @@ jobs:
     # only to jobs that got the environment.
     environment: devin-bridge
     steps:
-      - name: Approve org members' PRs on Devin's clean verdict, dismiss on issues
+      - name: Approve eligible PRs on Devin's verdict, dismiss on issues
         env:
           GH_TOKEN: ${{ secrets.DEVIN_BRIDGE_TOKEN || github.token }}
           # Read-only lookups (compare, commit statuses) run on the job token, whose
@@ -110,7 +98,11 @@ jobs:
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DEVIN_ANALYSED_RE: '^Completed analysis'
           ONLY_PR: ${{ inputs.pr || github.event.pull_request.number }}
+          BRIDGE_RUN_ID: ${{ github.run_id }}
+          BRIDGE_RUN_ATTEMPT: ${{ github.run_attempt }}
+          BRIDGE_WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
           owner=${REPO%/*}; name=${REPO#*/}
@@ -142,7 +134,7 @@ jobs:
           # GraphQL logins carry no "[bot]" suffix; __typename tells User from Bot.
           # Reviews are NOT fetched here: per candidate PR they come from the REST
           # endpoint, paginated, so no window can hide a verdict or an approval.
-          fields='number isDraft headRefOid author { login __typename } headRepository { nameWithOwner }'
+          fields='number isDraft headRefOid baseRefName author { login __typename ... on Bot { id databaseId } } headRepository { nameWithOwner databaseId }'
           # One compact JSON object per line (`@json`); `gh api --jq` prints strings raw.
           if [ -n "$ONLY_PR" ]; then
             prs=$(gh api graphql -f owner="$owner" -f name="$name" -F number="$ONLY_PR" -f query="
@@ -169,15 +161,129 @@ jobs:
           issues_re='found [1-9][0-9]* (new )?potential issue|Devin Review: [1-9][0-9]* security issue'
           verdict_re='Devin Review: No Issues Found|found [0-9]+ (new )?potential issue|Devin Review: [0-9]+ security issue'
 
+          verdict_fingerprint_value() {
+            python3 -c '
+          import hashlib, json, sys
+          review = json.load(sys.stdin)
+          payload = {"id": review.get("id"), "body": review.get("body") or "",
+                     "commit_id": review.get("commit_id") or "", "state": review.get("state") or "",
+                     "actor_id": review.get("user", {}).get("id")}
+          encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+          print(hashlib.sha256(encoded).hexdigest())'
+          }
+
+          runtime_approval_reusable() {
+            local provenance run_id run_attempt source_sha run attempt snapshot source_blob current_blob comparison jobs job_id logs expected
+            provenance=$(python3 -c '
+          import json, re, sys
+          review = json.load(sys.stdin)
+          matches = re.findall(r"<!-- runtime-devin-bridge (\{[^\n]*\}) -->", review.get("body") or "")
+          if len(matches) != 1:
+              raise SystemExit(1)
+          value = json.loads(matches[0])
+          if set(value) != {"repository", "pull_request", "head", "run_id", "run_attempt", "workflow_sha", "verdict_id", "author_id", "verdict_fingerprint"}:
+              raise SystemExit(1)
+          print(json.dumps(value))' <<<"$ours_review") || return 1
+            jq -e --arg repository "$REPO" --argjson number "$n" --arg head "$head" \
+              --argjson verdict_id "$verdict_id" --arg fingerprint "$verdict_fingerprint" '
+              .repository == $repository and .pull_request == $number and .head == $head
+              and .verdict_id == $verdict_id and .verdict_fingerprint == $fingerprint
+              and .author_id == 348476270
+              and (.run_id | type) == "number" and .run_id > 0 and .run_id == (.run_id | floor)
+              and (.run_attempt | type) == "number" and .run_attempt > 0 and .run_attempt == (.run_attempt | floor)
+              and (.workflow_sha | type) == "string" and (.workflow_sha | test("^[0-9a-f]{40}$"))
+            ' <<<"$provenance" >/dev/null || return 1
+            run_id=$(jq -r .run_id <<<"$provenance")
+            run_attempt=$(jq -r .run_attempt <<<"$provenance")
+            source_sha=$(jq -r .workflow_sha <<<"$provenance")
+            run=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/actions/runs/$run_id") || return 1
+            attempt=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/actions/runs/$run_id/attempts/$run_attempt") || return 1
+            for snapshot in "$run" "$attempt"; do
+              jq -e --argjson run_id "$run_id" --argjson run_attempt "$run_attempt" --arg source_sha "$source_sha" '
+                .id == $run_id and .run_attempt == $run_attempt and .repository.id == 1205096772
+                and .workflow_id == 352406962 and .path == ".github/workflows/devin-clean-approves.yml"
+                and .head_branch == "main" and .head_sha == $source_sha
+                and (.event | IN("schedule", "workflow_dispatch", "pull_request_target"))
+              ' <<<"$snapshot" >/dev/null || return 1
+              if [ "$(jq -r .status <<<"$snapshot")" != "completed" ]; then return 2; fi
+              [ "$(jq -r .conclusion <<<"$snapshot")" = "success" ] || return 1
+            done
+            source_blob=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/contents/.github/workflows/devin-clean-approves.yml?ref=$source_sha" --jq .sha) || return 1
+            current_blob=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/contents/.github/workflows/devin-clean-approves.yml?ref=$BRIDGE_WORKFLOW_SHA" --jq .sha) || return 1
+            [[ "$source_blob" =~ ^[0-9a-f]{40}$ ]] && [ "$source_blob" = "$current_blob" ] || return 1
+            comparison=$(GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/compare/$source_sha...$BRIDGE_WORKFLOW_SHA" --jq .status) || return 1
+            [[ "$comparison" = "ahead" || "$comparison" = "identical" ]] || return 1
+            jobs=$(GH_TOKEN="$ACTIONS_TOKEN" gh api --paginate "repos/$REPO/actions/runs/$run_id/attempts/$run_attempt/jobs?per_page=100" --jq '.jobs[] | @json') || return 1
+            job_id=$(printf '%s\n' "$jobs" | jq -crs --argjson run_id "$run_id" --argjson run_attempt "$run_attempt" '
+              [.[] | select(.name == "bridge" and .run_id == $run_id and .run_attempt == $run_attempt
+                and .status == "completed" and .conclusion == "success")]
+              | if length == 1 then .[0].id else empty end') || return 1
+            [[ "$job_id" =~ ^[0-9]+$ ]] || return 1
+            local log_help
+            local -a log_args=(api "repos/$REPO/actions/jobs/$job_id/logs")
+            log_help=$(gh api --help) || return 1
+            if [[ "$log_help" == *"--allow-escape-sequences"* ]]; then log_args+=(--allow-escape-sequences); fi
+            logs=$(GH_TOKEN="$ACTIONS_TOKEN" gh "${log_args[@]}") || return 1
+            expected=$(jq -c --argjson review_id "$ours" '. + {review_id:$review_id}' <<<"$provenance") || return 1
+            printf '%s\n' "$logs" | python3 -c '
+          import json, re, sys
+          expected = json.loads(sys.argv[1])
+          records = []
+          for line in sys.stdin.read().splitlines():
+              match = re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z DEVIN_BRIDGE_APPROVAL (\{.*\})", line)
+              if match:
+                  record = json.loads(match.group(1))
+                  if record.get("review_id") == expected["review_id"]:
+                      records.append(record)
+          raise SystemExit(0 if records == [expected] else 1)' "$expected"
+          }
+
+          runtime_evidence_still_holds() {
+            local snapshot threads statuses analysed_at age
+            snapshot=$(gh api "repos/$REPO/pulls/$1") || return 1
+            jq -e --arg head "$head" '
+              .state == "open" and .draft == false and .head.sha == $head
+              and .head.repo.id == 1205096772 and .base.repo.id == 1205096772
+              and .base.ref == "main"
+              and .user.type == "Bot" and .user.id == 348476270
+              and .user.node_id == "BOT_kgDOFMVTbg"
+              and .user.login == "keboola-development-runtime[bot]"
+            ' <<<"$snapshot" >/dev/null || return 1
+            threads=$(gh api graphql -f owner="$owner" -f name="$name" -F number="$1" -f query='
+              query($owner: String!, $name: String!, $number: Int!) {
+                repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                  reviewThreads(first: 100) { totalCount nodes { isResolved } } } } }') || return 1
+            jq -e '.data.repository.pullRequest.reviewThreads
+              | (.totalCount | type) == "number"
+                and .totalCount == (.nodes | length)
+                and all(.nodes[]; .isResolved == true)' <<<"$threads" >/dev/null || return 1
+            statuses=$(GH_TOKEN="$ACTIONS_TOKEN" gh api --paginate "repos/$REPO/commits/$head/statuses?per_page=100" --jq '.[] | @json') || return 1
+            analysed_at=$(printf '%s\n' "$statuses" | jq -crs --arg analysed "$DEVIN_ANALYSED_RE" '
+              [.[] | select(.context == "Devin Review" and .creator.type == "Bot"
+                and .creator.id == 158243242 and .creator.login == "devin-ai-integration[bot]")]
+              | sort_by([.updated_at,.id]) | last // {}
+              | if .state == "success" and ((.description // "") | test($analysed))
+                then .updated_at else "" end') || return 1
+            [ -n "$analysed_at" ] || return 1
+            age=$(( $(date -u +%s) - $(date -u -d "$analysed_at" +%s) ))
+            [ "$age" -ge 120 ]
+          }
+
           verdict_still_holds() {
             local latest
+            if [ "$runtime" = "true" ]; then runtime_evidence_still_holds "$1" || return 1; fi
             [ "$(gh api "repos/$REPO/pulls/$1" --jq '.head.sha')" = "$head" ] || return 1
             latest=$(gh api --paginate "repos/$REPO/pulls/$1/reviews?per_page=100" --jq '.[] | @json' \
-              | jq -cs --arg re "$verdict_re" '[.[]
+              | jq -cs --arg re "$verdict_re" --arg runtime "$runtime" '[.[]
                   | select(.user.login == "devin-ai-integration[bot]")
+                  | select($runtime != "true" or (.user.type == "Bot" and .user.id == 158243242))
                   | select((.body // "") | test("This report is out of date") | not)
                   | select((.body // "") | test($re))] | last // {}') || return 1
+            if [ "$runtime" = "true" ]; then
+              [ "$(verdict_fingerprint_value <<<"$latest")" = "$verdict_fingerprint" ] || return 1
+            fi
             [ "$(jq -r '.id // ""' <<<"$latest")" = "$verdict_id" ] && return 0
+            if [ "$runtime" = "true" ]; then return 1; fi
             jq -e --arg clean "$clean_re" --arg head "$head" \
               '((.body // "") | test($clean)) and .commit_id == $head' <<<"$latest" >/dev/null
           }
@@ -194,26 +300,58 @@ jobs:
 
             if [ "$(jq -r '.isDraft' <<<"$pr")" = "true" ]; then echo "#$n: draft; skip"; continue; fi
             if [ "$head_repo" != "$REPO" ]; then echo "#$n: head in $head_repo, not this repository; skip"; continue; fi
-            if [ "$atype" != "User" ]; then echo "#$n: author $author is a $atype, not a person; a human approval is required"; continue; fi
+            runtime=false
+            approval_subject="an organization member's pull request"
+            if [ "$atype" != "User" ]; then
+              if [ "$REPO" = "keboola/agnes-the-ai-analyst" ] \
+                 && [ "$atype" = "Bot" ] \
+                 && [ "$author" = "keboola-development-runtime" ] \
+                 && jq -e '.author.id == "BOT_kgDOFMVTbg" and .author.databaseId == 348476270
+                           and .headRepository.databaseId == 1205096772 and .baseRefName == "main"' <<<"$pr" >/dev/null \
+                 && [ "$me" = "github-actions[bot]" ] \
+                 && [ "$TOKEN_KIND" = "Actions token (fallback; configure DEVIN_BRIDGE_TOKEN)" ]; then
+                runtime=true
+                approval_subject="the Keboola Development Runtime pull request"
+              else
+                echo "#$n: author $author is not an eligible person or the pinned runtime identity; a human approval is required"
+                continue
+              fi
+            fi
             if printf '%s\n' "$outside" | grep -qx -- "$author"; then
               echo "#$n: author $author is an outside collaborator; a human approval is required"; continue
             fi
-            # Same-repository branch (needs write) and not an outside collaborator => organization member.
 
             # Every review of this PR, one JSON object per line, all pages.
             reviews=$(gh api --paginate "repos/$REPO/pulls/$n/reviews?per_page=100" --jq '.[] | @json')
-            verdict_review=$(printf '%s\n' "$reviews" | jq -cs --arg re "$verdict_re" '[.[]
+            verdict_review=$(printf '%s\n' "$reviews" | jq -cs --arg re "$verdict_re" --arg runtime "$runtime" '[.[]
                 | select(.user.login == "devin-ai-integration[bot]")
+                | select($runtime != "true" or (.user.type == "Bot" and .user.id == 158243242))
                 | select((.body // "") | test("This report is out of date") | not)
                 | select((.body // "") | test($re))] | last // {}')
             verdict=$(jq -r '.body // ""' <<<"$verdict_review")
             verdict_sha=$(jq -r '.commit_id // ""' <<<"$verdict_review")
             verdict_id=$(jq -r '.id // ""' <<<"$verdict_review")
+            verdict_fingerprint=""
+            if [ "$runtime" = "true" ]; then verdict_fingerprint=$(verdict_fingerprint_value <<<"$verdict_review"); fi
             # Our own active approval (whichever identity approves: the bot token's
             # login or github-actions[bot]); an old one must never outlive a later
             # issue verdict, so it is looked up over all pages, never a window.
             ours=$(printf '%s\n' "$reviews" | jq -rs --arg me "$me" '[.[]
                 | select(.state == "APPROVED" and (.user.login == $me or .user.login == "github-actions[bot]")) | .id] | last // ""')
+            if [ "$runtime" = "true" ]; then
+              ours_review=$(printf '%s\n' "$reviews" | jq -cs '[.[]
+                | select(.state == "APPROVED" and .user.type == "Bot" and .user.id == 41898282
+                  and .user.login == "github-actions[bot]"
+                  and ((.body // "") | contains("<!-- runtime-devin-bridge ")))] | last // {}')
+              ours=$(jq -r '.id // ""' <<<"$ours_review")
+              ours_commit=$(printf '%s\n' "$reviews" | jq -crs --arg id "$ours" '[.[]
+                | select((.id | tostring) == $id) | .commit_id] | last // ""')
+              if [ -n "$ours" ] && [ "$ours_commit" != "$head" ]; then
+                gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
+                  -f message="Dismissed: the runtime approval belongs to a previous head." >/dev/null
+                ours=""
+              fi
+            fi
             headline=$(printf '%s' "$verdict" | grep -oE 'Devin Review: No Issues Found|found [0-9]+ (new )?potential issues?|Devin Review: [0-9]+ security issues?' | head -1 || true)
 
             status_err=$(mktemp)
@@ -223,10 +361,11 @@ jobs:
             fi
             rm -f "$status_err"
             analysed_at=$(printf '%s\n' "$statuses_json" \
-              | jq -rs '[.[] | select(.context == "Devin Review"
+              | jq -rs --arg analysed "$DEVIN_ANALYSED_RE" '[.[] | select(.context == "Devin Review"
                                   and .creator.type == "Bot"
                                   and (.creator.login | IN("devin-ai-integration[bot]", "devin-ai-integration")))]
-                       | sort_by(.updated_at) | last // {} | if .state == "success" then .updated_at else "" end' || true)
+                       | sort_by(.updated_at) | last // {}
+                       | if .state == "success" and ((.description // "") | test($analysed)) then .updated_at else "" end' || true)
             age=0
             if [ -n "$analysed_at" ]; then age=$(( $(date -u +%s) - $(date -u -d "$analysed_at" +%s) )); fi
             if [ -z "$analysed_at" ] || [ "$age" -lt 120 ]; then
@@ -235,13 +374,22 @@ jobs:
               if [ -n "$ours" ]; then live_head=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha' 2>/dev/null || true); fi
               if [[ "$live_head" =~ ^[0-9a-f]{40}$ ]] && [ "$live_head" != "$head" ]; then
                 echo "#$n: head moved past ${head:0:9} during this run; the next run decides"
-              elif [ -n "$ours" ] && { [ "$ours_commit" != "$head" ] || printf '%s' "$verdict" | grep -Eq "$issues_re"; }; then
+              elif [ -n "$ours" ] && { [ -z "$analysed_at" ] || [ "$ours_commit" != "$head" ] || printf '%s' "$verdict" | grep -Eq "$issues_re"; }; then
                 gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
                   -f message="Dismissed: Devin has not analysed the head ${head:0:9} clean yet. It re-approves once Devin has." >/dev/null
                 echo "#$n: Devin has not analysed head ${head:0:9} clean (status: ${analysed_at:-none}); dismissed our approval $ours"
               else
                 echo "#$n: Devin has not analysed head ${head:0:9} yet (status: ${analysed_at:-none}); nothing to do"
               fi
+              continue
+            fi
+
+            if [ "$runtime" = "true" ] && { [ "$(jq -r '.state // ""' <<<"$verdict_review")" != "COMMENTED" ] || ! runtime_evidence_still_holds "$n"; }; then
+              if [ -n "$ours" ]; then
+                gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
+                  -f message="Dismissed: the runtime identity, current-head analysis, or complete thread resolution no longer holds." >/dev/null
+              fi
+              echo "#$n: runtime evidence incomplete; no approval"
               continue
             fi
 
@@ -311,12 +459,41 @@ jobs:
                 echo "#$n: Devin says \"$headline\"; nothing of ours to dismiss"
               fi
             elif printf '%s' "$verdict" | grep -Eq "$clean_re"; then
+              if [ "$runtime" = "true" ] && [ -n "$ours" ]; then
+                reusable=0
+                runtime_approval_reusable || reusable=$?
+                if [ "$reusable" = "2" ]; then
+                  echo "#$n: the issuing bridge attempt is still running; the next run verifies its receipt"
+                  continue
+                fi
+                if [ "$reusable" != "0" ]; then
+                  if ! verdict_still_holds "$n"; then
+                    echo "#$n: runtime evidence changed while reconciling its previous approval; the next run decides"
+                    continue
+                  fi
+                  gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
+                    -f message="Dismissed: the runtime approval no longer has current, verifiable bridge provenance." >/dev/null
+                  ours=""
+                fi
+              fi
               if [ -n "$ours" ]; then echo "#$n: Devin says \"$headline\"; already approved ($ours)"; continue; fi
               if ! verdict_still_holds "$n"; then
                 echo "#$n: Devin's latest verdict changed while this run decided; the next poll decides again"
                 continue
               fi
-              approval=$(gh api -X POST "repos/$REPO/pulls/$n/reviews" -f event=APPROVE -f commit_id="$head" -f body="Approved for an organization member's pull request on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues." --jq '.id')
+              approval_body="Approved for $approval_subject on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues."
+              if [ "$runtime" = "true" ]; then
+                [[ "$BRIDGE_RUN_ID" =~ ^[0-9]+$ && "$BRIDGE_RUN_ATTEMPT" =~ ^[0-9]+$ && "$BRIDGE_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+                runtime_provenance=$(jq -cn --arg repository "$REPO" --argjson pull_request "$n" \
+                  --arg head "$head" --argjson run_id "$BRIDGE_RUN_ID" --argjson run_attempt "$BRIDGE_RUN_ATTEMPT" \
+                  --arg workflow_sha "$BRIDGE_WORKFLOW_SHA" --argjson verdict_id "$verdict_id" \
+                  --arg verdict_fingerprint "$verdict_fingerprint" \
+                  '{repository:$repository,pull_request:$pull_request,head:$head,run_id:$run_id,
+                    run_attempt:$run_attempt,workflow_sha:$workflow_sha,verdict_id:$verdict_id,author_id:348476270,
+                    verdict_fingerprint:$verdict_fingerprint}')
+                approval_body=$(printf '%s\n\n<!-- runtime-devin-bridge %s -->' "$approval_body" "$runtime_provenance")
+              fi
+              approval=$(gh api -X POST "repos/$REPO/pulls/$n/reviews" -f event=APPROVE -f commit_id="$head" -f body="$approval_body" --jq '.id')
               if ! verdict_still_holds "$n"; then
                 dismissed=""
                 for attempt in 1 2 3; do
@@ -334,7 +511,11 @@ jobs:
                 fi
                 continue
               fi
+              if [ "$runtime" = "true" ]; then
+                printf 'DEVIN_BRIDGE_APPROVAL %s\n' "$(jq -c --argjson review_id "$approval" '. + {review_id:$review_id}' <<<"$runtime_provenance")"
+              fi
               echo "#$n: Devin says \"$headline\"; approved"
+
             else
               echo "#$n: no Devin verdict yet; nothing to do"
             fi

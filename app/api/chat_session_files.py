@@ -994,15 +994,18 @@ async def _harvested_download(chat_id: str, rel: str) -> Response | None:
     )
 
 
-async def _harvested_preview_bytes(chat_id: str, rel: str) -> bytes | None:
+async def _harvested_preview_bytes(chat_id: str, rel: str, max_bytes: int = _PREVIEW_MAX_BYTES) -> bytes | None:
     """Preview bytes from the harvested copy, honouring the same size
     ceiling as the live paths."""
     row = _harvested_row_for_path(chat_id, rel)
     if row is None:
         return None
-    if int(row.get("size_bytes") or 0) > _PREVIEW_MAX_BYTES:
+    if int(row.get("size_bytes") or 0) > max_bytes:
         raise _TooLargeToPreview
-    return await _harvested_bytes(row)
+    data = await _harvested_bytes(row)
+    if data is not None and len(data) > max_bytes:
+        raise _TooLargeToPreview
+    return data
 
 
 def _merge_harvested(live: SessionFilesResponse, harvested: list[dict]) -> SessionFilesResponse:
@@ -1086,7 +1089,7 @@ async def list_session_files(
     outdated engine still surfaces that warning honestly once THIS chat has
     its own sandbox and its own listing fails — see ``_list_engine_files``.
     """
-    user, session = _owned_session_and_row_or_404(request, chat_id, user)
+    user, session = await asyncio.to_thread(_owned_session_and_row_or_404, request, chat_id, user)
     cfg = _chat_config(request)
     return await list_files_for_chat(user, chat_id, cfg, sandbox_id=getattr(session, "sandbox_id", None))
 
@@ -1106,7 +1109,7 @@ async def list_files_for_chat(
     web route, the job's session row for the job route) — this function does
     no ownership check of its own.
     """
-    harvested = _harvested_entries(chat_id)
+    harvested = await asyncio.to_thread(_harvested_entries, chat_id)
     uploads = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
     stored = uploads + harvested
     if _files_source(cfg, sandbox_id) == "engine":
@@ -1128,6 +1131,13 @@ async def list_files_for_chat(
         try:
             live = await _list_engine_files(user, chat_id, cfg)
             _engine_listing_recovered(chat_id)
+        except HTTPException as exc:
+            if exc.status_code != 503:
+                raise
+            return _merge_harvested(
+                SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
+                stored,
+            )
         except EngineFilesUnavailable:
             # The traceback is identical every poll of the same outage, so
             # only the first one for this chat id is worth its weight in
@@ -1151,7 +1161,7 @@ async def list_files_for_chat(
             )
             live = SessionFilesResponse(files=[], truncated=False, source="engine", supported=False)
         return _merge_harvested(live, stored)
-    files, truncated = _walk_session_files(user["email"], chat_id)
+    files, truncated = await asyncio.to_thread(_walk_session_files, user["email"], chat_id)
     host = SessionFilesResponse(files=[SessionFileEntry(**f) for f in files], truncated=truncated)
     return _merge_harvested(host, stored)
 
@@ -1442,24 +1452,43 @@ async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object, max_by
         except EngineFileTooLarge:
             raise _TooLargeToPreview from None
         except EngineFilesUnavailable:
-            harvested = await _harvested_preview_bytes(chat_id, rel)
+            harvested = await _harvested_preview_bytes(chat_id, rel, max_bytes)
             if harvested is not None:
                 return harvested
             logger.warning("chat_session_files: engine preview unavailable for session %s", chat_id, exc_info=True)
             raise _engine_unavailable_502() from None
         if data is not None:
             return data
-        return await _harvested_preview_bytes(chat_id, rel)
+        return await _harvested_preview_bytes(chat_id, rel, max_bytes)
     try:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
     except HTTPException:
-        harvested = await _harvested_preview_bytes(chat_id, rel)
+        harvested = await _harvested_preview_bytes(chat_id, rel, max_bytes)
         if harvested is None:
             raise
         return harvested
     if resolved.stat().st_size > max_bytes:
         raise _TooLargeToPreview
     return await asyncio.to_thread(resolved.read_bytes)
+
+
+class SessionFileTooLarge(Exception):
+    pass
+
+
+async def read_session_file_bytes(request: Request, session: Any, rel_path: str, max_bytes: int) -> bytes | None:
+    from app.api.chat import _chat_config_for_delivery
+
+    rel = _validate_rel_path(rel_path)
+    cfg = config_for_session_files(_chat_config_for_delivery(request), getattr(session, "sandbox_id", None))
+    try:
+        return await _preview_bytes({"email": session.user_email}, session.id, rel, cfg, max_bytes=max_bytes)
+    except _TooLargeToPreview:
+        raise SessionFileTooLarge from None
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            return None
+        raise
 
 
 @router.get("/sessions/{chat_id}/files/preview", response_model=SessionFilePreview)

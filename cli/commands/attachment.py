@@ -48,14 +48,6 @@ def _server_filename(content_disposition: str) -> str:
 
 
 def _fail(resp) -> None:
-    """Print a clean error and exit non-zero for non-2xx responses.
-
-    Not the shared `_handle_error`: that helper collapses 403 into the
-    401 "authentication required" hint, but here a 403 is an RBAC denial
-    whose server detail (`table_not_in_stack_message`) already names the
-    next step. Rendering goes through the shared `render_error`, which
-    formats the route's `{code, hint}` detail dicts.
-    """
     if resp.status_code < 400:
         return
     if resp.status_code == 401:

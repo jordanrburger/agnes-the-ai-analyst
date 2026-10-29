@@ -1,35 +1,17 @@
 {
   "path": "/home",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Home",
     "chrome": "app",
-    "admin": false
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
-  },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/home_not_onboarded.html",
-        "app/web/templates/_home_hero_intro.html",
-        "app/web/templates/_home_stats.html",
-        "app/web/templates/_agent_setup.jinja",
-        "app/web/templates/_claude_setup_cta.jinja",
-        "app/web/templates/_claude_setup_instructions.jinja",
-        "app/web/templates/_install_claude_code.html",
-        "app/web/static/css/home.css"
-      ],
-      "react": [
-        "web/src/routes/home.tsx",
-        "web/src/features/home/"
-      ]
-    },
-    "shared": []
   }
 }

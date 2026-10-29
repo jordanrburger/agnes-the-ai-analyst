@@ -31,7 +31,7 @@ def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, ch
         return True
     reason = latest.get("reason")
     if reason == BUDGET_REASON:
-        return CheckBudget(config).has_room()
+        return not CheckBudget(config).spent()
     if reason in RETRY_REASONS:
         return checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL
     return False
@@ -90,7 +90,7 @@ def check_waits(proposal_ids: Sequence[str], config: Mapping, now: datetime) -> 
     if not wanted.intersection(row["id"] for row in queue):
         return {}
     too_small = not fits_a_check(config, now)
-    blocked = too_small or not CheckBudget(config, clock=lambda: now).has_room()
+    blocked = too_small or CheckBudget(config, clock=lambda: now).spent()
     runs_at = next_reset(now) if blocked and not too_small else None
     return {
         row["id"]: {"position": index, "runs_at": runs_at, "budget_spent": blocked, "budget_too_small": too_small}
@@ -113,16 +113,24 @@ def _ids(proposal_ids: Any) -> list[str]:
         return []
 
 
-def _request(ids: list[str]) -> dict:
+def checks_disabled_reason() -> str | None:
     config = get_memory_config()
     if config is None:
-        return {"status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": ids}
+        return "corporate_memory_v2 disabled"
     try:
         _require_postgres()
     except RequiresPostgresBackend:
-        return {"status": "disabled", "reason": "requires the Postgres app-state backend", "proposal_ids": ids}
+        return "requires the Postgres app-state backend"
     if float(config.get("check_daily_budget_usd") or 0.0) <= 0:
-        return {"status": "disabled", "reason": "check budget is 0", "proposal_ids": ids}
+        return "check budget is 0"
+    return None
+
+
+def _request(ids: list[str]) -> dict:
+    disabled = checks_disabled_reason()
+    if disabled is not None:
+        return {"status": "disabled", "reason": disabled, "proposal_ids": ids}
+    config = get_memory_config() or {}
     eligible, skipped = _eligible(ids, config)
     if not eligible:
         return {"status": "none", "proposal_ids": [], "skipped": skipped}

@@ -76,7 +76,7 @@ argon2.PasswordHasher = _TestPasswordHasher
 # than the previous one and put that valley at 180-200 ms (it was 200-260 ms,
 # hence the old 250). A regeneration that moves the scale again moves this
 # number too; `tests/test_test_lanes.py` says when.
-DEFAULT_LANE_BUDGET_MS = 200.0
+DEFAULT_LANE_BUDGET_MS = 70.0
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -85,10 +85,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--lane",
         action="store",
         default="full",
-        choices=("full", "fast", "impacted", "smoke"),
+        choices=("full", "fast", "impacted", "smoke", "guards"),
         help=(
             "full (default) = every collected test. "
             "smoke = the curated smoke set (scripts/dev/impacted_tests.py), the local gate. "
+            "guards = the cheap whole-surface guards and registry sweeps listed in scripts/dev/guards_lane.txt "
+            "(files or node ids), the pre-PR gate. "
             "fast = only tests whose recorded duration is under --lane-budget-ms, "
             "plus every test with no recorded duration in a file this branch changed; "
             "an unrecorded test elsewhere is judged by its file's or directory's recorded tests. "
@@ -154,7 +156,7 @@ def _broad_local_run(config: pytest.Config) -> str | None:
     if arg is None:
         return None
     lane = config.getoption("--lane")
-    if lane == "smoke":
+    if lane in ("smoke", "guards"):
         return None
     if lane == "impacted":
         files, reason = _impacted_files(config)
@@ -184,7 +186,7 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     raise pytest.UsageError(
         f"refusing a broad local test run: {reason}.\n"
-        "Locally run the smoke lane: `pytest tests/ connectors/ --lane smoke -n 4 -q`, "
+        "Locally run the smoke lane: `pytest tests/ connectors/ --lane smoke -n 4 -q` or the guards lane (`--lane guards`), "
         "`--lane impacted` for the tests your diff touches, or the test files you changed by path. "
         "CI runs the smoke set plus the impacted tests (or a stratified sample) on every pull request "
         "and the full suite in the merge queue, so push and read the result there.\n"
@@ -295,6 +297,8 @@ def _lane_collect_files(config: pytest.Config) -> frozenset[Path] | None:
     lane = config.getoption("--lane")
     if lane == "smoke":
         return frozenset((config.rootpath / path).resolve() for path in _smoke_files(config))
+    if lane == "guards":
+        return frozenset((config.rootpath / entry.split("::", 1)[0]).resolve() for entry in _guards_entries(config))
     if lane != "impacted":
         return None
     if _IMPACTED_FILES not in config.stash:
@@ -457,6 +461,12 @@ def _smoke_files(config: pytest.Config) -> list[str]:
     return smoke_tests(config.rootpath)
 
 
+def _guards_entries(config: pytest.Config) -> list[str]:
+    from scripts.dev.impacted_tests import guards_tests
+
+    return guards_tests(config.rootpath)
+
+
 def _impacted_files(config: pytest.Config) -> tuple[list[str] | None, str]:
     """``(test files, reason)`` for --lane impacted; ``None`` = too broad."""
     if _IMPACTED_SELECTION not in config.stash:
@@ -498,6 +508,13 @@ def pytest_collection_modifyitems(
         wanted = set(_smoke_files(config))
         keep = {item.nodeid for item in items if item.nodeid.split("::")[0] in wanted}
         notes.append(f"smoke: {len(wanted)} test files")
+
+    if lane == "guards":
+        from scripts.dev.impacted_tests import guards_selects
+
+        entries = _guards_entries(config)
+        keep = {item.nodeid for item in items if guards_selects(entries, item.nodeid)}
+        notes.append(f"guards: {len(entries)} entries")
 
     if lane == "impacted":
         files, reason = _impacted_files(config)

@@ -1,4 +1,9 @@
-import type { SettingsChange, SettingsView, SettingValue } from '../../patterns/settingsParts'
+import type {
+  SettingsChange,
+  SettingsView,
+  SettingValue,
+  UploadRule,
+} from '../../patterns/settingsParts'
 
 const text = (v: SettingValue): string => (typeof v === 'string' ? v.trim() : '')
 const empty = (v: SettingValue): boolean =>
@@ -23,6 +28,25 @@ export const OPTION_LABELS: Record<string, string> = {
 export const DOMAIN = {
   test: (v: string) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v.replace(/^@/, '')),
   example: 'yourcompany.com',
+}
+
+const PNG = { 'image/png': ['.png'] }
+const SVG = { 'image/svg+xml': ['.svg'] }
+
+export const UPLOADS: Record<string, UploadRule> = {
+  'instance.favicon': {
+    accept: { ...PNG, 'image/x-icon': ['.ico'], 'image/vnd.microsoft.icon': ['.ico'], ...SVG },
+    types: 'PNG, ICO or SVG',
+    maxBytes: 50 * 1024,
+    store: 'href',
+    link: true,
+  },
+  'instance.logo_mark_svg': {
+    accept: { ...PNG, ...SVG },
+    types: 'PNG or SVG',
+    maxBytes: 100 * 1024,
+    store: 'markup',
+  },
 }
 
 const QUESTIONS: [RegExp, string[]][] = [
@@ -71,7 +95,7 @@ const QUESTIONS: [RegExp, string[]][] = [
 
 export function answers(query: string): string[] {
   const q = query.trim()
-  if (q.split(/\s+/).length < 2 && !/\?$/.test(q)) return []
+  if (q.split(/\s+/).length < 2 && !q.endsWith('?')) return []
   return QUESTIONS.find(([pattern]) => pattern.test(q))?.[1] ?? []
 }
 
@@ -206,6 +230,10 @@ export function inUse(key: string, view: SettingsView): string | undefined {
       return text(view('ai.provider')) === 'openai_compat'
         ? `The analysis model (${text(view('session_analysis.model')) || text(view('ai.model')) || BUILT_IN_MODEL})`
         : 'claude-haiku-5-5, or the analysis model if the provider lacks it'
+    case 'issue_triage.model':
+      return text(view('ai.provider')) === 'openai_compat'
+        ? `The default AI model (${text(view('ai.model')) || BUILT_IN_MODEL})`
+        : 'claude-sonnet-5-5, or the default AI model if the provider lacks it'
     case 'auth.allowed_domain':
       return 'Any domain'
     case 'instance.name':

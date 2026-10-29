@@ -1,37 +1,20 @@
 {
   "path": "/first-time-setup",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "First-time setup",
     "chrome": "bare",
     "admin": false,
     "public": true,
-    "redirect": "instance_initialized"
+    "redirect": "instance_initialized",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
     "skip": "The setup wizard renders only on an instance with zero users; LOCAL_DEV_MODE=1 seeds the dev admin at startup, so it always redirects to /login. Unblocked only by a gate server with no dev user — which is what makes every other page renderable."
-  },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/setup.html",
-        "app/web/templates/_register_table_form.html",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/js/components/ds_dropdown.js",
-        "app/web/static/js/register_table_form.js",
-        "app/web/static/js/where-filters-builder.js"
-      ],
-      "react": [
-        "web/src/routes/first-time-setup.tsx",
-        "web/src/features/first-time-setup/"
-      ]
-    },
-    "shared": []
   }
 }

@@ -7,23 +7,27 @@ It is a record of evidence, not a capability declaration — that is
 [`clients.md`](clients.md), generated from `src/clients.py`.
 
 States: **proven** (a test or a recorded run shows it, linked), **partial**
-(part of the row is proven, the rest is named), **not tested** (no run on
-that client yet), **not Agnes** (the capability belongs to the organisation's
-own working harness, not to what Agnes installs).
+(part of the row is proven, the rest is named), **pending** (built and unit
+tested, a named manual run is still owed before release), **not tested** (no
+run on that client yet), **not Agnes** (the capability belongs to the
+organisation's own working harness, not to what Agnes installs).
 
 Last updated 2026-10-05, against `main` with #3445 (no session upload on
 update/enable) and #3345 (unknown cost is not zero) merged.
+The Codex CLI on Windows column and the cli_access row were added on
+2026-10-21.
 
-| Capability | Claude Code CLI | Codex CLI | Codex desktop |
-|---|---|---|---|
-| Enable/update upload no session content | proven | proven | not tested |
-| All Agnes marketplace skills installed globally | proven | proven | not tested |
-| Agnes data and global connections | proven | proven | not tested |
-| Second opinion and review panel | not Agnes | not Agnes | not Agnes |
-| Global usage and hook metadata | partial | partial | not tested |
-| Local prompt log and project switch | not Agnes | not Agnes | not Agnes |
-| Functional protective events (pre-tool gate) | not Agnes | not tested | not tested |
-| Local continuity and concurrency | partial | partial | not tested |
+| Capability | Claude Code CLI | Codex CLI | Codex desktop | Codex CLI on Windows |
+|---|---|---|---|---|
+| Enable/update upload no session content | proven | proven | not tested | not tested |
+| All Agnes marketplace skills installed globally | proven | proven | not tested | not tested |
+| Agnes data and global connections | proven | proven | not tested | not tested |
+| `agnes` commands from a Codex session (cli_access) | not tested | proven | not tested | pending |
+| Second opinion and review panel | not Agnes | not Agnes | not Agnes | not Agnes |
+| Global usage and hook metadata | partial | partial | not tested | not tested |
+| Local prompt log and project switch | not Agnes | not Agnes | not Agnes | not Agnes |
+| Functional protective events (pre-tool gate) | not Agnes | not tested | not tested | not tested |
+| Local continuity and concurrency | partial | partial | not tested | not tested |
 
 ## Evidence
 
@@ -48,6 +52,11 @@ plugins. Claude Code: the existing global layer
 (`gpt-6-luna`), the model answered data questions through the hosted MCP
 (`catalog`, `schema`, `describe`) and the local `query` (scope `local`), with
 the token supplied by `agnes mcp headers`, never stored in the client config.
+
+**`agnes` commands from a Codex session.** Codex CLI:
+`tests/remote/codex/test_04_sandbox_cli.py` runs the `agnes` CLI from the
+Codex sandbox against a deployed instance and shows another host blocked.
+Windows: see [Codex CLI on Windows](#codex-cli-on-windows).
 
 **Usage and hook metadata.** Partial: per-turn token usage of uploaded Codex
 sessions is read server-side (`services/session_processors`, checked by the
@@ -75,3 +84,17 @@ Handoff and project switching belong to the harness.
 No run yet. The Codex desktop app shares `~/.codex` with the CLI, so the
 configuration Agnes writes applies to it; whether it runs the hooks and
 starts the MCP servers the same way is exactly what a run has to show.
+
+## Codex CLI on Windows
+
+No run yet. On Windows Agnes writes the CLI-access block without the network
+proxy and without `network_access` (see [`clients.md`](clients.md)), because
+with the proxy enabled Codex on an account without administrator rights
+refused every sandboxed command. Unit tests in
+`tests/test_client_codex_workspace.py` cover the Windows block and taking back
+the keys an earlier version wrote. A GitHub Actions `windows-latest` runner
+runs as administrator, so the case that matters is not covered by CI: a manual
+run on a Windows machine without administrator rights, showing that Codex runs
+sandboxed commands in an Agnes workspace and that an `agnes` command asks for
+approval, is owed before release. Until it is recorded here the row stays
+**pending**.

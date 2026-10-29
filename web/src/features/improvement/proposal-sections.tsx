@@ -8,92 +8,172 @@ import {
   Timestamp,
   type OverflowMenuItem,
 } from '../../patterns'
+import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
+import { checkState } from './check-state'
+import { CheckMark } from './CheckMark'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
+import { canEditStatement } from './edit-statement'
+import { nextStepNoteActions } from './next-step-action'
+import { cosignableDomain, cosignText } from './cosign'
 import {
+  domainLabel,
+  evidenceCountsText,
   label,
-  nextStep,
   proposalChange,
   SIGNAL_LABELS,
   STATUS_LABELS,
-  statusColor,
+  statusTone,
   WAITING_STATUSES,
   whyText,
 } from './format'
 import { StatementBody } from './StatementBody'
-import { IMPROVEMENT_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
+import { itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
+import { proposalTitle } from './proposal-columns'
 import { ReachCell } from './ReachCell'
-import type { Domain, Item, Proposal } from './types'
+import { RetiredItems } from './RetiredItems'
+import { movedToMemory } from './effects'
+import { SemanticEditChange } from './SemanticEditChange'
+import type { Domain, Item, Proposal, ProposalTopicFinding } from './types'
+import { decidedByText, viewerNextStep } from './who-decides'
 
 const REEVALUABLE = ['unverified', 'verified']
 
 export interface ProposalHandlers {
   isAdmin: boolean
+  curatedDomainIds?: readonly string[]
+  cosign?: (domainId: string) => void
+  readable?: boolean
+  approveLabel?: string
   approve: () => void
   reject: () => void
   requeue: () => void
+  edit: () => void
   retarget: () => void
   promote: () => void
+  merge: () => void
 }
 
 export function isOpen(proposal: Proposal): boolean {
   return WAITING_STATUSES.includes(proposal.status)
 }
 
-export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): DetailHeader {
+function rejectButton(proposal: Proposal, handlers: ProposalHandlers) {
+  const gap = proposal.target_kind === 'source_gap'
+  return (
+    <Button variant="secondary" onClick={handlers.reject}>
+      {gap ? 'Dismiss' : 'Reject'}
+    </Button>
+  )
+}
+
+function cosignButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
+  const domainId = cosignableDomain(proposal, handlers.curatedDomainIds ?? [])
+  const cosign = handlers.cosign
+  if (!domainId || !cosign) return undefined
+  return (
+    <Button onClick={() => cosign(domainId)}>
+      Looks right for {domainLabel(domains, domainId)}
+    </Button>
+  )
+}
+
+function primaryButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
+  if (proposal.target_kind !== 'source_gap')
+    return proposal.can_decide ? (
+      <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
+    ) : (
+      cosignButton(proposal, handlers, domains)
+    )
+  return proposal.gap_kind === 'fix' ? undefined : (
+    <Button onClick={handlers.promote}>Promote</Button>
+  )
+}
+
+export const proposalBack = (
+  proposal: Proposal,
+  isAdmin: boolean,
+  reviewHref: string,
+): { href: string; label: string } => {
+  const gap = proposal.target_kind === 'source_gap'
+  if (gap && isAdmin) return { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
+  if (gap || proposal.evidence_withheld) return { href: '/metric-catalog', label: 'Metrics' }
+  return { href: reviewHref, label: 'Review' }
+}
+
+export function proposalHeader(
+  proposal: Proposal,
+  handlers: ProposalHandlers,
+  domains: Domain[],
+  reviewHref: string,
+): DetailHeader {
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
   const gap = proposal.target_kind === 'source_gap'
+  const step = gap
+    ? null
+    : viewerNextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
+  const requeueIsRecommended = step?.action?.kind === 'requeue'
+  const editIsRecommended = step?.secondaryAction?.kind === 'edit'
   const menu: OverflowMenuItem[] = []
-  if (open)
-    menu.push({ label: gap ? 'Dismiss' : 'Reject', danger: true, onSelect: handlers.reject })
-  if (!semantic && !gap && REEVALUABLE.includes(proposal.status))
+  if (canEditStatement(proposal) && !editIsRecommended)
+    menu.push({ label: 'Edit statement', onSelect: handlers.edit })
+  if (!semantic && !gap && REEVALUABLE.includes(proposal.status) && !requeueIsRecommended)
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
+  if (proposal.can_merge) menu.push({ label: 'Merge into…', onSelect: handlers.merge })
   return {
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
-    title: proposal.semantic?.address || proposal.title,
+    title: proposalTitle(proposal, handlers.readable),
     subtitle: proposalChange(proposal, true),
-    back: gap
-      ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
-      : proposal.evidence_withheld
-        ? { href: '/metric-catalog', label: 'Metrics' }
-        : { href: IMPROVEMENT_PATH, label: 'Review' },
-    status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
+    back: proposalBack(proposal, handlers.isAdmin, reviewHref),
+    status: movedToMemory(proposal)
+      ? { label: 'Moved to memory', tone: 'stopped' }
+      : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
-      { label: 'Why', value: whyText(proposal) },
+      ...(proposal.target_kind === 'memory' && !(proposal.effects && proposal.action === 'retire')
+        ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
+        : []),
+      { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
       ...(proposal.decided_at
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
         : []),
     ],
-    primaryAction: !open ? undefined : gap ? (
-      proposal.gap_kind === 'fix' ? undefined : (
-        <Button onClick={handlers.promote}>Promote</Button>
-      )
-    ) : (
-      <Button onClick={handlers.approve}>Approve</Button>
-    ),
+    primaryAction: open ? primaryButton(proposal, handlers, domains) : undefined,
+    secondaryAction: open && proposal.can_decide ? rejectButton(proposal, handlers) : undefined,
     menu: menu.length ? menu : undefined,
   }
 }
 
-export function proposalNotes(proposal: Proposal, domains: Domain[]) {
-  const step = proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains)
+export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: ProposalHandlers) {
+  const step =
+    proposal.target_kind === 'source_gap'
+      ? null
+      : viewerNextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
+  const actions = step
+    ? nextStepNoteActions(step, {
+        isAdmin: handlers.isAdmin,
+        canDecide: proposal.can_decide,
+        canEdit: canEditStatement(proposal),
+        approve: handlers.approve,
+        reject: handlers.reject,
+        edit: handlers.edit,
+        requeue: handlers.requeue,
+      })
+    : []
   return (
     <>
       {step && (
-        <Note tone={step.href ? 'warn' : 'neutral'} heading={`Next step: ${step.label}`}>
-          {step.detail}
-          {step.href && (
-            <>
-              {' '}
-              <AppLink href={step.href}>Open Access</AppLink>
-            </>
-          )}
+        <Note
+          tone={step.href ? 'warn' : 'neutral'}
+          heading={step.detail ? `Next step: ${step.label}` : undefined}
+          actions={actions.length > 0 ? actions : undefined}
+        >
+          {step.detail ?? `Next step: ${step.label}`}
         </Note>
       )}
       {proposal.target_kind === 'source_gap' &&
@@ -120,7 +200,22 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
           conversations about data a domain's curators cannot read.
         </Note>
       )}
-      {proposal.decision_note && (
+      {proposal.status === 'merged' && proposal.merged_into && (
+        <Note tone="neutral" heading="Merged into another proposal">
+          Its knowledge and evidence now wait in one proposal, so this one is never approved or
+          delivered. <AppLink href={proposalPath(proposal.merged_into)}>Open that proposal</AppLink>
+        </Note>
+      )}
+      {movedToMemory(proposal) && (
+        <Note tone="neutral" heading="Moved to corporate memory">
+          {proposal.decided_by_name ?? 'An admin'} moved this to corporate memory; an admin decides
+          it there.{' '}
+          {proposal.effects?.moved_to && (
+            <AppLink href={proposalPath(proposal.effects.moved_to)}>Open that proposal</AppLink>
+          )}
+        </Note>
+      )}
+      {proposal.decision_note && proposal.status !== 'merged' && !movedToMemory(proposal) && (
         <Note tone="neutral" heading="Decision note">
           {proposal.decision_note}
         </Note>
@@ -129,7 +224,39 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
   )
 }
 
+function originalFact(proposal: Proposal) {
+  return proposal.original_statement
+    ? [
+        {
+          label: 'Originally proposed',
+          value: <StatementBody statement={proposal.original_statement} />,
+        },
+      ]
+    : []
+}
+
+function retireSection(proposal: Proposal, current: Item | null): DetailSection {
+  return {
+    id: 'statement',
+    title: 'Statement',
+    body: (
+      <FactList
+        layout="columns"
+        facts={[
+          {
+            label: 'Removed from corporate memory',
+            value: <StatementBody statement={current?.statement ?? proposal.statement} />,
+          },
+        ]}
+      />
+    ),
+    footer: current ? <AppLink href={itemPath(current.id)}>Open the item</AppLink> : undefined,
+  }
+}
+
 function statementSection(proposal: Proposal, current: Item | null): DetailSection {
+  if (proposal.effects && proposal.action === 'retire') return retireSection(proposal, current)
+  const original = proposal.original_statement
   return {
     id: 'statement',
     title: 'Statement',
@@ -137,22 +264,42 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
       <FactList
         layout="columns"
         facts={[
-          { label: 'Now', value: <StatementBody statement={current.statement} /> },
+          {
+            label: current.status === 'active' ? 'Now' : 'Retired item',
+            value: <StatementBody statement={current.statement} />,
+          },
           { label: 'Proposed', value: <StatementBody statement={proposal.statement} /> },
+          ...originalFact(proposal),
+        ]}
+      />
+    ) : original ? (
+      <FactList
+        layout="columns"
+        facts={[
+          { label: 'Statement', value: <StatementBody statement={proposal.statement} /> },
+          ...originalFact(proposal),
         ]}
       />
     ) : (
       <StatementBody statement={proposal.statement} />
     ),
     footer: current ? (
-      <AppLink href={itemPath(current.id)}>Open the current item</AppLink>
+      <AppLink href={itemPath(current.id)}>
+        {current.status === 'active' ? 'Open the current item' : 'Open the retired item'}
+      </AppLink>
     ) : undefined,
   }
 }
 
-function semanticSection(proposal: Proposal): DetailSection | null {
+function semanticSection(proposal: Proposal, readable: boolean): DetailSection | null {
   const edit = proposal.semantic
   if (!edit) return null
+  if (readable)
+    return {
+      id: 'semantic',
+      title: 'Semantic layer edit',
+      body: <SemanticEditChange action={proposal.action} edit={edit} />,
+    }
   return {
     id: 'semantic',
     title: 'Semantic layer edit',
@@ -176,17 +323,27 @@ function semanticSection(proposal: Proposal): DetailSection | null {
 
 function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
   if (proposal.target_kind !== 'memory') return null
+  if (proposal.effects && proposal.action === 'retire') return null
   const evaluation = proposal.verification
   return {
     id: 'checks',
     title: 'Checks',
-    meta: evaluation ? undefined : 'Not evaluated yet',
+    meta: evaluation ? undefined : <CheckMark proposal={proposal} />,
     body: (
       <>
         {evaluation && (
           <FactList layout="grid" facts={evaluationFacts(proposal.status, evaluation)} />
         )}
-        <ChecksList client={client} params={{ proposal_id: proposal.id }} />
+        <ChecksList
+          client={client}
+          params={{ proposal_id: proposal.id }}
+          emptyText={
+            evaluation
+              ? undefined
+              : (checkState(proposal).detail ?? 'Its checks are written on the first check run.')
+          }
+          worse={evaluation?.worse_checks.map((check) => check.check_id)}
+        />
       </>
     ),
   }
@@ -194,15 +351,45 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
 
 export function proposalSections(
   proposal: Proposal,
-  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean },
+  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean; readable?: boolean },
 ): DetailSection[] {
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
-    semanticSection(proposal),
+    semanticSection(proposal, ctx.readable ?? false),
+    teachingSection(proposal),
     evidenceSection(proposal, ctx.isAdmin),
     checksSection(proposal, ctx.client),
   ]
   return sections.filter((s): s is DetailSection => s !== null)
+}
+
+function teachingSection(proposal: Proposal): DetailSection | null {
+  const findings = proposal.topic_findings ?? []
+  if (findings.length === 0) return null
+  return {
+    id: 'topic-findings',
+    title: 'Repeated teaching',
+    body: (
+      <>
+        <Note tone="neutral">
+          People in these places keep teaching or correcting the assistant, more than elsewhere on
+          this instance. Weigh the statement against what they taught.
+        </Note>
+        <FactList
+          facts={findings.map((finding) => ({
+            label: finding.node_name ?? 'Not named yet',
+            value: teachingText(finding),
+          }))}
+        />
+      </>
+    ),
+  }
+}
+
+function teachingText(finding: ProposalTopicFinding): string {
+  const where = finding.level === 'category' ? 'Conversation Category' : 'Conversation Topic'
+  const own = `${finding.conversations} of this proposal's conversation${finding.conversations === 1 ? '' : 's'}`
+  return `${where}; ${own} sit here.`
 }
 
 function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
@@ -214,12 +401,12 @@ function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
     return {
       id: 'evidence',
       title: 'Evidence',
-      meta: `${summary.conversations} conversation${summary.conversations === 1 ? '' : 's'}`,
+      meta: evidenceCountsText(proposal) || undefined,
       body: (
         <>
           <Note tone="neutral">
-            The evidence quotes other people's conversations, so you see a summary of it. Admins see
-            the conversations.
+            The evidence quotes other people's conversations, so you see how many there were. Admins
+            see the conversations.
           </Note>
           <FactList
             facts={[
@@ -237,11 +424,43 @@ function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
   return {
     id: 'evidence',
     title: 'Evidence',
-    meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
+    meta: evidenceCountsText(proposal) || undefined,
     body: (
       <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." isAdmin={isAdmin} />
     ),
   }
+}
+
+function effectFacts(proposal: Proposal) {
+  const effects = proposal.effects
+  if (!effects) return []
+  const retires =
+    proposal.status === 'applied'
+      ? effects.retires.filter((i) => i.retired_by_this)
+      : effects.retires.filter((i) => i.active)
+  const result = effects.result
+  return [
+    ...(retires.length > 0
+      ? [
+          {
+            label: proposal.status === 'applied' ? 'Retired' : 'Retires',
+            value: <RetiredItems items={retires} />,
+          },
+        ]
+      : []),
+    ...(result
+      ? [
+          {
+            label: 'Result',
+            value: (
+              <AppLink href={itemPath(result.item_id)}>
+                {result.revision ? `Item, revision ${result.revision}` : 'The retired item'}
+              </AppLink>
+            ),
+          },
+        ]
+      : []),
+  ]
 }
 
 export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {
@@ -267,6 +486,26 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
                 />
               ),
             },
+            ...effectFacts(proposal),
+            ...(proposal.topic
+              ? [
+                  {
+                    label: 'Conversation Topic',
+                    value: proposal.topic.topic_name ?? 'Not named yet',
+                  },
+                ]
+              : []),
+            ...(proposal.who_decides
+              ? [
+                  {
+                    label: 'Decided by',
+                    value: decidedByText(proposal.who_decides, domains),
+                  },
+                ]
+              : []),
+            ...(cosignText(proposal, domains)
+              ? [{ label: 'Co-signed', value: cosignText(proposal, domains) }]
+              : []),
             ...(proposal.decided_by
               ? [
                   {

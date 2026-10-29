@@ -55,6 +55,7 @@ import itertools
 import json
 import os
 import re
+from dataclasses import asdict
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -71,11 +72,10 @@ from cli.lib.content_export import read_policy
 from cli.lib.memory_manifest import manifest_for_session
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
+from cli.lib.removal_outcome import FAILED, TIMEOUT, UNSUPPORTED, Outcome, unsupported
 from cli.lib.session_paths import has_conversation, list_session_files
 from cli.lib.session_retract import (
-    FAILED,
     RETRACTED,
-    UNSUPPORTED,
     pending_keys_for,
     retract_uploaded,
     server_supports_retract,
@@ -88,6 +88,7 @@ from cli.lib.upload_log import (
     mark_session_skipped,
     mark_uploaded,
     read_failed_sessions,
+    read_private_failures,
     read_private_skipped_sessions,
     read_uploaded,
     session_skip_logged,
@@ -293,47 +294,75 @@ def _partition(
     return to_upload, private_hits, skipped_unchanged, skipped_failed
 
 
+def _pending_private_removal(workspace: Path) -> tuple[list[tuple[str, str]], list[str]]:
+    from cli.lib.telemetry_private import pending_private
+
+    copies = [(sid, key) for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+    return copies, pending_private(workspace)
+
+
 def _retract_private_hits(workspace: Path, results: dict) -> None:
-    _retract_uploaded_private(workspace, results)
-    _hide_private_telemetry(workspace, results)
+    copies, telemetry = _pending_private_removal(workspace)
+    _retract_uploaded_private(workspace, copies, results)
+    _hide_private_telemetry(workspace, telemetry, results)
 
 
-def _retract_uploaded_private(workspace: Path, results: dict) -> None:
-    pending = [key for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+def _private_results() -> dict:
+    return {
+        "retracted": 0,
+        "retract_failed": 0,
+        "retract_timed_out": 0,
+        "retract_unsupported": 0,
+        "private_removed": [],
+        "private_unresolved": {},
+    }
+
+
+_UNRESOLVED_COUNTERS = {FAILED: "retract_failed", TIMEOUT: "retract_timed_out", UNSUPPORTED: "retract_unsupported"}
+
+
+def _record_removal(results: dict, session_id: str, outcome: Outcome) -> None:
+    from cli.lib.telemetry_private import REMOVED
+
+    if outcome.kind in (RETRACTED, REMOVED):
+        results["retracted"] += 1
+        if session_id not in results["private_removed"]:
+            results["private_removed"].append(session_id)
+        return
+    counter = _UNRESOLVED_COUNTERS.get(outcome.kind)
+    if counter is None:
+        return
+    results[counter] += 1
+    seen = results["private_unresolved"].setdefault(session_id, [])
+    entry = asdict(outcome)
+    if entry not in seen:
+        seen.append(entry)
+
+
+def _retract_uploaded_private(workspace: Path, pending: list[tuple[str, str]], results: dict) -> None:
     if not pending:
         return
-    if not server_supports_retract():
-        results["retract_unsupported"] = len(pending)
-        return
-    for key in pending:
-        outcome = retract_uploaded(workspace, key)
-        if outcome == RETRACTED:
-            results["retracted"] += 1
-        elif outcome == UNSUPPORTED:
-            results["retract_unsupported"] += 1
-        elif outcome == FAILED:
-            results["retract_failed"] += 1
+    supported = server_supports_retract()
+    for sid, key in pending:
+        _record_removal(results, sid, retract_uploaded(workspace, key) if supported else unsupported())
 
 
-def _hide_private_telemetry(workspace: Path, results: dict) -> None:
+def _hide_private_telemetry(workspace: Path, pending: list[str], results: dict) -> None:
     from cli.lib import telemetry_private
 
-    pending = telemetry_private.pending_private(workspace)
     if not pending or not telemetry_private.server_supports_private():
         return
+    failures = read_private_failures(workspace)
     for session_id in pending:
-        outcome = telemetry_private.send_private(workspace, session_id)
-        if outcome == telemetry_private.REMOVED:
-            results["retracted"] += 1
-        elif outcome == telemetry_private.FAILED:
-            results["retract_failed"] += 1
+        outcome = telemetry_private.send_private_when_due(workspace, session_id, failures.get(session_id, []))
+        _record_removal(results, session_id, outcome)
 
 
 def retract_pending_private(workspace: Path) -> dict | None:
     with acquire_or_skip(workspace) as lock:
         if lock is None:
-            return None
-        results = {"retracted": 0, "retract_failed": 0, "retract_unsupported": 0}
+            return None if any(_pending_private_removal(workspace)) else _private_results()
+        results = _private_results()
         _retract_private_hits(workspace, results)
         return results
 
@@ -405,7 +434,7 @@ def push(
                 {
                     "detail": {
                         "kind": "server_unreachable",
-                        "hint": "No server configured. Run: agnes init --server-url <URL> --token <PAT>",
+                        "hint": "No server configured. Run: agnes init --server-url <URL> --token-file <path>",
                     }
                 },
             ),
@@ -421,7 +450,7 @@ def push(
                 {
                     "detail": {
                         "kind": "auth_failed",
-                        "hint": "No token. Run: agnes auth import-token --token <PAT>",
+                        "hint": "No token. Run: agnes auth import-token",
                     }
                 },
             ),
@@ -449,9 +478,7 @@ def push(
                         "local_md": False,
                         "errors": [],
                         "private_skipped": 0,
-                        "retracted": 0,
-                        "retract_failed": 0,
-                        "retract_unsupported": 0,
+                        **_private_results(),
                         "dropped_permanent": 0,
                         "skipped_unchanged": 0,
                         "skipped_failed": 0,
@@ -562,9 +589,7 @@ def push(
             "local_md": False,
             "errors": [],
             "private_skipped": 0,
-            "retracted": 0,
-            "retract_failed": 0,
-            "retract_unsupported": 0,
+            **_private_results(),
             "dropped_permanent": 0,
             "compacted": 0,
             "skipped_unchanged": skipped_unchanged,
@@ -683,6 +708,11 @@ def push(
     if results["retract_failed"]:
         typer.echo(
             f"Could not remove {results['retract_failed']} copy(ies) of private session(s) from the server; will retry"
+        )
+    if results["retract_timed_out"]:
+        typer.echo(
+            f"Removing {results['retract_timed_out']} copy(ies) of private session(s) timed out; "
+            f"the server may have finished it, checked again on the next push"
         )
     if results["retract_unsupported"]:
         typer.echo(

@@ -28,10 +28,14 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict, Optional
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
@@ -76,9 +80,13 @@ logger = logging.getLogger(__name__)
 # moderation UI renders the COMPLETE payload before the admin clicks approve:
 # approval is informed consent, not a silent replay.
 def _replay_data_package(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
+    name = (payload["name"] or "").strip()
+    slug = (payload["slug"] or "").strip()
+    if not name or not slug:
+        raise KeyError("name" if not name else "slug")
     return data_packages_repo().create(
-        name=payload["name"],
-        slug=payload["slug"],
+        name=name,
+        slug=slug,
         description=payload.get("description"),
         icon=None,
         color=None,
@@ -210,6 +218,8 @@ _SAFE_REPLAY = {
     "semantic-layer": _replay_semantic_model,
 }
 
+_THREADPOOL_REPLAY_DOMAINS = frozenset({"semantic-layer"})
+
 # Generic per-domain side effect run from `_resolve()` after ANY successful
 # state write (approve or reject alike) — unlike `_SAFE_REPLAY`, which only
 # ever runs on approve. Currently only `_resolve()` itself calls this (i.e.
@@ -334,6 +344,19 @@ async def approve_suggestion(
     sug = repo.get(sid)
     if sug is None:
         raise HTTPException(status_code=404, detail={"kind": "not_found"})
+    if sug["domain"] == "mcp":
+        from app.api.admin_mcp import require_new_source_authority
+
+        proposed = sug.get("payload") or {}
+        await run_in_threadpool(
+            partial(
+                require_new_source_authority,
+                admin,
+                None,
+                transport=proposed.get("transport"),
+                auth_secret_env=proposed.get("auth_secret_env"),
+            )
+        )
     # Atomically CLAIM the suggestion (pending -> approved) BEFORE the
     # side-effecting replay. On a concurrent approve (e.g. PG multi-worker) only
     # the admin who wins the flip runs replay(); the loser gets 409 and never
@@ -345,10 +368,21 @@ async def approve_suggestion(
     replay = _SAFE_REPLAY.get(sug["domain"])
     if replay is not None:
         try:
-            created_resource_id = replay(sug.get("payload") or {}, admin["email"], sug.get("created_by"))
+            replay_args = (sug.get("payload") or {}, admin["email"], sug.get("created_by"))
+            if sug["domain"] in _THREADPOOL_REPLAY_DOMAINS:
+                created_resource_id = await run_in_threadpool(replay, *replay_args)
+            else:
+                created_resource_id = replay(*replay_args)
         except KeyError as exc:
             repo.reopen(sid)
             raise HTTPException(status_code=400, detail={"kind": "invalid_payload", "hint": str(exc)})
+        except (duckdb.ConstraintException, sa_exc.IntegrityError):
+            repo.reopen(sid)
+            raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "already_exists"}) from None
+        except (duckdb.Error, sa_exc.SQLAlchemyError):
+            logger.exception("authoring: replay of suggestion %s failed in the database", sid)
+            repo.reopen(sid)
+            raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": "database_error"}) from None
         except Exception as exc:  # validation / UNIQUE collision — roll the claim back
             repo.reopen(sid)
             raise HTTPException(status_code=409, detail={"kind": "create_failed", "hint": str(exc)})

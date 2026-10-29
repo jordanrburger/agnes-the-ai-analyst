@@ -170,6 +170,33 @@ def test_log_outside_view_as_is_untouched(audit_repo):
     assert _as_dict(rows[0]["params"]) in (None, {})
 
 
+def test_data_app_query_totals_counts_stamped_queries_per_person(audit_repo):
+    repo, _, _ = audit_repo
+
+    def log(user_id, action, slug="sales", result="success", billed=None):
+        params = {"data_app_slug": slug}
+        if billed is not None:
+            params.update({"bytes_scanned": billed, "bytes_billed": billed})
+        repo.log(user_id=user_id, action=action, params=params, result=result)
+
+    log("u1", "query.remote", billed=100)
+    log("u1", "query.local")
+    log("u1", "query.remote", result="error.400")
+    log("u2", "query.internal")
+    log("u2", "query.remote", slug="other", billed=999)
+    log("u2", "data_app.usage_read")
+
+    now = datetime.now(timezone.utc)
+    rows = repo.data_app_query_totals("sales", now - timedelta(days=2), now + timedelta(days=2))
+
+    by_user = {r["user_id"]: r for r in rows}
+    assert {u: (r["calls"], r["failed"], r["bytes_scanned"], r["bytes_billed"]) for u, r in by_user.items()} == {
+        "u1": (2, 1, 100, 100),
+        "u2": (1, 0, 0, 0),
+    }
+    assert repo.data_app_query_totals("sales", now + timedelta(days=1), now + timedelta(days=2)) == []
+
+
 def test_query_time_range(audit_repo):
     repo, _, _ = audit_repo
     repo.log(action="a.1")
@@ -510,6 +537,19 @@ def test_active_users_since_excludes_rows_before_window(audit_repo):
     repo.log(user_id="u1", action="a", result="success")
     future = datetime.now(timezone.utc) + timedelta(hours=1)
     assert repo.active_users_since(future) == 0
+
+
+def test_mcp_tool_call_groups_counts_per_day_user_ip_and_client(audit_repo):
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    for _ in range(2):
+        repo.log(user_id="u1", action="mcp.tool_call", params={"tool": "t", "client": "claude_ai"}, client_ip="8.8.8.8")
+    repo.log(user_id="u1", action="mcp.tool_call", params={"tool": "t", "surface": "channel"}, client_ip="8.8.8.8")
+    repo.log(user_id="u2", action="mcp.tool_call", params={"tool": "t"}, client_ip="10.0.0.1")
+    repo.log(user_id="u1", action="other", client_ip="8.8.8.8")
+    repo.log(user_id=None, action="mcp.tool_call", params={"tool": "t"}, client_ip="8.8.8.8")
+    groups = {(g["user_id"], g["client_ip"], g["client"]): g["calls"] for g in repo.mcp_tool_call_groups(since)}
+    assert groups == {("u1", "8.8.8.8", "claude_ai"): 2, ("u2", "10.0.0.1", None): 1}
 
 
 # ---------------------------------------------------------------------------

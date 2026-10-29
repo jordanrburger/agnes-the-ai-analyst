@@ -57,10 +57,10 @@ export function TagPicker({
   const shown = typed ? matches.filter((t) => !selected.includes(t)) : matches
   const alreadyOn = typed ? matches.filter((t) => selected.includes(t)) : []
   const emptyText = !typed
-    ? 'No tags yet. Type to create one.'
+    ? 'No labels yet. Type to create one.'
     : matches.length > 0
-      ? 'Every matching tag is already on it.'
-      : 'Tags are at most 40 characters.'
+      ? 'Every matching label is already on it.'
+      : 'Labels are at most 40 characters.'
   const pick = (tag: string, on: boolean) => {
     onToggle(tag, on)
     setQuery('')
@@ -76,11 +76,11 @@ export function TagPicker({
     >
       <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Content align="start" collisionPadding={16} className="tw:w-72 tw:p-0">
-        <Command variant="default" loop shouldFilter={false}>
+        <Command loop shouldFilter={false}>
           <Command.Content>
             <Command.Input
-              aria-label="Find or create a tag"
-              placeholder="Find or create a tag"
+              aria-label="Find or create a label"
+              placeholder="Find or create a label"
               autoFocus
               value={query}
               onValueChange={setQuery}
@@ -129,7 +129,7 @@ export function TagPicker({
                   icon={<Plus aria-hidden size={16} />}
                   onSelect={() => pick(typed, true)}
                 >
-                  Create tag “{typed}”
+                  Create label “{typed}”
                 </Command.Item>
               )}
             </Command.List>

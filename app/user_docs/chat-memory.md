@@ -1,6 +1,6 @@
 ---
 title: What the chat remembers about you
-summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how you undo, edit or approve a note, and how to start a conversation without memory.
+summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how it looks up what you said in an earlier chat, how you undo, edit or approve a note, and how to start a conversation without memory.
 section: Help and privacy
 order: 15
 requires: chat_user_memory
@@ -8,7 +8,7 @@ requires: chat_user_memory
 
 {{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
 
-A note can also be about the people you work with, as they relate to you — who your manager is, or a client's standing requirement, never a one-off request for the task at hand — and it names them, so it still makes sense later. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
+A note can also be about the people you work with, as they relate to you — who your manager is, or a client's standing requirement, never a one-off request for the task at hand — and it names them, so it still makes sense later. A note saved without asking can also hold a lasting fact about you, such as where you live or moved from, your family plans or something you are learning, and an event in your life with the date it happened. It never holds anything about your health, beliefs, ethnic origin, sexual orientation or gender identity, politics, union membership, criminal record, romantic life, money or a plan to leave your job, nothing about the life of the person you are talking to or about, and no password or other secret. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
 
 ## Notes are saved automatically
 
@@ -59,7 +59,15 @@ Sometimes a new note replaces an older one, for instance when you change a prefe
 
 Saved notes are used from your next conversation. A conversation that is already running keeps the notes it started with, so a note you save or remove now does not change it right away.
 
-Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent.
+Your notes are used in your conversations with your default agent and with agents you own. Someone else's agent never receives them, because its owner can read the conversations on it.
+
+Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent. Scheduled runs and conversations started through an agent's key do not receive them either.
+
+When the assistant searches what it knows, your own notes come back marked **your note**, and the agent's own notes **agent note**; your organisation's knowledge is marked **organisation**. Only you find your notes.
+
+`agnes pull` also copies your notes to your workspace, as `.claude/rules/agnes_memory.md`, so Claude Code on your computer reads them too. In a git repository it first makes git ignore that file. If the file is already tracked, or a `.gitignore` rule would let git commit it, the pull leaves the notes out and says why, rather than risk committing them.
+
+A conversation has one memory budget, shared by your organisation's knowledge, your notes and the agent's own notes. When you have more notes than fit, the newest are used; the rest stay saved and still count.
 
 ## Notes {{ brand }} takes from your conversations
 
@@ -73,9 +81,19 @@ You see what was saved for you in three places:
 - **In your [Inbox](/inbox)**, one item says how many notes {{ brand }} remembered about you in the last week and how many notes are waiting for you, and opens your notes.
 - **On [Settings › Memory](/settings/memory)**, a note that was saved this way is marked **Saved automatically**. A note you saved yourself from **Waiting for you** carries no mark.
 
+## Looking up an earlier conversation
+
+Notes keep only a few standing facts. When you ask about something from an earlier chat ("what did I say the Q3 target was?", "which table did we use last time?") and your notes do not answer it, the chat can search your own earlier conversations for it. It searches by keyword, finds the few messages that match best, and tells you when they were said. Nothing new is saved for this: it reads the conversations {{ brand }} already keeps, for as long as they are kept. A conversation you archive is not searched until you restore it, and one you delete is gone for good.
+
+Only your own plain chats with {{ brand }} in the web app are searched, at most your most recent 5,000 messages. Never anyone else's conversations, and never shared conversations, Slack conversations, team channels, scheduled runs, conversations with an agent or conversations started through an API key. A conversation that became private because it read data as you is searched only from another of your private conversations, so its rows never reach a conversation someone else can read.
+
+The search runs only where you alone read the answer: in your own plain chats with {{ brand }} in the web app, and with your own token. It is not available in a shared conversation, a team channel, Slack, a scheduled run or a conversation with an agent, even one you own, because other people can read those or the agent is meant to see less than you do. An admin cannot search your conversations this way, not even while viewing {{ brand }} as you.
+
+A conversation started without memory is not searched and does not search; with **Don't remember** chosen, the chat does not search your earlier conversations at all. **Don't remember** pauses the search rather than hiding conversations: the conversations you had while it was chosen become searchable again once you pick one of the other two settings. To keep a conversation out of the search, start it without memory, archive it or delete it. From Claude Code or Codex, `agnes memory search-conversations "<words>"` runs the same search.
+
 ## Start a conversation without memory
 
-Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not save or suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
+Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes, does not search your earlier conversations, and does not save or suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
 
 ## See and manage your notes
 
@@ -87,9 +105,9 @@ The **Memory** page in Settings lists every note in one place. Open it from **Se
 
 To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
-The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you choose one of the other two again. You can still suggest a fact for everyone from the line under an answer; only **Save for me** is refused.
+The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes, does not search your earlier conversations and does not propose new ones, and your notes stay on the page until you choose one of the other two again. You can still suggest a fact for everyone from the line under an answer; only **Save for me** is refused.
 
-Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted.
+Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted. That holds while an admin views {{ brand }} as you, too: your notes, the Memory page and the notes above the chat box are not shown to them.
 
 ## From Claude Code or Codex
 

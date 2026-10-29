@@ -1,7 +1,9 @@
 import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
-import { servedAsSpa, shellSection } from '../routePattern'
+import { RailPortal } from '../chrome/RailPortal'
+import { FeatureOff } from '../patterns/FeatureOff'
+import { matchesTemplate, servedAsSpa, shellSection } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: ServerGate,
@@ -20,10 +22,32 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 // Anything the list does not mark `spa: true` goes to the server.
 function ServerGate() {
   const { bootstrap, embedded } = Route.useRouteContext()
+  const page = <GatedPage />
+  if (!bootstrap.nav || embedded) return page
+  return (
+    <>
+      <RailPortal nav={bootstrap.nav} />
+      {page}
+    </>
+  )
+}
+
+function GatedPage() {
+  const { bootstrap, embedded } = Route.useRouteContext()
   const { pathname } = useLocation()
   if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
   if (!embedded && shellSection(pathname) !== shellSection(bootstrap.route))
     return <SectionHandoff />
+  const off = bootstrap.feature_off
+  if (off && matchesTemplate(bootstrap.route, pathname))
+    return (
+      <FeatureOff
+        name={off.name}
+        what={off.what}
+        settingHref={off.setting_href}
+        askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
+      />
+    )
   return <Outlet />
 }
 

@@ -462,6 +462,9 @@ def test_finalize_refuses_a_job_terminated_outside_the_protocol(env):
         ("final", {"answer": "A"}, "done", "done"),
         ("error", {"error_kind": "budget", "error_message": "cap reached"}, "failed", "failed"),
         ("interrupted", {"answer": "partial"}, "failed", "unknown"),
+        ("interrupted", {"error_kind": "server_shutdown"}, "failed", "unknown"),
+        ("interrupted", {"error_kind": "runner_gone"}, "failed", "unknown"),
+        ("interrupted", {"error_kind": "dispatch_failed"}, "failed", "unknown"),
         (None, {}, "failed", "unknown"),
     ],
 )
@@ -483,6 +486,12 @@ def test_resolve_maps_the_recorded_outcome(env, kind, fields, status, outcome):
         assert env.runs.get("run_1")["status"] == "failed"
     if kind == "error":
         assert "cap reached" in job["error"]
+    if outcome == "unknown":
+        from src.repositories.agent_job_protocol_pg import SERVER_RESTART_ERROR, UNKNOWN_OUTCOME_ERROR
+
+        restarted = fields.get("error_kind") not in ("runner_gone", "dispatch_failed")
+        assert job["error"] == (SERVER_RESTART_ERROR if restarted else UNKNOWN_OUTCOME_ERROR)
+        assert env.runs.get("run_1")["error_code"] == "outcome_unknown"
 
 
 def test_resolve_require_expired_leaves_a_live_owner_alone(env):

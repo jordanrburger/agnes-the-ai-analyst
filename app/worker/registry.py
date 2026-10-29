@@ -32,6 +32,7 @@ LIGHT_LANE = "light"
 #: the other two lane-concurrency constants.
 EXTRACTION_LANE = "extraction"
 AGENT_LANE = "agent"
+INGEST_LANE = "ingest"
 
 _VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
 INTERACTIVE_LANE = "interactive"
@@ -143,6 +144,8 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
     "sharepoint-facts-extraction": 25,
     "sp-content-delta": 25,
     "sp-directory-delta": 5,
+    "private-session-batch-purge": 10,
+    "workflow-run": 25,
 }
 
 

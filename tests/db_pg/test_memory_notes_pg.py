@@ -143,15 +143,14 @@ def test_rows_carry_the_notebook_fields_and_provenance(repo):
 
 
 def test_sharing_moves_a_callers_note_between_the_agents_scopes(repo):
+    from src.corporate_memory.scope_moves import move
+
     add(repo, "m2", scope="agent:a1/user:u2", created_by="u2")
     curator = MemoryReader.notebook_of_agent("a1")
-    assert repo.set_shared("m2", True, reader=curator) is True
-    shared = repo.get("m2", reader=curator)
+    shared = move("m2", "share", reader=curator)
     assert shared["shared_at"] is not None and shared["scope"] == "agent:a1"
-    assert repo.set_shared("m2", True, reader=curator) is True
-    assert repo.get("m2", reader=curator)["shared_at"] == shared["shared_at"]
-    assert repo.set_shared("m2", False, reader=curator) is True
-    unshared = repo.get("m2", reader=curator)
+    assert move("m2", "share", reader=curator)["shared_at"] == shared["shared_at"]
+    unshared = move("m2", "unshare", reader=curator)
     assert unshared["shared_at"] is None and unshared["scope"] == "agent:a1/user:u2"
     assert unshared["written_by_user_id"] == "u2" and unshared["owner_user_id"] is None
     from src.repositories.memory_items_pg import MemoryItemsPgRepository
@@ -159,7 +158,44 @@ def test_sharing_moves_a_callers_note_between_the_agents_scopes(repo):
     former_readers = MemoryItemsPgRepository(repo._engine)
     for reader in (MemoryReader.agent_shared("a1"), MemoryReader.agent_run("a1", ["u3"])):
         assert former_readers.list_revisions("m2", reader=reader) == []
-    assert repo.set_shared("no-such-note", True, reader=curator) is False
+    assert move("no-such-note", "share", reader=curator) is None
+
+
+def test_a_note_leaves_its_scope_only_through_scope_moves(repo):
+    from src.corporate_memory.scope_moves import ScopeMovePermit, ScopeMoveRefused, move
+
+    add(repo, "own", status="active")
+    add(repo, "repo", status="active", scope="agent:a1/user:u1", source_kind="personal_repo")
+    add(repo, "private", status="active", scope="agent:a1/user:u2", created_by="u2", private_source=True)
+    curator = MemoryReader.notebook_of_agent("a1")
+    for note_id, reader, code in (
+        ("own", U1, "memory_not_shareable"),
+        ("repo", curator, "repository_derived_note"),
+        ("private", curator, "private_source_note"),
+    ):
+        before = repo.get(note_id, reader=reader)
+        with pytest.raises(ScopeMoveRefused) as refused:
+            move(note_id, "share", reader=reader)
+        assert refused.value.code == code
+        after = repo.get(note_id, reader=reader)
+        assert (after["scope"], after["current_revision"]) == (before["scope"], before["current_revision"])
+    with pytest.raises(TypeError):
+        ScopeMovePermit(note_id="repo", source="agent:a1/user:u1", target="agent:a1", issuer=object())
+    with pytest.raises(ValueError):
+        repo.rescope("repo", permit=object(), reader=curator)
+    assert repo.pin_private("repo", reader=curator) is True
+    assert repo.get("repo", reader=curator)["private_source_at"] is not None
+
+    from src.repositories.memory_signals_pg import MemorySignalsPgRepository
+
+    add(repo, "late", "Vendor X gets 8%.")
+    assert repo.pin_private("late", reader=U1) is True
+    with pytest.raises(ScopeMoveRefused) as late:
+        MemorySignalsPgRepository(repo._engine).suggest_note(
+            note_id="late", owner_user_id="u1", content=None, subject="vendor", statement="x", pii_findings=[]
+        )
+    assert late.value.code == "private_source_note"
+    assert repo.get("late", reader=U1)["status"] == "pending"
 
 
 def test_list_for_sessions_serves_only_its_own_export_reader(repo):
@@ -187,7 +223,7 @@ def test_a_reader_that_does_not_admit_the_note_reads_and_changes_nothing(repo):
     assert repo.get("m1", reader=stranger) is None and repo.list(reader=stranger) == []
     repo.archive("m1", reader=stranger)
     assert repo.update_content("m1", "changed", reader=stranger) is False
-    assert repo.set_shared("m1", True, reader=stranger) is False
+    assert repo.pin_private("m1", reader=stranger) is False
     assert repo.erase("m1", reader=stranger) is False
     assert repo.get("m1", reader=U1)["status"] == "active" and repo.get("m1", reader=U1)["content"] == "Litres."
     with pytest.raises(ValueError):

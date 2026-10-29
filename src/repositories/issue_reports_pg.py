@@ -27,6 +27,7 @@ from src.models.issue_reports import (
     OUTBOUND_AUTHOR_KINDS_SQL,
     WIRE_UPLOAD_MAX_BYTES,
 )
+from src.repositories.issue_triage_pg import NOT_HELD_FROM_TRACKER_SQL, write_initial_triage
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,10 @@ class IssueAlreadyResolved(Exception):
     resolver's signature must not be overwritten."""
 
 
+def takes_replies(*, closed: bool, external_key: str | None, follow_up: bool) -> bool:
+    return not closed or (follow_up and bool(external_key))
+
+
 class IssueRepliesClosed(Exception):
     pass
 
@@ -153,6 +158,16 @@ def _with_status(where: str, params: dict[str, Any], status: str | None) -> tupl
     if status == ISSUE_STATUS_ACTIVE:
         return f"{where} AND r.status <> 'resolved'", params
     return f"{where} AND r.status = :status", {**params, "status": status}
+
+
+def _without_surface(
+    where: str, params: dict[str, Any], surface: str | None, pages: str | None = None
+) -> tuple[str, dict[str, Any]]:
+    if pages is not None:
+        where = f"{where} AND NOT COALESCE({pages}, FALSE)"
+    if surface is None:
+        return where, params
+    return f"{where} AND r.source_surface <> :excluded_surface", {**params, "excluded_surface": surface}
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -277,14 +292,25 @@ class IssueReportsPgRepository:
     def list_for_user(self, user_id: str, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         return self._list("r.created_by = :uid", {"uid": user_id}, status=status, limit=limit)
 
-    def list_all(self, *, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
-        return self._list("TRUE", {}, status=status, limit=limit)
+    def list_all(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 100,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
+        return self._list(where, params, status=status, limit=limit)
 
     def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
         return self._count("r.created_by = :uid", {"uid": user_id}, status)
 
-    def count_all(self, *, status: str | None = None) -> int:
-        return self._count("TRUE", {}, status)
+    def count_all(
+        self, *, status: str | None = None, exclude_surface: str | None = None, exclude_pages: str | None = None
+    ) -> int:
+        where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
+        return self._count(where, params, status)
 
     def has_unmirrored(self, *, cutover_at: datetime | None = None) -> bool:
         """Whether any report is still waiting to reach an external tracker.
@@ -324,14 +350,17 @@ class IssueReportsPgRepository:
         on a page render, so a count would grow with the table for ever to
         answer a question that never needed the total.
         """
-        where = "external_key IS NULL AND external_error IS NULL AND status <> 'resolved'"
+        where = (
+            f"r.external_key IS NULL AND r.external_error IS NULL AND r.status <> 'resolved' "
+            f"AND {NOT_HELD_FROM_TRACKER_SQL}"
+        )
         params: dict[str, Any] = {}
         if cutover_at is not None:
-            where += " AND created_at >= :cutover"
+            where += " AND r.created_at >= :cutover"
             params["cutover"] = cutover_at
         with self._engine.connect() as conn:
             return bool(
-                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM issue_reports WHERE {where})"), params).scalar()
+                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM issue_reports r WHERE {where})"), params).scalar()
             )
 
     def any_external_category(self) -> bool:
@@ -465,7 +494,16 @@ class IssueReportsPgRepository:
         an ordinary queued one and files the ticket without the screenshot —
         permanently, because the attachment rides the file operation.
         """
+        from src.issue_triage import initial_triage
+
         issue_id = f"iss_{uuid4().hex[:16]}"
+        try:
+            triage = initial_triage(source_surface=source_surface, page_url=page_url)
+        except Exception:
+            logger.exception(
+                "issue triage could not be planned for %s; the send path holds it by date instead", issue_id
+            )
+            triage = None
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -491,6 +529,12 @@ class IssueReportsPgRepository:
                     "context": json.dumps(context) if context is not None else None,
                 },
             )
+            if triage is not None:
+                write_initial_triage(conn, issue_id, triage)
+        if triage is not None and triage.state == "waiting":
+            from src.repositories.jobs_pg import notify_job_waiters
+
+            notify_job_waiters(self._engine)
         return self.get(issue_id)  # type: ignore[return-value]
 
     def add_comment(
@@ -502,6 +546,7 @@ class IssueReportsPgRepository:
         author_kind: str,
         body: str,
         attachments_expected: int = 0,
+        replies_on_closed: bool = False,
     ) -> dict[str, Any]:
         """Add one comment to a thread.
 
@@ -518,7 +563,10 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             report = (
                 conn.execute(
-                    sa.text("SELECT created_by, external_replies_closed FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    sa.text(
+                        "SELECT created_by, external_replies_closed, external_key FROM issue_reports "
+                        "WHERE id = :id FOR UPDATE"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -526,7 +574,11 @@ class IssueReportsPgRepository:
             )
             if report is None:
                 raise KeyError(issue_id)
-            if report["external_replies_closed"]:
+            if not takes_replies(
+                closed=report["external_replies_closed"],
+                external_key=report["external_key"],
+                follow_up=replies_on_closed,
+            ):
                 raise IssueRepliesClosed(issue_id)
             owner = report["created_by"]
             conn.execute(
@@ -1136,6 +1188,7 @@ class IssueReportsPgRepository:
         size_bytes: int,
         stored_path: str,
         max_uploads: int,
+        replies_on_closed: bool = False,
     ) -> dict[str, Any] | None:
         """Record one uploaded file, or ``None`` when the comment is full.
 
@@ -1158,9 +1211,19 @@ class IssueReportsPgRepository:
         is a broken image on the reporter's thread with no way to repair it.
         """
         with self._engine.begin() as conn:
-            if conn.execute(
-                sa.text("SELECT external_replies_closed FROM issue_reports WHERE id = :id FOR SHARE"), {"id": issue_id}
-            ).scalar():
+            report = (
+                conn.execute(
+                    sa.text("SELECT external_replies_closed, external_key FROM issue_reports WHERE id = :id FOR SHARE"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if report and not takes_replies(
+                closed=report["external_replies_closed"],
+                external_key=report["external_key"],
+                follow_up=replies_on_closed,
+            ):
                 raise IssueRepliesClosed(issue_id)
             locked = conn.execute(
                 sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
@@ -1320,6 +1383,7 @@ class IssueReportsPgRepository:
                        AND c.external_error IS NULL
                        AND r.external_key IS NOT NULL
                        AND r.external_error IS NULL
+                       AND NOT r.external_replies_closed
                      ORDER BY u.next_attempt_at, u.created_at
                      LIMIT :limit
                     """
@@ -1943,10 +2007,11 @@ class IssueReportsPgRepository:
                         # Only the id: `deliver_report` takes one and
                         # re-reads the row itself, so selecting more would
                         # read every pending report twice per tick.
-                        """SELECT r.id FROM issue_reports r
+                        f"""SELECT r.id FROM issue_reports r
                              WHERE r.external_key IS NULL
                                 AND r.external_error IS NULL
                                 AND r.status <> 'resolved'
+                                AND {NOT_HELD_FROM_TRACKER_SQL}
                                 AND r.created_at >= :cutover
                                 AND r.next_attempt_at <= current_timestamp
                                 AND r.created_at <= current_timestamp - make_interval(secs => :min_age)
@@ -2088,6 +2153,7 @@ class IssueReportsPgRepository:
         "external_error",
         "external_category",
         "external_replies_closed",
+        "external_key_history",
     )
 
     def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:
@@ -2227,6 +2293,56 @@ class IssueReportsPgRepository:
         if row is None:
             return None
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
+
+    def rebind_external_key(self, issue_id: str, *, from_key: str, to_key: str) -> bool:
+        params = {"id": issue_id, "from_key": from_key, "to_key": to_key}
+        with self._engine.begin() as conn:
+            if from_key == to_key:
+                return bool(
+                    conn.execute(
+                        sa.text(
+                            "UPDATE issue_reports SET external_replies_closed = false, updated_at = current_timestamp "
+                            "WHERE id = :id AND external_key = :from_key AND external_replies_closed"
+                        ),
+                        params,
+                    ).rowcount
+                )
+            moved = conn.execute(
+                sa.text(
+                    """
+                    UPDATE issue_reports
+                       SET external_key = :to_key,
+                           external_key_history = array_append(external_key_history, CAST(:from_key AS text)),
+                           external_replies_closed = false,
+                           removed_attachment_ids = NULL,
+                           last_activity_at = current_timestamp,
+                           updated_at = current_timestamp
+                     WHERE id = :id AND external_key = :from_key
+                    """
+                ),
+                params,
+            ).rowcount
+            if not moved:
+                return False
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
+                    "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
+                ),
+                params,
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads u SET external_attachment_id = NULL, external_error = NULL, "
+                    "       attempts = 0, next_attempt_at = current_timestamp "
+                    "  FROM issue_comments c "
+                    " WHERE c.id = u.comment_id AND u.issue_id = :id "
+                    "   AND c.external_comment_id IS NULL AND c.external_error IS NULL "
+                    "   AND u.external_attachment_id IS NOT NULL AND u.removed_at IS NULL"
+                ),
+                params,
+            )
+        return True
 
     def mark_comment_external(self, comment_id: str, *, external_comment_id: str, issue_key: str | None = None) -> bool:
         """Record the id the tracker gave a comment Agnes sent.

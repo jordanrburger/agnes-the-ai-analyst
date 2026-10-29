@@ -25,25 +25,30 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import exc as sa_exc
 
 from app.api.artifacts_models import (
     DesignSystemDetail,
     DesignSystemExampleOut,
     DesignSystemExamplesResponse,
     DesignSystemOut,
+    DesignSystemResolved,
     DesignSystemsListResponse,
     DesignSystemVersionCreated,
 )
 from app.artifacts.access import human_id, require_artifacts_enabled, require_person
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
+from app.resource_types import ResourceType
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 from src.audit_helpers import log_safe
+from src.repositories import resource_grants_repo
 
 router = APIRouter(
     prefix="/api/design-systems", tags=["design-systems"], dependencies=[Depends(require_artifacts_enabled)]
@@ -128,23 +133,9 @@ def _bundle_preview(store: Any, bundle_key: str) -> tuple[dict[str, Any], tuple[
 
 
 def _app_font_links(hrefs: tuple[str, ...]) -> list[str]:
-    from urllib.parse import urlsplit
-
     from src.artifacts.designs import BUNDLED_FONTS_HREF
 
-    hosts = _limits().font_hosts
-    links: list[str] = []
-    for href in hrefs:
-        if href == BUNDLED_FONTS_HREF:
-            link = APP_FONTS_HREF
-        else:
-            parts = urlsplit(href)
-            if any(c.isspace() or ord(c) < 32 for c in href) or parts.scheme != "https" or parts.hostname not in hosts:
-                continue
-            link = href
-        if link not in links:
-            links.append(link)
-    return links
+    return [APP_FONTS_HREF] if BUNDLED_FONTS_HREF in hrefs else []
 
 
 def head_preview(meta: dict, repo: Any = None) -> dict[str, Any] | None:
@@ -234,9 +225,11 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     from src.repositories import users_repo
 
     cfg = artifacts_config()
-    emails = users_repo().get_by_ids(list({row["owner_user_id"] for row in rows}))
+    owners = users_repo().get_info_by_ids(list({row["owner_user_id"] for row in rows}))
     for row in rows:
-        row["owner_email"] = emails.get(row["owner_user_id"]) or row["owner_user_id"]
+        owner = owners.get(row["owner_user_id"]) or {}
+        row["owner_email"] = owner.get("email") or row["owner_user_id"]
+        row["owner_name"] = owner.get("name") or None
         row["guide_url"] = (
             f"{artifacts_origin(cfg['host'])}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
         )
@@ -247,16 +240,67 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     return rows
 
 
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
+def search_rows(rows: list[dict], q: str) -> list[dict]:
+    terms = _fold(q).split()
+    return [
+        row for row in rows if all(term in _fold(f"{row.get('name') or ''} {row.get('slug') or ''}") for term in terms)
+    ]
+
+
 @router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
 def list_design_systems(
-    owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+    owner: str | None = None,
+    q: str | None = None,
+    user: Any = Depends(get_current_user),
+    repo: Any = Depends(_repo),
 ) -> dict:
     from app.instance_config import artifacts_config
 
     owner_id = human_id(user) if owner == "me" else None
+    if _fold(q or "").split():
+        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")[:200]
+    else:
+        found = repo.list(owner_user_id=owner_id)
     return {
-        "data": _enrich_rows(repo.list(owner_user_id=owner_id), repo),
+        "data": _enrich_rows(found, repo),
         "reader_host_configured": bool(artifacts_config().get("host")),
+    }
+
+
+def _require_web_editor() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("artifact_web_editor"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
+@router.get(
+    "/resolve",
+    response_model=DesignSystemResolved,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_web_editor)],
+)
+def resolve_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+    from src.artifacts.errors import DesignSystemInvalid
+    from src.artifacts.page_design import load_page_design
+
+    try:
+        design = load_page_design(ref.strip(), repo, _store_or_503())
+    except DesignSystemInvalid as exc:
+        raise HTTPException(status_code=404, detail={"error": exc.code, "message": exc.message}) from exc
+    ds_id, _, number = design.ref.partition("@")
+    meta = repo.get(ds_id) or {}
+    return {
+        "ref": design.ref,
+        "name": design.name,
+        "version": int(number),
+        "head_version": meta.get("head_version"),
+        "page_fonts": design.fonts,
     }
 
 
@@ -273,8 +317,10 @@ def create_design_system(
         )
     try:
         ds = repo.create(slug=body.slug, name=body.name, description=body.description, owner_user_id=uid)
-    except Exception as exc:  # duplicate slug -> IntegrityError from the DB driver
-        raise HTTPException(status_code=409, detail={"error": "slug_taken", "message": str(exc)}) from exc
+    except sa_exc.IntegrityError:
+        raise HTTPException(
+            status_code=409, detail={"error": "slug_taken", "message": f"slug '{body.slug}' is already in use"}
+        ) from None
     log_safe(user_id=uid, action="design_system.create", resource=ds["id"], params={"slug": ds["slug"]})
     return ds
 
@@ -308,6 +354,9 @@ def delete_design_system(ref: str, user: Any = Depends(get_current_user), repo: 
     _require_owner(user, ds)
     keys = repo.delete(ds["id"])
     _enqueue_deletions(repo, keys)
+    grants = resource_grants_repo()
+    for resource_id in {ds["id"], ds["slug"]}:
+        grants.delete_by_resource(ResourceType.DESIGN_SYSTEM.value, resource_id)
     log_safe(user_id=human_id(user), action="design_system.delete", resource=ds["id"], params={"slug": ds["slug"]})
 
 
@@ -391,8 +440,10 @@ def fork_design_system(
             owner_user_id=uid,
             forked_from={"slug": source["slug"], "version": source["head_version"]},
         )
-    except Exception as exc:
-        raise HTTPException(status_code=409, detail={"error": "slug_taken", "message": str(exc)}) from exc
+    except sa_exc.IntegrityError:
+        raise HTTPException(
+            status_code=409, detail={"error": "slug_taken", "message": f"slug '{body.slug}' is already in use"}
+        ) from None
     import hashlib
 
     with repo.engine.begin() as conn:

@@ -917,7 +917,6 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     monkeypatch.setattr(workdir_mgr, "_export_marketplace", export)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "reader"})
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
-    monkeypatch.setattr(session_context, "_user_memory_agent", lambda *args: None)
     monkeypatch.setattr(session_context, "_memory_rule_members", lambda *args: {})
     monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_paths", lambda *args: {})
     ws = workdir_mgr.ensure_user_workdir("u@x")
@@ -1031,7 +1030,6 @@ def test_session_context_rules_cannot_modify_a_shared_workspace(tmp_path, monkey
     monkeypatch.setattr(
         session_context, "_data_overview_members", lambda *args: {".claude/rules/agnes_data.md": b"Visible tables"}
     )
-    monkeypatch.setattr(session_context, "_user_memory_agent", lambda *args: None)
     monkeypatch.setattr(
         session_context, "_memory_rule_members", lambda *args: {".claude/rules/km_company.md": b"Company policy"}
     )
@@ -1060,7 +1058,6 @@ def test_native_context_materializes_linked_prompts_before_scoped_docker_mount(t
     session = SimpleNamespace(user_email="reader@example.com", profile=None, is_co_session=False, agent_id=None)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "reader"})
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
-    monkeypatch.setattr(session_context, "_user_memory_agent", lambda *args: None)
     monkeypatch.setattr(
         session_context, "_memory_rule_members", lambda *args: {".claude/rules/km_scoped.md": b"Scoped note"}
     )
@@ -1091,7 +1088,6 @@ def test_native_prompt_materialization_rejects_unexpected_links(tmp_path, monkey
     session = SimpleNamespace(user_email="reader@example.com", profile=None, is_co_session=False, agent_id=None)
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: {"id": "reader"})
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
-    monkeypatch.setattr(session_context, "_user_memory_agent", lambda *args: None)
     monkeypatch.setattr(session_context, "_memory_rule_members", lambda *args: {})
     with pytest.raises(ValueError, match="prompt.*workspace"):
         session_context.materialize_session_context(session, session_dir, workspace=workspace)
@@ -1244,7 +1240,6 @@ def test_agent_marketplace_delivery_uses_live_selected_scope(workdir_mgr, tmp_pa
     monkeypatch.setattr(marketplace_filter, "get_store_dir", lambda: tmp_path / "store")
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: users.get_by_id("scope-owner"))
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
-    monkeypatch.setattr(session_context, "_user_memory_agent", lambda *args: None)
     monkeypatch.setattr(session_context, "_memory_rule_members", lambda *args: {})
     monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_paths", lambda *args: {})
     monkeypatch.setattr("src.initial_workspace.resolve_agent_prompt", lambda row: None)

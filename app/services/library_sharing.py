@@ -224,6 +224,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
     offered "everyone" twice — once as the scope and once as a group that
     grants the same thing.
     """
+    from app.auth.super_admin import is_super_admin_group
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo
 
@@ -239,7 +240,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
 
     for g in groups:
         gid = g.get("id") or g.get("group_id")
-        if not gid or g.get("name") == SYSTEM_EVERYONE_GROUP:
+        if not gid or g.get("name") == SYSTEM_EVERYONE_GROUP or is_super_admin_group(g):
             continue
         targets.append(ShareTarget(id=gid, name=g.get("name") or gid, is_everyone=False))
     return targets
@@ -494,8 +495,13 @@ def _latest_unseen_declines(resource_type: str, resource_ids: Collection[str]) -
         return {}
     try:
         from src.repositories import share_requests_repo
+        from src.request_memo import memoized
 
-        rows = share_requests_repo().list_latest_per_group(resource_type, sorted(set(resource_ids)))
+        ids = sorted(set(resource_ids))
+        rows = memoized(
+            ("share_requests_latest_per_group", resource_type, tuple(ids)),
+            lambda: share_requests_repo().list_latest_per_group(resource_type, ids),
+        )
     except Exception:
         return {}
     carrier = carrier_group_id()

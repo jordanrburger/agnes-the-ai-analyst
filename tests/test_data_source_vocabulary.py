@@ -40,8 +40,7 @@ def test_no_csv_connector_exists():
     """If someone ever adds one, this test should fail and the docs' claim
     that `csv` is merely an alias has to be revisited."""
     assert not (Path("connectors") / ALIAS).exists(), (
-        "a csv connector now exists — docs/DATA_SOURCES.md still calls `csv` "
-        "an alias for `local`; reconcile them"
+        "a csv connector now exists — docs/DATA_SOURCES.md still calls `csv` an alias for `local`; reconcile them"
     )
 
 
@@ -76,13 +75,9 @@ def test_config_example_matches_the_docs():
 
 
 def test_the_first_time_setup_guide_offers_the_canonical_value():
-    """Devin Review on #1263: `CLAUDE.md` still told an agent to ask for
-    `csv` — the value this PR's own docs explain has no connector behind it.
-    An agent following the setup guide would configure an instance with no
-    external source while the operator believed they had picked one."""
     from pathlib import Path
 
-    guide = (Path(__file__).resolve().parents[1] / "CLAUDE.md").read_text(encoding="utf-8")
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")
     line = next(ln for ln in guide.splitlines() if "Data source type" in ln)
     # The canonical value is what the agent should ASK for; the alias may be
     # mentioned, but only where the text says what it means.

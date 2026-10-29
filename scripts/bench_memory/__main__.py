@@ -15,7 +15,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--arms",
         default=None,
-        help="comma-separated subset of a0,a1,a2,b1,b1i,b1e2e (dev: a0,a1,a2,b1,b1i; otherwise all six)",
+        help=(
+            "comma-separated subset of a0,a1,a2,b1,b1i,b2,b1e2e,b2e2e (dev: a0,a1,a2,b1,b1i; otherwise all but b2 "
+            "and b2e2e); b2 and b2e2e run on LoCoMo only"
+        ),
     )
     parser.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     parser.add_argument(
@@ -37,6 +40,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--workers", type=int, default=8, help="parallel answerer and judge calls")
     parser.add_argument("--pool-size", type=int, default=2, help="bench users, i.e. notebooks ingested in parallel")
     parser.add_argument("--relay-timeout-s", type=float, default=900.0)
+    parser.add_argument(
+        "--b2-capture",
+        choices=("inprocess", "jobs"),
+        default="inprocess",
+        help=(
+            "inprocess (default): backdate each relayed B2 conversation to its session date, then run capture in "
+            "this process through the session-facets job's own functions, so relative dates resolve against the "
+            "session; jobs: leave the conversations at today's date and capture through POST /api/jobs"
+        ),
+    )
     parser.add_argument(
         "--rejudge",
         action="store_true",
@@ -71,7 +84,7 @@ def main() -> None:
     from scripts.bench_memory.refusal import ProviderRefused, missing_judge_dependencies
     from scripts.bench_memory.run import (
         ALL_ARMS,
-        E2E_ARM,
+        E2E_ARMS,
         Settings,
         answer,
         diagnose,
@@ -93,8 +106,9 @@ def main() -> None:
     unknown = set(arms) - set(ALL_ARMS)
     if unknown:
         raise SystemExit(f"unknown arms: {sorted(unknown)}")
-    if E2E_ARM in arms and "b1" not in arms:
-        raise SystemExit("b1e2e is asked during b1's ingest; include b1 as well")
+    for e2e_arm, base in E2E_ARMS.items():
+        if e2e_arm in arms and base not in arms:
+            raise SystemExit(f"{e2e_arm} is asked during {base}'s ingest; include {base} as well")
     token_file = args.instance_dir / "pat"
     settings = Settings(
         tier=args.tier,
@@ -110,6 +124,7 @@ def main() -> None:
         relay_timeout_s=args.relay_timeout_s,
         arms=arms,
         rejudge=args.rejudge,
+        b2_capture=args.b2_capture,
         tier_config=tier_config(args.tier),
     )
     items = load_items(settings)

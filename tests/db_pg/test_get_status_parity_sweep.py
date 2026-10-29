@@ -59,6 +59,10 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/knowledge-repositories": (
+        "knowledge_repositories_repo() is PG-only (0370_knowledge_repositories, A3 ratchet); see "
+        "src/repositories/knowledge_repositories_pg.py"
+    ),
     "GET /api/v1/me/push-devices": (
         "push_devices_repo() is PG-only (0362_push_notifications, A3 ratchet); see "
         "src/repositories/push_devices_pg.py"
@@ -113,6 +117,19 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "required `target` query parameter is validated, so DuckDB answers 501 where Postgres "
         "answers 422 for the sweep's parameter-less call"
     ),
+    "GET /api/admin/directory/sources": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
+    "GET /api/directory/person": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
+    ),
+    "GET /api/directory/unit": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, and 409 directory_disabled on Postgres while the `directory` switch is at its "
+        "default (off), both before the required `name` query parameter is validated; see app/api/directory.py"
+    ),
     "GET /api/admin/telemetry/web-journeys": (
         "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/web_journeys_pg.py. A DuckDB "
@@ -154,6 +171,22 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/session-analysis/facets": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
+    "GET /api/admin/session-analysis/taxonomy": (
+        "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
+    ),
+    "GET /api/admin/session-analysis/taxonomy/events": (
+        "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
+    ),
+    "GET /api/admin/session-analysis/taxonomy/findings": (
+        "session_topic_findings_repo() is PG-only (0397_session_topic_findings, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_topic_findings_pg.py"
+    ),
+    "GET /api/admin/session-analysis/taxonomy/health": (
+        "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
     ),
     "GET /api/admin/sessions/views": (
         "session_saved_views_repo() is PG-only (0144_session_saved_views, A3 ratchet) -- DuckDB "
@@ -316,6 +349,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    "GET /api/admin/ops-export/status": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "GET /api/admin/ops-export/token": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
     "GET /api/admin/product-events/status": (
         "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
@@ -425,10 +464,6 @@ _HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
         -1,
         "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
     ),
-    "GET /_legacy/chats": (
-        -1,
-        "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
-    ),
 }
 
 
@@ -439,6 +474,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # divergence the exemption above is supposed to prove) — force it on for
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)

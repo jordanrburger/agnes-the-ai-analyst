@@ -6,7 +6,7 @@ re-measured against `5cbc18487` on 2026-09-25.
 **Drawing:** [`configuration-surface-map.html`](configuration-surface-map.html).
 **What to do about it:** [single-source configuration proposal](../superpowers/specs/2026-09-21-single-source-config-design.md).
 **Until that lands:** every new value or secret follows the interim rule in
-[`CLAUDE.md` → "New configuration values and secrets"](../../CLAUDE.md#new-configuration-values-and-secrets--runtime-resolved-no-restart).
+[`docs/CONFIGURATION.md` → "Adding a configuration value or secret"](../CONFIGURATION.md#adding-a-configuration-value-or-secret).
 
 [`docs/CONFIGURATION.md`](../CONFIGURATION.md) is the per-knob operator
 reference. This document is the map around it: which configuration layers

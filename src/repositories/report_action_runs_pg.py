@@ -156,6 +156,9 @@ class ReportActionRunsPgRepository:
     def bind_session(self, run_id: str, session_id: str) -> dict[str, Any] | None:
         return self._update(run_id, ("running",), sets={"session_id": session_id}, only_if_null="session_id")
 
+    def bind_preview_session(self, run_id: str, session_id: str) -> dict[str, Any] | None:
+        return self._update(run_id, ("prepared",), sets={"session_id": session_id}, only_if_null="session_id")
+
     def finish(
         self,
         run_id: str,

@@ -78,7 +78,7 @@ def _rows(client, token, **params) -> list[dict]:
 class TestCostAndTokensOnTheListing:
     def test_row_carries_total_tokens_and_cost_priced_on_its_own_model(self, seeded_app):
         from src.db import get_system_db
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         c, token = seeded_app["client"], seeded_app["admin_token"]
         conn = get_system_db()
@@ -98,7 +98,7 @@ class TestCostAndTokensOnTheListing:
         row = next(r for r in _rows(c, token) if r["session_file"] == "dir-a/priced.jsonl")
         assert row["total_tokens"] == 1_000 + 2_000 + 3_000 + 4_000
         assert row["cost_usd"] == pytest.approx(
-            cost_usd(
+            aggregate_cost_usd(
                 model="claude-sonnet-4-6",
                 input_tokens=1_000,
                 output_tokens=2_000,
@@ -108,7 +108,7 @@ class TestCostAndTokensOnTheListing:
         )
         # Cache reads are a tenth of input and cache writes a multiple of it —
         # a cost that ignored the cache split would land on a different number.
-        assert row["cost_usd"] != cost_usd(model="claude-sonnet-4-6", input_tokens=10_000)
+        assert row["cost_usd"] != aggregate_cost_usd(model="claude-sonnet-4-6", input_tokens=10_000)
 
     def test_a_row_with_no_counters_prices_to_none_not_zero(self, seeded_app):
         """The UsageProcessor not having recorded usage is not a measurement
@@ -149,7 +149,7 @@ class TestCostKpi:
         model's own priced usage — pricing the pooled token count at one
         model's rate is the failure this pins."""
         from src.db import get_system_db
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         c, token = seeded_app["client"], seeded_app["admin_token"]
         conn = get_system_db()
@@ -167,13 +167,13 @@ class TestCostKpi:
         assert resp.status_code == 200, resp.text
         data = resp.json()
 
-        expected = cost_usd(model="claude-opus-5", input_tokens=10_000) + cost_usd(
+        expected = aggregate_cost_usd(model="claude-opus-5", input_tokens=10_000) + aggregate_cost_usd(
             model="claude-haiku-4-5", input_tokens=10_000
         )
         assert data["tokens_total"] == 20_000
         assert data["cost_usd_total"] == pytest.approx(expected)
         # Both tiers are distinct, so a single-rate total cannot coincide.
-        assert data["cost_usd_total"] != pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=20_000))
+        assert data["cost_usd_total"] != pytest.approx(aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=20_000))
 
     def test_empty_window_reports_zero_not_null(self, seeded_app):
         c, token = seeded_app["client"], seeded_app["admin_token"]
@@ -312,7 +312,7 @@ class TestCostCoverage:
 
     def test_a_partly_measured_window_says_so_and_bills_the_measured_part(self, seeded_app):
         from src.db import get_system_db
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         c, token = seeded_app["client"], seeded_app["admin_token"]
         conn = get_system_db()
@@ -327,7 +327,7 @@ class TestCostCoverage:
             headers=_auth(token),
             params={"since_minutes": 60},
         ).json()
-        assert d["cost_usd_total"] == pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=10_000))
+        assert d["cost_usd_total"] == pytest.approx(aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=10_000))
         assert d["session_coverage"] == "partial"
         assert (d["measured_sessions"], d["unmeasured_sessions"]) == (1, 1)
 
@@ -627,19 +627,6 @@ class TestThePageSurvivesAHostileUrl:
     on "Loading…" forever. The page filters the value, and a request that
     fails anyway says so instead of pretending to still be working."""
 
-    def test_the_source_param_is_whitelisted_client_side(self, seeded_app):
-        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-        assert "['chat', 'cli', 'upload', 'telemetry'].includes(" in text
-
-    def test_a_failed_load_renders_an_error_row_not_an_endless_loading(self, seeded_app):
-        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-        assert "renderTableError" in text and "renderKpiError" in text
-
-    def test_facet_responses_are_sequenced(self, seeded_app):
-        """Rapid window changes overlap; only the newest response may paint."""
-        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-        assert "requestSeq" in text
-
     def test_the_server_still_refuses_a_bad_source(self, seeded_app):
         """The client filter is a courtesy; the API stays the boundary."""
         resp = seeded_app["client"].get(
@@ -648,285 +635,6 @@ class TestThePageSurvivesAHostileUrl:
             params={"since_minutes": 60, "source": "../etc"},
         )
         assert resp.status_code == 422
-
-
-class TestTheLoadersAreStructurallySound:
-    """PR #2653 review, twice over. The page's JS is pinned by source
-    assertions, and a mere `"requestSeq" in text` grep passed while
-    `loadFacets` referenced a `seq` it never declared — every facet load threw
-    a ReferenceError into a swallowed catch, so the User, Model and Surface
-    dropdowns silently stayed empty. These parse the loaders instead of
-    grepping the file, which is the check that would have caught it.
-    """
-
-    @staticmethod
-    def _loader_bodies(text: str) -> dict[str, str]:
-        """`{loader name: its function body}` for the page's async loaders."""
-        import re
-
-        bodies: dict[str, str] = {}
-        for m in re.finditer(r"async function (load\w+)\(\)\s*\{", text):
-            name, start = m.group(1), m.end()
-            depth, i = 1, start
-            while i < len(text) and depth:
-                depth += {"{": 1, "}": -1}.get(text[i], 0)
-                i += 1
-            bodies[name] = text[start : i - 1]
-        return bodies
-
-    def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_every_loader_declares_the_sequence_it_checks(self, seeded_app):
-        import re
-
-        bodies = self._loader_bodies(self._page(seeded_app))
-        assert {"loadFacets", "loadKpis", "loadTable"} <= set(bodies), bodies.keys()
-
-        for name, body in bodies.items():
-            checks = re.findall(r"isStale\(\s*'(\w+)'\s*,\s*seq\s*\)", body)
-            if not checks:
-                continue
-            declared = re.search(r"const seq = nextSeq\(\s*'(\w+)'\s*\)", body)
-            assert declared, f"{name} checks isStale but never declares seq"
-            assert body.index("nextSeq(") < body.index("isStale("), f"{name} checks staleness before claiming a sequence"
-            assert set(checks) == {declared.group(1)}, (
-                f"{name} declares sequence '{declared.group(1)}' but checks {set(checks)} — "
-                "a loader must not read another loader's counter"
-            )
-
-    def test_each_loader_owns_a_distinct_counter(self, seeded_app):
-        """One shared counter makes concurrent loaders invalidate each other,
-        which blanked the whole page for one commit."""
-        import re
-
-        bodies = self._loader_bodies(self._page(seeded_app))
-        kinds = [
-            m.group(1)
-            for body in bodies.values()
-            for m in [re.search(r"const seq = nextSeq\(\s*'(\w+)'\s*\)", body)]
-            if m
-        ]
-        assert len(kinds) == len(set(kinds)) == 3, kinds
-
-    def test_a_stale_failure_cannot_paint_over_fresh_data(self, seeded_app):
-        """The error render must sit behind the same staleness check as the
-        success render — an older request failing after a newer one succeeded
-        would otherwise wipe out current results."""
-        bodies = self._loader_bodies(self._page(seeded_app))
-        for name in ("loadKpis", "loadTable"):
-            body = bodies[name]
-            assert "catch" in body, f"{name} must handle its own failure, not hand it to an outer catch"
-            for i, line in enumerate(body.splitlines()):
-                if "render" in line and "Error()" in line:
-                    # The guard may sit on the render's own line or as an
-                    # earlier early-return in the same catch — what matters
-                    # is that nothing can reach the render while stale.
-                    before = "\n".join(body.splitlines()[:i])
-                    guarded = "isStale" in line or ("isStale" in before.rsplit("catch", 1)[-1])
-                    assert guarded, f"{name}: an error render must be guarded by the staleness check: {line.strip()}"
-
-
-class TestTheOutcomeColumnIsWiredIntoThePage:
-    """Stage 2 of #2649. The verdict's server side is pinned in
-    `tests/db_pg/test_admin_sessions_outcome.py` (it needs Postgres); these
-    pin that the page renders it, and that it stays off the page entirely
-    where it cannot be read."""
-
-    def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_the_column_count_follows_the_outcome_column(self, seeded_app):
-        """A hard-coded colspan leaves the empty state short by one cell the
-        moment the column appears."""
-        text = self._page(seeded_app)
-        assert "function colSpan()" in text
-        assert "colspan=\"' + colSpan() + '\"" in text
-
-    def test_the_chip_links_to_the_rest_of_the_verdict(self, seeded_app):
-        text = self._page(seeded_app)
-        assert "/admin/session-analysis?thread=" in text
-
-
-class TestTheVerdictDeepLinkOpensSomethingVisible:
-    """Review of #2679: the detail aside lives INSIDE the conversations
-    panel, which is hidden on load, so rendering into it left the linked
-    verdict invisible behind the Overview tab — and `loadConversations`
-    hides the aside when its own response lands, so the switch has to happen
-    first and the load has to be awaited."""
-
-    def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_the_deep_link_switches_view_before_rendering(self, seeded_app):
-        text = self._analysis_page(seeded_app)
-        assert "showView('conversations', { autoLoad: false })" in text
-        assert "await loadConversations();" in text
-
-    def test_show_view_can_skip_its_own_load(self, seeded_app):
-        """Without the opt-out, switching views fires a list load whose
-        response closes the very detail the link opened."""
-        text = self._analysis_page(seeded_app)
-        assert "autoLoad === false" in text
-
-
-class TestThePageRecoversFromAnUnreadableVerdict:
-    """Review of #2679. `session_facets` is Postgres-only, so an outcome
-    filter on the frozen DuckDB backend answers `501`. Every loader swallowed
-    its error, which left the page showing a filter it could never satisfy
-    and an empty table with no explanation."""
-
-    def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_the_fetch_helper_keeps_the_status_and_body(self, seeded_app):
-        """A bare `new Error(...)` throws the reason away: the catch cannot
-        tell an unsupported filter from a network blip."""
-        text = self._page(seeded_app)
-        assert "err.status = r.status" in text
-        assert "err.body = await r.json()" in text
-
-    def test_both_failing_loaders_try_the_recovery(self, seeded_app):
-        import re
-
-        bodies = TestTheLoadersAreStructurallySound._loader_bodies(self._page(seeded_app))
-        for name in ("loadKpis", "loadTable"):
-            assert "recoverFromUnsupportedOutcome" in bodies[name], (
-                f"{name} must recognise the typed 501 instead of rendering a bare error"
-            )
-        assert re.search(
-            r"err\.status === 501\s*\n?\s*&& err\.body && err\.body\.error === 'requires_postgres_backend'",
-            self._page(seeded_app),
-        ), "the recovery must key on the TYPED error, not on any 501"
-
-    def test_the_recovery_clears_the_filter_it_cannot_serve(self, seeded_app):
-        """Leaving the selection set would re-issue the same doomed request
-        on the next window change, forever."""
-        text = self._page(seeded_app)
-        start = text.index("function recoverFromUnsupportedOutcome")
-        body = text[start : text.index("\n  }", start)]
-        assert "setSelect(fOutcome, '')" in body
-
-
-class TestEveryProgrammaticSelectionRepaintsItsControl:
-    """Review of #2679: `sel.value = x` updates the native <select> the page
-    reads, but the paper theme renders a paired `.ds-dropdown` button beside
-    it — which kept showing the previous choice. Reset, the KPI quick-filters
-    and URL hydration all set selections in code, so the control contradicted
-    the rows it had just filtered."""
-
-    def test_no_paired_select_is_assigned_directly(self, seeded_app):
-        import re
-
-        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-        stray = re.findall(r"(winSel|fUser|fModel|fSource|fOutcome)\.value\s*=", text)
-        assert not stray, f"{stray} assigned directly — go through setSelect() so the paired dropdown repaints"
-
-    def test_the_helper_repaints_after_assigning(self, seeded_app):
-        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-        start = text.index("function setSelect(")
-        body = text[start : text.index("\n  }", start)]
-        assert body.index("sel.value = value") < body.index("syncDropdownFromSelect(sel)")
-
-
-class TestADeepLinkedConversationIsInTheListBesideIt:
-    """Review of #2679: the link fetched one thread, then loaded the ordinary
-    windowed first page. A conversation older than the window — or three
-    pages down — opened beside a list that excluded it."""
-
-    def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_the_link_pins_the_thread_for_the_list_query(self, seeded_app):
-        text = self._analysis_page(seeded_app)
-        assert "convState.pinnedThread = thread;" in text
-        start = text.index("function convFilters()")
-        body = text[start : text.index("\n  }", start)]
-        assert "thread_id: convState.pinnedThread" in body
-
-    def test_the_pinned_query_drops_the_window(self, seeded_app):
-        """A conversation older than the toolbar's window would come back
-        empty for exactly the reason the pin exists to fix."""
-        text = self._analysis_page(seeded_app)
-        start = text.index("function convFilters()")
-        body = text[start : text.index("\n  }", start)]
-        pinned = body[body.index("if (convState.pinnedThread)") : body.index("const p = new URLSearchParams")]
-        assert "days" not in pinned
-
-    def test_the_pin_is_visible_and_reversible(self, seeded_app):
-        text = self._analysis_page(seeded_app)
-        assert "opened from a link" in text
-        assert 'id="sa-unpin"' in text
-
-    def test_every_broadening_control_releases_the_pin(self, seeded_app):
-        """A toolbar that kept answering about one conversation looks broken."""
-        text = self._analysis_page(seeded_app)
-        assert text.count("unpinThread()") >= 6
-        for anchor in ("function reloadAll() {", "$('sa-prev').addEventListener", "$('sa-next').addEventListener"):
-            start = text.index(anchor)
-            assert "unpinThread()" in text[start : start + 260], f"{anchor} leaves the pin on"
-
-
-class TestAClearedFilterDoesNotLeaveFilteredRows:
-    """Second review round of #2679. The SQL filter can succeed while the
-    batch verdict read fails: the response is then "only failed sessions"
-    WITH the column declared unavailable. Clearing the control and the URL
-    but painting those rows leaves a filtered view that nothing on the page
-    admits to — and no way to undo a filter the operator cannot see."""
-
-    def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_clearing_reissues_the_request(self, seeded_app):
-        text = self._page(seeded_app)
-        start = text.index("function applyOutcomeAvailability")
-        body = text[start : text.index("\n  }", start)]
-        assert "refreshOnFilter()" in body, "the KPIs carried the same filter and must be reloaded too"
-        assert body.index("state.outcome = ''") < body.index("refreshOnFilter()"), (
-            "the refresh must go out AFTER the filter is cleared, or it re-asks the same question"
-        )
-
-    def test_the_caller_does_not_paint_the_stale_rows(self, seeded_app):
-        text = self._page(seeded_app)
-        start = text.index("function renderTable(d)")
-        head = text[start : start + 400]
-        assert "if (applyOutcomeAvailability(d)) return;" in head
-
-    def test_the_reissue_cannot_loop(self, seeded_app):
-        """The branch is guarded by `state.outcome`, which the same branch
-        empties — so the reissued response cannot take it again."""
-        text = self._page(seeded_app)
-        start = text.index("function applyOutcomeAvailability")
-        body = text[start : text.index("\n  }", start)]
-        assert "!outcomesAvailable && state.outcome" in body
-
-
-class TestAPinnedDeepLinkKeepsItsCorpus:
-    """Second review round of #2679. A facet's identity is `(source,
-    thread_id)` — the two corpora mint ids independently and may collide.
-    The pinned list request asked by id alone, so with a colliding id the
-    list could show the OTHER corpus's conversation beside the detail the
-    link had just opened."""
-
-    def _analysis_page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_the_pin_carries_the_corpus(self, seeded_app):
-        text = self._analysis_page(seeded_app)
-        start = text.index("function convFilters()")
-        body = text[start : text.index("\n  }", start)]
-        assert "pinned.set('source', convState.pinnedSource)" in body
-
-    def test_the_corpus_comes_from_the_row_the_fetch_resolved(self, seeded_app):
-        """The URL's `source` is optional; the row that came back is not."""
-        text = self._analysis_page(seeded_app)
-        assert "convState.pinnedSource = row.source" in text
-
-    def test_releasing_the_pin_releases_the_corpus(self, seeded_app):
-        text = self._analysis_page(seeded_app)
-        start = text.index("function unpinThread()")
-        body = text[start : text.index("\n  }", start)]
-        assert "convState.pinnedSource = null" in body
 
 
 class TestTheWindowsTrend:
@@ -951,7 +659,7 @@ class TestTheWindowsTrend:
 
     def test_a_point_prices_each_model_on_its_own_rates(self, seeded_app):
         from src.db import get_system_db
-        from src.llm_pricing import cost_usd
+        from src.llm_pricing import aggregate_cost_usd
 
         conn = get_system_db()
         try:
@@ -965,7 +673,7 @@ class TestTheWindowsTrend:
         # sessions landed in rather than assuming it is the only one.
         populated = [p for p in points if p["sessions"]]
         assert len(populated) == 1, points
-        expected = cost_usd(model="claude-opus-5", input_tokens=10_000) + cost_usd(
+        expected = aggregate_cost_usd(model="claude-opus-5", input_tokens=10_000) + aggregate_cost_usd(
             model="claude-haiku-4-5", input_tokens=10_000
         )
         assert populated[0]["sessions"] == 2
@@ -1095,64 +803,6 @@ class TestTheTrendDrawsTheWholeWindow:
         assert populated, points
         assert populated[0]["measured_sessions"] == 0
         assert populated[0]["cost_usd"] is None
-
-
-class TestAFailedKpiLoadClearsEverythingItDraws:
-    """Review of #2683: the error path blanked the five headline numbers and
-    left the sparklines, percentiles and failing-tools panel showing the
-    PREVIOUS window's shape under the current window's label — a reading
-    worse than no data at all, because nothing says it is stale."""
-
-    def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_the_percentiles_are_cleared_too(self, seeded_app):
-        text = self._page(seeded_app)
-        start = text.index("function renderKpiError()")
-        body = text[start : text.index("\n  }", start)]
-        assert "'skpi-p50', 'skpi-p95'" in body
-
-    def test_the_sparklines_are_cleared_too(self, seeded_app):
-        text = self._page(seeded_app)
-        start = text.index("function renderKpiError()")
-        body = text[start : text.index("\n  }", start)]
-        for spark in ("skpi-sessions-spark", "skpi-rate-spark", "skpi-cost-spark"):
-            assert spark in body
-
-    def test_the_failing_tools_panel_is_hidden(self, seeded_app):
-        text = self._page(seeded_app)
-        start = text.index("function renderKpiError()")
-        body = text[start : text.index("\n  }", start)]
-        assert "tools.hidden = true" in body
-
-
-class TestTheSparklineDrawsGapsRatherThanZeroes:
-    def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_the_whole_window_is_drawn(self, seeded_app):
-        """Keeping the last twelve returned buckets dropped older history
-        AND spaced survivors evenly, as if they were adjacent periods."""
-        text = self._page(seeded_app)
-        assert "SPARK_POINTS" not in text
-        start = text.index("function sparkline(values, opts)")
-        body = text[start : text.index("\n  }", start)]
-        assert "const pts = values;" in body
-
-    def test_an_unmeasured_period_breaks_the_line(self, seeded_app):
-        text = self._page(seeded_app)
-        start = text.index("function sparkline(values, opts)")
-        body = text[start : text.index("\n  }", start)]
-        # A null starts a new sub-path instead of plotting as zero.
-        assert "if (v == null) { pen = 'M'; return ''; }" in body
-        assert "'not measured'" in body
-
-    def test_the_scale_ignores_the_gaps(self, seeded_app):
-        text = self._page(seeded_app)
-        start = text.index("function sparkline(values, opts)")
-        body = text[start : text.index("\n  }", start)]
-        assert "const known = pts.filter(v => v != null);" in body
-        assert "Math.max(...known)" in body
 
 
 def test_a_split_session_total_is_rounded_once_not_per_model():

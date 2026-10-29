@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 import pytest
@@ -417,7 +418,8 @@ def test_ingest_pptx_with_embedded_picture_discloses_it_in_the_chunk_and_the_det
     ``processing_detail`` must carry the count so an admin/agent can act on
     it without re-scanning every chunk.
     """
-    pytest.importorskip("markitdown", reason="extraction extra not installed")
+    if importlib.util.find_spec("markitdown") is None:
+        pytest.skip("extraction extra not installed")
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo, corpus_files_repo
 

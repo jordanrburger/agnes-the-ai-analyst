@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { AppLink, Note, PanelStepsIndicator } from '../../patterns'
-import type { AdminTablesClient } from '../admin-tables/api'
+import type { RegisterClient } from '../admin-tables/registerApi'
 import { RegisterPanel, type RegisterForm } from '../admin-tables/RegisterPanel'
 import { errorText, registerPicked } from '../admin-tables/register'
 import { ConfirmationRequired, type FirstTimeSetupApi, type SourceSettings } from './api'
@@ -23,7 +23,7 @@ const SYNC = 3
 interface Props {
   brand: string
   client: FirstTimeSetupApi
-  tablesClient: (token: string) => AdminTablesClient
+  tablesClient: (token: string) => RegisterClient
 }
 
 /**
@@ -187,7 +187,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
       </StepForm>
     )
   } else if (step === TABLES) {
-    const canBrowse = source.dataSource === 'keboola' && verified && tables !== null
+    const canBrowse = verified && tables !== null
     body = (
       <StepForm
         title="Discover Tables"
@@ -223,6 +223,7 @@ export function FirstTimeSetupWizard({ brand, client, tablesClient }: Props) {
         {tables && canBrowse ? (
           <RegisterPanel
             open={browsing}
+            source={source.dataSource}
             onOpenChange={setBrowsing}
             client={tables}
             busy={registerBusy}

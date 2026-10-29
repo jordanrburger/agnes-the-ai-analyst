@@ -93,7 +93,6 @@ class FakeDocker:
     # networks API (idempotent ensure)
     def create(self, name, **kw):
         self.networks_created.add(name)
-        return None
 
 
 @pytest.fixture
@@ -109,7 +108,7 @@ def client(monkeypatch, tmp_path):
 
 SPEC = lambda tmp: {
     "name": "agnes-dataapp-s",
-    "image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2",
+    "image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5",
     "labels": {"agnes.data-app": "app_1"},
     "network": "agnes-apps",
     "config_dir": str(tmp / "apps" / "s"),
@@ -137,7 +136,9 @@ def test_auth_required(client):
 def test_up_writes_config_and_runs(client):
     c, fake, tmp = client
     r = c.post(
-        "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
     )
     assert r.status_code == 200
     assert (tmp / "apps" / "s" / "config.json").exists()
@@ -158,7 +159,9 @@ def test_up_uses_a_bounded_restart_policy(client):
     CPU, and never settling into a state reap-idle can reconcile to `error`."""
     c, fake, tmp = client
     r = c.post(
-        "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
     )
     assert r.status_code == 200
     _, kw = fake.run_calls[-1]
@@ -176,7 +179,9 @@ class TestContainerHardening:
     def test_up_applies_cap_drop_and_no_new_privileges(self, client):
         c, fake, tmp = client
         c.post(
-            "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
         )
         _, kw = fake.run_calls[-1]
         assert kw["cap_drop"] == ["ALL"]
@@ -185,7 +190,9 @@ class TestContainerHardening:
     def test_up_applies_pids_limit(self, client):
         c, fake, tmp = client
         c.post(
-            "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
         )
         _, kw = fake.run_calls[-1]
         assert kw["pids_limit"] == 512
@@ -196,7 +203,9 @@ class TestContainerHardening:
         spec must not mount a read-only rootfs and must add no tmpfs."""
         c, fake, tmp = client
         c.post(
-            "/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}}
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": SPEC(tmp), "config_json": {"dataApp": {}}},
         )
         _, kw = fake.run_calls[-1]
         assert kw["read_only"] is False
@@ -207,7 +216,11 @@ class TestContainerHardening:
         spec's `read_only` + `tmpfs` reach docker-py unchanged."""
         c, fake, tmp = client
         spec = SPEC(tmp) | {"read_only": True, "tmpfs": {"/tmp": "", "/app": ""}}
-        c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": spec, "config_json": {"dataApp": {}}})
+        c.post(
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": spec, "config_json": {"dataApp": {}}},
+        )
         _, kw = fake.run_calls[-1]
         assert kw["read_only"] is True
         assert kw["tmpfs"] == {"/tmp": "", "/app": ""}
@@ -222,7 +235,11 @@ class TestContainerHardening:
             for k, v in SPEC(tmp).items()
             if k not in ("cap_drop", "security_opt", "pids_limit", "read_only", "tmpfs")
         }
-        r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": spec, "config_json": {"dataApp": {}}})
+        r = c.post(
+            "/apps/s/up",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            json={"spec": spec, "config_json": {"dataApp": {}}},
+        )
         assert r.status_code == 200
         _, kw = fake.run_calls[-1]
         assert kw["cap_drop"] == ["ALL"]
@@ -234,24 +251,44 @@ class TestContainerHardening:
 def test_up_rejects_foreign_image(client):
     c, _, tmp = client
     spec = SPEC(tmp) | {"image": "evil/image:1"}
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": spec, "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": spec, "config_json": {}},
+    )
     assert r.status_code == 400
     assert r.json()["detail"] == "image_not_allowed"
 
 
 def test_stop_and_status(client):
     c, fake, tmp = client
-    c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
-    r = c.post("/apps/s/stop", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"mode": "recreate"})
+    c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
+    r = c.post(
+        "/apps/s/stop",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"mode": "recreate"},
+    )
     assert r.status_code == 200
     assert fake.by_name["agnes-dataapp-s"].removed
 
 
 def test_up_twice_removes_old_container_and_reruns(client):
     c, fake, tmp = client
-    c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     first = fake.by_name["agnes-dataapp-s"]
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 200
     assert first.removed
     named_runs = [kw for _, kw in fake.run_calls if kw.get("name")]
@@ -325,7 +362,11 @@ def test_up_maps_image_not_found(client):
     import docker.errors
 
     fake.raise_on_run = docker.errors.ImageNotFound("no such image")
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 400
     assert r.json()["detail"] == "image_not_found"
 
@@ -335,7 +376,11 @@ def test_up_maps_docker_api_error(client):
     import docker.errors
 
     fake.raise_on_run = docker.errors.APIError("daemon unavailable")
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 502
     assert r.json()["detail"].startswith("docker_error:")
 
@@ -362,11 +407,16 @@ def test_up_resolves_config_mount_via_dind(client, monkeypatch):
     import socket
 
     monkeypatch.setattr(socket, "gethostname", lambda: "runner123")
+    monkeypatch.delenv("HOSTNAME", raising=False)
     fake.by_name["runner123"] = FakeContainer(
         "runner123",
         attrs={"Mounts": [{"Destination": str(tmp), "Source": "/var/lib/docker/volumes/proj_data/_data"}]},
     )
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 200
     _, kw = fake.run_calls[-1]
     bind_sources = list(kw["volumes"].keys())
@@ -382,7 +432,11 @@ def test_up_keeps_container_path_when_not_containerized(client, monkeypatch):
     import socket
 
     monkeypatch.setattr(socket, "gethostname", lambda: "not-a-container")
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
     assert r.status_code == 200
     _, kw = fake.run_calls[-1]
     assert str(tmp / "apps" / "s") in kw["volumes"]
@@ -396,7 +450,11 @@ def test_up_creates_the_apps_network_despite_a_substring_named_leftover(client):
     c, fake, tmp = client
     fake.networks_created.add("agnes-apps-internal")
 
-    r = c.post("/apps/s/up", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}, json={"spec": SPEC(tmp), "config_json": {}})
+    r = c.post(
+        "/apps/s/up",
+        headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+        json={"spec": SPEC(tmp), "config_json": {}},
+    )
 
     assert r.status_code == 200
     assert "agnes-apps" in fake.networks_created
@@ -414,7 +472,7 @@ def test_docker_client_gets_a_pull_sized_timeout(monkeypatch):
     """
     import docker
 
-    import services.apps_runner.api as api
+    from services.apps_runner import api
 
     seen = {}
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import stat
 import tarfile
 from pathlib import Path, PurePosixPath
@@ -125,6 +126,7 @@ def save_workspace(
     directories: dict[str, int] | None = None,
     history_cursor: str | None = None,
     history_count: int | None = None,
+    replace_existing: bool = True,
 ) -> None:
     root = _root(chat_id)
     generation = f"workspace-{uuid4().hex}"
@@ -162,7 +164,16 @@ def save_workspace(
         json.dump(manifest, stream, sort_keys=True)
         stream.flush()
         os.fsync(stream.fileno())
-    temporary.replace(root / "workspace.json")
+    if replace_existing:
+        temporary.replace(root / "workspace.json")
+    else:
+        try:
+            os.link(temporary, root / "workspace.json")
+        except FileExistsError as exc:
+            shutil.rmtree(staging)
+            raise WorkspaceTransferError("Workspace is already prepared; background imports never replace it") from exc
+        finally:
+            temporary.unlink(missing_ok=True)
     _sync_directory(root)
 
 
@@ -310,7 +321,31 @@ def restore_workspace(chat_id: str, destination: Path, *, revision: str) -> None
         os.close(destination_fd)
 
 
-def import_workspace_archive(session, repo, archive: Path) -> int:
+def background_import_refusal(session) -> str | None:
+    from app.chat.runtime_handoff import is_engine_born, runtime_of_ref, runtime_state
+
+    runtime = runtime_state(session.id).get("runtime")
+    reference_runtime = runtime_of_ref(getattr(session, "sandbox_id", None))
+    if runtime == "docker" or reference_runtime == "docker":
+        return "Conversation already entered the native runtime; background import refused"
+    if runtime != "kai-agent" and reference_runtime != "kai-agent" and not is_engine_born(session.id):
+        return "Background import requires an existing Kai conversation"
+    return None
+
+
+def _require_background_candidate(session) -> None:
+    if reason := background_import_refusal(session):
+        raise WorkspaceTransferError(reason)
+    if prepared(session.id):
+        raise WorkspaceTransferError("Workspace is already prepared; background imports never replace it")
+
+
+def import_workspace_archive(session, repo, archive: Path, *, background: bool = False) -> int:
+    from app.chat.runtime_handoff import engine_chat_key
+
+    if background:
+        _require_background_candidate(session)
+    source_engine_key = engine_chat_key(session.id)
     before, history_cursor, history_count = _capture_history(repo, session)
     original = _root(session.id) / f"source-{uuid4().hex}.tar"
     with archive.open("rb") as source, original.open("xb") as target:
@@ -367,6 +402,10 @@ def import_workspace_archive(session, repo, archive: Path) -> int:
         raise WorkspaceTransferError("Workspace archive could not be read") from exc
     if before != revision(repo, session):
         raise WorkspaceTransferError("Conversation changed during import; quiesce the source and retry")
+    if background:
+        _require_background_candidate(session)
+        if engine_chat_key(session.id) != source_engine_key:
+            raise WorkspaceTransferError("Conversation changed runtime during import")
     save_workspace(
         session.id,
         files,
@@ -375,8 +414,10 @@ def import_workspace_archive(session, repo, archive: Path) -> int:
         directories=directory_modes,
         history_cursor=history_cursor,
         history_count=history_count,
+        replace_existing=not background,
     )
-    restore_workspace(session.id, workspace_dir(session), revision=before)
+    if not background:
+        restore_workspace(session.id, workspace_dir(session), revision=before)
     return len(files)
 
 

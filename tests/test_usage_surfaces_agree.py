@@ -28,6 +28,8 @@ per-turn-tokens-design.md`` §4 + §6.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
 from connectors.internal.registry import (
@@ -36,7 +38,7 @@ from connectors.internal.registry import (
     ensure_internal_tables_registered,
 )
 from src.db import get_system_db
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 from src.repositories import data_packages_repo
 
 ANALYST_ID = "analyst1"
@@ -56,7 +58,7 @@ _SESSIONS = [
 #: sessions and nothing of the viewer's.
 EXPECTED = {"input": 107, "output": 211, "cache_read": 313, "cache_creation": 57}
 EXPECTED_TOTAL = sum(EXPECTED.values())
-EXPECTED_COST = cost_usd(
+EXPECTED_COST = aggregate_cost_usd(
     model=MODEL,
     input_tokens=EXPECTED["input"],
     output_tokens=EXPECTED["output"],
@@ -191,12 +193,6 @@ def _adoption_top_users(agree, window: str = "30d") -> list[dict]:
     return resp.json()["rows"]
 
 
-def _admin_page(agree, path: str) -> str:
-    resp = agree["client"].get(path, headers=_auth(agree["admin_token"]))
-    assert resp.status_code == 200, resp.text
-    return resp.text
-
-
 def test_me_stats_reports_the_seeded_totals(agree):
     """Baseline: the analyst's own view is not zero and is not everybody's."""
     totals = _me_totals(agree)["totals"]
@@ -320,38 +316,6 @@ def test_existing_kpi_keys_are_untouched(agree):
 # ---------------------------------------------------------------------------
 
 
-def _activity_page(agree, token: str) -> str:
-    resp = agree["client"].get("/_legacy/me/activity", headers=_auth(token))
-    assert resp.status_code == 200, resp.text
-    return resp.text
-
-
-def test_empty_state_says_nothing_was_uploaded_here(agree):
-    """A user with no sessions gets an explanation, not a blank tab. The
-    wording matters: "zero tokens" reads as a broken dashboard, while "nothing
-    was uploaded to THIS server" points at the actual cause (a workspace
-    pushing somewhere else)."""
-    html = _activity_page(agree, agree["km_admin_token"])
-    assert "No sessions have been uploaded to this server yet." in html
-
-
-def test_empty_state_names_the_last_upload_when_there_was_one(agree):
-    """Uploaded but not yet processed is a different story from never uploaded,
-    and the audit trail is the only place that knows which one it is."""
-    from src.repositories import audit_repo
-
-    audit_repo().log(
-        user_id="km_admin1",
-        action="session.upload",
-        params={"filename": "s.jsonl"},
-        result="success",
-    )
-    html = _activity_page(agree, agree["km_admin_token"])
-    assert "No sessions have been uploaded to this server yet." not in html
-    assert "most recent" in html and "upload" in html
-    assert "UTC" in html
-
-
 # ---------------------------------------------------------------------------
 # Cost has to be VISIBLE, not merely computed. Every surface below returned a
 # correct `cost_usd` while its page rendered only token counts, so an admin
@@ -368,6 +332,39 @@ def test_adoption_leaderboard_prices_the_user_like_the_drill_down(agree):
     mine = [r for r in rows if r.get("user_id") == ANALYST_ID]
     assert mine, f"analyst not in the leaderboard: {[r.get('user_id') for r in rows]}"
     assert mine[0]["cost_usd"] == pytest.approx(_adoption_user(agree)["cost_usd"], abs=USD)
+
+
+def test_the_window_opens_at_midnight_on_every_adoption_surface(agree):
+    from app.services.usage_stats import period_start
+
+    conn = get_system_db()
+    try:
+        conn.execute("DELETE FROM usage_session_summary")
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, ended_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, processor_version) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 60, 60, 1, 1, 0, 1000, 0, 0, 0, 1)",
+            [
+                f"{ANALYST_ID}/before-midnight.jsonl",
+                "s-an-late",
+                ANALYST_EMAIL,
+                ANALYST_ID,
+                MODEL,
+                (period_start(1) - timedelta(minutes=1)).replace(tzinfo=None),
+                (period_start(1) - timedelta(seconds=30)).replace(tzinfo=None),
+            ],
+        )
+    finally:
+        conn.close()
+
+    drill = _adoption_user(agree, "24h")
+    rows = [r for r in _adoption_top_users(agree, "24h") if r.get("user_id") == ANALYST_ID]
+    kpis = agree["client"].get("/api/admin/adoption/kpis?window=24h", headers=_auth(agree["admin_token"])).json()
+    assert (drill["tokens"], drill["sessions"], drill["cost_usd"]) == (0, 0, 0)
+    assert rows == []
+    assert (kpis["tokens"], kpis["sessions"], kpis["cost_usd"]) == (0, 0, 0)
 
 
 def test_the_two_cost_surfaces_price_the_same_sessions(agree):
@@ -422,34 +419,6 @@ def test_adoption_leaderboard_row_carries_a_cost_at_all(agree):
     assert all("cost_usd" in r for r in rows)
 
 
-def test_telemetry_page_renders_the_cost_card(agree):
-    html = _admin_page(agree, "/_legacy/admin/telemetry")
-    assert 'id="ukpi-cost"' in html
-    assert "fmtUsd" in html, "the page must format dollars, not print a raw float"
-
-
-def test_adoption_page_renders_the_cost_card_and_column(agree):
-    html = _admin_page(agree, "/_legacy/admin/adoption")
-    assert 'id="k-cost"' in html
-    assert '<th class="obs-num">Cost</th>' in html
-    assert "fmtUsd" in html
-
-
-def test_adoption_user_page_renders_the_cost_card(agree):
-    html = _admin_page(agree, f"/_legacy/admin/adoption/users/{ANALYST_ID}")
-    assert 'id="k-cost"' in html
-    assert "fmtUsd" in html
-
-
-def test_a_null_cost_renders_as_unknown_not_free(agree):
-    """`null` means "could not be priced", which is not $0.00 — the three
-    admin pages share `/me/activity`'s rule, so an instance whose pricing is
-    unavailable says so instead of quietly reporting free."""
-    for path in ("/_legacy/admin/telemetry", "/_legacy/admin/adoption", f"/_legacy/admin/adoption/users/{ANALYST_ID}"):
-        html = _admin_page(agree, path)
-        assert "if (v == null) return" in html, f"{path} does not distinguish null from zero"
-
-
 # ---------------------------------------------------------------------------
 # Cost is keyed on `users.id`; the adoption numbers beside it match
 # `user_id OR username`, so a legacy session (ingested before the v45 backfill,
@@ -493,15 +462,6 @@ def test_drill_down_reports_how_many_sessions_the_cost_could_not_price(agree):
     # The whole point: the tokens grew, the cost did not.
     assert after["tokens"] > d["tokens"]
     assert after["cost_usd"] == pytest.approx(before_cost, abs=USD)
-
-
-def test_cost_card_stops_claiming_priced_when_sessions_are_unpriced(agree):
-    """The sub-label used to read "those tokens, priced" unconditionally —
-    false exactly when it mattered. It now branches on the count above."""
-    html = _admin_page(agree, f"/_legacy/admin/adoption/users/{ANALYST_ID}")
-    assert 'id="k-cost-sub"' in html, "the sub-label must be addressable to be corrected"
-    assert "cost_unpriced_sessions" in html
-    assert "not priced" in html
 
 
 def test_unpriced_sessions_carry_their_token_magnitude(agree):

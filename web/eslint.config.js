@@ -3,6 +3,7 @@ import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
 import globals from 'globals'
+import oxlint from 'eslint-plugin-oxlint'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -201,6 +202,12 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
 
 const nativeElementFiles = Object.keys(baseline.native_elements)
 
+const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
+  name,
+  message:
+    'Motion goes through web/src/patterns/motion (AiBeam, ThinkingOrb, VoiceGlow, useAvatarLife): tokens, reduced motion and the new-look gate live there (D54).',
+}))
+
 export default defineConfig([
   {
     ignores: [
@@ -209,10 +216,12 @@ export default defineConfig([
       'storybook-static/',
       'src/routeTree.gen.ts',
       'src/api/schema.d.ts',
+      'src/api/chatFrames.d.ts',
     ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  ...oxlint.buildFromOxlintConfigFile(join(import.meta.dirname, '.oxlintrc.json')),
   {
     files: ['**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
@@ -220,7 +229,6 @@ export default defineConfig([
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
-      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
   },
   {
@@ -242,6 +250,7 @@ export default defineConfig([
               message:
                 'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
             },
+            ...MOTION_LIBRARIES,
           ],
         },
       ],
@@ -253,7 +262,25 @@ export default defineConfig([
           message:
             'window.appToast is the Jinja pages’ toast; React code uses `toast` from web/src/patterns/toast (#3333).',
         },
+        {
+          object: 'vi',
+          property: 'waitFor',
+          message:
+            'vi.waitFor gives up after 1 s, which a loaded CI runner exceeds; use waitFor from @testing-library/react, which waits the asyncUtilTimeout set in src/test-setup.ts.',
+        },
+        {
+          object: 'vi',
+          property: 'waitUntil',
+          message:
+            'vi.waitUntil gives up after 1 s, which a loaded CI runner exceeds; use waitFor from @testing-library/react, which waits the asyncUtilTimeout set in src/test-setup.ts.',
+        },
       ],
+    },
+  },
+  {
+    files: ['src/patterns/motion/**/*.{ts,tsx}'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': 'off',
     },
   },
   {

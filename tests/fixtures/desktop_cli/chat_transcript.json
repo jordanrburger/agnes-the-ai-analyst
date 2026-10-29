@@ -1,0 +1,31 @@
+{
+  "messages": [
+    {
+      "id": "msg_<hex>",
+      "role": "user",
+      "content": "How did Q3 go?",
+      "tool_calls": null,
+      "parts": null,
+      "sender_email": null,
+      "created_at": "<timestamp>",
+      "turn_id": null,
+      "client_msg_id": null
+    },
+    {
+      "id": "msg_<hex>",
+      "role": "assistant",
+      "content": "Revenue grew.",
+      "tool_calls": null,
+      "parts": null,
+      "sender_email": null,
+      "created_at": "<timestamp>",
+      "turn_id": null,
+      "client_msg_id": null,
+      "sources": {
+        "declared": false,
+        "claims": []
+      }
+    }
+  ],
+  "agent_post_seq": 0
+}

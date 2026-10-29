@@ -47,10 +47,10 @@ def test_cli_names_the_missing_secret_and_never_a_value(monkeypatch, capsys):
             "--https-var",
             "RC_QA_URL",
             "--purpose",
-            "the night run",
+            "the acceptance run",
         ]
     )
     out = capsys.readouterr().out
     assert code == rc.EXIT_MISSING
-    assert out == "::error::the repository secret RC_QA_ADMIN_PAT is not set; the night run needs it\n"
+    assert out == "::error::the repository secret RC_QA_ADMIN_PAT is not set; the acceptance run needs it\n"
     assert "super-secret-value-123" not in out

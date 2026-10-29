@@ -46,7 +46,7 @@ class FakeSandboxContainer:
         self.archives = {}
         self.put_calls = []
         self.sock = FakeSock()
-        self.labels = {"agnes.chat-sandbox": "1", "agnes.chat-session": "chat1"}
+        self.labels = {"agnes.chat-sandbox": "1", "agnes.chat-session": "chat1", "agnes.instance": "inst-a"}
 
     # --- lifecycle -----------------------------------------------------
     def remove(self, force=False):
@@ -219,7 +219,7 @@ def SPEC(tmp, **over):
     spec = {
         "name": NAME,
         "image": "agnes-chat-sandbox:dev",
-        "labels": {"agnes.chat-sandbox": "1", "agnes.chat-session": "chat1"},
+        "labels": {"agnes.chat-sandbox": "1", "agnes.chat-session": "chat1", "agnes.instance": "inst-a"},
         "network": "agnes-apps",
         "internal_network": False,
         "env": {"AGNES_SESSION_ID": "chat1", "HOME": "/home/user"},
@@ -468,6 +468,7 @@ def test_up_resolves_bind_sources_via_dind(client, monkeypatch):
     import socket
 
     monkeypatch.setattr(socket, "gethostname", lambda: "runner123")
+    monkeypatch.delenv("HOSTNAME", raising=False)
     fake.by_name["runner123"] = FakeSandboxContainer(
         "runner123",
         attrs={"Mounts": [{"Destination": str(tmp), "Source": "/var/lib/docker/volumes/proj_data/_data"}]},
@@ -926,6 +927,7 @@ def test_list_sandboxes_filters_by_ownership_label(client):
     rows = r.json()["sandboxes"]
     assert [row["name"] for row in rows] == [NAME]
     assert rows[0]["chat_id"] == "chat1"
+    assert rows[0]["instance_id"] == "inst-a"
     assert rows[0]["status"] == "running"
     assert rows[0]["networks"] == ["agnes-apps"]
     assert rows[0]["age_seconds"] >= 0
@@ -1029,22 +1031,31 @@ def test_orphan_sweep_keeps_other_instance_sandboxes(client, network, egress_mod
 
     _, fake, tmp = client
     containers = {}
-    for suffix, attached in (
-        ("own-open", network),
-        ("own-internal", f"{network}-internal"),
-        ("foreign", "fixture-b"),
-        ("similar", f"{network}-other"),
-        ("unknown", None),
+    for suffix, attached, instance in (
+        ("own-open", network, "inst-a"),
+        ("own-internal", f"{network}-internal", "inst-a"),
+        ("foreign", "fixture-b", "inst-a"),
+        ("similar", f"{network}-other", "inst-a"),
+        ("unknown", None, "inst-a"),
+        ("peer-stopped", network, "inst-b"),
+        ("peer-stopped-internal", f"{network}-internal", "inst-b"),
+        ("unlabelled", network, None),
     ):
         name = f"agnes-chatsbx-{suffix}"
-        cont = FakeSandboxContainer(name)
+        cont = FakeSandboxContainer(name, status="exited")
         if attached is not None:
             cont.attrs["NetworkSettings"] = {"Networks": {attached: {}}}
+        if instance is None:
+            del cont.labels["agnes.instance"]
+        else:
+            cont.labels["agnes.instance"] = instance
         fake.by_name[name] = cont
         containers[suffix] = cont
 
     async def run():
-        provider = DockerSandboxProvider(image="agnes-chat-sandbox:dev", network=network, egress_mode=egress_mode)
+        provider = DockerSandboxProvider(
+            image="agnes-chat-sandbox:dev", network=network, egress_mode=egress_mode, instance_id="inst-a"
+        )
         provider._client = SandboxRunnerClient(
             base_url="http://sidecar",
             token="rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",

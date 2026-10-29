@@ -40,18 +40,19 @@ function counts(people: number, conversations: number): string {
 function owners(question: OpenQuestion): string {
   if (!question.domain) return 'Admins, until the question has a domain'
   const names = question.domain.owners.map((owner) => owner.name)
-  return names.length > 0
-    ? names.join(', ')
-    : 'Admins: nobody has decision rights on this domain yet'
+  if (names.length > 0) return names.join(', ')
+  const curators = (question.domain.curators ?? []).map((curator) => curator.name)
+  if (curators.length === 0) return 'Admins: nobody has decision rights on this domain yet'
+  return `Admins. Nobody makes company decisions for ${question.domain.name} yet; its curators (${curators.join(', ')}) review memory but can't decide this.`
 }
 
 function domainFact(
   question: OpenQuestion,
   domains: DomainChoices,
-  handlers: QuestionPanelHandlers,
+  handlers: QuestionPanelHandlers | null,
 ): Fact {
   const value = question.domain?.name ?? 'None'
-  if (domains === 'loading') return { label: 'Domain', value }
+  if (domains === 'loading' || handlers === null) return { label: 'Domain', value }
   if (domains === 'failed') {
     return {
       label: 'Domain',
@@ -77,7 +78,7 @@ function domainFact(
 function facts(
   question: OpenQuestion,
   domains: DomainChoices,
-  handlers: QuestionPanelHandlers,
+  handlers: QuestionPanelHandlers | null,
 ): Fact[] {
   const rows: Fact[] = [
     domainFact(question, domains, handlers),
@@ -105,9 +106,9 @@ function WordingRow({
 }: {
   wording: OpenQuestionWording
   grouped: boolean
-  handlers: QuestionPanelHandlers
+  handlers: QuestionPanelHandlers | null
 }) {
-  const action = grouped ? (
+  const action = !handlers ? undefined : grouped ? (
     <Button type="button" variant="secondary" size="small" onClick={() => handlers.split(wording)}>
       Split out
     </Button>
@@ -272,29 +273,33 @@ export function questionAside(
   decisionsOn: boolean,
   canChat: boolean,
   handlers: QuestionPanelHandlers,
+  readOnly = false,
 ): IndexAside {
   const grouped = (question?.wordings.length ?? 0) > 1
+  const editing = readOnly ? null : handlers
   return {
     open: question !== undefined,
     label: 'Question details',
     onClose: handlers.close,
-    title: question ? 'Question' : '',
+    title: question?.subject ?? '',
     subtitle:
       question && grouped ? `${question.wordings.length} wordings of one question` : undefined,
     focusKey: question?.question_id,
-    bar: question ? bar(question, decisionsOn, handlers) : undefined,
+    bar: question && !readOnly ? bar(question, decisionsOn, handlers) : undefined,
     content: question ? (
       <>
-        <FactList layout="properties" facts={facts(question, domains, handlers)} />
-        <DraftWithAgnes question={question} canChat={canChat} />
+        <FactList layout="properties" facts={facts(question, domains, editing)} />
+        <DraftWithAgnes question={question} canChat={canChat && !readOnly} />
         <ExampleConversations samples={question.samples} />
-        <SimilarQuestions question={question} handlers={handlers} />
+        {editing && <SimilarQuestions question={question} handlers={editing} />}
         <SidePanelSection
           title="Wordings"
           description={
-            grouped
+            grouped && !readOnly
               ? 'One answer, dismissal or decision closes every wording. Split out a wording that asks something else.'
-              : 'People asked it this way.'
+              : grouped
+                ? 'People asked it these ways.'
+                : 'People asked it this way.'
           }
         >
           {question.wordings.map((wording) => (
@@ -302,7 +307,7 @@ export function questionAside(
               key={wording.question_id}
               wording={wording}
               grouped={grouped}
-              handlers={handlers}
+              handlers={editing}
             />
           ))}
         </SidePanelSection>

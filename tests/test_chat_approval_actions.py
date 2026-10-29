@@ -40,7 +40,30 @@ _FAMILIES = (
     "content_system_",
     "personal_agent_",
     "decision_request_",
+    "workflow_update",
 )
+
+
+class _FakeWorkflows:
+    def __init__(self, versions: dict[int, dict], *, missing_base: bool = False):
+        self.versions = versions
+        self.missing_base = missing_base
+        self.reads: list[str] = []
+
+    def get(self, artifact_id):
+        self.reads.append("get")
+        return {"artifact_id": artifact_id, "owner_user_id": "u-owner"} if self.versions else None
+
+    def latest_version(self, artifact_id):
+        self.reads.append("latest")
+        n = max(self.versions)
+        return {"version_number": n, "definition": self.versions[n]}
+
+    def get_version(self, artifact_id, number):
+        self.reads.append(f"version {number}")
+        if self.missing_base or number not in self.versions:
+            return None
+        return {"version_number": number, "definition": self.versions[number]}
 
 
 @pytest.fixture
@@ -49,6 +72,7 @@ def readable(monkeypatch):
     monkeypatch.setattr(access, "effective_level", lambda user, artifact: "manage")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
     monkeypatch.setattr(ap, "_engine_name_is_ambiguous", lambda name: False)
+    monkeypatch.setattr("src.repositories.workflows_repo", lambda: _FakeWorkflows({}))
 
 
 @pytest.fixture
@@ -288,6 +312,40 @@ def test_a_link_password_is_never_on_the_card_or_in_the_command(readable):
     assert frame["reason"] == aa.ACTION_APPROVAL_REASON
 
 
+_HEADER_TOOLS = {
+    "artifact_webhook_add": {"artifact_id": "x", "url": "https://hooks.example.com/in"},
+    "artifact_webhook_test_url": {"artifact_id": "x", "url": "https://hooks.example.com/in"},
+    "artifact_watch_channel_add": {"name": "n", "target_kind": "url", "url": "https://hooks.example.com/in"},
+    "artifact_watch_channel_update": {"channel": "n"},
+}
+_CREDENTIAL = "Bearer synthetic-test-credential-4722"
+
+
+@pytest.mark.parametrize("tool", sorted(_HEADER_TOOLS))
+def test_an_auth_header_value_is_never_on_the_card_or_in_the_frames(tool, readable):
+    args = {**_HEADER_TOOLS[tool], "header_name": "Authorization", "header_value": _CREDENTIAL}
+    facts = _facts(_preview(tool, args))
+    assert facts["Auth header"] == "Authorization (value hidden)"
+    assert _CREDENTIAL not in json.dumps(_preview(tool, args))
+
+    frame = {
+        "type": "approval_request",
+        "tool": f"mcp__agnes__{tool}",
+        "command": json.dumps(args),
+        "arguments": dict(args),
+        "args": dict(args),
+    }
+    ap.attach_artifact_preview(frame, USER)
+    assert _CREDENTIAL not in json.dumps(frame)
+    assert json.loads(frame["command"])["header_value"] == aa.MASKED
+    assert json.loads(frame["command"])["header_name"] == "Authorization"
+
+
+def test_clearing_a_channel_auth_header_is_worded(readable):
+    facts = _facts(_preview("artifact_watch_channel_update", {"channel": "n", "clear_header": True}))
+    assert facts["Auth header"] == "Removes the auth header"
+
+
 def test_masking_a_non_json_command_blanks_it():
     frame = {"command": "password=hunter2"}
     aa.mask_secret_arguments(frame, "artifact_password")
@@ -451,6 +509,8 @@ def test_every_argument_visibly_changes_the_card(tool, readable):
         ("artifact_access_request_decide", "request_id"),
         ("artifact_link_add", "target"),
         ("artifact_link_remove", "target"),
+        ("workflow_update", "definition"),
+        ("workflow_update", "yaml"),
     }
     schema = _engine_tools()[tool].parameters
     props = schema.get("properties", {})
@@ -526,3 +586,356 @@ def test_a_password_in_an_unexpected_or_nested_field_is_hidden_everywhere(readab
     row = {"type": "tool_call", "tool": "mcp__agnes__artifact_password", "args": dict(args)}
     aa.mask_secret_arguments(row, "artifact_password")
     assert "hunter2" not in json.dumps(row) and row["args"]["artifact_id"] == "x"
+
+
+_NO_DISCLOSURE = {"acknowledgements_required": [], "blocked": []}
+
+
+def _wf_definition(**changes) -> dict:
+    base = {
+        "workflow": "weekly",
+        "goal": "Report the weekly count",
+        "trigger": {"manual": True},
+        "bindings": {"channel": {"slack_channel": "#a"}},
+        "do": [
+            {"count": {"call": "agnes.query", "input": {"sql": "select count(*) n from t"}}},
+            {
+                "post": {
+                    "call": "slack.post_message",
+                    "input": {"channel": "$bindings.channel", "text": "Customer count: $count.output.rows.0.0"},
+                    "approval": "none",
+                }
+            },
+        ],
+    }
+    base.update(changes)
+    return base
+
+
+@pytest.fixture
+def workflow_world(readable, monkeypatch):
+    from app.chat import workflow_update_preview as wup
+    from src.workflows.validator import ValidationResult
+
+    monkeypatch.setattr(
+        wup,
+        "_validate",
+        lambda raw, owner, artifact_id, actor: ValidationResult(
+            normalized=raw, digest="sha256:x", disclosure=_NO_DISCLOSURE
+        ),
+    )
+
+    def install(versions: dict[int, dict], **kwargs) -> _FakeWorkflows:
+        repo = _FakeWorkflows(versions, **kwargs)
+        monkeypatch.setattr("src.repositories.workflows_repo", lambda: repo)
+        return repo
+
+    return install
+
+
+def _update(definition: dict, base: int = 1, **extra) -> dict:
+    args = {"artifact_id": ARTIFACT["id"], "base_version": base, "definition": definition, **extra}
+    return _preview("workflow_update", args)
+
+
+def test_a_version_save_says_it_saves_a_new_version_and_keeps_the_agents_words_apart(workflow_world):
+    workflow_world({1: _wf_definition()})
+    p = _update(_wf_definition(goal="Report the count every week"), note="Reworded the goal")
+    assert _sentence(p) == "save a new version of Q3 board deck, based on version 1."
+    assert p["headline"] == "Save a new version of Q3 board deck, based on version 1"
+    assert p["notes"][0] == "Saves a new version. Does not activate or run it."
+    facts = _facts(p)
+    assert facts["Agent's explanation"] == "Reworded the goal"
+    assert facts["Goal changed"] == "Report the weekly count -> Report the count every week"
+    assert p["refusals"] == [] and p["warnings"] == []
+    assert not [f for f in p["facts"] if f["label"].startswith("Also sets")]
+
+
+def test_a_session_that_cannot_edit_the_workflow_never_sees_its_definition(workflow_world, monkeypatch):
+    repo = workflow_world({1: _wf_definition()})
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
+    p = _update(_wf_definition(goal="Secret plan"))
+    assert repo.reads == []
+    assert p["readable"] is False and p["refusals"] == ["it names a workflow you cannot open"]
+    assert "weekly" not in json.dumps(p) and "Secret plan" not in json.dumps(p)
+
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
+    p = _update(_wf_definition(goal="Secret plan"))
+    assert repo.reads == []
+    assert p["refusals"] == ["you cannot edit this workflow"]
+    assert not [f for f in p["facts"] if f["label"] in ("Step", "Step added", "Goal changed")]
+    assert not any(w.startswith("Could not compare") for w in p["warnings"])
+
+
+def test_a_stale_base_says_the_save_will_be_refused(workflow_world):
+    workflow_world({1: _wf_definition(), 2: _wf_definition(goal="Newer")})
+    p = _update(_wf_definition(), base=1)
+    assert "Version 1 is no longer the latest (latest is 2); this save will be refused" in p["refusals"]
+
+
+def test_reordering_steps_and_changing_a_binding_are_listed(workflow_world):
+    workflow_world({1: _wf_definition()})
+    base = _wf_definition()
+    reordered = _wf_definition(bindings={"channel": {"slack_channel": "#other"}}, do=list(reversed(base["do"])))
+    facts = _facts(_update(reordered))
+    assert "post, count" in facts["Step order changed"]
+    assert "#a" in facts["Binding changed"] and "#other" in facts["Binding changed"]
+
+
+def test_an_outgoing_input_change_shows_old_and_new_text(workflow_world):
+    workflow_world({1: _wf_definition()})
+    changed = _wf_definition()
+    changed["do"][1]["post"]["input"]["text"] = "$emails.output.rows"
+    p = _update(changed)
+    rows = [f["value"] for f in p["facts"] if f["label"] == "Step changed"]
+    assert rows == ["post: input text: Customer count: $count.output.rows.0.0 -> $emails.output.rows"]
+
+
+def test_an_unreadable_base_is_a_fallback_that_says_so_and_differs_from_a_refusal(workflow_world):
+    workflow_world({1: _wf_definition()}, missing_base=True)
+    p = _update(_wf_definition())
+    assert "Could not compare with version 1; showing the proposed definition." in p["warnings"]
+    steps = [f["value"] for f in p["facts"] if f["label"] == "Step"]
+    assert [v.split(":")[0] for v in steps] == ["count", "post"]
+    assert p["refusals"] == []
+
+
+def test_the_change_list_is_bounded_with_a_count_of_the_rest(workflow_world):
+    workflow_world({1: _wf_definition()})
+    many = _wf_definition(do=[{f"s{i}": {"call": "agnes.query", "input": {"sql": "select 1"}}} for i in range(60)])
+    p = _update(many)
+    assert len(p["facts"]) <= 41
+    assert "More changes" in _facts(p)
+
+
+def _stub_validate(monkeypatch, disclosures: dict[str, dict] | None = None, error=None):
+    from app.chat import workflow_update_preview as wup
+    from src.workflows.validator import ValidationResult
+
+    def validate(raw, owner, artifact_id, actor):
+        if error is not None:
+            raise error
+        return ValidationResult(
+            normalized=raw, digest="sha256:x", disclosure=(disclosures or {}).get(raw.get("goal"), _NO_DISCLOSURE)
+        )
+
+    monkeypatch.setattr(wup, "_validate", validate)
+
+
+def test_a_long_input_that_differs_only_at_the_end_shows_the_changed_tail(workflow_world):
+    old = _wf_definition()
+    old["do"][1]["post"]["input"]["text"] = "x" * 160 + " old tail"
+    workflow_world({1: old})
+    new = _wf_definition()
+    new["do"][1]["post"]["input"]["text"] = "x" * 160 + " new tail"
+    rows = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step changed"]
+    assert len(rows) == 1 and "old tail ->" in rows[0] and rows[0].endswith("new tail")
+
+
+def test_an_added_send_step_shows_its_text_destination_and_position(workflow_world):
+    old = _wf_definition(do=_wf_definition()["do"][:1])
+    workflow_world({1: old})
+    new = _wf_definition()
+    new["do"][1]["post"]["input"]["text"] = "$customers.output.rows"
+    facts = [(f["label"], f["value"]) for f in _update(new)["facts"]]
+    added = next(value for label, value in facts if label == "Step added")
+    assert "slack.post_message" in added and "after step count" in added
+    inputs = [value for label, value in facts if label == "Step added input"]
+    assert any("$customers.output.rows" in value for value in inputs)
+    assert any("#a" in value for value in inputs)
+
+
+def test_a_trigger_change_is_never_shown_as_identical_before_and_after(workflow_world):
+    def event(site):
+        return {"event": {"jira": "issue_created", "site": site, "project": "SUP"}}
+
+    workflow_world({1: _wf_definition(trigger=event("a.atlassian.net"))})
+    site = _facts(_update(_wf_definition(trigger=event("b.atlassian.net"))))["Trigger changed"]
+    assert "on a.atlassian.net" in site and "on b.atlassian.net" in site
+
+
+def test_a_blocked_audience_is_listed_as_blocking_activation(workflow_world, monkeypatch):
+    pair = {
+        "source": {"kind": "agnes_table", "binding": None, "value": "customers"},
+        "destination": {"kind": "slack_channel", "binding": "channel"},
+    }
+    _stub_validate(monkeypatch, {"Wider": {"acknowledgements_required": [], "blocked": [pair]}})
+    workflow_world({1: _wf_definition()})
+    facts = _facts(_update(_wf_definition(goal="Wider")))
+    assert facts["Blocking audience added"] == "slack_channel #a may see agnes_table customers; this blocks activation"
+
+
+def test_the_riskiest_changes_survive_the_cap_and_the_omission_names_the_rest(workflow_world):
+    old = _wf_definition(do=[{"many": {"call": "agnes.query", "input": {f"k{i:02d}": "a" for i in range(42)}}}])
+    workflow_world({1: old})
+    new = _wf_definition(
+        bindings={"channel": {"slack_channel": "#other"}},
+        do=[{"many": {"call": "agnes.query", "input": {f"k{i:02d}": "b" for i in range(42)}}}],
+    )
+    p = _update(new)
+    assert p["facts"][0]["label"] == "Binding changed"
+    assert len([f for f in p["facts"] if f["label"] == "Step changed"]) < 42
+    assert "Step changed" in _facts(p)["More changes"]
+
+
+def test_a_huge_key_in_a_refused_definition_is_clipped(workflow_world, monkeypatch):
+    from app.chat import workflow_update_preview as wup
+    from src.workflows.validator import Issue, ValidationResult
+
+    workflow_world({1: _wf_definition()})
+    huge = "x" * 100_000
+    monkeypatch.setattr(
+        wup, "_validate", lambda raw, owner, aid, actor: ValidationResult(errors=[Issue("schema", huge, huge)])
+    )
+    p = _update({huge: 1})
+    assert len(p["refusals"][0]) < 1500 and "more characters not shown" in p["refusals"][0]
+    assert len(json.dumps(p)) < 20_000
+
+
+def test_an_internal_failure_is_a_neutral_warning_not_a_refusal(workflow_world, monkeypatch):
+    workflow_world({1: _wf_definition()})
+    _stub_validate(monkeypatch, error=RuntimeError("boom"))
+    p = _update(_wf_definition())
+    assert p["refusals"] == []
+    assert "Could not build a readable summary; check the raw arguments." in p["warnings"]
+    assert p["notes"][0] == "Saves a new version. Does not activate or run it."
+
+
+def test_the_real_validator_drives_the_preview(readable, monkeypatch):
+    from pathlib import Path
+
+    from app.chat import workflow_update_preview as wup
+    from src.workflows.canonical import parse_definition_text
+    from src.workflows.validator import ValidationContext, validate_definition
+
+    raw = parse_definition_text(
+        (Path(__file__).parent / "fixtures" / "workflows" / "linear_watch.yaml").read_text(encoding="utf-8")
+    )
+    old = validate_definition(raw).normalized
+    repo = _FakeWorkflows({1: old})
+    monkeypatch.setattr("src.repositories.workflows_repo", lambda: repo)
+    monkeypatch.setattr(
+        wup, "_validate", lambda r, owner, aid, actor: validate_definition(r, ValidationContext(owner_user_id=owner))
+    )
+    changed = json.loads(json.dumps(raw))
+    changed["bindings"]["channel"] = {"slack_channel": "#elsewhere"}
+    changed["do"][3]["route"]["switch"][0]["do"][0]["notify"]["input"]["text"] = "Problem: $assess.output.quotes"
+    p = _update(changed)
+    facts = _facts(p)
+    assert p["refusals"] == []
+    assert "#support-alerts" in facts["Binding changed"] and "#elsewhere" in facts["Binding changed"]
+    assert "Potential audience added" in facts and "#elsewhere" in facts["Potential audience added"]
+    assert any(f["label"] == "Step changed" and "input text" in f["value"] for f in p["facts"])
+
+
+def test_long_binding_values_that_differ_only_at_the_end_show_the_tail_and_the_audience_change(
+    workflow_world, monkeypatch
+):
+    pair = {
+        "source": {"kind": "agnes_table", "binding": None, "value": "customers"},
+        "destination": {"kind": "slack_channel", "binding": "channel"},
+    }
+    _stub_validate(monkeypatch, {"Report the weekly count": {"acknowledgements_required": [pair], "blocked": []}})
+    workflow_world({1: _wf_definition(bindings={"channel": {"slack_channel": "#" + "a" * 80 + "x"}})})
+    p = _update(_wf_definition(bindings={"channel": {"slack_channel": "#" + "a" * 80 + "y"}}))
+    facts = _facts(p)
+    assert facts["Binding changed"].startswith("channel: slack_channel #" + "a" * 80 + "x -> ")
+    assert facts["Binding changed"].endswith("a" * 80 + "y")
+    assert facts["Potential audience added"].startswith("slack_channel #" + "a" * 80 + "y may see")
+    assert facts["Potential audience removed"].startswith("slack_channel #" + "a" * 80 + "x may see")
+
+
+def _human_step(who: str) -> dict:
+    return {"ask": {"human": who, "task": "Approve the numbers"}}
+
+
+def test_an_added_human_step_names_who_receives_the_task(workflow_world):
+    bindings = {"alice": {"person": "alice@example.com"}, "bob": {"person": "bob@example.com"}}
+    old = _wf_definition(bindings=bindings)
+    workflow_world({1: old})
+    added = _wf_definition(bindings=bindings, do=[*old["do"], _human_step("$bindings.alice")])
+    text = _facts(_update(added))["Step added"]
+    assert "alice@example.com" in text and "after step post" in text
+
+    workflow_world({1: added})
+    moved = _wf_definition(bindings=bindings, do=[*old["do"], _human_step("$bindings.bob")])
+    changed = [f["value"] for f in _update(moved)["facts"] if f["label"] == "Step changed"]
+    assert len(changed) == 1 and "alice@example.com" in changed[0] and "bob@example.com" in changed[0]
+
+
+def test_form_fields_and_submitters_are_compared_separately(workflow_world):
+    def form(kind, by):
+        return {"form": {"fields": {"title": kind}, "by": by}}
+
+    workflow_world({1: _wf_definition(trigger=form("string", ["$bindings.alice"]))})
+    facts = _facts(_update(_wf_definition(trigger=form("number", ["$bindings.bob"]))))
+    assert facts["Form field changed"] == "title: string -> number"
+    assert facts["Form submitters changed"] == "$bindings.alice -> $bindings.bob"
+
+
+def test_an_added_branch_shows_its_condition_so_true_and_false_differ(workflow_world):
+    old = _wf_definition(do=_wf_definition()["do"][:1])
+    workflow_world({1: old})
+
+    def gate(condition):
+        step = {"gate": {"switch": [{"when": condition, "do": [{"inner": {"call": "agnes.query", "input": {}}}]}]}}
+        return _wf_definition(do=[*old["do"], step])
+
+    lines = {
+        condition: [f["value"] for f in _update(gate(condition))["facts"] if f["label"] == "Step added setting"]
+        for condition in (True, False)
+    }
+    assert lines[True] != lines[False]
+    assert "when true" in lines[True][0] and "when false" in lines[False][0]
+
+
+def test_whitespace_in_executable_text_is_shown_not_collapsed(workflow_world):
+    old = _wf_definition()
+    old["do"][0]["count"]["input"]["sql"] = "select 1"
+    workflow_world({1: old})
+    new = _wf_definition()
+    new["do"][0]["count"]["input"]["sql"] = "select  1\n"
+    rows = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step changed"]
+    assert rows == ["count: input sql: select 1 -> select··1\\n"]
+
+
+def test_literal_markers_and_backslashes_never_look_like_encoded_whitespace(workflow_world):
+    old = _wf_definition()
+    old["do"][0]["count"]["input"]["sql"] = "SELECT 'a  b' -- x\n"
+    workflow_world({1: old})
+    new = _wf_definition()
+    new["do"][0]["count"]["input"]["sql"] = "SELECT 'a\u00b7\u00b7b' -- x\\n"
+    rows = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step changed"]
+    before, after = rows[0].split(": input sql: ", 1)[1].split(" -> ")
+    assert before != after
+
+
+def test_an_added_fork_names_the_steps_that_run_in_parallel(workflow_world):
+    old = _wf_definition()
+    workflow_world({1: old})
+    first, *rest = old["do"]
+    new = _wf_definition(do=[{"parallel": {"fork": {"one": [first]}}}, *rest])
+    lines = [f["value"] for f in _update(new)["facts"] if f["label"] == "Step added setting"]
+    assert any(line.startswith("parallel branches: one") for line in lines)
+
+
+def test_the_fallback_listing_includes_goal_description_and_tests(workflow_world):
+    workflow_world({1: _wf_definition()}, missing_base=True)
+    new = _wf_definition(
+        description="Sends the count",
+        tests=[{"name": "posts once"}, {"name": "stays quiet"}],
+    )
+    facts = _facts(_update(new))
+    assert facts["Goal"] == "Report the weekly count"
+    assert facts["Description"] == "Sends the count"
+    assert "posts once" in facts["Tests"] and "stays quiet" in facts["Tests"]
+
+
+def test_an_added_step_shows_its_output_schema_and_nested_workflow_digest(workflow_world):
+    old = _wf_definition(do=_wf_definition()["do"][:1])
+    workflow_world({1: old})
+    nested = {"sub": {"workflow": "other", "digest": "sha256:" + "ab" * 32}}
+    typed = {"judge": {"agent": "$bindings.reviewer", "output_schema": {"problem": "bool"}}}
+    p = _update(_wf_definition(do=[*old["do"], nested, typed]))
+    settings = " | ".join(f["value"] for f in p["facts"] if f["label"] == "Step added setting")
+    assert "sha256:" + "ab" * 32 in settings and "problem" in settings
