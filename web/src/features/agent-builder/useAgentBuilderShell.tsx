@@ -30,6 +30,9 @@ import { SchedulesSection } from './SchedulesSection'
 import { StandingSection } from './StandingSection'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
 import { useAutonomy, type AutonomyTarget } from './useAutonomy'
+import { useHiddenSection } from './useHiddenSection'
+import { channelsHidden } from './channels'
+import { historyHidden } from './instructionHistory'
 import { useIngredientSections } from './useIngredientSections'
 import { useScheduleTemplate } from './useScheduleTemplate'
 
@@ -131,6 +134,11 @@ export function useAgentBuilderShell(
       ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
     setScrollTo(null)
   }, [scrollTo])
+  const channelsGone = useHiddenSection(['agent-builder', 'channels', agentId], channelsHidden)
+  const historyGone = useHiddenSection(
+    ['agent-builder', 'instruction-history', agentId],
+    historyHidden,
+  )
   const sectionWork = autonomy.pending
   const saveAll = async () => {
     if (builder.isNew) return builder.save()
@@ -323,7 +331,9 @@ export function useAgentBuilderShell(
   const afterAutonomy = firstIngredient + 4 + (target ? AUTONOMY_KEYS.length : 0)
   const boundariesNumber =
     owner && !isNew
-      ? afterAutonomy + (context.switches.instruction_history ? 2 : 1)
+      ? afterAutonomy +
+        (channelsGone ? 0 : 1) +
+        (context.switches.instruction_history && !historyGone ? 1 : 0)
       : firstIngredient + 4
   return {
     header,
@@ -390,7 +400,7 @@ export function useAgentBuilderShell(
                 slug={agent.slug}
                 instructions={agent.instructions}
                 dirty={builder.dirty}
-                number={afterAutonomy + 1}
+                number={afterAutonomy + (channelsGone ? 0 : 1)}
                 onRestored={builder.adoptInstructions}
               />
             )}
