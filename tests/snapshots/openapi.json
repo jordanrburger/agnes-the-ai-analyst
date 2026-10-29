@@ -223018,56 +223018,6 @@
         ]
       }
     },
-    "/skills": {
-      "get": {
-        "description": "Builder \u2014 one authoring surface for skills, plugins and agent templates.\n\nFormerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,\nthen a type-adapted BUILDER that keeps one shell (identity, access,\nnumbered sections, live preview, advisory check) and swaps only the\ncontent section and its validation.\n\nMarkdown types (skill, agent) publish to\n``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles\nand publish to the multipart ``POST /api/store/entities``. Both honour the\nbuilder's private/everyone ``access`` choice, and both run the same quota,\nguardrail and review pipeline. Category options come from the shared store\ntaxonomy.\n\nThe route keeps its ``/skills`` path: it is the target of the Marketplace\n\"submit\" CTA, the ``?from=skills`` detail back-link and the tour anchors.\n``?type=skill|plugin|agent`` deep-links past the picker.",
-        "operationId": "skills_page_skills_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Skills Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/stack": {
       "get": {
         "description": "My Stack is retired \u2014 folded into the Library (#1088).\n\nDirection (a) from the issue thread: \"the Library absorbs the Stack. No\nmigration of functionality is required \u2014 it is already there.\" /library\nalready renders every kind My Stack did (data packages, memory domains,\nmarketplace plugins, uploads) off the same ``StackResolver.browse()``\ncall, with per-row ``stack_state`` membership controls, and its \"In\nstack only\" toggle (the ``?stack=in_stack`` preset this redirect targets)\nanswers the exact question this page existed to answer.\n\n302, not 308, so a later reversal is not cached permanently \u2014 same\nreasoning as the /corporate-memory and /apps retirements (#1278). Route\nkept registered (not removed) so old links, bookmarks and the onboarding\ntour's stored history don't 404.",

@@ -438,9 +438,9 @@ export function useSkillBuilder(options: SkillBuilderOptions) {
 
   function chooseType(next: BuilderType) {
     const { type: previous, draft: outgoing } = latest.current
+    if (previous) persist(outgoing, previous)
     latest.current.justSaved = null
     setJustSaved(null)
-    if (previous) persist(outgoing, previous)
     const incoming = latest.current.slots[next] ?? null
     resetFor(next, incoming)
     if (incoming && TYPES[next].source === 'bundle' && incoming.plugin_source === 'upload')
