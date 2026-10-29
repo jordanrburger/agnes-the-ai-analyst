@@ -4,8 +4,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0435_usage_session_started_idx"
-down_revision: str | Sequence[str] | None = "0434_agent_max_run_minutes"
+revision: str = "0436_usage_session_started_idx"
+down_revision: str | Sequence[str] | None = "0435_ops_memory_cost_columns"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
