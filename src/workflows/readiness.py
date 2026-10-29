@@ -43,7 +43,9 @@ class Check:
     subject: str | None = None
     fix: fixes.Fix | None = None
 
-    def public(self, *, admin: bool = False, owner: bool = False) -> dict[str, Any]:
+    def public(
+        self, *, admin: bool = False, owner: bool = False, manage: bool = True, settings: bool = True
+    ) -> dict[str, Any]:
         return {
             "code": self.code,
             "status": self.status,
@@ -51,7 +53,11 @@ class Check:
             "message": self.message,
             "path": self.path,
             "subject": self.subject,
-            **(self.fix.project(admin=admin, owner=owner) if self.fix else fixes.EMPTY_PROJECTION),
+            **(
+                self.fix.project(admin=admin, owner=owner, manage=manage, settings=settings)
+                if self.fix
+                else fixes.EMPTY_PROJECTION
+            ),
         }
 
 
@@ -76,7 +82,9 @@ class ReadinessReport:
     owner_user_id: str | None = field(default=None, repr=False)
     active_snapshot: dict[str, Any] | None = field(default=None, repr=False)
 
-    def public(self, *, admin: bool = False, viewer_id: str | None = None) -> dict[str, Any]:
+    def public(
+        self, *, admin: bool = False, viewer_id: str | None = None, manage: bool = True, settings: bool = True
+    ) -> dict[str, Any]:
         owner = viewer_id is not None and viewer_id == self.owner_user_id
         return {
             "artifact_id": self.artifact_id,
@@ -86,7 +94,7 @@ class ReadinessReport:
             "authority_epoch": self.authority_epoch,
             "current_activation_id": self.current_activation_id,
             "changes": self.changes,
-            "checks": [c.public(admin=admin, owner=owner) for c in self.checks],
+            "checks": [c.public(admin=admin, owner=owner, manage=manage, settings=settings) for c in self.checks],
             "disclosure": self.disclosure,
             "duration_ms": self.duration_ms,
             "probed_connections": self.probed_connections,
@@ -823,17 +831,15 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
         if template:
             mapped = getattr(cfg, "docker_images", {}) if cfg is not None else {}
             if template not in mapped:
-                owner_text = "Change it in the workflow designer: pick an available sandbox template or remove it"
                 run.red(
                     "template_unmapped",
                     f"sandbox template {template!r} has no image on this server and would silently use the default",
                     path=f"{path}.profile.sandbox_template",
-                    fix=fixes.Fix(
-                        text=owner_text,
-                        actor="owner",
-                        link=fixes.designer_link(run.artifact_id),
-                        admin_text=f"{owner_text}, or add an image mapping for '{template}'",
-                        admin_extra_link=fixes.SERVER_CONFIG,
+                    fix=fixes.designer_fix(
+                        "pick an available sandbox template or remove it",
+                        f"add an image mapping for '{template}'",
+                        fixes.SERVER_CONFIG,
+                        run.artifact_id,
                     ),
                 )
         if (step.sandbox or {}).get("network") == "none" and getattr(cfg, "docker_egress_mode", "none") == "open":
@@ -957,7 +963,7 @@ def _consent_checks(
                 path=path,
                 subject=req.person_label,
                 person=req.person_label,
-                            )
+            )
             continue
         wanted = view.destinations_for_connection(definition, req.connection, req.operations)
         scope_resources = match["scope"].get("resources")
@@ -970,7 +976,7 @@ def _consent_checks(
                     path=path,
                     subject=req.person_label,
                     person=req.person_label,
-                                    )
+                )
                 continue
         held_outputs = match["scope"].get("outputs")
         if isinstance(held_outputs, dict):
@@ -988,7 +994,7 @@ def _consent_checks(
                     path=path,
                     subject=req.person_label,
                     person=req.person_label,
-                                    )
+                )
                 continue
         access = rights.connection_rights(req.person_user_id, req.connection_ref or req.connection)
         if not access.ok:

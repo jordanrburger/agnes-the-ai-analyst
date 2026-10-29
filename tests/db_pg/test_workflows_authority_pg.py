@@ -270,7 +270,7 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
     assert "'big'" in shown["fix_text"] and shown["fix_link"] == "/admin/server-config"
     egress = by_code["egress_not_enforced"].public(admin=False)
     assert egress["fix_actor"] == "owner" and egress["fix_link"] == "/workflows/a?designer=1"
-    assert by_code["network_not_enforced"].public(admin=True)["fix_actor"] == "admin"
+    assert by_code["network_not_enforced"].public(admin=True)["fix_actor"] == "operator"
 
     definition["do"][0]["s"]["profile"] = {"egress_allow": []}
     empty = readiness_mod._Run("a", datetime.now(UTC))

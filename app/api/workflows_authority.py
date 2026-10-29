@@ -39,7 +39,9 @@ class WorkflowCheckOut(BaseModel):
         default=None,
         description="An internal Agnes path where it can be done; only given to someone who may open that page.",
     )
-    fix_actor: str | None = Field(default=None, description="Who has to act: owner, admin, person:<name> or none.")
+    fix_actor: str | None = Field(
+        default=None, description="Who has to act: owner, admin, operator, person:<name> or none."
+    )
     steps: list[WorkflowStepRefOut] = Field(default_factory=list, description="The workflow steps this check affects.")
 
 
@@ -242,14 +244,30 @@ _STATUS: dict[type[Exception], int] = {
 }
 
 
-def _http(exc: E.WorkflowError, *, admin: bool = False, viewer_id: str | None = None) -> HTTPException:
+def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
+    from app.artifacts.access import at_least
+    from app.auth.super_admin import is_super_admin_session, super_admin_mode
+    from src.repositories import artifacts_repo
+
+    admin = is_admin_session(user)
+    artifact = artifacts_repo().get(artifact_id)
+    level = effective_level(user, artifact) if artifact else None
+    return {
+        "admin": admin,
+        "viewer_id": human_id(user),
+        "manage": level is not None and at_least(level, "manage"),
+        "settings": not super_admin_mode() or is_super_admin_session(user),
+    }
+
+
+def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None) -> HTTPException:
     if isinstance(exc, activation_rules.NotReady):
         return HTTPException(
             status_code=422,
             detail={
                 "error": "not_ready",
                 "message": exc.message,
-                "readiness": exc.report.public(admin=admin, viewer_id=viewer_id),
+                "readiness": exc.report.public(**(viewer or {})),
             },
         )
     status = next((code for kind, code in _STATUS.items() if isinstance(exc, kind)), None)
@@ -344,7 +362,7 @@ def get_readiness(
         version_number=version,
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
-    ).public(admin=is_admin_session(user), viewer_id=human_id(user))
+    ).public(**_viewer(user, artifact_id))
     return _reduced_readiness(report) if reduced else report
 
 
@@ -425,7 +443,7 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
         artifact = artifacts_repo().get(artifact_id)
         if artifact is None or effective_level(user, artifact) is None:
             return HTTPException(status_code=404, detail={"error": "not_found"})
-    return _http(exc, admin=is_admin_session(user), viewer_id=human_id(user))
+    return _http(exc, viewer=_viewer(user, artifact_id))
 
 
 @router.get("/{artifact_id}/consents", response_model=WorkflowConsentListOut)

@@ -244,6 +244,8 @@ A workflow reaches a connection such as Linear or Slack through a binding named 
 
 Only the owner activates, using their own session or token. Nothing runs without it, and every new version is activated again.
 
+Each failing check says who can fix it and links to the place where they can; a fix you have no right to make is worded as a request to the owner, a super admin or the operator of the deployment, without a link.
+
 `readiness` also lists what changed against the active version: the steps added, removed or changed. Add `--note "why"` to `activate` (the web page asks for one) to record the reason; everyone who can open the workflow sees it next to the version. `--expected-active <activation id>` (or `none`) makes the activation fail if someone activated something else after you looked.
 
 ### Activate from the web page
