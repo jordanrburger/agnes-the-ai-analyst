@@ -9846,6 +9846,12 @@ def _artifact_list_return(value: str | None) -> str:
     return "/artifacts"
 
 
+def _group_member_count(group_id: str) -> int:
+    from src.repositories import user_group_members_repo
+
+    return user_group_members_repo().count_members(group_id)
+
+
 @router.get(f"{LEGACY_MIRROR_PREFIX}/artifacts/{{artifact_id}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
@@ -9880,7 +9886,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     from app.services.library_sharing import visibility_for
     from src.repositories import users_repo
 
-    owner = users_repo().get_by_id(pub["owner_user_id"])
+    owner = await run_in_threadpool(lambda: users_repo().get_by_id(pub["owner_user_id"]))
 
     # Wave-2 Data panel context: settings + the backing-account picker. Both
     # are manage-only — a plain reader gets neither, so the panel below is gated purely by their
@@ -9923,7 +9929,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         try:
             from src.repositories import agents_repo
 
-            agent = agents_repo().get_by_id(remind_agent_ref)
+            agent = await run_in_threadpool(lambda: agents_repo().get_by_id(remind_agent_ref))
             remind_agent_ref = (agent or {}).get("slug") or remind_agent_ref
         except Exception:  # noqa: BLE001 — display only; the id still works
             pass
@@ -9956,7 +9962,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         try:
             from src.repositories import agents_repo
 
-            own = agents_repo().list_for_user(human_id(user))
+            own = await run_in_threadpool(lambda: agents_repo().list_for_user(human_id(user)))
         except Exception:  # noqa: BLE001 — the picker degrades to "None" + the current pin
             own = []
         for agent in own:
@@ -10025,7 +10031,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         if row.get("is_everyone"):
             continue
         try:
-            row["members"] = user_group_members_repo().count_members(row["id"])
+            row["members"] = await run_in_threadpool(_group_member_count, row["id"])
         except Exception:
             row["members"] = None
     # The artifact's direct (per-user) grants, resolved for the "Who sees
@@ -10086,7 +10092,9 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             from app.artifacts.access import require_person
             from src.repositories import artifact_user_tags_repo
 
-            my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
+            my_tags = await run_in_threadpool(
+                lambda: artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
+            )
         except Exception:
             logger.debug("artifact tags unavailable for this caller", exc_info=True)
             my_tags = None

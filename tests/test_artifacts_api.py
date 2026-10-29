@@ -553,10 +553,12 @@ def _fake_require_level(fake_repo: FakeArtifactsRepo, required: str):
     dependency's contract, but computed from in-memory state instead of
     `artifact_grants`/`resource_grants` (both out of reach on DuckDB)."""
 
-    from fastapi import Depends
+    from fastapi import Depends, Path
 
-    def _dep_impl(request: Request, user: dict = Depends(get_current_user)) -> tuple[dict, dict, str]:
-        pub = fake_repo.get(request.path_params["artifact_id"])
+    def _dep_impl(
+        request: Request, artifact_id: str = Path(), user: dict = Depends(get_current_user)
+    ) -> tuple[dict, dict, str]:
+        pub = fake_repo.get(artifact_id)
         level = None
         if pub is not None:
             if pub["owner_user_id"] == human_id(user):
