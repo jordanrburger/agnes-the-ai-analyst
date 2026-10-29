@@ -53,11 +53,30 @@ def _arrays(principals: tuple[Principal, ...]) -> dict[str, list[str]]:
 
 _PRINCIPALS_JOIN = "unnest(CAST(:ep_kinds AS text[]), CAST(:ep_refs AS text[])) AS ep(kind, ref)"
 
+_IDENTITY_MATCH = (
+    "i.user_id = s.user_id AND i.provider_type = :provider_type "
+    "AND lower(i.tenant_id) = lower(s.tenant_id) AND lower(i.subject) = s.object_id"
+)
+
 _USER_SNAPSHOT = sa.text(
     "SELECT s.generation, s.completed_at, s.account_enabled FROM sp_membership_snapshots s "
-    "JOIN user_external_identities i ON i.user_id = s.user_id AND i.provider_type = :provider_type "
-    "AND lower(i.tenant_id) = lower(s.tenant_id) AND lower(i.subject) = s.object_id "
+    f"JOIN user_external_identities i ON {_IDENTITY_MATCH} "
     "WHERE s.user_id = :user_id"
+)
+
+_HAS_IDENTITY = f"EXISTS (SELECT 1 FROM user_external_identities i WHERE {_IDENTITY_MATCH})"
+_FRESH = f"{_HAS_IDENTITY} AND s.completed_at >= :stale_before"
+
+_SNAPSHOT_COUNTS = sa.text(
+    "SELECT "
+    f"count(*) FILTER (WHERE NOT {_HAS_IDENTITY}) AS no_identity, "
+    f"count(*) FILTER (WHERE {_HAS_IDENTITY} AND s.completed_at IS NULL) AS never_complete, "
+    f"count(*) FILTER (WHERE {_HAS_IDENTITY} AND s.completed_at < :stale_before) AS stale, "
+    f"count(*) FILTER (WHERE {_FRESH} AND s.account_enabled IS FALSE) AS disabled, "
+    f"count(*) FILTER (WHERE {_FRESH} AND s.account_enabled IS NULL) AS state_unknown, "
+    f"count(*) FILTER (WHERE {_FRESH} AND s.account_enabled IS TRUE) AS complete, "
+    "count(*) FILTER (WHERE s.last_attempt_status = 'failed') AS last_attempt_failed "
+    "FROM sp_membership_snapshots s WHERE lower(s.tenant_id) = :tenant_id"
 )
 
 _USER_MEMBERS = sa.text(
@@ -110,6 +129,12 @@ def _provider_type() -> str:
     from app.auth import sso_presets
 
     return sso_presets.provider_type_of(sso_presets.ENTRA)
+
+
+def snapshot_counts(conn: Any, tenant_id: str, stale_before: datetime) -> dict[str, int]:
+    params = {"tenant_id": tenant_id.lower(), "stale_before": stale_before, "provider_type": _provider_type()}
+    row = conn.execute(_SNAPSHOT_COUNTS, params).mappings().one()
+    return {key: int(value or 0) for key, value in row.items()}
 
 
 def effective_principals(conn: Any, user_id: str, *, now: datetime, max_age: timedelta) -> Principals:

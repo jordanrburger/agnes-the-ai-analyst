@@ -135,9 +135,11 @@ admin with the `all` surface, see below) when:
 | Case | Shows up as |
 |---|---|
 | the person has no Entra SSO link | no snapshot exists for them, so they are not counted in `membership_snapshots` |
+| their snapshot belongs to an Entra object that none of their sign-in identities names | `membership_snapshots.no_identity` |
 | their snapshot never completed | `membership_snapshots.never_complete` |
 | their snapshot is older than `max_age_hours` | `membership_snapshots.stale` |
 | their Entra account is disabled or deleted | `membership_snapshots.disabled` |
+| Agnes does not know whether their Entra account is enabled | `membership_snapshots.state_unknown` |
 | the document has no binding, or only an `unverified` one | `unbound_sharepoint_files`, `readiness.files_not_ready` |
 | its ACL Set failed to read (`partial`) or is older than `max_age_hours` | `acl_sets` by status per drive |
 | its library was never walked, or its permission data is older than `max_age_hours` | drive `not ready`, `not_walked_scopes` |
@@ -518,7 +520,7 @@ no readiness numbers. Before the switch, for every connection:
 | `not_walked_scopes` | empty |
 | `readiness.drives_walked`, `readiness.drives_fresh` | `true` |
 | `readiness.unbound_sharepoint_files`, `readiness.files_not_ready` | 0, or a number you understand |
-| `membership_snapshots` | `complete` equals the number of people who should read |
+| `membership_snapshots` | `complete` equals the number of people who should read; each snapshot is counted once, in the first state that applies (see *Fail-closed cases*), and only `complete` ones can read |
 | `entries.ignored_total`, redeemed organization links | numbers you understand (they grant nothing) |
 | `site_groups` | `forbidden` groups are expected for SharePoint system groups (sharing-link and limited-access groups) |
 | `subscriptions` | one per library, `security: true` |
@@ -615,7 +617,7 @@ admin credential with the `all` surface.
 
 1. Did they sign in through Entra SSO? Without the link there is no snapshot.
 2. `membership_snapshots` in `access status`: is theirs `complete`, or
-   `never_complete` / `stale` / `disabled`? In the `document` read model a new
+   `no_identity` / `never_complete` / `stale` / `disabled` / `state_unknown`? In the `document` read model a new
    person gets one seconds after the first SSO sign-in; otherwise within about
    15 minutes.
 3. Do they use web chat as an admin? Web chat is filtered even for admins.
