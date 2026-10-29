@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ApiClient } from '../../api/client'
-import { localTimeZone } from '../../patterns/moment'
 import { toast } from '../../patterns/toast'
 import { BUILDER_BRIEF_KEY } from '../agents-list/builderBrief'
 import {
@@ -45,7 +44,6 @@ import {
 } from './conversation'
 import {
   builderConversation,
-  createTemplateSchedule,
   engineDeps,
   engineReply,
   pluginCandidates,
@@ -62,14 +60,6 @@ export interface ConversationRow {
   role: 'user' | 'assistant'
   text: string
   note?: string
-}
-
-export interface TemplateSchedule {
-  name: string
-  cadence: string
-  words: string
-  prompt: string
-  keep: boolean
 }
 
 export interface BuildConversationInput {
@@ -169,18 +159,6 @@ export function useBuildConversation(input: BuildConversationInput) {
   const [noModel, setNoModel] = useState(false)
   const [engineTransport, setEngineTransport] = useState(true)
   const [fallbackShown, setFallbackShown] = useState(false)
-  const [templateSchedule, setTemplateSchedule] = useState<TemplateSchedule | null>(() => {
-    const suggested = prefill?.fields?.suggested_schedule
-    if (!suggested?.cadence) return null
-    return {
-      name: (prefill?.fields?.name || 'Scheduled run').slice(0, 64),
-      cadence: suggested.cadence,
-      words: `${suggested.text || suggested.cadence} (your time)`,
-      prompt: suggested.prompt,
-      keep: true,
-    }
-  })
-
   const marketplace = useQuery({
     queryKey: ['agent-builder', 'marketplace'],
     queryFn: () => ingredientsApi(api).marketplace(),
@@ -428,19 +406,6 @@ export function useBuildConversation(input: BuildConversationInput) {
     if (was === NEW_AGENT_ID) {
       restoredFor.current = agent.id
       setPrefilled('')
-      const schedule = templateSchedule
-      setTemplateSchedule(null)
-      if (schedule?.keep && agent.slug)
-        createTemplateSchedule(api, agent.slug, {
-          name: schedule.name,
-          cadence: schedule.cadence,
-          prompt: schedule.prompt,
-          timezone: localTimeZone(),
-        }).catch((failure: unknown) =>
-          toast.error(
-            `Saved, but the suggested schedule could not be added: ${errorText(failure)}`,
-          ),
-        )
       return
     }
     epoch.current += 1
@@ -465,7 +430,7 @@ export function useBuildConversation(input: BuildConversationInput) {
     resumed.current = false
     patchQueue.current = Promise.resolve()
     restoredFor.current = null
-  }, [agent.id, agent.name, agent.slug, api, engine, templateSchedule])
+  }, [agent.id, agent.name, engine])
 
   const sendOneShot = (text: string, sentFile: ChatAttachment | null) => {
     const a = agentRef.current
@@ -751,9 +716,6 @@ export function useBuildConversation(input: BuildConversationInput) {
     engineTransport,
     fallbackShown,
     engine: engineState,
-    templateSchedule,
-    keepTemplateSchedule: (keep: boolean) =>
-      setTemplateSchedule((current) => (current ? { ...current, keep } : current)),
     send,
     stop,
     takeFile,

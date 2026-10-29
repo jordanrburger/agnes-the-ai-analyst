@@ -243,32 +243,3 @@ export const pluginCandidates = (items: readonly MarketplaceItem[]): PluginCandi
     name: item.name || '',
     description: (item.description || '').slice(0, 400),
   }))
-
-export interface TemplateScheduleRequest {
-  name: string
-  cadence: string
-  prompt: string
-  timezone: string
-}
-
-export async function createTemplateSchedule(
-  api: ApiClient,
-  slug: string,
-  request: TemplateScheduleRequest,
-): Promise<void> {
-  const { response, error } = await api.POST('/api/v1/agents/{slug}/schedules', {
-    params: { path: { slug } },
-    body: {
-      name: request.name,
-      schedule: request.cadence,
-      prompt: request.prompt || 'Run your usual check and report what you find.',
-      enabled: true,
-      ...(request.timezone ? { timezone: request.timezone } : {}),
-    },
-  })
-  if (!response.ok) {
-    const detail = detailOf(error)
-    const d = isRecord(detail) ? detail : {}
-    throw new Error(text(d.message) || text(detail) || `HTTP ${response.status}`)
-  }
-}

@@ -6,7 +6,6 @@ import {
   PromptInput,
   SuggestedPrompt,
   ThinkingIndicator,
-  ToggleGroup,
   useFileDropTarget,
 } from '@keboola/design'
 import { Paperclip } from '@keboola/design/icons'
@@ -69,35 +68,6 @@ function Owner({ text }: { text: string }) {
   )
 }
 
-function TemplateScheduleChoice({ conv }: { conv: BuildConversation }) {
-  const schedule = conv.templateSchedule
-  if (!schedule) return null
-  return (
-    <Note tone="neutral">
-      <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <span>
-          Suggested: <strong>{schedule.words}</strong>
-        </span>
-        <ToggleGroup
-          type="single"
-          size="small"
-          aria-label="Suggested schedule"
-          value={schedule.keep ? 'keep' : 'remove'}
-          onValueChange={(value: string) => value && conv.keepTemplateSchedule(value === 'keep')}
-        >
-          <ToggleGroup.Item value="keep">Keep</ToggleGroup.Item>
-          <ToggleGroup.Item value="remove">Remove</ToggleGroup.Item>
-        </ToggleGroup>
-      </span>
-      <span className="tw:block tw:text-xs tw:text-muted-foreground">
-        {schedule.keep
-          ? 'It’s added when you save the draft.'
-          : 'It won’t be added. You can add schedules after you save.'}
-      </span>
-    </Note>
-  )
-}
-
 function Cards({ conv }: { conv: BuildConversation }) {
   const { question, approval } = conv.engine
   return (
@@ -146,7 +116,6 @@ function Transcript({ conv, agent }: { conv: BuildConversation; agent: BuilderAg
       ) : (
         <MessageBubble variant="assistant">{openingMessage(conv.opening)}</MessageBubble>
       )}
-      <TemplateScheduleChoice conv={conv} />
       {conv.rows.map((row, index) =>
         row.role === 'user' ? (
           <Owner key={index} text={row.text} />
