@@ -380,7 +380,7 @@ async def run_one_shot(
     release: Callable[[], None] | None = None
     try:
         if on_session_created is not None:
-            on_session_created(chat_id)
+            await asyncio.to_thread(on_session_created, chat_id)
         release = await asyncio.to_thread(admit, user_email, chat_id, prompt)
         if start_guard is not None:
             start_guard(chat_id)
