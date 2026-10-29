@@ -11,7 +11,7 @@ import {
   ThinkingIndicator,
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { builderErrorText, type BuilderConversation } from './builder'
 import { LeaveGuard, type LeaveCopy } from './leaveGuard'
 import { Note } from './Note'
@@ -116,10 +116,29 @@ function Conversation({
   approvals,
 }: Omit<BuilderConversationLead, 'preview'>) {
   const [value, setValue] = useState('')
-  const { messages, suggestions, engine, pending, error, ask, stop } = conversation
+  const { messages, suggestions, engine, pending, streaming, error, ask, stop } = conversation
+  const log = useRef<HTMLDivElement | null>(null)
+  const following = useRef(true)
+  const send = (text: string) => {
+    following.current = true
+    ask(text)
+  }
+  useLayoutEffect(() => {
+    const pane = log.current
+    if (pane && following.current) pane.scrollTop = pane.scrollHeight
+  }, [streaming, messages.length, pending])
   return (
     <section className="builder-shell__chat" aria-label="Conversation">
-      <div className="builder-shell__messages" role="log" aria-live="polite">
+      <div
+        ref={log}
+        className="builder-shell__messages"
+        role="log"
+        aria-live="polite"
+        onScroll={() => {
+          const pane = log.current
+          if (pane) following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
+        }}
+      >
         <MessageBubble variant="assistant">
           <ProseBlock source={intro} />
         </MessageBubble>
@@ -128,7 +147,13 @@ function Conversation({
             {message.role === 'user' ? message.text : <ProseBlock source={message.text} />}
           </MessageBubble>
         ))}
-        {pending && <ThinkingIndicator label="Working on it" />}
+        {pending && streaming ? (
+          <MessageBubble variant="assistant">
+            <ProseBlock source={streaming} />
+          </MessageBubble>
+        ) : (
+          pending && <ThinkingIndicator label="Working on it" />
+        )}
         {approvals}
       </div>
       <div className="builder-shell__composer">
@@ -148,7 +173,7 @@ function Conversation({
                 label={suggestion}
                 variant="bubble"
                 icon={<></>}
-                onClick={() => ask(suggestion)}
+                onClick={() => send(suggestion)}
               />
             ))}
           </div>
@@ -157,7 +182,7 @@ function Conversation({
           value={value}
           onValueChange={setValue}
           onSend={(text) => {
-            ask(text)
+            send(text)
             setValue('')
           }}
           onAbort={stop}
@@ -179,6 +204,7 @@ export interface BuilderSectionProps {
   defaultOpen?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  id?: string
   actions?: ReactNode
   children: ReactNode
 }
@@ -191,6 +217,7 @@ export function BuilderSection({
   defaultOpen = true,
   open: controlled,
   onOpenChange,
+  id,
   actions,
   children,
 }: BuilderSectionProps) {
@@ -201,7 +228,7 @@ export function BuilderSection({
     onOpenChange?.(next)
   }
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="builder-section">
+    <Collapsible open={open} onOpenChange={setOpen} className="builder-section" id={id}>
       <div className="builder-section__head">
         <Collapsible.Trigger className="builder-section__toggle">
           <span className="builder-section__number">{number}</span>

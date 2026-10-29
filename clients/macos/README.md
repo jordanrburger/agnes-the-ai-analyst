@@ -1094,7 +1094,7 @@ as described below.
 
 Downloading is off until an admin turns on the `desktop_app_download` switch
 in `/admin/server-config`. Then a signed-in person gets it from the
-**macOS app** block on `/how-it-works#cli` or with `agnes desktop download`,
+**macOS app** block on `/home#cli` or with `agnes desktop download`,
 which checks the SHA-256 and size before saving. `GET
 /api/desktop/macos/latest` describes the build (`variants`; the top-level
 digest, size and path are the light package's, for CLIs that predate

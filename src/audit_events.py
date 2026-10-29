@@ -324,7 +324,8 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.personal_capture": AuditEvent(
         "memory.personal_capture",
         "mutation",
-        "Session analysis wrote a note it captured from a person's conversation into their notebook.",
+        "Session analysis wrote a note it captured from a person's conversation into their notebook. "
+        "Only that person sees the row; it carries the note and its status, never the conversation, signal or turns.",
     ),
     "memory.agent_capture": AuditEvent(
         "memory.agent_capture",
@@ -1224,7 +1225,8 @@ CATALOG: dict[str, AuditEvent] = {
     "standing_instruction.capture": AuditEvent(
         "standing_instruction.capture",
         "mutation",
-        "The server recorded standing instructions from a person's own message in a chat with an agent.",
+        "The server recorded standing instructions from a person's own message in a chat with an agent. "
+        "Only that person sees the row; it never names the conversation.",
     ),
     "agent.session.approval": AuditEvent(
         "agent.session.approval", "mutation", "An approval card on an agent-API session was answered."
@@ -1496,6 +1498,12 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin sent a batch of grant creations and revocations; result is success, error.refused "
         "(nothing written, params.errors items failed their checks) or error.conflict (lost a race, nothing written). "
         "Each applied item also writes its own resource_grant.created or resource_grant.deleted row.",
+    ),
+    "resource_grant.access_level_updated": AuditEvent(
+        "resource_grant.access_level_updated",
+        "mutation",
+        "An admin changed a collection grant's level between read and edit; params carry the prior and new "
+        "level, the group and the collection.",
     ),
     "access_policy.compile": AuditEvent(
         "access_policy.compile", "mutation", "An admin compiled a table access policy's SQL from its builder form."
@@ -4392,6 +4400,11 @@ DYNAMIC_ACTION_PREFIXES: tuple[str, ...] = (
     "user.",
     "initial_workspace.",
 )
+
+
+OWNER_ONLY_ACTIONS: frozenset[str] = frozenset({"memory.personal_capture", "standing_instruction.capture"})
+
+OWNER_ONLY_TOOLS: frozenset[str] = frozenset({"remember_standing_instruction"})
 
 
 def is_cataloged(action: str) -> bool:

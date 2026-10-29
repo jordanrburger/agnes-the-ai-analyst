@@ -485,7 +485,7 @@ describe('AgentsPage', () => {
     )
   })
 
-  it('switches agents inside the same conversation frame', async () => {
+  it('loads the picked agent in the conversation frame', async () => {
     mount({}, '/agents?open=a2', true)
     const frame = (await screen.findByTitle(
       'Conversation with Pipeline digest',
@@ -499,15 +499,11 @@ describe('AgentsPage', () => {
         }),
       )
     })
-    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        { type: 'agnes:open-agent-conversation', agentRef: 'a4' },
-        window.location.origin,
-      ),
-    )
-    expect(screen.getByTitle('Conversation with Partner deal-desk')).toBe(frame)
+    const next = (await screen.findByTitle(
+      'Conversation with Partner deal-desk',
+    )) as HTMLIFrameElement
+    await waitFor(() => expect(new URL(next.src).searchParams.get('agent')).toBe('a4'))
   })
 
   it('keeps the open conversation when the list tab changes', async () => {
@@ -2237,6 +2233,20 @@ describe('AgentsPage conversation messages', () => {
     )
     await waitFor(() => expect(history.location.search).toContain('tpl=e9'))
     expect(history.location.search).toContain('view=templates')
+  })
+
+  it('keeps the conversation the frame reports before the agents load', async () => {
+    const { history } = mount({}, '/agents?open=a1&session=s-9', true)
+    const frame = (await screen.findByTitle('Conversation')) as HTMLIFrameElement
+    fromFrame(frame, {
+      type: 'agnes:agent-conversation-session',
+      agentId: 'a1',
+      sessionId: 's-9',
+      pinned: false,
+    })
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: 's-9' })
+    await screen.findByTitle('Conversation with Close checker')
+    await waitFor(() => expect(history.location.search).not.toContain('session='))
   })
 
   it('ignores a save-template request for another agent', async () => {

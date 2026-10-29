@@ -882,33 +882,6 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
     border-radius: 14px;
 }
 
-:root[data-look="next"] .aic-flow {
-    --ds-primary: inherit;
-    --ds-primary-dark: inherit;
-    --ds-primary-light: inherit;
-    --ds-brand-accent: inherit;
-}
-
-:root[data-look="next"] .aic-eyebrow {
-    color: var(--ds-text-muted);
-}
-
-:root[data-look="next"] .aic-mode-tabs[data-goo-tabs] {
-    margin: 16px 16px 0;
-}
-
-:root[data-look="next"] .aic-mode-tabs[data-goo-tabs] > .aic-mode-tab {
-    padding: 8px 18px;
-}
-
-:root[data-look="next"] .aic-mode-tab.is-active .aic-mode-tab-label {
-    color: var(--ds-text-primary);
-}
-
-:root[data-look="next"] .aic-mode-tab.is-active .aic-mode-tab-sub {
-    color: var(--ds-text-secondary);
-}
-
 :root[data-look="next"][data-palette="next"][data-theme="dark"] .landing-card {
     background: color-mix(in srgb, var(--ds-surface) 92%, transparent);
 }
