@@ -201,7 +201,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
       </div>
       <ConfirmAction
         open={asking !== null}
-        title="Discard this working copy?"
+        title="Discard your unpublished changes?"
         body="Your unpublished text is deleted. Published versions are not affected."
         confirmLabel="Discard"
         busyLabel="Discarding…"
