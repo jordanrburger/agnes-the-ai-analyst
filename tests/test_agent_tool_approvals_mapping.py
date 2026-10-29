@@ -143,14 +143,16 @@ class TestNativeFoundationServer:
         assert name not in ta.approvable_native_foundation_tool_names()
         assert ta.tool_approval_keys_for_frame(f"mcp__agnes-foundation__{name}", "ag_1") == []
 
-    @pytest.mark.parametrize("exposed", ["my_secret_test", "store_rate", "whoami"])
+    @pytest.mark.parametrize(
+        ("exposed", "expected"),
+        [("my_secret_test", ["agnes:my_secret_test"]), ("store_rate", ["agnes:store_rate"]), ("whoami", [])],
+    )
     def test_a_passthrough_named_like_a_foundation_tool_never_yields_passthrough_keys(
-        self, monkeypatch, _foundation_on, exposed
+        self, monkeypatch, _foundation_on, exposed, expected
     ):
         clash = dict(_TOOLS[0], tool_id="t_clash", exposed_name=exposed)
         monkeypatch.setattr(ta, "_passthrough_index", lambda: [*_TOOLS, clash])
-        keys = ta.tool_approval_keys_for_frame(f"mcp__agnes-foundation__{exposed}", "ag_1")
-        assert not any(k.startswith(("tool:", "source:")) for k in keys)
+        assert ta.tool_approval_keys_for_frame(f"mcp__agnes-foundation__{exposed}", "ag_1") == expected
         engine_keys = ta.tool_approval_keys_for_frame(f"mcp__host__{exposed}", "ag_1", engine=True)
         assert not any(k.startswith(("tool:", "source:")) for k in engine_keys)
 
