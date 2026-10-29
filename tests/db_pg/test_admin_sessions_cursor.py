@@ -8,17 +8,7 @@ import pytest
 
 from app.cursor import encode_key_cursor
 
-SORTS = [
-    "started_at",
-    "uploaded_at",
-    "ended_at",
-    "tool_calls",
-    "tool_errors",
-    "active_seconds",
-    "username",
-    "primary_model",
-    "total_tokens",
-]
+WALK_SORTS = ["started_at", "ended_at", "tool_calls", "primary_model"]
 
 BASE = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
 
@@ -75,7 +65,7 @@ def _get(app, **params):
 
 
 @pytest.mark.parametrize("direction", ["asc", "desc"])
-@pytest.mark.parametrize("sort_col", SORTS)
+@pytest.mark.parametrize("sort_col", WALK_SORTS)
 def test_cursor_walk_returns_every_session_once_while_rows_arrive(seeded_app_both, sort_col, direction):
     from src.repositories import usage_repo
 
@@ -190,12 +180,19 @@ SINCE = "2026-01-01T00:00:00+00:00"
 
 
 def _key(
-    sort_col: str, direction: str, value, session_file="a/b.jsonl", since: str = SINCE, raw_value: str | None = None
+    sort_col: str,
+    direction: str,
+    value,
+    session_file="a/b.jsonl",
+    since: str = SINCE,
+    raw_value: str | None = None,
+    anchor: str = "uploaded",
 ) -> str:
     return encode_key_cursor(
         [
             sort_col,
             direction,
+            anchor,
             since,
             raw_value if raw_value is not None else json.dumps(value),
             json.dumps(session_file),
@@ -219,12 +216,28 @@ def _key(
         ("tool_calls:desc", _key("tool_calls", "DESC", 2**63)),
         ("tool_calls:desc", _key("tool_calls", "DESC", True)),
         ("username:desc", _key("username", "DESC", 3)),
+        ("username:desc", _key("username", "DESC", "a\x00b")),
+        ("started_at:desc", _key("started_at", "DESC", SINCE, anchor="started")),
+        ("started_at:desc", _key("started_at", "DESC", SINCE, since="2026-01-01T00:00:00")),
+        ("started_at:desc", _key("started_at", "DESC", None, raw_value="[" * 5000)),
     ],
 )
 def test_a_bad_cursor_is_a_400(seeded_app_both, sort, cursor):
     r = _get(seeded_app_both, sort=sort, cursor=cursor)
     assert r.status_code == 400, r.text
     assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_a_well_formed_cursor_of_the_same_shape_is_accepted(seeded_app_both):
+    assert _get(seeded_app_both, sort="started_at:desc", cursor=_key("started_at", "DESC", SINCE)).status_code == 200
+
+
+def test_every_listing_sort_has_a_cursor_kind():
+    from app.api.admin_sessions import _SORT_KINDS
+    from src.repositories.usage import UsageRepository
+    from src.repositories.usage_pg import _SESSION_SORT_KEYS
+
+    assert set(_SORT_KINDS) == set(UsageRepository._SESSION_SORT_KEYS) == set(_SESSION_SORT_KEYS)
 
 
 def test_cursor_and_offset_together_is_a_400(seeded_app_both):

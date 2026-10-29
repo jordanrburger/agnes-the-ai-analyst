@@ -92215,7 +92215,7 @@ export interface operations {
                 limit?: number;
                 /** @description Rows to skip. Capped at 50000: past it `next_offset` is null and `next_cursor` is the way on. */
                 offset?: number;
-                /** @description Resume after the last row of a previous page: pass that page's `next_cursor`, with the same `sort`. The cursor carries the first page's window start, so a walk keeps one window and does not shift as new sessions arrive. Not combined with `offset`. */
+                /** @description Resume after the last row of a previous page: pass that page's `next_cursor`, with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps one window and does not shift as new sessions arrive. Not combined with `offset`. */
                 cursor?: string | null;
             };
             header?: {

@@ -1728,7 +1728,8 @@ about*.
 `GET /list` pages two ways. `offset` (at most 50000) with `next_offset` is
 for jumping to a page, and `next_offset` is `null` once the next page would
 start past 50000. `cursor` with `next_cursor` walks a whole window: pass the
-previous page's `next_cursor` with the same `sort` and no `offset`, until
+previous page's `next_cursor` with the same `sort` and `anchor` and no
+`offset`, until
 `next_cursor` is `null`. Each page resumes after the previous page's last row
 (its sort value, then `session_file`), so a session arriving during the walk
 does not shift the rest, and the cursor keeps the first page's window start,
@@ -1737,10 +1738,12 @@ mid-walk can cross the cursor: `started_at` and `uploaded_at` never change, whil
 `tool_calls`, `total_tokens`, `ended_at` and `active_seconds` grow as a session
 is reprocessed. Every page also carries `next_cursor`, so an offset walk can
 switch to the cursor at any page. A cursor that is malformed, or minted for
-another `sort`, is `400 invalid_cursor`; `cursor` with `offset` is
-`400 invalid_query`. On Postgres, `sort=started_at` reads one index range per
-page (`idx_usage_session_started_file`); other sorts read the window. CLI:
-`agnes admin sessions list --cursor <next_cursor>`.
+another `sort` or `anchor`, is `400 invalid_cursor`; `cursor` with `offset` is
+`400 invalid_query`. On Postgres, with `sort=started_at` a page's rows come from
+one range of `idx_usage_session_started_file`; other sorts read the window for
+each page, and `total` counts the window on every page whatever the sort. CLI:
+`agnes admin sessions list --cursor <next_cursor>`, with the same options as
+the page that printed it.
 
 `source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. A row's `source` may also be `telemetry+upload` (one session that arrived as telemetry and as an uploaded file); `source=telemetry` matches it, `source=upload` does not. `/list` and `/search` rows carry `origin`, `source`, `client`,
 `identity`, `subagent_tokens` and `os_type` (the client's `os.type` resource

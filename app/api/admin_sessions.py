@@ -90,6 +90,8 @@ def _window_since(since_minutes: int) -> datetime:
 
 MAX_LIST_OFFSET = 50000
 
+MAX_WINDOW_MINUTES = 525600
+
 _SORT_KINDS = {
     "started_at": "time",
     "uploaded_at": "time",
@@ -103,38 +105,47 @@ _SORT_KINDS = {
 }
 
 
-def _encode_list_cursor(sort_col: str, direction: str, since: datetime, key: tuple) -> str:
+def _encode_list_cursor(sort_col: str, direction: str, anchor: str, since: datetime, key: tuple) -> str:
     value, session_file = key
     if isinstance(value, datetime):
         value = value.isoformat()
-    return encode_key_cursor([sort_col, direction, since.isoformat(), json.dumps(value), json.dumps(session_file)])
+    return encode_key_cursor(
+        [sort_col, direction, anchor, since.isoformat(), json.dumps(value), json.dumps(session_file)]
+    )
+
+
+def _cursor_text(value: Any) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise TypeError("malformed cursor")
+    return value
 
 
 def _cursor_value(kind: str, value: Any) -> Any:
     if value is None:
         return None
-    if kind == "time" and isinstance(value, str):
-        return datetime.fromisoformat(value)
+    if kind == "time":
+        return datetime.fromisoformat(_cursor_text(value))
     if kind == "int" and type(value) is int and -(2**63) <= value < 2**63:
         return value
-    if kind == "text" and isinstance(value, str):
-        return value
+    if kind == "text":
+        return _cursor_text(value)
     raise ValueError("malformed cursor")
 
 
-def _decode_list_cursor(cursor: str, sort_col: str, direction: str) -> tuple[datetime, tuple]:
+def _decode_list_cursor(cursor: str, sort_col: str, direction: str, anchor: str) -> tuple[datetime, tuple]:
     try:
-        key = decode_key_cursor(cursor, parts=5)
+        key = decode_key_cursor(cursor, parts=6)
         if key is None:
             raise ValueError("no cursor")
-        cursor_sort, cursor_direction, since, value, session_file = key
-        if (cursor_sort, cursor_direction) != (sort_col, direction):
-            raise ValueError("cursor from another sort")
-        session_file = json.loads(session_file)
-        if not isinstance(session_file, str):
-            raise TypeError("malformed cursor")
-        return datetime.fromisoformat(since), (_cursor_value(_SORT_KINDS[sort_col], json.loads(value)), session_file)
-    except (TypeError, ValueError):
+        cursor_sort, cursor_direction, cursor_anchor, since, value, session_file = key
+        if (cursor_sort, cursor_direction, cursor_anchor) != (sort_col, direction, anchor):
+            raise ValueError("cursor from another listing")
+        window_start = max(datetime.fromisoformat(since), _window_since(MAX_WINDOW_MINUTES))
+        return window_start, (
+            _cursor_value(_SORT_KINDS[sort_col], json.loads(value)),
+            _cursor_text(json.loads(session_file)),
+        )
+    except (RecursionError, TypeError, ValueError):
         raise_invalid_cursor()
 
 
@@ -660,7 +671,7 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
 
 @router.get("/list", response_model=SessionListResponse)
 def list_sessions(
-    since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
+    since_minutes: int = Query(default=10080, ge=1, le=MAX_WINDOW_MINUTES),  # default 7d
     username: str | None = None,
     model: str | None = None,
     only_errors: bool = False,
@@ -714,7 +725,7 @@ def list_sessions(
     cursor: str | None = Query(
         default=None,
         description="Resume after the last row of a previous page: pass that page's `next_cursor`, "
-        "with the same `sort`. The cursor carries the first page's window start, so a walk keeps "
+        "with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps "
         "one window and does not shift as new sessions arrive. Not combined with `offset`.",
     ),
     _user: dict = Depends(require_transcript_access),
@@ -738,7 +749,7 @@ def list_sessions(
     sort_col = sort_col if sort_col in _SORT_KINDS else "started_at"
     direction = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
     if cursor:
-        since, after = _decode_list_cursor(cursor, sort_col, direction)
+        since, after = _decode_list_cursor(cursor, sort_col, direction, anchor)
     else:
         since, after = _window_since(since_minutes), None
     # anchor=uploaded (default) windows on ARRIVAL, so late queue catch-ups
@@ -778,7 +789,7 @@ def list_sessions(
         "limit": limit,
         "offset": offset,
         "next_offset": offset + limit if next_key and not cursor and offset + limit <= MAX_LIST_OFFSET else None,
-        "next_cursor": _encode_list_cursor(sort_col, direction, since, next_key) if next_key else None,
+        "next_cursor": _encode_list_cursor(sort_col, direction, anchor, since, next_key) if next_key else None,
     }
 
 
