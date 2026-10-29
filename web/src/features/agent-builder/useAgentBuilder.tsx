@@ -88,6 +88,7 @@ export function useAgentBuilder(
   const [deleting, setDeleting] = useState(false)
   const [exitTo, setExitTo] = useState<string | null>(null)
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
+  const createdId = useRef<string | null>(null)
 
   const latest = useRef({ agent, baseline })
   latest.current = { agent, baseline }
@@ -97,7 +98,7 @@ export function useAgentBuilder(
     const fetched = loaded.data
     const { agent: held, baseline: agreed } = latest.current
     const editing = held?.id === fetched.id && agreed !== null && snapshot(held) !== agreed
-    if (editing) return
+    if (editing || (createdId.current === fetched.id && held?.id === fetched.id)) return
     setAgent(fetched)
     setBaseline(snapshot(fetched))
   }, [openId, loaded.data])
@@ -174,6 +175,7 @@ export function useAgentBuilder(
         return Promise.resolve(onCreated?.(created)).then(() => created)
       })
       .then((created) => {
+        createdId.current = created.id
         setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
         return created
       })
@@ -263,7 +265,9 @@ export function useAgentBuilder(
   const load: BuilderLoad =
     context.error || loaded.error
       ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
-      : agent && context.data && (!openId || (agent.id === openId && row.isFetched))
+      : agent &&
+          context.data &&
+          (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
         ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
         : { kind: 'loading' }
 

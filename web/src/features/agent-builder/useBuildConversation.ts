@@ -255,9 +255,12 @@ export function useBuildConversation(input: BuildConversationInput) {
 
   const merge = (rawPatch: unknown, sent: PatchFields): { applied: boolean; kept: PatchKey[] } => {
     const a = agentRef.current
+    const patch = parsePatch(rawPatch)
+    if (!PATCH_KEYS.some((key) => patch[key] !== undefined))
+      return { applied: false, kept: latest.current.kept }
     const result = mergePatch({
       current: patchFields(a),
-      patch: parsePatch(rawPatch),
+      patch,
       sent,
       bound: !!a.prompt_binding,
       focused: focusedField(),
