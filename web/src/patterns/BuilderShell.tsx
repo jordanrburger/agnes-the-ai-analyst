@@ -119,6 +119,10 @@ function Conversation({
   const { messages, suggestions, engine, pending, streaming, error, ask, stop } = conversation
   const log = useRef<HTMLDivElement | null>(null)
   const following = useRef(true)
+  const send = (text: string) => {
+    following.current = true
+    ask(text)
+  }
   useLayoutEffect(() => {
     const pane = log.current
     if (pane && following.current) pane.scrollTop = pane.scrollHeight
@@ -169,7 +173,7 @@ function Conversation({
                 label={suggestion}
                 variant="bubble"
                 icon={<></>}
-                onClick={() => ask(suggestion)}
+                onClick={() => send(suggestion)}
               />
             ))}
           </div>
@@ -178,7 +182,7 @@ function Conversation({
           value={value}
           onValueChange={setValue}
           onSend={(text) => {
-            ask(text)
+            send(text)
             setValue('')
           }}
           onAbort={stop}
