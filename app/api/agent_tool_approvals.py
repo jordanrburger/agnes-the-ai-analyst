@@ -137,6 +137,20 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     )
 
 
+def _read_only_foundation_names() -> frozenset[str] | None:
+    try:
+        from app.api import mcp_http
+
+        return frozenset(
+            t.name
+            for t in mcp_http.mcp._tool_manager.list_tools()
+            if t.annotations is not None and t.annotations.read_only_hint is True
+        )
+    except Exception:
+        logger.warning("tool approvals: could not read the foundation read-only hints", exc_info=True)
+        return None
+
+
 def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
     from src.wallet.access_classify import without_purchased
 
@@ -158,11 +172,17 @@ def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:
             }
         )
     out.sort(key=lambda item: (item["source"], item["label"]))
+    read_only = _read_only_foundation_names() or frozenset()
     for name in _approvable_foundation_names(engine):
-        # Not read-only by the runner's own classification, so it can change
-        # state. `check_mutating` does not apply to foundation tools — the
-        # `kind` field lets a client tell the two caveats apart.
-        out.append({"key": f"agnes:{name}", "label": name, "source": "agnes", "mutating": True, "kind": "agnes"})
+        out.append(
+            {
+                "key": f"agnes:{name}",
+                "label": name,
+                "source": "agnes",
+                "mutating": name not in read_only,
+                "kind": "agnes",
+            }
+        )
     return out
 
 

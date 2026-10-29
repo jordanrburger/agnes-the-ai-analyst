@@ -165,6 +165,18 @@ def test_an_approved_tool_in_an_unattended_run_is_allowed(manager, approvals):
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("shadowed,decision", [(True, "unattended"), (False, "allow")])
+def test_a_shadowed_frame_never_gets_a_standing_approval(manager, approvals, shadowed, decision):
+    extra = {"shadowed": True} if shadowed else {}
+
+    async def _run():
+        live = await _api_live(manager)
+        await _pump_one_frame(manager, live, _mcp_approval_frame(**extra))
+        assert _approval_decisions_written(live.handle)[0]["decision"] == decision
+
+    asyncio.run(_run())
+
+
 def test_a_source_approval_covers_the_tool(manager, approvals):
     approvals["keys"] = {"source:src_gh"}
 

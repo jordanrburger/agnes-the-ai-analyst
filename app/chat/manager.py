@@ -8876,6 +8876,8 @@ class ChatManager:
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool or tool.rsplit("__", 1)[-1] == "ExitPlanMode":
             return False
+        if frame.get("shadowed"):
+            return False
         from app.chat import tool_approvals
 
         engine = getattr(self._provider, "provides_own_credentials", False) is True

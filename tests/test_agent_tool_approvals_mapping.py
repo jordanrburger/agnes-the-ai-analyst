@@ -205,6 +205,18 @@ class TestApprovalOfferFollowsTheSwitch:
         assert "post_to_conversation" not in on
 
 
+class TestAvailableMutatingFlag:
+    def test_a_read_only_foundation_tool_is_not_labelled_mutating(self, monkeypatch):
+        from app.api import agent_tool_approvals as api
+
+        monkeypatch.setattr(ta, "native_foundation_approvals_available", lambda: True)
+        monkeypatch.setattr(api, "_reachable_passthrough_tools", lambda agent: [])
+        monkeypatch.setattr(api, "mcp_sources_repo", lambda: type("R", (), {"list_all": lambda self, **kw: []})())
+        offered = {e["key"]: e["mutating"] for e in api._available({"id": "ag_1"}, False) if e["kind"] == "agnes"}
+        assert offered["agnes:my_secret_test"] is False
+        assert offered["agnes:store_rate"] is True
+
+
 class TestNeverApprovable:
     @pytest.mark.parametrize("name", ["Bash", "ExitPlanMode", "AskUserQuestion", "", "mcp__", "mcp__agnes__"])
     def test_builtins_and_malformed_names_have_no_keys(self, name):
