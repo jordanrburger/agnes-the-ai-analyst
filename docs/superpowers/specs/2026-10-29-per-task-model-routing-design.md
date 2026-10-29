@@ -206,14 +206,28 @@ ai:
 `resolve_route(workload, purpose=None, agent=None) -> RouteDecision`, in
 `connectors/llm/routing.py`:
 
-1. **Agent pin.** If the call runs for an agent with `agents.model`, the pin
-   wins. The router never overrides a pin, so the broker's check and the
-   router cannot disagree.
+1. **Agent pin.** If the call is made *by* an agent with `agents.model`,
+   the pin wins. The router never overrides a pin, so the broker's check and
+   the router cannot disagree. The pin covers only the agent's own calls:
+   its executor loop, and a workflow approver agent's own judgement, which
+   is that approver's call. A call made *about* an agent's run, such as the
+   end-of-run review (slice 3), does not pass the agent. It resolves through
+   its own workload and purpose, so a reviewer on a stronger tier is never
+   pulled down to the pinned executor's model.
 2. **The `ai.routes` entry that matches most closely.** A rule with both
    workload and purpose beats a rule with only the workload.
 3. **The feature's legacy key** (`session_analysis.model`, etc.), when it is
    set. This keeps every instance that has those keys working exactly as
-   today.
+   today. "Legacy" means whatever the call site resolves today, including a
+   fallback of its own. Corporate memory is the one such case: with
+   `corporate_memory_v2.model` blank, `build_memory_extractor` defaults to
+   Haiku 5.5 and switches once to `session_analysis.model` (else `ai.model`)
+   when the provider answers 404 or 403. That logic stays in
+   `src/corporate_memory/llm_client.py`. The resolver only decides whether
+   a pin or an explicit route takes over (source `agent_pin` or `route:…`).
+   When one does, the call runs on that model with no fallback, as a set
+   `corporate_memory_v2.model` does today. Otherwise the call site builds
+   exactly as it does today, fallback included.
 4. **The call site's default tier,** when it declares one (see *Call
    sites*).
 5. **`ai.model`.**
@@ -229,10 +243,24 @@ so "why did this call use Opus" is answered from the trace.
 A route with `cascade:` runs each call on its tier first. When the result
 fails a mechanical check, the call runs once more on the cascade model.
 The checks are the ones the extractor already raises: `LLMFormatError`
-(schema), `LLMTruncatedError` and `LLMRefusalError`. It lives in
-`PydanticAIExtractor._attempt_extraction`, next to today's output-mode
-fallbacks, so it needs the runtime switch on. There is one hop, and the
-cascade result is not checked again.
+(schema), `LLMTruncatedError` and `LLMRefusalError`. There is one hop, and
+the cascade result is not checked again.
+
+The cascade wraps two whole extractors, one per model; it is not a branch
+inside one extractor's attempt loop. The order is:
+
+1. The primary's `extract_json` runs with all its own mechanics: its
+   retries, a truncated answer retried with a doubled token budget, and the
+   output-mode fallbacks on the runtime.
+2. Only an error that survives those triggers the cascade.
+3. The secondary then runs its own `extract_json` with the same mechanics.
+
+The caller's `timeout_s` is one budget for the whole call. The secondary
+gets only the time the primary left, and with none left the call raises
+`LLMTimeoutError` without contacting the secondary. `max_attempts` and
+`before_attempt` apply to each model's run as they do today. Because it
+composes extractors, the cascade works with every provider's extractor and
+does not need the runtime switch.
 
 A cascade catches a malformed answer, not a wrong one. So before a purpose
 moves to `light`, a shadow run compares its verdicts on a sample with
@@ -304,7 +332,8 @@ agent runs on the tools runtime (#5666):
 - The executor runs on the agent's pinned model.
 - Before the final answer, a reviewer on a stronger tier (`standard` or
   `heavy`, built through `ModelSpec`) checks the result and may send it back
-  for one revise.
+  for one revise. The review resolves under its own workload and purpose
+  without the agent's pin (see *Resolution order*, step 1).
 - There are at most two reviews per run. The verdict and the reviewer's
   tokens are recorded in `llm_calls` under their own purpose.
 
