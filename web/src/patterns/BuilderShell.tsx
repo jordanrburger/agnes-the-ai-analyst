@@ -175,6 +175,8 @@ export interface BuilderSectionProps {
   title: string
   summary?: ReactNode
   defaultOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   actions?: ReactNode
   children: ReactNode
 }
@@ -184,10 +186,17 @@ export function BuilderSection({
   title,
   summary,
   defaultOpen = true,
+  open: controlled,
+  onOpenChange,
   actions,
   children,
 }: BuilderSectionProps) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [own, setOwn] = useState(defaultOpen)
+  const open = controlled ?? own
+  const setOpen = (next: boolean) => {
+    setOwn(next)
+    onOpenChange?.(next)
+  }
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="builder-section">
       <div className="builder-section__head">

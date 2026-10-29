@@ -1769,12 +1769,15 @@ class GuardrailThresholds(BaseModel):
     llm_review_ready: bool = False
     title_acronyms: dict[str, str] = {}
     owner_username: str = ""
+    builder_llm_ready: bool = False
 
 
 @router.get("/guardrails", response_model=GuardrailThresholds)
 async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
     """The content guardrail's floors a submission must clear, whether the automated AI review
-    can run on this instance, and what the upload form needs to preview the published name."""
+    can run on this instance, what the upload form needs to preview the published name, and
+    whether the Library builder's assistant can answer."""
+    from app.api.builder_core import builder_llm_ready
     from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
     from src.store_naming import TITLE_ACRONYMS, sanitize_username
 
@@ -1792,6 +1795,7 @@ async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> Guardr
         llm_review_ready=enabled and get_guardrails_llm_provider_ready(),
         title_acronyms=dict(TITLE_ACRONYMS),
         owner_username=owner_username,
+        builder_llm_ready=builder_llm_ready(),
     )
 
 
