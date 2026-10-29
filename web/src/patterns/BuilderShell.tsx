@@ -33,7 +33,6 @@ export type {
 export { builderErrorText, useBuilderConversation } from './builder'
 
 const BUILDER_STACK_QUERY = '(max-width: 960px)'
-
 interface BuilderShellBase {
   header: PageHeaderProps
   config: ReactNode

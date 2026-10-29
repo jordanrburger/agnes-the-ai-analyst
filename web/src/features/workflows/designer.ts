@@ -38,6 +38,26 @@ export function isWorkflowSignal(message: Record<string, unknown>, artifactId: s
   )
 }
 
+export function savedVersionOf(
+  message: Record<string, unknown>,
+  artifactId: string,
+): number | null {
+  if (message.type !== WORKFLOW_SAVED_MESSAGE || message.artifactId !== artifactId) return null
+  const version = message.version
+  return typeof version === 'number' && Number.isInteger(version) && version > 0 ? version : null
+}
+
+export interface SavedBar {
+  target: number
+  newer: boolean
+}
+
+export function savedBarFor(saved: number | null, head: number | null): SavedBar | null {
+  if (saved === null) return null
+  if (head !== null && head > saved) return { target: head, newer: true }
+  return { target: saved, newer: false }
+}
+
 export function headVersion(show: WorkflowShow): number | null {
   return show.version?.version_number ?? show.versions[0]?.version_number ?? null
 }
