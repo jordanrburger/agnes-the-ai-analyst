@@ -18,18 +18,18 @@ test('a skill written by hand becomes ready to save and survives a reload', asyn
   await expect(save).toBeDisabled()
 
   await page
-    .getByLabel(/^Description \(required\)/)
+    .getByLabel(/^Description required/)
     .fill('Use when someone asks for last quarter revenue split by region and customer segment.')
   await page
-    .getByLabel(/^Skill content \(required\)/)
+    .getByLabel(/^Skill content required/)
     .fill(
       '## Steps\n1. Query the revenue table for the last full quarter.\n2. Group by region and segment, then sum the net amount.\n3. Present a table sorted by region with a total row, and flag any region whose revenue fell by more than ten percent.',
     )
-  await page.getByLabel(/^Name \(required\)/).fill('revenue-recipe')
+  await page.getByLabel(/^Name required/).fill('revenue-recipe')
   await expect(save).toBeEnabled()
 
   await page.reload()
-  await expect(page.getByLabel(/^Name \(required\)/)).toHaveValue('revenue-recipe')
+  await expect(page.getByLabel(/^Name required/)).toHaveValue('revenue-recipe')
 })
 
 test('a plugin is built from items picked in the Library', async ({ page }) => {
