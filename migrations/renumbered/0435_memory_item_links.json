@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0435_ops_memory_cost_columns"
+    "0435_ops_memory_cost_columns",
+    "0436_usage_session_started_idx"
   ],
-  "stamp": "0436_memory_item_links"
+  "stamp": "0437_memory_item_links"
 }

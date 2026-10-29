@@ -7,5 +7,5 @@
   whose source turns private has its waiting suggestion withdrawn.
   `PATCH /api/v1/agents/{id}/memories/{memory_id}` gains the `promote` and `withdraw` actions;
   `POST …/promotion-draft` drafts the statement; `agnes agent memory promote` and `withdraw`. Migration
-  `0436_memory_item_links` adds the private link table and the trigger that withdraws a link with its signal.
+  `0437_memory_item_links` adds the private link table and the trigger that withdraws a link with its signal.
   See `docs/corporate-memory-v2.md`.
