@@ -61,6 +61,7 @@ function ArtifactWatchesRoute() {
 
   return (
     <DetailPage
+      wide
       query={channels}
       loading="Loading your watches…"
       failed={watchErrorText(channels.error, 'Could not load your channels')}
