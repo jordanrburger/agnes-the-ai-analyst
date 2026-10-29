@@ -125,7 +125,7 @@ def sync_webhook_plumbing(connection_ids: list[str], *, document_mode: bool) -> 
         try:
             connection = source_connections_repo().get(connection_id)
             config = (connection or {}).get("config") or {}
-            if not connection or webhook_secret_deleted(connection):
+            if not connection or webhook_secret_deleted(connection_id):
                 continue
             if document_mode and not webhook_secret(connection_id):
                 set_webhook_secret(connection_id, secrets.token_hex(32))
