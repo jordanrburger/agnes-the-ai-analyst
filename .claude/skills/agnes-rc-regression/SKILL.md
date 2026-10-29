@@ -113,7 +113,7 @@ finished once it wrote `triage/final_cleanup.md`; a run without it may still
 be active, so leave it to the operator):
 
 ```bash
-bash <<'SH' || echo "leftover revoke failed: stop" >&2
+bash <<'SH'
 set -euo pipefail
 shopt -s nullglob
 for d in ~/agnes-rc-runs/*/; do
@@ -129,8 +129,9 @@ SH
 
 A revoke that does not answer 200, 204 or 404 stops the loop and leaves its
 file in place. A 401 means the token no longer authenticates (already revoked
-or expired): the operator confirms on `/me/profile` of that instance that it
-is gone, then deletes the file. Any other status: the operator revokes that
+or expired): the operator confirms on `/me/profile` of that instance that the
+token shows as revoked or expired, revokes it there if it is still active,
+then deletes the file. Any other status: the operator revokes that
 PAT there before going on.
 
 `$RUN/rc.token.json` and `$RUN/baseline.token.json` are the run's copy of the
