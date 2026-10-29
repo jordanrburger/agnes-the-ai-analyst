@@ -27769,6 +27769,165 @@
         "title": "CollaboratorsOut",
         "type": "object"
       },
+      "CollectionFact": {
+        "properties": {
+          "claim_count": {
+            "title": "Claim Count",
+            "type": "integer"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionFactConflict"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "quote_count": {
+            "title": "Quote Count",
+            "type": "integer"
+          },
+          "revealed": {
+            "title": "Revealed",
+            "type": "boolean"
+          },
+          "type_label": {
+            "title": "Type Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type_label",
+          "name",
+          "claim_count",
+          "quote_count",
+          "revealed",
+          "conflicts"
+        ],
+        "title": "CollectionFact",
+        "type": "object"
+      },
+      "CollectionFactConflict": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionFactConflictEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "key_label": {
+            "title": "Key Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_label",
+          "entries"
+        ],
+        "title": "CollectionFactConflict",
+        "type": "object"
+      },
+      "CollectionFactConflictEntry": {
+        "properties": {
+          "document_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Date"
+          },
+          "document_name": {
+            "title": "Document Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "document_name"
+        ],
+        "title": "CollectionFactConflictEntry",
+        "type": "object"
+      },
+      "CollectionFactsResponse": {
+        "properties": {
+          "section": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectionFactsSection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "CollectionFactsResponse",
+        "type": "object"
+      },
+      "CollectionFactsSection": {
+        "properties": {
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "review_items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Review Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_pages": {
+            "title": "Total Pages",
+            "type": "integer"
+          },
+          "type_counts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Type Counts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "total",
+          "page",
+          "page_size",
+          "total_pages",
+          "type_counts",
+          "facts",
+          "review_items"
+        ],
+        "title": "CollectionFactsSection",
+        "type": "object"
+      },
       "CollectionFileListOut": {
         "properties": {
           "files": {
@@ -28045,6 +28204,73 @@
         "title": "CollectionFilePageResponse",
         "type": "object"
       },
+      "CollectionFolderReindex": {
+        "properties": {
+          "active_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Job Id"
+          },
+          "files_in_folder": {
+            "title": "Files In Folder",
+            "type": "integer"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "notice",
+                  "warning"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Level"
+          },
+          "up_to_date_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Up To Date As Of"
+          }
+        },
+        "required": [
+          "path",
+          "files_in_folder"
+        ],
+        "title": "CollectionFolderReindex",
+        "type": "object"
+      },
       "CollectionListOut": {
         "properties": {
           "items": {
@@ -28138,6 +28364,347 @@
           "name"
         ],
         "title": "CollectionOut",
+        "type": "object"
+      },
+      "CollectionPageFile": {
+        "properties": {
+          "bundle_children": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Children"
+          },
+          "bundle_indexed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Indexed"
+          },
+          "download_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Href"
+          },
+          "file_type": {
+            "title": "File Type",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "from_archive": {
+            "default": false,
+            "title": "From Archive",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "path_segments": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Path Segments",
+            "type": "array"
+          },
+          "processing_status": {
+            "title": "Processing Status",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "size_label": {
+            "title": "Size Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "file_type",
+          "size_label",
+          "processing_status"
+        ],
+        "title": "CollectionPageFile",
+        "type": "object"
+      },
+      "CollectionPageResponse": {
+        "properties": {
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          },
+          "can_share": {
+            "title": "Can Share",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "facts_available": {
+            "title": "Facts Available",
+            "type": "boolean"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionPageFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "files_indexed_total": {
+            "title": "Files Indexed Total",
+            "type": "integer"
+          },
+          "files_page": {
+            "title": "Files Page",
+            "type": "integer"
+          },
+          "files_page_size": {
+            "title": "Files Page Size",
+            "type": "integer"
+          },
+          "files_total": {
+            "title": "Files Total",
+            "type": "integer"
+          },
+          "files_total_all": {
+            "title": "Files Total All",
+            "type": "integer"
+          },
+          "files_total_pages": {
+            "title": "Files Total Pages",
+            "type": "integer"
+          },
+          "folder_link_refused": {
+            "title": "Folder Link Refused",
+            "type": "boolean"
+          },
+          "folder_reindex": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectionFolderReindex"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "q": {
+            "title": "Q",
+            "type": "string"
+          },
+          "sharepoint_visible_to": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sharepoint Visible To"
+          },
+          "single_file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectionPageFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Label"
+          },
+          "source_managed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Managed By"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_counts": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionStatusCount"
+            },
+            "title": "Status Counts",
+            "type": "array"
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "files_total_all",
+          "files_indexed_total",
+          "files",
+          "files_total",
+          "files_page",
+          "files_page_size",
+          "files_total_pages",
+          "q",
+          "status",
+          "status_counts",
+          "folder_link_refused",
+          "visibility",
+          "can_share",
+          "can_manage",
+          "can_edit",
+          "is_admin",
+          "facts_available"
+        ],
+        "title": "CollectionPageResponse",
+        "type": "object"
+      },
+      "CollectionStatusCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "indexed",
+              "processing",
+              "pending",
+              "needs_review",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "count"
+        ],
+        "title": "CollectionStatusCount",
         "type": "object"
       },
       "ColumnMetadataItem": {
@@ -178740,6 +179307,188 @@
         ]
       }
     },
+    "/api/library/collections/{slug}": {
+      "get": {
+        "description": "What the collection page shows to this caller: its files (searched by name\nor folder with `q`, narrowed by processing `status`, paged by `files_page`),\nthe counts, sharing, what the caller may change and the folder reindex panel.\n404 for a missing collection and for one the caller cannot open.",
+        "operationId": "get_collection_page_api_library_collections__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "files_page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Files Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionPageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Collection Page",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/library/collections/{slug}/facts": {
+      "get": {
+        "description": "The Facts section of the collection page: the caller's readable facts\nevidenced by this collection, paged by `facts_page`, with their conflicts\nand review items. `section` is null when the knowledge graph is off, the\nbackend has none, or the caller can read no facts here.",
+        "operationId": "get_collection_facts_api_library_collections__slug__facts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facts_page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Facts Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionFactsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Collection Facts",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/library/collections/{slug}/files/{file_id}": {
       "get": {
         "description": "What the file page shows to this caller: the file, its indexing state,\nits own sharing, where it lives at the source and what the caller may do\nwith it. 404 for a missing file and for one the caller cannot open, through\nits collection or through its own share.",
@@ -223724,7 +224473,6 @@
     },
     "/library/{slug}": {
       "get": {
-        "description": "Collection detail \u2014 files + per-file processing status + search box.",
         "operationId": "library_detail_library__slug__get",
         "parameters": [
           {

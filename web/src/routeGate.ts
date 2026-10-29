@@ -51,6 +51,9 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
     get: (api, p) =>
       api.GET('/api/catalog/tables/{table_id}', path({ table_id: p.table_id ?? '' })),
   },
+  collection_by_slug: {
+    get: (api, p) => api.GET('/api/library/collections/{slug}', path({ slug: p.slug ?? '' })),
+  },
   collection_file: {
     get: (api, p) =>
       api.GET(
