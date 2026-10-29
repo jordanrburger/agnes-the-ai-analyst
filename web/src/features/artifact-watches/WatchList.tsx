@@ -42,7 +42,7 @@ export function WatchList({ api, watches, onChanged }: WatchListProps) {
     >
       {(visible, state) =>
         state === 'nothing_found' ? (
-          <StateView state="nothing_found" />
+          <StateView state="nothing_found" message="No watched artifacts match your search." />
         ) : (
           <div className="tw:flex tw:flex-col">
             {visible.map((watch) => (

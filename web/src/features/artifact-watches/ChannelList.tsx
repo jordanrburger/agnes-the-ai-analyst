@@ -69,7 +69,7 @@ export function ChannelList({
       >
         {(visible, state) =>
           state === 'nothing_found' ? (
-            <StateView state="nothing_found" />
+            <StateView state="nothing_found" message="No channels match your search." />
           ) : (
             <div className="tw:flex tw:flex-col">
               {visible.map((channel) => (
