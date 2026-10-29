@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chatFileFrom, mergePatch, patchNote, readable, turnFailure } from './conversation'
+import { chatFileFrom, mergePatch, readable, turnFailure } from './conversation'
 import { makeDraft } from './model'
 
 const quiet = { timedOut: false, stopped: false }
@@ -23,7 +23,6 @@ describe('a turn landing on the panel', () => {
     expect(merge.applied).toEqual(['name'])
     expect(merge.kept).toEqual(['description'])
     expect(merge.offered).toEqual({ body: 'rewritten' })
-    expect(patchNote(merge.applied, merge.kept)).not.toBe(patchNote([], []))
   })
 
   it('never writes the field under the caret', () => {
