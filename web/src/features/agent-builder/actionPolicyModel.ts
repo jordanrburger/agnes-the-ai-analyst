@@ -212,7 +212,10 @@ export function carryDrafts(previous: PolicyView, next: PolicyView, saved: Polic
         const kept = before.drafts[name]
         if (kept) drafts[name] = kept
       }
-      return { ...model, drafts }
+      const kept = Object.fromEntries(
+        Object.entries(model.kept).filter(([name]) => name in before.kept),
+      )
+      return { ...model, drafts, kept }
     }),
     on: Object.fromEntries(
       Object.entries(previous.on).filter(([id, on]) => on && (ids.has(id) || id in saved)),

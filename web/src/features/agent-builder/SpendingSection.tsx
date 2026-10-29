@@ -74,11 +74,15 @@ function Field({
 async function loadPurchases(client: MoreApi, agentId: string) {
   const found: Purchase[] = []
   let cursor: string | null = null
-  for (let page = 0; page < 10; page += 1) {
-    const result = await client.purchases(agentId, cursor)
-    found.push(...othersPurchases(result.purchases))
-    cursor = result.next_cursor && !result.last_page ? result.next_cursor : null
-    if (found.length >= 10 || !cursor) break
+  try {
+    for (let page = 0; page < 10; page += 1) {
+      const result = await client.purchases(agentId, cursor)
+      found.push(...othersPurchases(result.purchases))
+      cursor = result.next_cursor && !result.last_page ? result.next_cursor : null
+      if (found.length >= 10 || !cursor) break
+    }
+  } catch {
+    return { rows: found.slice(0, 10), incomplete: true }
   }
   return { rows: found.slice(0, 10), incomplete: found.length < 10 && !!cursor }
 }

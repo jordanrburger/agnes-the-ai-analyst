@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { buildView, compose, setDraft, setMode, updateModel, viewShape } from './actionPolicyModel'
+import {
+  buildView,
+  carryDrafts,
+  compose,
+  dropKept,
+  setDraft,
+  setMode,
+  updateModel,
+  viewShape,
+} from './actionPolicyModel'
 import type { ActionTool } from './moreApi'
 import {
   SPENDING_MESSAGES,
@@ -105,5 +114,7 @@ describe('action policy', () => {
       setDraft(current, 'priority', { allowed: ['x'] }),
     )
     expect(compose(bad, {}).error).toBeTruthy()
+    const dropped = updateModel(edited, 't1', (current) => dropKept(current, 'body'))
+    expect(carryDrafts(dropped, view, {}).models[0]?.kept).not.toHaveProperty('body')
   })
 })
