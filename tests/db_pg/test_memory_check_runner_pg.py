@@ -709,7 +709,7 @@ def test_a_check_job_while_a_run_holds_the_lock_is_skipped(world, monkeypatch):
 
     monkeypatch.setattr(job, "get_memory_config", lambda: world.config)
     monkeypatch.setattr(job, "_chat_runtime", lambda: (object(), object()))
-    monkeypatch.setattr(job, "_catalog", lambda: None)
+    monkeypatch.setattr(job, "_catalog", lambda _runner: None)
     monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: DraftingExtractor())
     proposal = _create_proposal("BENCH-NEW waiting.")
     with memory_checks_repo().exclusive(CHECK_RUN_LOCK) as held:
@@ -1616,3 +1616,27 @@ def test_a_redraft_that_yields_nothing_keeps_the_existing_checks(world):
     _run(_executor(), extractor=DraftingExtractor(checks=[]))
     assert [c["id"] for c in memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())] == [legacy["id"]]
     assert _latest(proposal["id"])["reason"] == "verified"
+
+
+def test_an_already_known_create_closes_as_rejected_by_policy(world, monkeypatch):
+    from src.repositories import audit_repo, improvement_proposals_repo
+
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal = _create_proposal()
+    _run(_executor(wrong=RIGHT))
+    latest = _latest(proposal["id"])
+    decided = improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())
+    assert (latest["reason"], latest["baseline_rate"], latest["candidate_rate"]) == ("no_lift", 1.0, 1.0)
+    assert (decided["status"], decided["policy_decision"], decided["decided_by"]) == ("rejected", "auto", None)
+    rows, _ = audit_repo().query(action="memory.proposal_decide", limit=10)
+    assert [(r["resource"], r["params"]["reason"]) for r in rows] == [
+        (f"improvement_proposal:{proposal['id']}", "already_known")
+    ]
+
+
+def test_an_already_known_update_still_waits_for_a_person(world, monkeypatch):
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal, _ = _update_proposal(world)
+    _run(_executor(wrong=RIGHT))
+    assert _status(proposal["id"]) == "unverified"
+    assert _latest(proposal["id"])["reason"] == "no_lift"

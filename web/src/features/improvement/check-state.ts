@@ -105,8 +105,10 @@ export const checkState = (subject: CheckSubject): CheckState => {
   if (evaluation.status === 'verified') return { ...plain('verified'), passed: true }
   if (evaluation.status === 'abandoned') return couldNotCheck(subject, 'abandoned')
   const reason = evaluation.reason ?? ''
-  if (reason === 'no_lift')
+  if (reason === 'no_lift' || reason === 'checks_redrafted')
     return { ...plain('no_gain'), reason: 'not enough gain to pass', failed: true }
+  if (reason === 'unproven')
+    return { ...plain('no_gain'), reason: 'checks could not show this helps', failed: true }
   if (reason === 'regression')
     return { ...plain('failed'), reason: 'a check got worse with it', failed: true }
   return couldNotCheck(subject, reason)

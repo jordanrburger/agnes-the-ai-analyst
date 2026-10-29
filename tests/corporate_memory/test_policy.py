@@ -216,3 +216,19 @@ def test_the_author_is_kept_only_for_the_words_they_typed():
 
     assert authored_by(typed, "book  economy class on flights under 6 hours.")["user_id"] == "u_owner"
     assert authored_by(typed, "Book economy class on every flight.") is None
+
+
+@pytest.mark.parametrize(
+    ("config", "baseline", "candidate", "closes"),
+    [
+        ({**AUTO, "settle_unproven": True}, 1.0, 1.0, True),
+        ({**AUTO, "settle_unproven": True}, 2 / 3, 2 / 3, False),
+        ({**AUTO, "settle_unproven": False}, 1.0, 1.0, False),
+        ({**AUTO, "approval_policy": "review", "settle_unproven": True}, 1.0, 1.0, False),
+    ],
+)
+def test_only_a_create_every_baseline_answer_passes_closes_as_already_known(config, baseline, candidate, closes):
+    from src.corporate_memory.policy import already_known
+
+    evaluation = {"status": "unverified", "reason": "no_lift", "baseline_rate": baseline, "candidate_rate": candidate}
+    assert already_known(_proposal(status="unverified"), config, evaluation) is closes

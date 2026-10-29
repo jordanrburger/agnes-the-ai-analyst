@@ -31,7 +31,9 @@ PROBLEM_WORDS = {
     "lease_lost": "the check was interrupted",
 }
 UNKNOWN_PROBLEM = "something went wrong"
-SCORED_REASONS = frozenset({"no_lift", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"})
+SCORED_REASONS = frozenset(
+    {"no_lift", "checks_redrafted", "unproven", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"}
+)
 UNFINISHED_WORDS = {
     "no_checks": "no checks could be drafted",
     "error": "a run errored",
