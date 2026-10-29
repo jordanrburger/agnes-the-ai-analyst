@@ -13,8 +13,6 @@ import {
   LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
   HEADER_SHOWN_MESSAGE,
-  OPEN_AGENT_EVENT,
-  OPEN_SESSION_EVENT,
   PANEL_FOCUS_MESSAGE,
   PREFETCH_HOVER_MS,
   PREFETCH_MESSAGE,
@@ -129,20 +127,10 @@ export function ConversationPane({
     const sameAgent = shownAgent !== agentId && aliasesRef.current.includes(shownAgent ?? '')
     shown.current = next
     if (sameAgent && shownSession.join(':') === (sessionId ?? '')) return
-    const target = frameWindow.current as Window | null
-    if (target && !unavailable) {
-      target.postMessage(
-        sessionId
-          ? { type: OPEN_SESSION_EVENT, sessionId, agentId, topic: sessionIsTopic }
-          : { type: OPEN_AGENT_EVENT, agentRef: agentId },
-        window.location.origin,
-      )
-      return
-    }
     frameWindow.current = null
     setUnavailable(false)
     setFrame((current) => ({ src: conversationSrc(agentId, sessionId), epoch: current.epoch + 1 }))
-  }, [agentId, sessionId, sessionIsTopic, unavailable])
+  }, [agentId, sessionId])
 
   useEffect(() => {
     let timer: number | null = null

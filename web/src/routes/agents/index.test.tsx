@@ -485,7 +485,7 @@ describe('AgentsPage', () => {
     )
   })
 
-  it('switches agents inside the same conversation frame', async () => {
+  it('loads the picked agent in the conversation frame', async () => {
     mount({}, '/agents?open=a2', true)
     const frame = (await screen.findByTitle(
       'Conversation with Pipeline digest',
@@ -499,15 +499,11 @@ describe('AgentsPage', () => {
         }),
       )
     })
-    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        { type: 'agnes:open-agent-conversation', agentRef: 'a4' },
-        window.location.origin,
-      ),
-    )
-    expect(screen.getByTitle('Conversation with Partner deal-desk')).toBe(frame)
+    const next = (await screen.findByTitle(
+      'Conversation with Partner deal-desk',
+    )) as HTMLIFrameElement
+    await waitFor(() => expect(new URL(next.src).searchParams.get('agent')).toBe('a4'))
   })
 
   it('keeps the open conversation when the list tab changes', async () => {

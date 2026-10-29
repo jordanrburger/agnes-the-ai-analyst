@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { OverflowMenuItem } from '../../patterns'
 import { canChangeLook } from '../agents-list/AgentLookDialog'
-import { conversationSrc } from '../agents-list/ConversationPane'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import {
@@ -9,8 +8,6 @@ import {
   DELETE_MESSAGE,
   DUPLICATE_MESSAGE,
   LOOK_MESSAGE,
-  OPEN_AGENT_EVENT,
-  OPEN_SESSION_EVENT,
   PANEL_MESSAGE,
   PANEL_READY_MESSAGE,
   PANEL_STATE_MESSAGE,
@@ -60,14 +57,6 @@ export function useAgentPage(enabled: boolean) {
       if (typeof data !== 'object' || data === null) return
       const type = Reflect.get(data, 'type')
       if (type === PANEL_STATE_MESSAGE) setOpen(Reflect.get(data, 'open') === true)
-      else if (type === OPEN_AGENT_EVENT || type === OPEN_SESSION_EVENT) {
-        const agentId: unknown = Reflect.get(data, type === OPEN_AGENT_EVENT ? 'agentRef' : 'agentId')
-        const sessionId: unknown = Reflect.get(data, 'sessionId')
-        if (typeof agentId !== 'string' || !agentId) return
-        window.location.replace(
-          conversationSrc(agentId, typeof sessionId === 'string' && sessionId ? sessionId : undefined),
-        )
-      }
       else if (type === AGENT_CONTEXT_MESSAGE) {
         const row: unknown = Reflect.get(data, 'agent')
         if (row && typeof row === 'object' && typeof Reflect.get(row, 'id') === 'string') {
