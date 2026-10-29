@@ -14,6 +14,7 @@ from scripts.ci.ci_scope import (
     SAMPLE,
     SAMPLE_MIN_SHARE,
     decide,
+    in_cq_plus,
     is_markdown_only_path,
     main,
     plan,
@@ -776,3 +777,61 @@ def test_an_unset_selector_keeps_the_impacted_lane_even_when_a_map_is_passed(
     )
     assert kept == same
     assert kept.selector == "impacted"
+
+
+def _queue_outputs(
+    base: str, head: str, percent: int, capsys: pytest.CaptureFixture[str], queue_scope: str = "selected"
+) -> dict[str, str]:
+    argv = ["--main-shards", "4", "--pg-shards", "3", "--queue-scope", queue_scope]
+    argv += ["--cq-plus-percent", str(percent), base, head]
+    assert main(argv) == 0
+    return dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines() if not line.startswith("#"))
+
+
+def test_a_selected_queue_entry_in_the_cq_plus_share_also_plans_the_full_suite(
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    monkeypatch.chdir(repo)
+    chosen = _queue_outputs(impacted_base, head, 100, capsys)
+    assert chosen["scope"] == IMPACTED
+    assert (chosen["cq_plus"], chosen["cq_plus_main_groups"], chosen["cq_plus_pg_groups"]) == (
+        "true",
+        "[1,2,3,4]",
+        "[1,2,3]",
+    )
+    skipped = _queue_outputs(impacted_base, head, 0, capsys)
+    assert (skipped["cq_plus"], skipped["cq_plus_main_groups"], skipped["cq_plus_pg_groups"]) == ("false", "[]", "[]")
+
+
+def test_a_full_scope_queue_entry_never_adds_a_cq_plus_run(
+    repo: Path, impacted_base: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _commit(repo, {"uv.lock": "pinned\n"}, "lock")
+    monkeypatch.chdir(repo)
+    outputs = _queue_outputs(impacted_base, head, 100, capsys)
+    assert (outputs["scope"], outputs["cq_plus"]) == (FULL, "false")
+
+
+@pytest.mark.parametrize("queue_scope", ["", "full", "Selected", "impacted"])
+def test_the_merge_queue_runs_the_full_suite_unless_the_variable_says_selected(
+    repo: Path,
+    impacted_base: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    queue_scope: str,
+) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
+    monkeypatch.chdir(repo)
+    outputs = _queue_outputs(impacted_base, head, 100, capsys, queue_scope)
+    assert (outputs["scope"], outputs["cq_plus"], outputs["main_groups"]) == (FULL, "false", "[1,2,3,4]")
+
+
+def test_the_cq_plus_share_follows_the_head_hash_and_the_percentage() -> None:
+    heads = [f"{number:040x}" for number in range(2000)]
+    picked = [head for head in heads if in_cq_plus(head, 15)]
+    assert 0.10 * len(heads) < len(picked) < 0.20 * len(heads)
+    assert picked == [head for head in heads if in_cq_plus(head, 15)]
+    assert set(picked) <= {head for head in heads if in_cq_plus(head, 30)}
+    assert not any(in_cq_plus(head, 0) for head in heads)
+    assert all(in_cq_plus(head, 100) for head in heads)
