@@ -255,10 +255,7 @@ def test_a_forged_opening_request_is_refused_and_quarantined_only_for_a_real_cal
 
 
 def follow(monkeypatch, on):
-    monkeypatch.setattr(
-        "src.voice.twilio.get_value",
-        lambda *keys, default=None: on if keys[-1] == "say_voice_follow_agent" else default,
-    )
+    monkeypatch.setattr("src.voice.twilio.switch_value", lambda name: on)
 
 
 def say_voices(twiml):

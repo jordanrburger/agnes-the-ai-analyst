@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 import httpx
 
-from app.instance_config import coerce_flag_value, get_value
+from app.switches import switch_value
 
 TWILIO_API_BASE = "https://api.twilio.com/2010-04-01/Accounts"
 TWILIO_TIMEOUT_S = 10.0
@@ -83,7 +83,7 @@ _CHIRP3_HD_BY_KEY = {name.lower(): name for name in CHIRP3_HD_PERSONAS}
 def chirp3_hd_voice(voice_name: str | None, language: str) -> str | None:
     if not voice_name or language not in SAY_VOICES:
         return None
-    if not coerce_flag_value(get_value("voice", "say_voice_follow_agent", default=False), False):
+    if not switch_value("voice_say_voice_follow_agent"):
         return None
     persona = _CHIRP3_HD_BY_KEY.get(voice_name.strip().lower())
     return f"Google.{language}-Chirp3-HD-{persona}" if persona else None

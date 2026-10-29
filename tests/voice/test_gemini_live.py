@@ -122,10 +122,7 @@ def test_session_sends_tool_response():
     [("cs", {"languageCodes": ["cs-CZ"]}), ("en", {"languageCodes": ["en-US"]}), ("de", {}), ("", {})],
 )
 def test_input_transcription_names_the_call_language_only_when_enabled_and_known(monkeypatch, hint, language, hinted):
-    monkeypatch.setattr(
-        "src.voice.gemini_live.get_value",
-        lambda *keys, default=None: hint if keys[-1] == "transcription_language_hint" else default,
-    )
+    monkeypatch.setattr("src.voice.gemini_live.switch_value", lambda name: hint)
     msg = build_setup_message(cfg(language=language))["setup"]
     assert msg["inputAudioTranscription"] == (hinted if hint else {})
     assert msg["outputAudioTranscription"] == {}

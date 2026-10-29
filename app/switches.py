@@ -1763,6 +1763,42 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="voice_say_voice_follow_agent",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-29",
+        config_keys=("voice", "say_voice_follow_agent"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow phone calls: speak the opening lines the phone line says before the agent connects in the "
+            "agent's own voice (a Google Chirp 3 HD voice of the same name) instead of the fixed phone voice. "
+            "Needs `workflow_phone_calls`. Off by default. Read on every call."
+        ),
+    ),
+    Switch(
+        name="voice_transcription_language_hint",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-29",
+        config_keys=("voice", "transcription_language_hint"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls: tell the speech recogniser which language the call is in (Czech or English) so a "
+            "Czech call is transcribed as Czech. Applies to every voice call, inbound and outbound. Off by "
+            "default. Read on every call."
+        ),
+    ),
+    Switch(
         name="push_notifications",
         purpose="config",
         config_keys=("push", "apns", "enabled"),
@@ -2420,7 +2456,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflow rework loops: a `rework` block in a workflow returns the flow to the start of the block "
             "when an approval inside it is rejected, with the rejection reason, up to a declared number of "
-            "repeats, and an approver agent may answer \"not sure, ask a person\" in an `agent(...) or "
+            'repeats, and an approver agent may answer "not sure, ask a person" in an `agent(...) or '
             "person(...)` approval. Needs `agent_workflows`. Off by default. Off: a definition with a "
             "`rework` block or an `or person` approval is refused when saved, and a run that already holds one "
             "waits until the switch is turned on. Read on every request."
@@ -3241,7 +3277,7 @@ SWITCHES: tuple[Switch, ...] = (
             "chats. On: the run-start tool check lists those tools as unavailable with the reason; each tool in "
             "`GET /api/mcp/passthrough/sources/{id}` and the Library's connection detail carries `agents_allowed` "
             "and `agents_refusal`; the Library row counts the tools agents the admin creates get; and the "
-            "connection page marks the rest \"Not granted to your groups\" or \"Writes not allowed\" with the "
+            'connection page marks the rest "Not granted to your groups" or "Writes not allowed" with the '
             "fix. Off: an admin sees every tool as usable by their agents, as before. Read on every request."
         ),
     ),

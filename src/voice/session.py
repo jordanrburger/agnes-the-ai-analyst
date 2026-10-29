@@ -233,15 +233,19 @@ class VoiceSession:
         self._caller_heard = False
         self._opening_reply_pending = False
         self._hanging_up = False
-        self._question_turns = 0
+        self._exchanges = 0
+        self._agent_spoke = False
         self._hangup_task: asyncio.Task[None] | None = None
         self._loud_chunks = 0
-        self._speech_seen = False
+        self._last_loud_at: float | None = None
+        self._turn_started_at: float | None = None
         self._goodbye_armed = False
         self._unconfirmed_at: float | None = None
         self._rearms = 0
         self._agent_turn_open = False
         self._writes: set[asyncio.Future[None]] = set()
+        if hasattr(transport, "on_mark"):
+            transport.on_mark = self._poll_agent_hangup
 
     @property
     def outcome(self) -> tuple[str, str] | None:
@@ -453,7 +457,7 @@ class VoiceSession:
         loud = samples.size > 0 and float(np.sqrt(np.mean(samples.astype(np.float64) ** 2))) >= self.CALLER_SPEECH_RMS
         self._loud_chunks = self._loud_chunks + 1 if loud else 0
         if self._loud_chunks >= self.CALLER_SPEECH_CHUNKS:
-            self._speech_seen = True
+            self._last_loud_at = call_clock()
             self._pause_agent_hangup()
 
     async def _send_uplink(self) -> None:
@@ -496,17 +500,19 @@ class VoiceSession:
             self._next_mark += 1
             self._turn.marks.add(mark)
             self._pending_marks.add(mark)
+            self._open_agent_turn()
             self._cancel_agent_hangup()
             await self.transport.play(event.pcm24k, mark)
         elif isinstance(event, InputTranscript):
             if event.text.strip():
                 self._caller_heard = True
+                if self._agent_spoke:
+                    self._exchanges += 1
+                    self._agent_spoke = False
                 self._cancel_agent_hangup()
             self._turn.add("caller", event.text)
         elif isinstance(event, OutputTranscript):
-            if not self._agent_turn_open:
-                self._agent_turn_open = True
-                self._speech_seen = False
+            self._open_agent_turn()
             self._turn.add("agent", event.text)
             if self._turn.strip_spoken_hangup_call():
                 await self._hang_up_on_spoken_marker()
@@ -516,13 +522,18 @@ class VoiceSession:
             farewell = self._completed_turns > 0 and self._turn.is_farewell_exchange()
             agent_goodbye = (
                 bool(self._snapshot.get("outbound"))
-                and self._question_turns > 0
+                and self._exchanges > 0
                 and not (spoken_hangup or farewell)
                 and not self._turn.caller_spoke_last()
                 and self._turn.is_agent_goodbye()
             )
-            if "?" in self._turn.agent_text():
-                self._question_turns += 1
+            spoke_during_goodbye = (
+                self._last_loud_at is not None
+                and self._turn_started_at is not None
+                and self._last_loud_at >= self._turn_started_at
+            )
+            if self._turn.agent_text():
+                self._agent_spoke = True
             self._completed_turns += 1
             await self.transport.end_turn()
             await self._persist(self._write_turn(interrupted=False))
@@ -534,7 +545,7 @@ class VoiceSession:
                 self._cancel_agent_hangup()
                 self._goodbye_armed = True
                 self._rearms = 0
-                self._unconfirmed_at = call_clock() if self._speech_seen else None
+                self._unconfirmed_at = self._last_loud_at if spoke_during_goodbye else None
                 self._poll_agent_hangup()
         elif isinstance(event, Interrupted):
             self._cancel_agent_hangup()
@@ -548,6 +559,11 @@ class VoiceSession:
                 self._usage[key] = self._usage.get(key, 0) + int(value)
         elif isinstance(event, ToolCall):
             await self._on_tool_call(event)
+
+    def _open_agent_turn(self) -> None:
+        if not self._agent_turn_open:
+            self._agent_turn_open = True
+            self._turn_started_at = call_clock()
 
     def _stop_hangup_task(self) -> None:
         task = self._hangup_task
@@ -576,7 +592,6 @@ class VoiceSession:
                 return
             self._rearms += 1
             self._unconfirmed_at = None
-            self._speech_seen = False
         if self._pending_marks - self.transport.played_marks():
             return
         self._hangup_task = asyncio.create_task(self._hang_up_after_goodbye())
