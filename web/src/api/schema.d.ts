@@ -17485,9 +17485,9 @@ export interface paths {
          * @description Return a collection's metadata + a bounded preview of its files.
          *
          *     Requires the caller to hold a grant on this collection (admins exempt).
-         *     Returns **404** (not 403) when the collection does not exist, so that
-         *     unprivileged callers cannot probe for existence via the error code
-         *     difference.
+         *     A caller without one gets the gate's **403** whether or not the
+         *     collection exists; a caller who passes the gate gets **404** for a
+         *     missing or soft-deleted one.
          *
          *     ``files`` is capped at ``DEFAULT_FILE_LIST_LIMIT`` (oldest-first, the
          *     ordering this endpoint always used) — ``files_total`` is the collection's
@@ -26114,9 +26114,10 @@ export interface paths {
         /**
          * Add Artefact To Stack
          * @description Add an artifact (a ``file_corpora`` collection) to the caller's Stack
-         *     so the default agent can use it. 404 if the collection doesn't exist
-         *     (or is soft-deleted); 403 if the caller cannot access it (not owned, not
-         *     shared with one of their groups, not workspace-published). Idempotent —
+         *     so the default agent can use it. 404 if the collection doesn't exist,
+         *     is soft-deleted, or the caller cannot access it (not owned, not shared
+         *     with one of their groups, not workspace-published): the same answer for
+         *     all three, so the route cannot confirm a collection exists. Idempotent —
          *     adding an already-in-stack artifact just re-confirms membership.
          *
          *     Returns the same catalog-card shape My Stack renders (``card``), so the
@@ -26979,6 +26980,23 @@ export interface paths {
         };
         /** List Studio Domains */
         get: operations["list_studio_domains_api_studio_domains_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/studio/domains/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Studio Domain */
+        get: operations["get_studio_domain_api_studio_domains__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -35165,42 +35183,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/skills": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Skills Page
-         * @description Builder — one authoring surface for skills, plugins and agent templates.
-         *
-         *     Formerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,
-         *     then a type-adapted BUILDER that keeps one shell (identity, access,
-         *     numbered sections, live preview, advisory check) and swaps only the
-         *     content section and its validation.
-         *
-         *     Markdown types (skill, agent) publish to
-         *     ``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles
-         *     and publish to the multipart ``POST /api/store/entities``. Both honour the
-         *     builder's private/everyone ``access`` choice, and both run the same quota,
-         *     guardrail and review pipeline. Category options come from the shared store
-         *     taxonomy.
-         *
-         *     The route keeps its ``/skills`` path: it is the target of the Marketplace
-         *     "submit" CTA, the ``?from=skills`` detail back-link and the tour anchors.
-         *     ``?type=skill|plugin|agent`` deep-links past the picker.
-         */
-        get: operations["skills_page_skills_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/stack": {
         parameters: {
             query?: never;
@@ -37094,6 +37076,29 @@ export interface components {
             voice: components["schemas"]["VoiceState"];
             wallet?: components["schemas"]["WalletSpending"] | null;
         };
+        /** AgentBuilderTurnOut */
+        AgentBuilderTurnOut: {
+            /** Agent */
+            agent?: {
+                [key: string]: unknown;
+            } | null;
+            /** Engine */
+            engine: string;
+            /** Offered */
+            offered?: {
+                [key: string]: unknown;
+            };
+            /** Patch */
+            patch: {
+                [key: string]: unknown;
+            };
+            /** Reply */
+            reply: string;
+            /** Slots */
+            slots: components["schemas"]["BuilderSlotOut"][];
+            /** Suggestions */
+            suggestions: string[];
+        };
         /** AgentIndexCounts */
         AgentIndexCounts: {
             /**
@@ -37776,6 +37781,64 @@ export interface components {
              * @default 0
              */
             unattributed_purchases: number;
+        };
+        /** AgentScheduleRowOut */
+        AgentScheduleRowOut: {
+            /** Agent Id */
+            agent_id: string;
+            /**
+             * Attention Count
+             * @default 0
+             */
+            attention_count: number;
+            /** Created At */
+            created_at?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Last Job Id */
+            last_job_id?: string | null;
+            last_run?: components["schemas"]["ScheduleRunOut"] | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt: string;
+            /** Response Format */
+            response_format?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Run Count
+             * @default 0
+             */
+            run_count: number;
+            /** Schedule */
+            schedule: string;
+            /** Schedule Label */
+            schedule_label?: string | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** AgentSchedulesOut */
+        AgentSchedulesOut: {
+            /** Data */
+            data: components["schemas"]["AgentScheduleRowOut"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Runs Available */
+            runs_available: boolean;
         };
         /** AgentShareEvent */
         AgentShareEvent: {
@@ -68142,6 +68205,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** StudioDomainDetail */
+        StudioDomainDetail: {
+            /** Endpoint */
+            endpoint: string;
+            /** Fields */
+            fields: components["schemas"]["StudioFieldSpec"][];
+            /** Profile */
+            profile: string;
+            /** Slug */
+            slug: string;
+            /** Submit Directly */
+            submit_directly: boolean;
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+        };
         /** StudioDomainSummary */
         StudioDomainSummary: {
             /** Slug */
@@ -68150,6 +68230,24 @@ export interface components {
             subtitle: string;
             /** Title */
             title: string;
+        };
+        /** StudioFieldSpec */
+        StudioFieldSpec: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Options */
+            options: string[];
+            /** Placeholder */
+            placeholder: string;
+            /** Required */
+            required: boolean;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "text" | "textarea" | "select";
         };
         /** SubscribeRequest */
         SubscribeRequest: {
@@ -100789,7 +100887,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentBuilderTurnOut"];
                 };
             };
             /** @description Not authenticated */
@@ -100840,7 +100938,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentBuilderTurnOut"];
                 };
             };
             /** @description Not authenticated */
@@ -129537,6 +129635,53 @@ export interface operations {
             };
         };
     };
+    get_studio_domain_api_studio_domains__slug__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioDomainDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     submit_suggestion_api_studio_suggestions_post: {
         parameters: {
             query?: never;
@@ -135597,7 +135742,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentSchedulesOut"];
                 };
             };
             /** @description Not authenticated */
@@ -135648,7 +135793,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ScheduleOut"];
                 };
             };
             /** @description Not authenticated */
@@ -147485,37 +147630,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-        };
-    };
-    skills_page_skills_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

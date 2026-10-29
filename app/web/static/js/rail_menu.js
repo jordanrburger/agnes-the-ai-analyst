@@ -406,6 +406,10 @@
     var canChat = !!link || (!!search && search.dataset.canChat === "1");
     if (!canChat) return;
     e.preventDefault();
+    if (search && search.dataset.unified === "1" && window.AgnesSearch && window.AgnesSearch.open) {
+      window.AgnesSearch.open();
+      return;
+    }
     if (link) link.click();
     else window.location.assign("/chat");
   }

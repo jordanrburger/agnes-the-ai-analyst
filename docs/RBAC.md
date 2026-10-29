@@ -476,10 +476,20 @@ sent, never the object's name, so a guessed id confirms that the object exists
 and nothing more. `GET /api/memory/domains/{slug}` (403
 `access_denied:memory_domain:<slug>`), `GET /api/chat/citation` with
 `kind=table` (403 naming the cited id, 200 with `status: missing` for an
-unregistered one), `POST /api/stack/artefacts/{corpus_id}`
-(403 `no_access`, 404 `artefact_not_found`) and `GET /api/v2/schema/{table_id}`
+unregistered one) and `GET /api/v2/schema/{table_id}`
 with the MCP `schema` and `describe` tools and `agnes schema` (403 "not in
-your stack", 404 not found) draw the same line. A non-admin who opens
+your stack", 404 not found) draw the same line.
+
+Collections do not. A collection's slug is built from its name, and a folder
+is often named after a client, so confirming that a slug exists can disclose
+who the organization works for. A caller who cannot open a collection gets the
+same status and detail whether or not it exists: 404 on `/library/{slug}`,
+its file pages, the file preview, raw and publish routes, `PATCH` and
+`DELETE /api/collections/{id}` and `POST /api/stack/artefacts/{corpus_id}`,
+and the `require_collection_access` 403 (whose detail echoes only the id the
+caller sent) on the other entity-scoped collection routes. A caller who can
+open a collection but is neither its owner nor an admin keeps `PATCH` and
+`DELETE`'s 403 `collection_not_owned`. A non-admin who opens
 `/admin/data-packages/{pkg_id}` gets a link to the package's catalog page only
 when they can read the package.
 

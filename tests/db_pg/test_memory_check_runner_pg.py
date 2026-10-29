@@ -1227,8 +1227,11 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
     assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
-@pytest.mark.parametrize("payload", [{"scope": "group:g_finance"}, {"domain_ids": ["md_deleted"]}])
-def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload):
+@pytest.mark.parametrize(
+    ("payload", "reason"),
+    [({"scope": "group:g_finance"}, "audience_not_checkable"), ({"domain_ids": ["md_deleted"]}, "domains_deleted")],
+)
+def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload, reason):
     from src.repositories import memory_checks_repo, memory_domains_repo
 
     world.add_domain("md_deleted", "md_deleted", "md_deleted")
@@ -1238,10 +1241,25 @@ def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(w
     extractor = DraftingExtractor()
     _run(executor, extractor=extractor)
     latest = _latest(proposal["id"])
-    assert (latest["status"], latest["reason"]) == ("unverified", "audience_not_checkable")
+    assert (latest["status"], latest["reason"]) == ("unverified", reason)
     assert _status(proposal["id"]) == "unverified"
     assert executor.calls == 0 and extractor.calls == 0
     assert memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation()) == []
+
+
+def test_a_stale_not_checkable_verdict_is_checked_on_the_next_tick(world):
+    world.add_domain("md_staff", "md_staff", "md_staff")
+    staff = _create_proposal(domain_ids=["md_staff"])
+    group = _create_proposal("Group BENCH-NEW statement", scope="group:g_finance")
+    _settled(staff["id"], "audience_not_checkable")
+    _settled(group["id"], "audience_not_checkable")
+    executor = _executor()
+    stats = _run(executor)
+    assert stats["requeued"] == 1
+    assert (_latest(staff["id"])["status"], _latest(staff["id"])["reason"]) == ("verified", "verified")
+    assert executor.calls == PLANNED_ONE_CHECK
+    assert _status(group["id"]) == "unverified"
+    assert _latest(group["id"])["reason"] == "audience_not_checkable"
 
 
 def test_a_proposal_with_no_usable_draft_ends_no_checks(world):

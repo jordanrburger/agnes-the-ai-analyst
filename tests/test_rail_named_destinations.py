@@ -414,18 +414,6 @@ class TestQaWalkBackLinks:
         assert "/marketplace?tab=community" not in page
         assert 'href="/library?section=skill"' in page
 
-    def test_builder_belongs_to_marketplace(self, seeded_app):
-        page = _get(seeded_app, "/skills?type=skill").text
-        assert '<a class="sk-back" href="/marketplace">← Marketplace</a>' in page
-        rail = _rail(page)
-        assert _is_on(_row(rail, "nav-marketplace"))
-        assert not _is_on(_row(rail, LIBRARY_ID))
-
-    def test_builder_off_state_goes_back_to_library(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        page = _get(seeded_app, "/skills?type=skill").text
-        assert '<a class="sk-back" href="/library">← Library</a>' in page
-
     def test_section_redirect_opens_the_band(self, seeded_app):
         page = _get(seeded_app, "/marketplace?section=skill").text
         assert 'const OPEN_SEC = "skill";' in page
