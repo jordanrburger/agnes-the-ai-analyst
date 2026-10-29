@@ -11,7 +11,7 @@ import {
   ThinkingIndicator,
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { builderErrorText, type BuilderConversation } from './builder'
 import { LeaveGuard, type LeaveCopy } from './leaveGuard'
 import { Note } from './Note'
@@ -117,9 +117,24 @@ function Conversation({
 }: Omit<BuilderConversationLead, 'preview'>) {
   const [value, setValue] = useState('')
   const { messages, suggestions, engine, pending, streaming, error, ask, stop } = conversation
+  const log = useRef<HTMLDivElement | null>(null)
+  const following = useRef(true)
+  useLayoutEffect(() => {
+    const pane = log.current
+    if (pane && following.current) pane.scrollTop = pane.scrollHeight
+  }, [streaming, messages.length, pending])
   return (
     <section className="builder-shell__chat" aria-label="Conversation">
-      <div className="builder-shell__messages" role="log" aria-live="polite">
+      <div
+        ref={log}
+        className="builder-shell__messages"
+        role="log"
+        aria-live="polite"
+        onScroll={() => {
+          const pane = log.current
+          if (pane) following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
+        }}
+      >
         <MessageBubble variant="assistant">
           <ProseBlock source={intro} />
         </MessageBubble>
