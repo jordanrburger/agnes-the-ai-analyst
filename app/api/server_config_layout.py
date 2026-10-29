@@ -3980,7 +3980,7 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Voice calls",
         "tier": "advanced",
-        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Uses Twilio's beta voices; off by default.",
+        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Works only for languages Twilio's beta voices support, which does not include Czech (Czech calls keep the standard voice); off by default.",
     },
     "voice.transcription_language_hint": {
         "label": "Transcribe in the call's language",
