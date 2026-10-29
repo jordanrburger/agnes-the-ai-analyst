@@ -108,15 +108,30 @@ everything succeeded.
 Every run signs in afresh. Never copy `*.token.json`, `*.env` or `*.auth` from
 an earlier run's directory, not even for a patch QA that follows a full one:
 release 2026.44.1's QA reused 2026.44.0's operator PATs, so neither run
-revoked them. Before the setup, revoke what earlier runs left:
+revoked them. Before the setup, revoke what finished runs left (a run is
+finished once it wrote `triage/final_cleanup.md`; a run without it may still
+be active, so leave it to the operator):
 
 ```bash
-find ~/agnes-rc-runs -mindepth 2 -maxdepth 2 \( -name rc.token.json -o -name baseline.token.json \) -print |
-  while read -r f; do python -I .claude/skills/agnes-rc-regression/scripts/rc_guard.py revoke "$f" && rm -f "$f"; done
+bash <<'SH' || echo "leftover revoke failed: stop" >&2
+set -euo pipefail
+shopt -s nullglob
+for d in ~/agnes-rc-runs/*/; do
+  [ -f "${d}triage/final_cleanup.md" ] || continue
+  for f in "${d}rc.token.json" "${d}baseline.token.json"; do
+    [ -f "$f" ] || continue
+    python -I .claude/skills/agnes-rc-regression/scripts/rc_guard.py revoke "$f" || { echo "revoke failed: $f"; exit 1; }
+    rm -f "$f"
+  done
+done
+SH
 ```
 
-A revoke that does not answer 204 or 404 leaves its file in place: tell the
-operator which instance's PAT to revoke on `/me/profile` before going on.
+A revoke that does not answer 200, 204 or 404 stops the loop and leaves its
+file in place. A 401 means the token no longer authenticates (already revoked
+or expired): the operator confirms on `/me/profile` of that instance that it
+is gone, then deletes the file. Any other status: the operator revokes that
+PAT there before going on.
 
 `$RUN/rc.token.json` and `$RUN/baseline.token.json` are the run's copy of the
 credential, taken once: the env and header files derive from them and the
@@ -760,5 +775,5 @@ checks that `find "$RUN" -path "$RUN/src" -prune -o \( -name '*token.json' -o
 holds test fixtures with such names), and records the result in
 `$RUN/triage/final_cleanup.md`. The operator's CLI profiles stay; `agnes profile remove
 <profile>` removes one and attempts to revoke its current token. When a
-`revoke` above did not answer 204 or 404, the operator revokes that PAT on
+`revoke` above did not answer 200, 204 or 404, the operator revokes that PAT on
 `/me/profile` of the instance. The lead says so in the final message.
