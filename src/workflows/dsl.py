@@ -23,6 +23,7 @@ MAX_EXPRESSION_CHARS = 300
 MAX_SHORTHAND_DEPTH = 6
 MAX_SHORTHAND_PROPERTIES = 50
 MIN_SCHEDULE_MINUTES = 15
+MAX_SCHEDULE_MINUTES = 366 * 24 * 60
 
 INTERPOLATION_NOTE = (
     "References: a string input may mix text and references, such as "
