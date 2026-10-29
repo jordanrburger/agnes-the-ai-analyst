@@ -1,5 +1,7 @@
 import { ApiError } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
+import { isBlocking } from './readiness'
+import type { WorkflowCheck } from './types'
 
 const KNOWN: Record<string, string> = {
   feature_disabled: 'Workflows are not turned on here.',
@@ -27,6 +29,12 @@ function notReadyReason(error: unknown): string | null {
     (c) => (c.status === 'red' || c.status === 'unknown') && c.message,
   )
   return first?.message ?? null
+}
+
+export function notReadyBlockers(error: unknown): WorkflowCheck[] {
+  const detail = detailOf(error) as { error?: string; readiness?: { checks?: unknown } } | null
+  if (detail?.error !== 'not_ready' || !Array.isArray(detail.readiness?.checks)) return []
+  return (detail.readiness.checks as WorkflowCheck[]).filter(isBlocking)
 }
 
 export function workflowError(error: unknown): string {

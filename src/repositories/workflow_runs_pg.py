@@ -588,17 +588,27 @@ class WorkflowRunsPgRepository:
         until: datetime | None = None,
         status_groups: tuple[str, ...] | None = None,
         mode: str | None = None,
+        definition_version: int | None = None,
     ) -> list[dict[str, Any]]:
         where, params = self._root_filter(since, until, status_groups, mode)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"SELECT r.* FROM workflow_runs r WHERE {where} "
+                    "SELECT r.*, a.version_number AS definition_version FROM workflow_runs r "
+                    "LEFT JOIN workflow_activations a ON a.id = r.activation_id "
+                    f"WHERE {where} "
+                    "AND (CAST(:definition_version AS INTEGER) IS NULL OR a.version_number = :definition_version) "
                     "AND (CAST(:before AS VARCHAR) IS NULL OR (r.created_at, r.id) < "
                     "(SELECT created_at, id FROM workflow_runs WHERE id = :before AND artifact_id = :artifact_id)) "
                     "ORDER BY r.created_at DESC, r.id DESC LIMIT :limit"
                 ),
-                {**params, "artifact_id": artifact_id, "limit": limit, "before": before},
+                {
+                    **params,
+                    "artifact_id": artifact_id,
+                    "limit": limit,
+                    "before": before,
+                    "definition_version": definition_version,
+                },
             ).mappings()
             return [dict(r) for r in rows]
 

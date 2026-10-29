@@ -90,6 +90,9 @@ class RunBudgetOut(BaseModel):
 
 class RunConsoleOut(RunOut):
     initiator_name: str | None = None
+    definition_version: int | None = Field(
+        default=None, description="The saved version of the workflow this run's activation ran."
+    )
     budget: RunBudgetOut | None = None
 
 
@@ -347,22 +350,30 @@ def list_runs(
         max_length=100,
         description="A run id: only runs older than it. An id that is not this workflow's returns no runs.",
     ),
+    definition_version: int | None = Query(
+        default=None, ge=1, le=2147483647, description="Only runs whose activation ran this saved version."
+    ),
     flt: RunFilter = Depends(),
     ctx: Any = Depends(_require_manage),
 ) -> dict:
-    """The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off."""
+    """The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off."""
+    from app.instance_config import get_agent_workflows_enabled
+
     _user, pub, _level = ctx
     since, until = flt.resolve(default_window=False)
+    versioned = get_agent_workflows_enabled()
+    rows = engine_runs.list_runs(
+        artifact_id=pub["id"],
+        limit=limit,
+        before=before,
+        since=since,
+        until=until,
+        status_groups=flt.status_groups,
+        mode=flt.mode,
+        definition_version=definition_version if versioned else None,
+    )
     return {
-        "data": engine_runs.list_runs(
-            artifact_id=pub["id"],
-            limit=limit,
-            before=before,
-            since=since,
-            until=until,
-            status_groups=flt.status_groups,
-            mode=flt.mode,
-        ),
+        "data": rows if versioned else [row | {"definition_version": None} for row in rows],
         "next_schedule": console.next_schedule(pub["id"]),
     }
 

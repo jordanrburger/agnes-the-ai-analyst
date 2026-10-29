@@ -264,6 +264,14 @@ export function workflowsApi(api: ApiClient) {
       )
       return { rows: page.data, schedule: page.next_schedule ?? null }
     },
+    newestRunOfVersion: async (id: string, version: number): Promise<WorkflowRun | null> => {
+      const page = await unwrap(
+        api.GET('/api/workflows/{artifact_id}/runs', {
+          params: { path: { artifact_id: id }, query: { limit: 1, definition_version: version } },
+        }),
+      )
+      return page.data[0] ?? null
+    },
     runsSummary: (id: string, filter: RunQuery): Promise<RunsSummary> =>
       unwrap(
         api.GET('/api/workflows/{artifact_id}/runs/summary', {

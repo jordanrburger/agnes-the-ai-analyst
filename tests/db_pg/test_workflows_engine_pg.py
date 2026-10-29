@@ -180,6 +180,35 @@ def _scripted(problem: bool = True, **kwargs) -> Scripted:
     return Scripted(outputs={"read": READ_OUT, "assess": {"problem": problem}}, **kwargs)
 
 
+def test_the_run_list_names_the_version_each_run_ran_and_filters_by_it(svc):
+    from src.workflows.engine import runs as engine_runs
+
+    saved, first = _save(svc, BASIC)
+    older = _root(first)
+    later_on_first = _root(first, trigger_key="again")
+    raw = parse_definition_text(BASIC)
+    raw["goal"] = "a second version"
+    second_version = workflows.add_version(
+        actor={"id": OWNER},
+        artifact_id=saved["artifact_id"],
+        raw=raw,
+        base_version=1,
+        note=None,
+        artifacts_service=svc,
+    )
+    second = _activate(
+        {"artifact_id": saved["artifact_id"]},
+        version=second_version["version_number"],
+        expect_current=first["id"],
+    )
+    newer = _root(second)
+    listed = engine_runs.list_runs(artifact_id=saved["artifact_id"])
+    assert {r["id"]: r["definition_version"] for r in listed} == {older: 1, newer: 2, later_on_first: 1}
+    ones = engine_runs.list_runs(artifact_id=saved["artifact_id"], definition_version=1, limit=1)
+    assert [r["id"] for r in ones] == [later_on_first]
+    assert engine_runs.list_runs(artifact_id=saved["artifact_id"], definition_version=7) == []
+
+
 def test_a_run_walks_the_definition_and_sends_once(svc):
     _, activation = _save(svc, BASIC)
     root = _root(activation)

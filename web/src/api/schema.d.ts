@@ -32693,7 +32693,7 @@ export interface paths {
         };
         /**
          * List Runs
-         * @description The workflow's runs, newest first, optionally filtered by date, status group and mode. An Editor sees them; stays available when workflows are turned off.
+         * @description The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off.
          */
         get: operations["list_runs_api_workflows__artifact_id__runs_get"];
         put?: never;
@@ -62560,6 +62560,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Definition Version
+             * @description The saved version of the workflow this run's activation ran.
+             */
+            definition_version?: number | null;
             /** Error */
             error?: string | null;
             /** Finished At */
@@ -142679,6 +142684,8 @@ export interface operations {
                 limit?: number;
                 /** @description A run id: only runs older than it. An id that is not this workflow's returns no runs. */
                 before?: string | null;
+                /** @description Only runs whose activation ran this saved version. */
+                definition_version?: number | null;
                 /** @description Timezone-aware instant: only runs created at or after it. */
                 since?: string | null;
                 /** @description Timezone-aware instant: only runs created before it. Default: now. */
