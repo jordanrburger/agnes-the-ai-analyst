@@ -235,3 +235,15 @@ def test_a_rework_used_directly_as_a_fork_branch_is_checked(monkeypatch):
     }
     definition = _normalized([{"parallel": {"fork": {"editing": editing, "other": other["confirm"]}}}], 5, monkeypatch)
     assert _codes(definition) == ["budget_redo_unfundable"]
+
+
+def test_an_approval_in_a_fork_branch_before_the_agent_ends_the_first_round(monkeypatch):
+    review = {
+        "fork": {
+            "early": {"do": [{"early_note": _publish(text="Early note")}]},
+            "other": {"do": [{"plain": _publish(approval="none", text="Plain")}]},
+        }
+    }
+    block = [{"review": review}, {"draft": _draft()}, {"publish": _publish()}]
+    definition = _normalized([{"loop": {"rework": {"max_repeats": 1, "do": block}}}], 5, monkeypatch)
+    assert _codes(definition) == []
