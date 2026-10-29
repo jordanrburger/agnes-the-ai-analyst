@@ -200,8 +200,10 @@ unaffected. The resolved pool settings are logged once, at engine
 creation.
 
 Worker threads (FastAPI's sync handlers, `asyncio.to_thread`, the job
-worker) share all but two of those connections; the last two are kept for
-code running on the event loop. A synchronous database call on the loop
+worker, and any thread running its own `asyncio.run` loop) share all but two
+of those connections; the last two are kept for code running on the app's
+event loop, which the lifespan registers at startup. A pool of three or fewer
+connections keeps one for the threads and reserves only the rest. A synchronous database call on the loop
 blocks every request until it gets a connection, so without the reserve a
 burst of threads that drains the pool froze the whole process for up to
 `pool_timeout` (live finding, 2026-10-28: about 90 memory-check sessions in

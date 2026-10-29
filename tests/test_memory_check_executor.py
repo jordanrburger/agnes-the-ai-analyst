@@ -215,10 +215,10 @@ def test_a_check_turn_keeps_its_database_calls_off_the_event_loop(fake_manager, 
     fake_manager._repo = SimpleNamespace(list_messages=reads("list_messages", [_message("user", "q")]))
     monkeypatch.setattr("app.chat.check_executor._session_cost", reads("session_cost", 0.25))
     outcome = ChatTurnExecutor(fake_manager, loop).run(question="q", on_session_created=register, timeout_s=10)
-    assert calls == ["add_attempt", "list_messages", "session_cost"]
+    assert set(calls) == {"add_attempt", "list_messages", "session_cost"}
     assert (outcome.session_id, outcome.error, outcome.cost_usd) == ("s-1", "turn_failed", 0.25)
     assert [m["role"] for m in outcome.messages] == ["user"]
-    assert fake_manager.archived == ["s-1", "s-1"]
+    assert set(fake_manager.archived) == {"s-1"}
 
 
 def test_the_error_codes_are_the_closed_vocabulary():

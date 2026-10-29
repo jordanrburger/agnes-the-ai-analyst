@@ -210,12 +210,19 @@ _LOOP_RESERVED_CONNECTIONS = 2
 _THREAD_SLOT = "agnes_thread_slot"
 
 
-def _on_event_loop() -> bool:
+_reserved_loop: asyncio.AbstractEventLoop | None = None
+
+
+def reserve_connections_for_running_loop() -> None:
+    global _reserved_loop
+    _reserved_loop = asyncio.get_running_loop()
+
+
+def _on_reserved_loop() -> bool:
     try:
-        asyncio.get_running_loop()
+        return asyncio.get_running_loop() is _reserved_loop
     except RuntimeError:
         return False
-    return True
 
 
 class _FirstComeSlots:
@@ -257,12 +264,12 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
 
     def connect(self) -> sa.pool.PoolProxiedConnection:
         slots = self._thread_slots
-        if slots is None or _on_event_loop():
+        if slots is None or _reserved_loop is None or _on_reserved_loop():
             return super().connect()
         if not slots.acquire(timeout=max(self._timeout, 0)):
             raise sa.exc.TimeoutError(
-                f"no database connection is free for a worker thread; the pool keeps "
-                f"{_LOOP_RESERVED_CONNECTIONS} for the event loop, timed out after {self._timeout}s",
+                f"no database connection is free off the app's event loop; the pool keeps "
+                f"{_LOOP_RESERVED_CONNECTIONS} for that loop, timed out after {self._timeout}s",
                 code="3o7r",
             )
         try:
