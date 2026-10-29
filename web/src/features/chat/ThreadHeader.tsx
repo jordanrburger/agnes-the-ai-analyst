@@ -24,6 +24,7 @@ export const ThreadHeader = ({
   secondaryAction,
   onOpenAgent,
   showChip = true,
+  status,
 }: {
   title: string
   agent: ThreadAgent
@@ -35,6 +36,7 @@ export const ThreadHeader = ({
   secondaryAction?: ReactNode
   onOpenAgent?: (() => void) | null
   showChip?: boolean
+  status?: ReactNode
 }) => (
   <ChatThreadHeader
     title={title}
@@ -68,7 +70,9 @@ export const ThreadHeader = ({
           {`${shared.text} · `}
           <AppLink href={shared.href}>About</AppLink>
         </>
-      ) : undefined
+      ) : (
+        (status ?? undefined)
+      )
     }
     actions={secondaryAction}
     menu={menu}

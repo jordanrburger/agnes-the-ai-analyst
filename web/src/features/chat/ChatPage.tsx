@@ -41,6 +41,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
+import { useAgentPage } from './useAgentPage'
 import { useRunCards } from './useRunCards'
 import { useShowRunRequests } from './useShowRunRequests'
 import { useCitationPane } from './useCitationPane'
@@ -120,7 +121,10 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { RUN_DETAILS_MESSAGE } from '../agent-conversation/model'
+import { RUN_DETAILS_MESSAGE, statusLine } from '../agent-conversation/model'
+import { isRecipient, rowStatus } from '../agents-list/model'
+import { StatusMark } from '../../patterns'
+import { ConversationHistory } from './ConversationHistory'
 import type { Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
 
@@ -404,19 +408,36 @@ export const ChatPage = ({
   const panelAgent =
     agentId && !isDefault && !row?.agent_deleted && !isArtifactBound(row) ? agentId : null
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
+  const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
+  const panelInParent = embeddedAgent !== null && window.parent !== window
+  const pageAgent = parentPanel.agent
+  const pageLine =
+    pageAgent && !isTopic ? statusLine(pageAgent, parentPanel.schedules, new Date(), false) : null
+  const pageLoud = pageAgent && !isRecipient(pageAgent) ? rowStatus(pageAgent) : null
+  const pageStatus = pageLine ? (
+    <>
+      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
+      {pageLoud ? ' ' : null}
+      {pageLine}
+    </>
+  ) : null
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
   const earlier = conversation.readOnly
   const openRunDetails = useCallback(
-    (runId: string) => {
-      window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId } }))
+    (runId: string, inChat = false) => {
+      window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId, inChat } }))
       if (window.parent !== window) {
-        window.parent.postMessage({ type: RUN_DETAILS_MESSAGE, runId }, window.location.origin)
+        window.parent.postMessage(
+          { type: RUN_DETAILS_MESSAGE, runId, inChat },
+          window.location.origin,
+        )
       } else if (panelAgent) {
         window.location.assign(`/agents?open=${encodeURIComponent(panelAgent)}`)
       }
     },
     [panelAgent],
   )
+  const openRunFacts = useCallback((runId: string) => openRunDetails(runId, true), [openRunDetails])
   const runCards = useRunCards({
     client,
     agentRef: conversationAgent,
@@ -427,7 +448,8 @@ export const ChatPage = ({
       composerContext.setRun({ runId: item.run_id, headline: replyHeadline(item) })
       textareaRef.current?.focus()
     },
-    onDetails: openRunDetails,
+    onDetails: openRunFacts,
+    onMissing: openRunDetails,
     onOpenConversation: onCreated,
   })
   const showRunHere = useCallback(
@@ -862,12 +884,22 @@ export const ChatPage = ({
             ]
           : []),
         ...(personal
-          ? [{ label: 'Agent settings', href: '/me/personal-agent' }]
-          : panelAgent
+          ? [
+              panelInParent
+                ? {
+                    label: 'Agent settings',
+                    onSelect: () => window.parent.location.assign('/me/personal-agent'),
+                  }
+                : { label: 'Agent settings', href: '/me/personal-agent' },
+            ]
+          : panelAgent && !panelInParent
             ? [{ label: 'Agent panel', onSelect: () => sidePane.open('agent') }]
             : []),
+        ...(panelInParent ? parentPanel.menu : []),
       ]
-    : []
+    : panelInParent
+      ? parentPanel.menu
+      : []
 
   const decisionHandlers: DecisionHandlers = {
     brand,
@@ -1001,14 +1033,35 @@ export const ChatPage = ({
                 memoryOff={memory.headerOff}
                 presence={<CoPresence participants={participants.participants} />}
                 menu={menu}
-                onOpenAgent={panelAgent ? () => sidePane.open('agent') : null}
+                onOpenAgent={
+                  panelAgent
+                    ? panelInParent
+                      ? parentPanel.show
+                      : () => sidePane.open('agent')
+                    : null
+                }
+                status={panelInParent ? pageStatus : undefined}
                 secondaryAction={
                   chatId ? (
                     <>
+                      {panelInParent && panelAgent && (
+                        <ConversationHistory
+                          agentId={panelAgent}
+                          currentId={chatId}
+                          onPick={(item) => {
+                            parentPanel.tellSession(panelAgent, item.id, !item.live)
+                            onOpen(item.id)
+                          }}
+                        />
+                      )}
                       {panelAgent && (
                         <AgentPanelButton
-                          open={sidePane.isOpen('agent')}
-                          onClick={() => sidePane.set('agent', !sidePane.isOpen('agent'))}
+                          open={panelInParent ? parentPanel.open : sidePane.isOpen('agent')}
+                          onClick={
+                            panelInParent
+                              ? parentPanel.toggle
+                              : () => sidePane.set('agent', !sidePane.isOpen('agent'))
+                          }
                         />
                       )}
                       <FilesButton
