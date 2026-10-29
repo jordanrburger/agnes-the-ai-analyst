@@ -21,3 +21,13 @@ An in-chat approval card was rejected as the confirmation. Credentials inside a 
 - The invariant "an agent can never grant itself unattended runs" holds: the only path from a proposal to a schedule is the owner's browser click.
 - Slack and Teams chats cannot propose in this version.
 - Editing or deleting schedules from chat remains out of scope.
+
+## Amendment (2026-10-29): a card in the chat, rendered by the browser
+
+The rejection above concerned the chat tool-approval channel, which sandbox credentials can drive. A confirmation card in the web chat is allowed as long as it does not use that channel:
+
+- The card is rendered by the browser SPA, not through `app/chat/tool_approvals.py`; `agent_schedule_propose` stays auto-allowed and no approval request is created.
+- From the tool result the card takes only the proposal id. Its content (agent, name, cadence, prompt, next runs, expiry, status) is read from `GET /api/v1/schedule-proposals/{id}`, which is owner-only and refuses chat-session credentials. Nothing the agent wrote in tool arguments or in its reply is shown as the terms.
+- Its buttons call the unchanged `POST /api/v1/schedule-proposals/{id}/confirm` and `/decline`, which still require an interactive browser session and refuse every credential that carries a chat session, every PAT and every MCP connector token.
+
+The path from a proposal to a schedule is therefore still only the owner's browser click. The card is gated by the rollout switch `agent_schedule_chat_card`; with it off the agent gives the link as in the decision.

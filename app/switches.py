@@ -281,6 +281,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_schedule_chat_card",
+        purpose="rollout",
+        issue=4916,
+        introduced="2026-10-29",
+        config_keys=("features", "agent_schedule_chat_card"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When an agent proposes a recurring schedule in a web chat, a card under its reply shows the exact "
+            "terms read from the server with Create schedule and Decline buttons, and the agent is told to point "
+            "to the card instead of a link. The buttons use the same browser-only confirm and decline routes as "
+            "the proposal page, so nothing is created without the owner's click. Off: the agent gives the link "
+            "to the proposal page, as before."
+        ),
+    ),
+    Switch(
         name="store_review_gates",
         purpose="rollout",
         issue=5854,
