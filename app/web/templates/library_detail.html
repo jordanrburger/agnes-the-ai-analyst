@@ -494,7 +494,7 @@
         {% if is_admin and f.processing_status in ("rejected", "needs_review", "indexed") %}
           {{ ds.button("Re-ingest", variant="ghost", size="sm", attrs='data-reingest="' ~ f.id ~ '"') }}
         {% endif %}
-        {% if can_manage and not source_managed_by %}
+        {% if can_edit and not source_managed_by %}
           {# Removing a file is the other half of the drop zone below, and it
              lived only in the CLI (`agnes collections rm-file`) — so a reader
              who uploaded the wrong PDF from this page could not undo it from
@@ -605,7 +605,7 @@
   </p>
   {% endif %}
 {{ detail.section_close() }}
-{% else %}
+{% elif can_edit %}
 {{ detail.section_open('Add files', icon='file') }}
   <label class="drop" id="lib-drop">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V6M8 10l4-4 4 4"/><path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2"/></svg>
