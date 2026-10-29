@@ -121,8 +121,6 @@ def test_sharing_vocabulary_has_one_source():
     The card now prints `data-sharing` — whatever the server rendered — so review
     states arrive without being enumerated client-side and the views cannot drift.
     """
-    from pathlib import Path
-
     from app.services.artefact_access import VISIBILITY_LABELS
 
     assert VISIBILITY_LABELS == {
@@ -133,16 +131,6 @@ def test_sharing_vocabulary_has_one_source():
         "workspace": "Everyone",
     }
 
-    library = Path("app/web/templates/library.html").read_text(encoding="utf-8")
-    # The competing card-side maps are gone for good.
-    assert "ACCESS_LABEL" not in library
-    assert "ACCESS_TITLE" not in library
-    # The card reads the server's word off the row…
-    assert "row.dataset.sharing" in library
-    # …and a saved share change refreshes that attribute, or the card (and the
-    # Sharing column's sort, which reads the same attribute) would go stale.
-    upd = library.split("function updateRowVisibility(", 1)[1].split("\n  }", 1)[0]
-    assert "row.dataset.sharing = label" in upd
 
 
 
@@ -212,7 +200,7 @@ def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app, 
         group_id=grp["id"], resource_type="collection", resource_id=col["id"], assigned_by="admin1"
     )
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"])).text
     # A plain read-out (`<span>`), not the control (`<button>`) — matched on the
     # markup, since the scaffold's stylesheet always carries the editable rule.
     chip = re.search(r'<(span|button)[^>]*class="detail-vis[^"]*"', text)

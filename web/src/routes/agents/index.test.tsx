@@ -476,6 +476,34 @@ describe('AgentsPage', () => {
     )
   })
 
+  it('hands focus back into the conversation when the panel closes', async () => {
+    mount({}, '/agents?open=a2', true)
+    const frame = (await screen.findByTitle(
+      'Conversation with Pipeline digest',
+    )) as HTMLIFrameElement
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+    const fromFrame = (data: Record<string, unknown>) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data,
+            origin: window.location.origin,
+            source: frame.contentWindow,
+          }),
+        )
+      })
+    fromFrame({ type: 'agnes:agent-panel-ready' })
+    fromFrame({ type: 'agnes:agent-panel', open: true })
+    frame.focus()
+    fromFrame({ type: 'agnes:agent-panel', open: false })
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        { type: 'agnes:agent-panel-focus' },
+        window.location.origin,
+      ),
+    )
+  })
+
   it('selects an agent on a row click instead of leaving the page', async () => {
     mount({}, PAGE, true)
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))
@@ -2233,6 +2261,20 @@ describe('AgentsPage conversation messages', () => {
     )
     await waitFor(() => expect(history.location.search).toContain('tpl=e9'))
     expect(history.location.search).toContain('view=templates')
+  })
+
+  it('keeps the conversation the frame reports before the agents load', async () => {
+    const { history } = mount({}, '/agents?open=a1&session=s-9', true)
+    const frame = (await screen.findByTitle('Conversation')) as HTMLIFrameElement
+    fromFrame(frame, {
+      type: 'agnes:agent-conversation-session',
+      agentId: 'a1',
+      sessionId: 's-9',
+      pinned: false,
+    })
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: 's-9' })
+    await screen.findByTitle('Conversation with Close checker')
+    await waitFor(() => expect(history.location.search).not.toContain('session='))
   })
 
   it('ignores a save-template request for another agent', async () => {

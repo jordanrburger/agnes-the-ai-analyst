@@ -46,7 +46,7 @@ import { AgentsList } from '../../features/agents-list/AgentsList'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
 import type { TopicItem } from '../../features/agent-conversation/model'
-import { startTopic } from '../../features/agent-conversation/ConversationHeader'
+import { startTopic } from '../../features/agent-conversation/startTopic'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import {
@@ -1218,6 +1218,10 @@ function AgentsRoute() {
             ? () => openDelete(openAgent)
             : undefined
         }
+        onSchedulesChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+        }}
       />
     )
   ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (

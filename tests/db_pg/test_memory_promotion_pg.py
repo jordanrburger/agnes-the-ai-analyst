@@ -331,3 +331,86 @@ def test_a_promotion_rechecks_who_curates_the_note_when_it_is_written(world):
 
     _refused("memory_not_shareable", promotion.submit, permit, note, STATEMENT, actor_user_id="owner1", writes_per_hour=20)
     assert memory_item_links_repo().latest_for_items(["handover"], reader=AGENT) == {}
+
+
+def test_the_organisation_line_shows_only_knowledge_the_person_receives(world, monkeypatch):
+    from src.corporate_memory import delivery
+    from src.corporate_memory.note_context import organization_statements_for
+    from src.corporate_memory.review import decide
+    from src.repositories import (
+        improvement_proposals_repo,
+        memory_items_repo,
+        memory_notes_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+    from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
+
+    _seed_pg_system_groups(world)
+    monkeypatch.setattr(
+        delivery, "get_memory_config", lambda: {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+    )
+    users_repo().create(id="p1", email="p1@example.com", name="Petra")
+    finance = user_groups_repo().create("Finance", created_by="test")
+    sales = user_groups_repo().create("Sales", created_by="test")
+    user_group_members_repo().add_member("p1", finance["id"], "admin", "test")
+    resource_grants_repo().create(finance["id"], "memory_domain", "md_finance", assigned_by="test")
+
+    def approve(statement: str, audience: str = "all") -> str:
+        proposal = improvement_proposals_repo().create(
+            action="create",
+            subject=statement[:40],
+            payload={
+                "title": statement[:40],
+                "statement": statement,
+                "entities": [],
+                "scope": audience,
+                "domain_ids": ["md_finance"],
+                "conflict_item_ids": [],
+            },
+        )
+        return decide(proposal["id"], decision="approve", actor_id="admin1")["item"]["id"]
+
+    received = approve("Revenue is booked on the invoice date in finance.")
+    approve("Revenue is booked on the invoice date, says Jana.", audience=f"group:{sales['id']}")
+    dismissed = approve("Revenue is booked on the invoice date, Jana says.")
+    memory_items_repo().dismiss("p1", dismissed)
+
+    own = MemoryReader.notebook_of_user("p1")
+    notes = memory_notes_repo()
+    notes.create(
+        id="waiting",
+        scope="user:p1",
+        content="Revenue is booked on the invoice date, says Jana.",
+        status="pending",
+        created_by="p1",
+        reader=own,
+    )
+    notes.create(
+        id="kept",
+        scope="user:p1",
+        content="Revenue is booked on the invoice date, says Jana.",
+        status="active",
+        created_by="p1",
+        reader=own,
+    )
+    rows = notes.list(reader=own)
+    user = {"id": "p1", "email": "p1@example.com"}
+
+    found = organization_statements_for(rows, user)
+    assert found == {"waiting": {"item_id": received, "statement": "Revenue is booked on the invoice date in finance."}}
+
+    memory_items_repo().dismiss("p1", received)
+    assert organization_statements_for(rows, user) == {}
+
+
+def test_a_waiting_note_that_cannot_be_suggested_cannot_be_drafted_either():
+    from src.corporate_memory.promotion import check_draftable
+
+    waiting = {"scope": "user:u1", "status": "pending", "origin": "user_stated", "replaces_id": None}
+    check_draftable(waiting, "u1")
+    _refused("invalid_organization_note", check_draftable, {**waiting, "origin": "observed"}, "u1")
+    _refused("invalid_organization_note", check_draftable, {**waiting, "replaces_id": "n0"}, "u1")
+    check_draftable({**waiting, "status": "active", "origin": "observed"}, "u1")

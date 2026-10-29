@@ -70,7 +70,7 @@ def test_facts_section_absent_when_flag_off(seeded_app_both):
     s = seeded_app_both
     corpus_id = _new_corpus("No Flag", "no-flag")
     _new_file(corpus_id)
-    r = s["client"].get("/library/no-flag", headers=_admin_headers(s))
+    r = s["client"].get("/_legacy/library/no-flag", headers=_admin_headers(s))
     assert r.status_code == 200
     assert ">Facts<" not in r.text
 
@@ -82,7 +82,7 @@ def test_facts_section_absent_on_duckdb_even_with_flag_on(seeded_app_both, state
     s = seeded_app_both
     corpus_id = _new_corpus("Duck Flag", "duck-flag")
     _new_file(corpus_id)
-    r = s["client"].get("/library/duck-flag", headers=_admin_headers(s))
+    r = s["client"].get("/_legacy/library/duck-flag", headers=_admin_headers(s))
     assert r.status_code == 200
     assert ">Facts<" not in r.text
 

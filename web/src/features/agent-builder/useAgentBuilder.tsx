@@ -30,6 +30,7 @@ export interface BuilderSearch {
   schedule?: string
   newSchedule?: boolean
   tool?: string
+  tab?: 'preview'
 }
 
 export interface BuilderOptions {
@@ -91,6 +92,7 @@ export function useAgentBuilder(
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
   const createdId = useRef<string | null>(null)
   const handoff = useRef<string | null>(null)
+  const lastSaveError = useRef<string | null>(null)
 
   const latest = useRef({ agent, baseline })
   latest.current = { agent, baseline }
@@ -169,6 +171,7 @@ export function useAgentBuilder(
   const create = (draft: BuilderAgent): Promise<BuilderAgent | null> => {
     if (creating.current) return creating.current
     const sent = snapshot(draft)
+    lastSaveError.current = null
     setSaving(true)
     const run = client
       .create(draft, search.template)
@@ -183,11 +186,14 @@ export function useAgentBuilder(
       .then((created) => {
         createdId.current = created.id
         handoff.current = created.id
-        setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
+        setExitTo(
+          `/agents/build?open=${encodeURIComponent(created.id)}${search.tab ? `&tab=${search.tab}` : ''}`,
+        )
         return created
       })
       .catch((failure: unknown) => {
-        toast.error(`Could not save: ${failText(failure)}`, { timeout: 0 })
+        lastSaveError.current = failText(failure)
+        toast.error(`Could not save: ${lastSaveError.current}`, { timeout: 0 })
         return null
       })
       .finally(() => {
@@ -201,6 +207,7 @@ export function useAgentBuilder(
   const save = (draft: BuilderAgent, { quiet = false } = {}): Promise<BuilderAgent | null> => {
     if (draft.id === NEW_AGENT_ID) return create(draft)
     const sent = snapshot(draft)
+    lastSaveError.current = null
     setSaving(true)
     return client
       .save(draft)
@@ -216,7 +223,8 @@ export function useAgentBuilder(
         return updated
       })
       .catch((failure: unknown) => {
-        toast.error(`Could not save: ${failText(failure)}`)
+        lastSaveError.current = failText(failure)
+        toast.error(`Could not save: ${lastSaveError.current}`)
         return null
       })
       .finally(() => setSaving(false))
@@ -292,6 +300,8 @@ export function useAgentBuilder(
     apply,
     save: (options?: { quiet?: boolean }) => (agent ? save(agent, options) : Promise.resolve(null)),
     savedToast: () => toast.success(savedToastText(row.data ?? undefined)),
+    saveError: () => lastSaveError.current,
+    failText,
     toggleStatus,
     remove,
     refreshSharing: refresh,

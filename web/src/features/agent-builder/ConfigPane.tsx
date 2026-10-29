@@ -12,6 +12,7 @@ export interface ConfigPaneProps {
   onMoreOpenChange: (open: boolean) => void
   onEdit: <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) => void
   sections?: ReactNode
+  banner?: ReactNode
   moreSections?: ReactNode
   children?: ReactNode
 }
@@ -36,11 +37,13 @@ export function ConfigPane({
   onMoreOpenChange,
   onEdit,
   sections,
+  banner,
   moreSections,
   children,
 }: ConfigPaneProps) {
   return (
     <>
+      {banner}
       <IdentitySection number={1} agent={agent} readOnly={readOnly} onEdit={onEdit} />
       {sections}
       <Collapsible open={moreOpen} onOpenChange={onMoreOpenChange} className="builder-section">
