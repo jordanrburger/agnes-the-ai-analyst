@@ -533,7 +533,6 @@
     "tests/test_web_library.py": 1,
     "tests/test_web_library_toolbar.py": 4,
     "tests/test_web_nav_user_parity.py": 2,
-    "tests/test_web_package_builder_connect_source.py": 1,
     "tests/test_web_package_one_write_surface.py": 3,
     "tests/test_web_studio.py": 1
   },
