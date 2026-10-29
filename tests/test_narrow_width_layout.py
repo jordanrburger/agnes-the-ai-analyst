@@ -97,35 +97,24 @@ _STICKY_PROBE = """(selector) => {
 }"""
 
 
-def test_how_it_works_contents_bar_pins_below_the_tablet_top_bar(open_page, seeded_app):
-    page = open_page("/how-it-works", TABLET, seeded_app["analyst_token"])
-    page.wait_for_selector(".hiw-toc")
-    page.evaluate("window.scrollTo(0, 1500)")
-    page.wait_for_function("window.scrollY > 0")
-
-    probe = page.evaluate(_STICKY_PROBE, ".hiw-toc")
-    assert probe["barBottom"] > 40
-    assert probe["offset"] == pytest.approx(probe["barBottom"], abs=0.5)
-    assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)
-
 
 def test_top_bar_offset_survives_the_tablet_menu_and_clears_on_desktop(open_page, seeded_app):
-    page = open_page("/how-it-works", TABLET, seeded_app["analyst_token"])
-    page.wait_for_selector(".hiw-toc")
-    closed = page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"]
+    page = open_page("/_legacy/library", TABLET, seeded_app["analyst_token"])
+    page.wait_for_selector(".lib-band")
+    closed = page.evaluate(_STICKY_PROBE, ".lib-band")["offset"]
 
     page.click("#rail-collapse-toggle")
     page.wait_for_selector("nav.rail.is-nav-open")
-    assert page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"] == pytest.approx(closed, abs=0.5)
+    assert page.evaluate(_STICKY_PROBE, ".lib-band")["offset"] == pytest.approx(closed, abs=0.5)
 
     page.keyboard.press("Escape")
     page.wait_for_selector("nav.rail:not(.is-nav-open)")
-    assert page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"] == pytest.approx(closed, abs=0.5)
+    assert page.evaluate(_STICKY_PROBE, ".lib-band")["offset"] == pytest.approx(closed, abs=0.5)
 
     page.set_viewport_size({"width": 1440, "height": 900})
     page.wait_for_function("getComputedStyle(document.querySelector('nav.rail')).position === 'fixed'")
     page.wait_for_function("!document.documentElement.style.getPropertyValue('--rail-bar-h')")
-    assert page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"] == 0
+    assert page.evaluate(_STICKY_PROBE, ".lib-band")["offset"] == 0
 
 
 def test_view_as_banner_is_cleared_too(open_page, seeded_app):
@@ -135,18 +124,18 @@ def test_view_as_banner_is_cleared_too(open_page, seeded_app):
         assert client.get("/admin/access").status_code == 200
         entered = client.post(
             "/admin/view-as",
-            data={"user_id": "analyst1", "csrf_token": client.cookies.get("web_csrf"), "next": "/how-it-works"},
+            data={"user_id": "analyst1", "csrf_token": client.cookies.get("web_csrf"), "next": "/_legacy/library"},
             follow_redirects=False,
         )
         assert entered.status_code in (302, 303), entered.text
 
-        page = open_page("/how-it-works", TABLET, None)
+        page = open_page("/_legacy/library", TABLET, None)
         page.wait_for_selector(".view-as-banner")
-        page.wait_for_selector(".hiw-toc")
+        page.wait_for_selector(".lib-band")
         page.evaluate("window.scrollTo(0, 1500)")
         page.wait_for_function("window.scrollY > 0")
 
-        probe = page.evaluate(_STICKY_PROBE, ".hiw-toc")
+        probe = page.evaluate(_STICKY_PROBE, ".lib-band")
         assert probe["barBottom"] > 45 + 40
         assert probe["offset"] == pytest.approx(probe["barBottom"], abs=0.5)
         assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)

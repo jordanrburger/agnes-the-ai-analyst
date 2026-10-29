@@ -7729,15 +7729,6 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     if "newcomer" in _forced:
         home_returning = False
 
-    # The one-time offer, at the only moment it can land. Before anyone has
-    # asked anything, "the same knowledge in your editor" names a thing the
-    # reader has no referent for — which is why this was the weakest half of
-    # the retired card pair, permanently on a page where it could not mean
-    # anything yet. Offered once they HAVE asked, and never again once they
-    # have looked: opening the connect setup on /home sets `use_anywhere`
-    # (POST /api/me/journey/use-anywhere), so following the link retires the offer server-side, per user,
-    # for good. Nothing to dismiss and nothing to store.
-    #
     # Never on an instance with nothing registered: an admin looking at a
     # workspace that cannot answer from company data yet has exactly one job,
     # and it is not installing a CLI.

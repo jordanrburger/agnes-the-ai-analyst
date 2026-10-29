@@ -235,12 +235,13 @@ user sees there, and when to send them.
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
-- `/how-it-works` — the product explainer; owns the "connect an AI client"
-  walkthrough and links the setup pages. Its **Terminal & data agent** tab
-  (`#cli`) is where a user gets their login token onto a machine: step 1
-  mints one and copies a line that writes `~/.agnes/token`, step 2 hands the
-  rest to Claude Code. Send anyone asking "how do I set up the CLI / a second
-  machine / where is my token" here — not to `/home`, which no page links to.
+- `/home` → **Set up your tools** — owns the "connect an AI client"
+  walkthrough: the **Connect your AI tool** tab (`#connect`) has the connector
+  URL and a guide per tool, and the **Terminal & data agent** tab (`#cli`) is
+  where a user gets their login token onto a machine: step 1 mints one and
+  copies a line that writes `~/.agnes/token`, step 2 hands the rest to Claude
+  Code. Send anyone asking "how do I set up the CLI / a second machine / where
+  is my token" to `/home#cli`. `/how-it-works` is retired and redirects there.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
 - `/whats-new` — what changed in the build this instance runs, newest release

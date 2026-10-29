@@ -286,15 +286,15 @@ export function RailAccount({
           <MenuLink
             className="rail-help-item"
             icon="compass"
-            href="/how-it-works"
-            active={path === '/how-it-works'}
+            href="/documentation/getting-started"
+            active={path === '/documentation/getting-started'}
           >
             How {brand.short} works
           </MenuLink>
           <MenuLink
             className="rail-help-item"
             icon="plug"
-            href="/how-it-works#connect"
+            href="/home#connect"
             id="nav-connect"
           >
             Take {brand.short} to your tools

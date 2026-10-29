@@ -211,7 +211,7 @@ export function Surfaces({
           eyebrow="Connect it"
           steps={[
             <>
-              <AppLink href="/how-it-works#connect">Take {brandShort} to your tools</AppLink> —
+              <AppLink href="/home#connect">Take {brandShort} to your tools</AppLink> —
               connect your AI agent via the connector URL or grab a single plugin package.
             </>,
             <>
@@ -227,7 +227,7 @@ export function Surfaces({
             <>
               <strong>Best for:</strong> using curated skills, agents &amp; commands on claude.ai.
               Data packages and script-backed execution stay in Claude Code.{' '}
-              <AppLink href="/how-it-works#connect">Take {brandShort} to your tools →</AppLink>
+              <AppLink href="/home#connect">Take {brandShort} to your tools →</AppLink>
             </>
           }
         />
