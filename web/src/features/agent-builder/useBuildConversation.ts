@@ -441,7 +441,9 @@ export function useBuildConversation(input: BuildConversationInput) {
           prompt: schedule.prompt,
           timezone: localZone(),
         }).catch((failure: unknown) =>
-          toast.error(`Saved, but the suggested schedule could not be added: ${errorText(failure)}`),
+          toast.error(
+            `Saved, but the suggested schedule could not be added: ${errorText(failure)}`,
+          ),
         )
       return
     }

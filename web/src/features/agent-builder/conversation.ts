@@ -357,11 +357,17 @@ export function recordFileTurn(
   if (asked.length) {
     let offer = next.offer
     if (!offer || offer.seq !== seq) {
-      if (offer?.file) next = { ...next, note: `The proposal from ${offer.file} was replaced by this one.` }
+      if (offer?.file)
+        next = { ...next, note: `The proposal from ${offer.file} was replaced by this one.` }
       offer = { seq, file, names: [], fields: {}, base: {}, dismissed: false, viaUndo: false }
       next = { ...next, peekOpen: false }
     }
-    offer = { ...offer, names: [...offer.names], fields: { ...offer.fields }, base: { ...offer.base } }
+    offer = {
+      ...offer,
+      names: [...offer.names],
+      fields: { ...offer.fields },
+      base: { ...offer.base },
+    }
     for (const key of asked) {
       if (!offer.names.includes(key)) offer.names.push(key)
       setField(offer.fields, key, offered[key])

@@ -311,8 +311,7 @@ export function createBuilderEngine(deps: EngineDeps, opts: EngineOptions) {
         if (state.question?.requestId === frame.request_id) set({ question: null })
         return
       case 'question_answer_refused':
-        if (live.answered?.requestId === frame.request_id)
-          reopenAnswered('', frame.reason)
+        if (live.answered?.requestId === frame.request_id) reopenAnswered('', frame.reason)
         return
       case 'approval_request': {
         const card = approvalCard(frame)

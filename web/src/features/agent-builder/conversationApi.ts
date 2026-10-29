@@ -180,7 +180,8 @@ export async function uploadImage(
   try {
     const { data, error, response } = await api.POST('/api/chat/uploads', {
       body: { file: '', chat_id: sessionId, kind: 'image', register_as_table: false },
-      bodySerializer: () => formBody({ file: new File([file], name), kind: 'image', chat_id: sessionId }),
+      bodySerializer: () =>
+        formBody({ file: new File([file], name), kind: 'image', chat_id: sessionId }),
       signal: controller.signal,
     })
     if (!response.ok || data === undefined) {
@@ -198,15 +199,15 @@ export async function uploadImage(
       warning: data.delivery_warning ?? null,
     }
   } catch (failure: unknown) {
-    if (controller.signal.aborted) throw new Error('Couldn’t attach the image. Try again.', { cause: failure })
+    if (controller.signal.aborted)
+      throw new Error('Couldn’t attach the image. Try again.', { cause: failure })
     throw failure
   } finally {
     clearTimeout(timer)
   }
 }
 
-const submitId = () =>
-  `bp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+const submitId = () => `bp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 
 export function engineDeps(api: ApiClient): EngineDeps {
   const chat = chatApi(api)

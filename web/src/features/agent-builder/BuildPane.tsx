@@ -16,19 +16,8 @@ import { KindTile, Note } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { ApprovalDecisionView } from '../chat/ApprovalDecisionView'
 import { QuestionDecisionView } from '../chat/QuestionDecisionView'
-import {
-  attachMeta,
-  attachPromise,
-  CHAT_FILE_ACCEPT,
-  IMAGE_ACCEPT,
-} from './attachments'
-import {
-  DEFAULT_CHIPS,
-  keptNote,
-  openingMessage,
-  patchFields,
-  visibleStream,
-} from './conversation'
+import { attachMeta, attachPromise, CHAT_FILE_ACCEPT, IMAGE_ACCEPT } from './attachments'
+import { DEFAULT_CHIPS, keptNote, openingMessage, patchFields, visibleStream } from './conversation'
 import { phaseLabel } from './engineCopy'
 import type { BuilderAgent, PageContext } from './model'
 import { TurnCard } from './TurnCard'
@@ -173,9 +162,7 @@ function Transcript({ conv, agent }: { conv: BuildConversation; agent: BuilderAg
         (streamed ? (
           <Assistant text={streamed} />
         ) : (
-          <ThinkingIndicator
-            label={engine.phase ? phaseLabel(engine.phase) : 'Thinking…'}
-          />
+          <ThinkingIndicator label={engine.phase ? phaseLabel(engine.phase) : 'Thinking…'} />
         ))}
       {!conv.noModel && conv.err && <ChatNotice tone="error">{conv.err}</ChatNotice>}
       {kept && <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{kept}</p>}
@@ -207,8 +194,7 @@ function pickFile(accept: string, onPick: (file: File) => void) {
   input.click()
 }
 
-const hasFiles = (event: DragEvent) =>
-  Array.from(event.dataTransfer?.types ?? []).includes('Files')
+const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
 
 export function BuildPane(props: BuildPaneProps) {
   const conv = useBuildConversation(props)
@@ -239,7 +225,11 @@ export function BuildPane(props: BuildPaneProps) {
     disabled: props.readOnly,
     onFilesChange: (files) => {
       const [first, ...rest] = files
-      if (first) conv.takeFile(first, rest.map((file) => file.name))
+      if (first)
+        conv.takeFile(
+          first,
+          rest.map((file) => file.name),
+        )
     },
   })
 
@@ -273,7 +263,10 @@ export function BuildPane(props: BuildPaneProps) {
       const [first, ...rest] = files
       if (!first) return
       event.preventDefault()
-      paste.current.takeFile(first, rest.map((file) => file.name))
+      paste.current.takeFile(
+        first,
+        rest.map((file) => file.name),
+      )
     }
     box.addEventListener('paste', onPaste)
     return () => box.removeEventListener('paste', onPaste)
