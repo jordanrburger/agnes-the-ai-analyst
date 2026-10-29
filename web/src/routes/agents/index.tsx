@@ -1218,6 +1218,10 @@ function AgentsRoute() {
             ? () => openDelete(openAgent)
             : undefined
         }
+        onSchedulesChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+        }}
       />
     )
   ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (

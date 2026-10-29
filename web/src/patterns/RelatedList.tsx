@@ -119,6 +119,7 @@ export function RelatedList({
             <KindTile kind={item.kind} size={28} />
             <span className="related-list__text">
               <span className="related-list__name">{item.label}</span>
+              {item.meta && ' '}
               {item.meta && <span className="related-list__meta">{item.meta}</span>}
             </span>
           </a>

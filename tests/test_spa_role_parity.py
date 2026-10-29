@@ -65,6 +65,9 @@ def _concrete_path(route) -> str:
             .replace("{skill_name}", "probe")
             .replace("{agent_name}", "probe")
         )
+    if route.entity == "collection_file":
+        slug, file_id = _mk_collection_file()
+        return route.path.replace("{slug}", slug).replace("{file_id}", file_id)
     match = _PARAM_RE.search(route.path)
     if match is None:
         return route.path
@@ -183,6 +186,22 @@ def _mk_collection() -> str:
     slug = f"parity-{uuid.uuid4().hex[:8]}"
     file_corpora_repo().create(name="Parity collection", slug=slug, description=None, created_by="analyst1")
     return slug
+
+
+def _mk_collection_file() -> tuple[str, str]:
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    corpus_id = file_corpora_repo().create(name="Parity collection", slug=slug, description=None, created_by="analyst1")
+    file_id = corpus_files_repo().add(
+        corpus_id=corpus_id,
+        filename="plan.pdf",
+        sha256=f"sha_{slug}",
+        file_type="pdf",
+        size_bytes=1,
+        storage_path=None,
+    )
+    return slug, file_id
 
 
 def _mk_memory_domain() -> str:

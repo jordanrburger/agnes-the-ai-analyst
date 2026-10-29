@@ -739,6 +739,22 @@ def _collection_readable(slug: str, user: dict[str, Any]) -> bool:
     return True
 
 
+def _collection_file_readable(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.web.router import _resolve_library_file
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            _resolve_library_file(params["slug"], params["file_id"], user, conn)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+    return True
+
+
 def _memory_domain_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import memory_domains_repo
 
@@ -1210,6 +1226,11 @@ ENTITIES: dict[str, EntityLookup] = {
     "agnes_features_page": EntityLookup(exists=_agnes_features_page_exists, not_found="Feature page not found"),
     "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
     "collection_by_slug": EntityLookup(exists=_collection_readable, not_found="collection_not_found"),
+    "collection_file": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="file_not_found",
+        exists_params=_collection_file_readable,
+    ),
     "memory_domain_by_slug": EntityLookup(
         exists=_memory_domain_slug_exists, not_found="memory_domain_not_found", denied=_memory_domain_denied
     ),

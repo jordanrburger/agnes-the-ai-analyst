@@ -57,7 +57,7 @@ def _file_page(client, token: str, filename: str) -> str:
     assert uploaded.status_code == 201, uploaded.text
     body = uploaded.json()
     rows = body if isinstance(body, list) else body.get("files", body.get("items", []))
-    return f"/library/{col['slug']}/f/{rows[0]['file_id']}"
+    return f"/_legacy/library/{col['slug']}/f/{rows[0]['file_id']}"
 
 
 def _open_detail(open_page, path: str, viewport: dict, token: str):

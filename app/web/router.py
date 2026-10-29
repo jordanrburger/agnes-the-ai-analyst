@@ -3141,14 +3141,7 @@ def _resolve_library_file(
     return col, row, is_admin, can_parent
 
 
-@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
-async def library_file_detail(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
+def file_page_state(slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     """One file inside a collection — its own detail page.
 
     A single-file artifact IS its collection, so it keeps using
@@ -3180,10 +3173,7 @@ async def library_file_detail(
     # the fail-closed default for the write itself.
     managing = source_managing_connection(col["id"], fail_soft=True)
     managing_name = (managing.get("name") or managing.get("id")) if managing else None
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
+    return dict(
         is_admin=is_admin,
         collection=col,
         file=row,
@@ -3211,7 +3201,40 @@ async def library_file_detail(
         artifacts_enabled=_artifacts_nav_enabled(),
         artifact_public_links=_artifact_public_links_enabled(),
     )
+
+
+@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}/f/{{file_id}}", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
+async def library_file_detail(
+    slug: str,
+    file_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    state = file_page_state(slug, file_id, user, conn)
+    ctx = _build_context(request, user=user, conn=conn, **state)
     return templates.TemplateResponse(request, "library_file_detail.html", ctx)
+
+
+def file_graph_state(
+    col: dict, file_id: str, scope: ReadScope, *, is_admin: bool, can_parent: bool
+) -> dict[str, Any] | None:
+    from app.web.file_graph_view import build_view, extraction_status
+
+    graph_repo_ = _facts_repo_if_available()
+    if graph_repo_ is None:
+        return None
+    try:
+        summary = graph_repo_.file_graph_summary(scope, file_id, corpus_id=col["id"], via_file_grant=not can_parent)
+    except Exception as e:
+        logger.warning("/library/%s/f/%s/facts: file graph summary failed: %s", col.get("slug"), file_id, e)
+        return None
+    has_facts = (summary.get("total_nodes") or 0) + (summary.get("total_edges") or 0) > 0
+    status = extraction_status(collection_id=col["id"], file_id=file_id, has_facts=has_facts, is_admin=is_admin)
+    if status is None:
+        return None
+    return build_view(summary, status=status)
 
 
 @router.get("/library/{slug}/f/{file_id}/facts", response_class=HTMLResponse)
@@ -3238,23 +3261,9 @@ def library_file_graph_section(
     Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
     (`tests/test_event_loop_offload_guard.py`).
     """
-    from app.web.file_graph_view import build_view, extraction_status
-
     col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
-    graph_repo_ = _facts_repo_if_available()
-    if graph_repo_ is None:
-        return HTMLResponse("")
-    try:
-        summary = graph_repo_.file_graph_summary(scope, file_id, corpus_id=col["id"], via_file_grant=not can_parent)
-    except Exception as e:
-        # A read-out on a page that already rendered: a graph that cannot
-        # answer costs the reader this card, never the page.
-        logger.warning("/library/%s/f/%s/facts: file graph summary failed: %s", slug, file_id, e)
-        return HTMLResponse("")
-
-    has_facts = (summary.get("total_nodes") or 0) + (summary.get("total_edges") or 0) > 0
-    status = extraction_status(collection_id=col["id"], file_id=file_id, has_facts=has_facts, is_admin=is_admin)
-    if status is None:
+    graph = file_graph_state(col, file_id, scope, is_admin=is_admin, can_parent=can_parent)
+    if graph is None:
         return HTMLResponse("")
 
     ctx = _build_context(
@@ -3264,7 +3273,7 @@ def library_file_graph_section(
         is_admin=is_admin,
         collection=col,
         file=row,
-        graph=build_view(summary, status=status),
+        graph=graph,
     )
     template = (
         "library_file_graph_section.html"
@@ -3889,37 +3898,13 @@ def library_graph_section(
     return templates.TemplateResponse(request, template, ctx)
 
 
-def _memory_band_has_row(user: dict, conn) -> bool:
-    from app.api.stack_views import domain_item_audience
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-    from src.corporate_memory.domain_items import counts_by_domain
-
-    try:
-        counts = counts_by_domain(domain_item_audience(user, conn))
-        return any(
-            counts.get(e.id, 0) > 0 or e.requirement == "required"
-            for e in StackResolver(conn).browse(user["id"], ResourceType.MEMORY_DOMAIN)
-        )
-    except Exception:
-        return True
-
-
 @router.get("/corporate-memory", response_class=HTMLResponse)
-async def corporate_memory(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Retired per-domain Memory browse. 302 to `/memory` when named browse
-    destinations are on, else to the Library's Memory band when it holds a row
-    for the caller; otherwise the Memory listing renders here with its own
-    empty state."""
+async def corporate_memory(user: dict = Depends(get_current_user)):
+    """Retired per-domain Memory browse: 302 to `/memory` when named browse
+    destinations are on, else to the Library's Memory section."""
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/memory", status_code=302)
-    if await run_in_threadpool(_memory_band_has_row, user, conn):
-        return RedirectResponse(url="/library?section=memory_domain", status_code=302)
-    return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
+    return RedirectResponse(url="/library?section=memory_domain", status_code=302)
 
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/memory/d/{{slug}}", response_class=HTMLResponse, include_in_schema=False)

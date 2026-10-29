@@ -18,6 +18,7 @@ import {
   PREFETCH_MESSAGE,
   RUN_DETAILS_MESSAGE,
   SAVE_TEMPLATE_MESSAGE,
+  SCHEDULES_CHANGED_MESSAGE,
   LOOK_MESSAGE,
   SESSION_MESSAGE,
   SHARE_MESSAGE,
@@ -57,6 +58,7 @@ export function ConversationPane({
   onShare,
   onDuplicate,
   onDelete,
+  onSchedulesChanged,
 }: {
   agentId: string
   agentName: string
@@ -80,6 +82,7 @@ export function ConversationPane({
   onShare?: () => void
   onDuplicate?: () => void
   onDelete?: () => void
+  onSchedulesChanged?: () => void
 }) {
   const [unavailable, setUnavailable] = useState(false)
   const [frame, setFrame] = useState(() => ({
@@ -240,6 +243,8 @@ export function ConversationPane({
         if (message.agentId === agentId) onDuplicate?.()
       } else if (message.type === DELETE_MESSAGE) {
         if (message.agentId === agentId) onDelete?.()
+      } else if (message.type === SCHEDULES_CHANGED_MESSAGE) {
+        if (message.agentId === agentId) onSchedulesChanged?.()
       } else if (message.type === PANEL_MESSAGE) {
         const open = message.open
         if (open === 'toggle' || typeof open === 'boolean') onPanel(open)
@@ -251,6 +256,7 @@ export function ConversationPane({
       onDelete,
       onDuplicate,
       onPanel,
+      onSchedulesChanged,
       onRunDetails,
       onSaveTemplate,
       onChangeLook,
