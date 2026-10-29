@@ -330,7 +330,7 @@ export function ConnectGuide({
 }) {
   const steps = guideSteps(agentId, brand, url)
   return (
-    <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-5 tw:p-0">
+    <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-6 tw:p-0">
       {steps.map((step, index) => (
         <li key={step.title} className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
           <h4 className="tw:m-0 tw:text-sm tw:font-semibold tw:text-foreground">
