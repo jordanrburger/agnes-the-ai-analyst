@@ -5,14 +5,6 @@ export const conversationPath = (sessionId: string) =>
   `/chat?session=${encodeURIComponent(sessionId)}`
 
 export function ProposalNotes({ row }: { row: ScheduleProposal }) {
-  if ((row.status === 'created' || row.status === 'declined') && row.session_id) {
-    return (
-      <Note tone="neutral">
-        {row.status === 'created' ? 'The schedule is created.' : 'Declined. Nothing was scheduled.'}{' '}
-        <AppLink href={conversationPath(row.session_id)}>Back to the conversation</AppLink>
-      </Note>
-    )
-  }
   if (row.status === 'pending') {
     return (
       <Note tone="warn">

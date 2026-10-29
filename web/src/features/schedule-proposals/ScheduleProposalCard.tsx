@@ -46,7 +46,7 @@ function Terms({ row }: { row: ScheduleProposal }) {
       <PromptText prompt={row.prompt} />
       {row.next_runs.length > 0 && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          Next runs: {row.next_runs.map((at) => dateTime(at)).join(' · ')}
+          Next runs (your time): {row.next_runs.map((at) => dateTime(at)).join(' · ')}
         </p>
       )}
       {row.status === 'pending' && (
