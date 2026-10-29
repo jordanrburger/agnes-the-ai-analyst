@@ -1,12 +1,19 @@
-import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
-import { ConfirmAction, Note } from '../../patterns'
+import {
+  ConfirmAction,
+  FilterTabs,
+  LongList,
+  Note,
+  QUICK_FILTER_THRESHOLD,
+  matchesAllTerms,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type CommentFilter, type CommentStatus } from './api'
 import { CommentCard } from './CommentCard'
-import { COMMENT_BODY_MAX, COMMENT_TITLE_MAX, countsText, emptyText } from './comments'
+import { COMMENT_BODY_MAX, COMMENT_TITLE_MAX, commentHeading, emptyText } from './comments'
 
 const FILTERS: { value: CommentFilter; label: string }[] = [
   { value: 'open', label: 'Open' },
@@ -42,14 +49,13 @@ export function CommentsSection({
   liveVersions,
   onChanged,
 }: CommentsSectionProps) {
-  const ids = { filter: useId(), title: useId(), body: useId() }
+  const ids = { title: useId(), body: useId() }
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<CommentFilter>('open')
   const [confirm, setConfirm] = useState<Pending>(null)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
-  const [all, setAll] = useState(false)
   const list = useQuery({
     queryKey: KEYS.comments(artifactId, filter),
     queryFn: () => client.comments(artifactId, filter),
@@ -116,16 +122,22 @@ export function CommentsSection({
               : 'Only Commenters and Editors may comment on this artifact.'}
         </p>
       )}
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-        <Label id={ids.filter}>Show</Label>
-        <Select
-          aria-labelledby={ids.filter}
-          items={FILTERS}
-          value={filter}
-          onValueChange={(value) => value && isFilter(value) && setFilter(value)}
-        />
-        {data && <span className="tw:text-muted-foreground">{countsText(data.counts)}</span>}
-      </div>
+      <FilterTabs
+        label="Show comments"
+        tabs={FILTERS.map((f) => ({
+          ...f,
+          ...(data
+            ? {
+                count:
+                  f.value === 'all'
+                    ? data.counts.open + data.counts.addressed + data.counts.dismissed
+                    : data.counts[f.value],
+              }
+            : {}),
+        }))}
+        value={filter}
+        onChange={(value) => isFilter(value) && setFilter(value)}
+      />
       {list.isError ? (
         <Note tone="danger">Could not load comments: {list.error.message}</Note>
       ) : !data ? (
@@ -133,39 +145,51 @@ export function CommentsSection({
       ) : data.data.length === 0 ? (
         <p className="tw:m-0 tw:text-muted-foreground">{emptyText(filter, scope)}</p>
       ) : (
-        <ul className="tw:m-0 tw:list-none tw:p-0">
-          {(all ? data.data : data.data.slice(0, 10)).map((row) => (
-            <CommentCard
-              key={row.id}
-              row={row}
-              canModerate={data.may_moderate}
-              foldUrl={foldUrl}
-              reviewUrl={reviewUrl}
-              liveVersions={liveVersions}
-              busy={status.isPending}
-              onAddressed={(version) =>
-                status.mutate({
-                  threadId: row.id,
-                  status: 'addressed',
-                  version,
-                  done: `Marked addressed in v${version}`,
-                })
-              }
-              onDismiss={() => setConfirm({ kind: 'dismiss', threadId: row.id })}
-              onReopen={() =>
-                status.mutate({ threadId: row.id, status: 'open', done: 'Comment reopened' })
-              }
-              onWithdraw={() => setConfirm({ kind: 'withdraw', threadId: row.id })}
-            />
-          ))}
-        </ul>
-      )}
-      {data && !all && data.data.length > 10 && (
-        <div>
-          <Button variant="invisible" size="small" onClick={() => setAll(true)}>
-            Show all ({data.data.length})
-          </Button>
-        </div>
+        <LongList
+          rows={data.data}
+          noun={{ one: 'comment', other: 'comments' }}
+          initialCount={10}
+          searchFrom={QUICK_FILTER_THRESHOLD}
+          matches={(row, query) =>
+            matchesAllTerms(
+              [commentHeading(row), String(row.body ?? ''), row.author_name ?? ''],
+              query,
+            )
+          }
+        >
+          {(visible, state) =>
+            state === 'nothing_found' ? (
+              <p className="tw:m-0 tw:text-muted-foreground">No comment matches.</p>
+            ) : (
+              <ul className="tw:m-0 tw:list-none tw:p-0">
+                {visible.map((row) => (
+                  <CommentCard
+                    key={row.id}
+                    row={row}
+                    canModerate={data.may_moderate}
+                    foldUrl={foldUrl}
+                    reviewUrl={reviewUrl}
+                    liveVersions={liveVersions}
+                    busy={status.isPending}
+                    onAddressed={(version) =>
+                      status.mutate({
+                        threadId: row.id,
+                        status: 'addressed',
+                        version,
+                        done: `Marked addressed in v${version}`,
+                      })
+                    }
+                    onDismiss={() => setConfirm({ kind: 'dismiss', threadId: row.id })}
+                    onReopen={() =>
+                      status.mutate({ threadId: row.id, status: 'open', done: 'Comment reopened' })
+                    }
+                    onWithdraw={() => setConfirm({ kind: 'withdraw', threadId: row.id })}
+                  />
+                ))}
+              </ul>
+            )
+          }
+        </LongList>
       )}
       {problem && (
         <Note tone="danger" role="alert">
