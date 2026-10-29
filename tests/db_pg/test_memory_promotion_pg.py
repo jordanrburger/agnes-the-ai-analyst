@@ -224,7 +224,6 @@ def test_a_withdrawn_suggestion_leaves_review_even_when_the_pipeline_holds_it(wo
 
 def test_withdrawing_while_the_pipeline_attaches_evidence_waits_instead_of_deadlocking(world):
     import threading
-    import time
 
     from sqlalchemy.exc import DBAPIError
 
@@ -232,6 +231,7 @@ def test_withdrawing_while_the_pipeline_attaches_evidence_waits_instead_of_deadl
     from src.corporate_memory.scope_moves import ScopeMoveRefused, withdraw
     from src.db_pg import get_engine
     from src.repositories import improvement_proposals_repo, memory_signals_repo
+    from tests._wait import wait_until
 
     proposals = improvement_proposals_repo()
     payload = {
@@ -265,17 +265,14 @@ def test_withdrawing_while_the_pipeline_attaches_evidence_waits_instead_of_deadl
         pipeline.execute(sa.text("select id from memory_signals where id = :id for update"), {"id": signal["id"]})
         owner = threading.Thread(target=owner_withdraws)
         owner.start()
-        blocked = 0
         with engine.connect() as probe:
-            for _ in range(200):
-                blocked = probe.execute(
+            wait_until(
+                lambda: probe.execute(
                     sa.text("select count(*) from pg_locks where not granted and :pid = any(pg_blocking_pids(pid))"),
                     {"pid": pid},
-                ).scalar()
-                if blocked:
-                    break
-                time.sleep(0.05)
-            assert blocked
+                ).scalar(),
+                timeout=10,
+            )
         proposals.add_evidence(held["id"], [attached], conn=pipeline)
     owner.join(timeout=30)
 
