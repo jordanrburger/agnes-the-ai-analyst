@@ -1,0 +1,5 @@
+### Added
+- **Ask your agent to change, pause, resume or delete its schedules.** Say it in plain words in the web chat ("move the morning report to 8:16", "pause the weekly digest"); the agent looks at its schedules, asks once if it is unclear which one you mean, and puts one card in the chat that shows each changed field before and after and the next runs. Pressing the button applies it, the schedules list on the Agents page refreshes by itself, and a card whose schedule changed in the meantime or was replaced by a newer proposal shows that instead of a button. Behind the `autonomous_agent` switch (docs/feature-flags.md); the agent's `agent_schedule_propose` tool takes `action` and `schedule_id`, and the new read-only `agent_schedule_list` tool and `GET /api/v1/agent-schedule-proposals/schedules` show it its own schedules and proposals.
+
+### Changed
+- A schedule proposal that was confirmed now reads `applied` (it was `created`), and the confirm answer carries `applied` instead of `created`. A schedule edit or pause now invalidates a run the scheduler was about to start from the old configuration.

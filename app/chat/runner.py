@@ -301,6 +301,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_runs",
         "agent_task_list",
         "agent_schedules",
+        "agent_schedule_list",
         "agent_session_file_download",
         "agent_session_files",
         "agent_tools",
@@ -584,6 +585,7 @@ _POSTING_TOOLS = frozenset(
         "ask_contact",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "agent_schedule_list",
     )
 )
 
