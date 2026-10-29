@@ -27,6 +27,12 @@ export interface BuilderSearch {
   template?: string
   section?: string
   focus?: string
+  schedule?: string
+  newSchedule?: boolean
+}
+
+export interface BuilderOptions {
+  onCreated?: (created: BuilderAgent) => Promise<unknown>
 }
 
 export type BuilderLoad =
@@ -48,7 +54,11 @@ function refusedName(context: PageContext | undefined) {
     context?.knowledge.find((source) => source.id === id)?.name ?? ''
 }
 
-export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
+export function useAgentBuilder(
+  api: ApiClient,
+  search: BuilderSearch,
+  { onCreated }: BuilderOptions = {},
+) {
   const client = useMemo(() => agentBuilderApi(api), [api])
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -154,6 +164,9 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
         )
         setBaseline(sent)
         toast.success(draft.status === 'ready' ? 'Saved and marked ready.' : 'Saved as a draft.')
+        return Promise.resolve(onCreated?.(created)).then(() => created)
+      })
+      .then((created) => {
         setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
         return created
       })
@@ -219,6 +232,13 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
       .finally(() => setDeleting(false))
   }
 
+  const adoptInstructions = (text: string) => {
+    if (!agent) return
+    const restored = { ...agent, instructions: text }
+    setAgent(restored)
+    setBaseline(snapshot(restored))
+  }
+
   const deleteBody = (() => {
     const sharing = row.data?.sharing
     const lose = !sharing ? [] : sharing.visibility === 'workspace' ? ['Everyone'] : sharing.groups
@@ -255,6 +275,7 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     toggleStatus,
     remove,
     refreshSharing: refresh,
+    adoptInstructions,
     exit: exitAddress(openId),
   }
 }

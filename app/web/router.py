@@ -3022,66 +3022,6 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return None
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/skills", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/skills", response_class=HTMLResponse)
-async def skills_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Builder — one authoring surface for skills, plugins and agent templates.
-
-    Formerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,
-    then a type-adapted BUILDER that keeps one shell (identity, access,
-    numbered sections, live preview, advisory check) and swaps only the
-    content section and its validation.
-
-    Markdown types (skill, agent) publish to
-    ``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles
-    and publish to the multipart ``POST /api/store/entities``. Both honour the
-    builder's private/everyone ``access`` choice, and both run the same quota,
-    guardrail and review pipeline. Category options come from the shared store
-    taxonomy.
-
-    The route keeps its ``/skills`` path: it is the target of the Marketplace
-    "submit" CTA, the ``?from=skills`` detail back-link and the tour anchors.
-    ``?type=skill|plugin|agent`` deep-links past the picker."""
-    if request.query_params.get("type") == "agent":
-        return RedirectResponse("/agents?view=templates", status_code=302)
-    from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
-    from src.store_categories import STORE_CATEGORIES
-    from src.store_naming import sanitize_username
-
-    # The name an author types is not the name their item answers to — the
-    # store appends `-by-<owner>`. /store/new has always shown that; the
-    # builder replaced that page without carrying it over, so the preview
-    # promised a handle the save then changed.
-    try:
-        owner_username = sanitize_username(user.get("email") or "")
-    except ValueError:
-        owner_username = ""
-    _guardrails_enabled = get_guardrails_enabled()
-    ctx = _build_context(
-        request,
-        user=user,
-        store_categories=list(STORE_CATEGORIES),
-        owner_username=owner_username,
-        # The floors Check and Save actually enforce, so the form can state
-        # them instead of letting the author discover them in a refusal.
-        guardrail=_guardrail_thresholds(),
-        guardrails_enabled=_guardrails_enabled,
-        guardrails_llm_ready=_guardrails_enabled and get_guardrails_llm_provider_ready(),
-        # Whether the BUILDER's assistant can answer at all — a different
-        # question from the guardrail reviewer's provider above. Resolved
-        # here so the page opens in the right state: it used to find out by
-        # dispatching a turn, which meant greeting the author, taking their
-        # message, and only then withdrawing the offer and discarding what
-        # they wrote. Worse on the edit path, which fires no opening turn, so
-        # the notice waited until they had typed.
-        builder_llm_ready=_builder_llm_ready(),
-    )
-    return templates.TemplateResponse(request, "skills.html", ctx)
-
-
 def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> str | None:
     """The flat-registry URL that lands on this document metric's projected
     row — the model list's "All metrics" tab — or ``None`` when the metric
@@ -4917,45 +4857,8 @@ async def install_redirect(request: Request):
 # ---------------------------------------------------------------------------
 
 
-def _builder_llm_ready() -> bool:
-    """Whether a builder turn could reach a model, without building a client.
-
-    ``stub_enabled()`` counts as ready: the stub answers every turn, which is
-    what the page needs to know. Never raises — a page must render whatever
-    the config says.
-    """
-    try:
-        from app.api.builder_core import stub_enabled
-
-        if stub_enabled():
-            return True
-        from connectors.llm import llm_configured
-
-        return llm_configured()
-    except Exception:  # noqa: BLE001 - any failure here means "assume not configured"
-        return False
 
 
-def _guardrail_thresholds() -> dict[str, int]:
-    """Live admin-configurable thresholds surfaced into the upload UI.
-
-    Each render reads the current value so the disclosure / counter /
-    examples-table copy stays in lock-step with the
-    /admin/server-config patch — no app restart required.
-    """
-    from app.instance_config import (
-        get_guardrails_min_body_chars,
-        get_guardrails_min_command_description_chars,
-        get_guardrails_min_description_chars,
-        get_guardrails_min_distinct_words,
-    )
-
-    return {
-        "min_description_chars": get_guardrails_min_description_chars(),
-        "min_command_description_chars": get_guardrails_min_command_description_chars(),
-        "min_distinct_words": get_guardrails_min_distinct_words(),
-        "min_body_chars": get_guardrails_min_body_chars(),
-    }
 
 
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
