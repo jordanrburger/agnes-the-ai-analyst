@@ -15,7 +15,6 @@ import { studioBuilderApi } from './api'
 import { DraftField } from './DraftField'
 import { LintFindings } from './LintFindings'
 import {
-  STEP_LABELS,
   createdName,
   filledPayload,
   isLintable,
@@ -40,12 +39,8 @@ const ACTION_LABEL: Record<StudioMode, string> = {
   suggest: 'Submit for approval',
 }
 
-const DRAFT_INTRO: Record<StudioMode, string> = {
-  publish: 'Fill in the details — or let the assistant propose them — then create directly.',
-  create: 'Fill in the details — or let the assistant propose them — then create directly.',
-  suggest:
-    'Fill in the details — or let the assistant propose them — then submit for an admin to review.',
-}
+const draftIntro = (isAdmin: boolean) =>
+  `Fill in the details — or let the assistant propose them — then ${isAdmin ? 'create directly' : 'submit for an admin to review'}.`
 
 const REVIEW_NOTE: Record<StudioMode, string | null> = {
   publish: 'Published items go through the store’s automated review before they appear.',
@@ -157,7 +152,6 @@ export function useStudioBuilder(
     }
   }
 
-  const [reviewStep] = STEP_LABELS[mode]
   const reviewNote = REVIEW_NOTE[mode]
   const edit = (key: string, value: string) => {
     setTouched(true)
@@ -182,7 +176,7 @@ export function useStudioBuilder(
     config: (
       <>
         <BuilderSection number={1} title="Draft">
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{DRAFT_INTRO[mode]}</p>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{draftIntro(isAdmin)}</p>
           {domain.fields.map((spec) => (
             <DraftField
               key={spec.key}
@@ -195,7 +189,7 @@ export function useStudioBuilder(
             Validated against your live catalog before anything ships.
           </p>
         </BuilderSection>
-        <BuilderSection number={2} title={reviewStep}>
+        <BuilderSection number={2} title={isAdmin ? 'Review' : 'Submit'}>
           {reviewNote && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{reviewNote}</p>}
           {actions.lint && (
             <>

@@ -10,12 +10,6 @@ export type StudioMode = 'publish' | 'create' | 'suggest'
 export const studioMode = (domain: StudioDomainDetail, isAdmin: boolean): StudioMode =>
   domain.submit_directly ? 'publish' : isAdmin ? 'create' : 'suggest'
 
-export const STEP_LABELS: Record<StudioMode, [string, string]> = {
-  publish: ['Review', 'Publish'],
-  create: ['Review', 'Publish'],
-  suggest: ['Submit', 'Approval'],
-}
-
 export const isLintable = (domain: StudioDomainDetail) => domain.slug === 'skill'
 
 export const field = (values: DraftValues, key: string): string => (values[key] ?? '').trim()

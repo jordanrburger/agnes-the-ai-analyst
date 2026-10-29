@@ -12,7 +12,7 @@ The React head (`web/src/routes/admin/studio/$domain.tsx`) is staged behind `spa
 ## Header
 
 - [x] Eyebrow "{brand} Studio · AI-assisted", domain title, domain subtitle + grounding sentence
-- [x] Steps Draft → Review/Submit → Publish/Approval (decided: numbered config sections 1 Draft and 2 Review/Submit/Publish; the third step is the outcome note)
+- [x] Steps Draft → Review/Submit → Publish/Approval by authority (decided: numbered config sections 1 Draft and 2 Review (admin) / Submit; the third step is the outcome note)
 - [x] Back link to `/admin/studio` (React only; the Jinja page relies on the rail)
 
 ## Draft
