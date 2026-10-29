@@ -41,7 +41,7 @@ ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$")
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 
 PAGES_DIR = "web/pages"
-RAIL_TEMPLATE = "app/web/templates/_app_rail.html"
+RAIL_TEMPLATES = ("app/web/templates/_app_rail.html", "app/web/templates/_app_rail_overlays.html")
 CLI_MAIN = "cli/main.py"
 CLI_COMMANDS = "cli/commands"
 CLI_ROOT_VAR = "app"
@@ -784,7 +784,7 @@ def build_inventory(tree: Tree, memo: Memo) -> Inventory:
     return Inventory(
         routes=set(records),
         route_heads=implementation_paths(records, tree),
-        rail=rail_anchors(tree.read(RAIL_TEMPLATE)),
+        rail=rail_anchors(_rail_source(tree)),
         cli=cli_inventory(tree, memo),
         switches=set(switch_inventory(tree.read(SWITCHES_FILE))) | gate_inventory(tree.read(DOC_GATES_FILE)),
         docs={slug for path in tree.files(USER_DOCS_DIR) if (slug := doc_slug(path))},
@@ -1220,10 +1220,15 @@ def rail_changes(before_text: str | None, after_text: str | None) -> list[Candid
     return found
 
 
+def _rail_source(tree: Tree) -> str | None:
+    parts = [text for text in (tree.read(path) for path in RAIL_TEMPLATES) if text is not None]
+    return "\n".join(parts) if parts else None
+
+
 def collect_rail(ctx: CommitContext) -> list[Candidate]:
-    if not ctx.touched(lambda p: p == RAIL_TEMPLATE):
+    if not ctx.touched(lambda p: p in RAIL_TEMPLATES):
         return []
-    return rail_changes(ctx.before.read(RAIL_TEMPLATE), ctx.after.read(RAIL_TEMPLATE))
+    return rail_changes(_rail_source(ctx.before), _rail_source(ctx.after))
 
 
 def collect_cli(ctx: CommitContext) -> list[Candidate]:

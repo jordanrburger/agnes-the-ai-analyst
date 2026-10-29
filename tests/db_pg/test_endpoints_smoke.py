@@ -2168,6 +2168,7 @@ class TestAdminDoctorSmoke:
             "agent-scope",
             "app-state-backend",
             "support-mirror",
+            "issue-triage",
             "branding",
         ]
         for check in body["checks"]:
@@ -5276,12 +5277,14 @@ class TestCantAnswerReportsSmoke:
             headers=_analyst_headers(s),
         )
         listed = c.get("/api/admin/data-requests", headers=_admin_headers(s))
+        mine = c.get("/api/cant-answer-reports", headers=_analyst_headers(s))
         if s["backend"] == "duckdb":
-            for r in (filed, listed):
+            for r in (filed, listed, mine):
                 assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
             return
         assert filed.status_code == 201 and filed.json()["outcome"] == "recorded", filed.text
         assert listed.status_code == 200, listed.text
+        assert mine.status_code == 200 and [r["state"] for r in mine.json()["items"]] == ["open"], mine.text
         [item] = listed.json()["items"]
         assert item["what"] == "daily refunds by country" and item["people"] == 1
         shown = c.get(f"/api/admin/data-requests/{item['id']}", headers=_admin_headers(s))
@@ -5426,3 +5429,14 @@ class TestAgentInstructionRevisionsSmoke:
         )
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "agent_instruction_history_disabled"
+
+
+class TestAgentBuilderPageContextSmoke:
+    def test_page_context_answers_the_callers_own_context(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        r = c.get("/api/v1/agent-builder/page-context", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["viewer"]["is_admin"] is False
+        assert isinstance(body["knowledge"], list)
+        assert body["template_prefill"] is None

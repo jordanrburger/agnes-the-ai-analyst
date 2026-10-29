@@ -60,6 +60,7 @@ import httpx
 
 from app import support_config
 from src.issue_privacy import withheld_from_sinks
+from src.issue_triage import held_from_tracker
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     OUTBOUND_AUTHOR_KINDS,
@@ -743,6 +744,8 @@ def _deliver_report(issue_id: str) -> bool:
         return True  # already filed; nothing to do and nothing to re-send
     if row.get("external_error"):
         return False  # out of the queue until a human clears it
+    if held_from_tracker(row):
+        return False
     if withheld_from_sinks(row):
         repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
         return False

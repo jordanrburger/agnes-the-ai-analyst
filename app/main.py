@@ -671,6 +671,7 @@ from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
+from app.api.admin_issue_triage import router as admin_issue_triage_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
@@ -706,6 +707,7 @@ from app.api.agent_triggers import public_router as agent_triggers_public_router
 from app.api.agent_triggers import router as agent_triggers_router
 from app.api.agent_voice import router as agent_voice_router
 from app.api.agent_webhooks import router as agent_webhooks_router
+from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agents_admin import router as agents_admin_router
 from app.api.agnes_features import router as agnes_features_router
 from app.api.artifact_actions import router as artifact_actions_router
@@ -3837,6 +3839,7 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
     app.include_router(agent_instruction_revisions_router)
@@ -3891,6 +3894,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_issue_triage_router)
     app.include_router(admin_data_app_files_secrets_router)
     app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)

@@ -97,6 +97,42 @@ A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;
 to remove it, delete the file from its collection and the table goes with it.
 
+### Retire a table that another one replaces
+
+When a table is replaced by a new one, retire the old table instead of
+unregistering it. Unregistering removes the table, so people who still ask
+for it are told it does not exist, with no hint of where the data went. A
+retired table stays registered, and every read of it (a query, describe,
+sample, snapshot, download, its catalog page, an agent's tools) answers:
+
+> Table 'user' was retired; use 'user_v2' instead. Admin note: moved to the new CRM feed.
+
+The successor is named only to people who can read it. Everyone else is told
+the table was retired and can no longer be read, plus your note, so the
+refusal never names a successor they cannot see. The refusal comes before
+the "not in your stack" check and is the same for everyone who asks for the
+table, including people who never had access to it: it tells them the table
+exists and was retired, and shows them your note, so keep the note free of
+anything sensitive.
+Admins keep reading a retired table, so you can compare it with its
+successor before you unregister it.
+
+The catalog hides a retired table from everyone but admins, who see it
+labelled retired; its successor shows which table it replaces.
+
+To retire a table, open it on [Tables](/admin/tables), turn on **Retired**
+in the Retirement section, name the table that replaces it and add a short
+note. Turn **Retired** off to restore the table as it was. Retiring needs the
+**Retired tables** setting (Settings, Data sources) and a Postgres-backed
+instance.
+
+From the CLI (technical):
+
+```bash
+agnes admin update-table user --retire --replaced-by user_v2 --retired-note "moved to the new CRM feed"
+agnes admin update-table user --unretire
+```
+
 ## 3. Group tables into data packages
 
 A data package is the thing people receive. You share packages, not
@@ -611,8 +647,9 @@ person's right to read a SharePoint document is based on. It has two values.
     narrower group restricts it further, on top of SharePoint.
 
   A collection in which a person can read no document is not listed for
-  them at all, and every file count they see counts only documents they can
-  read. Documents of a library with no completed walk, or whose permission
+  them at all, every file count they see counts only documents they can
+  read, and the SharePoint folders a collection's source names are only
+  those that hold a document they can read. Documents of a library with no completed walk, or whose permission
   data is older than the limit, are hidden from everyone; the connection's
   *Document permissions* panel shows such a library as *not ready*. Search
   snippets of a collection with audience classes follow the same rule as its
@@ -681,7 +718,8 @@ each person's SharePoint permissions in every case:
 - admin views of conversations (session transcripts, session analysis, the
   conversation export) show document passages from tool results;
 - a person who can read one document of a collection sees the collection's
-  name, description and the list of SharePoint folders it covers;
+  name and description in full; for a collection created from a SharePoint
+  scope they carry that scope's folder path;
 - an admin who paused admin mode still reads everything, unless **Paused admin
   mode also applies to reads** is on in Instance settings, in which case they
   read documents as their groups allow while the pause lasts;
@@ -729,11 +767,13 @@ within about 5 minutes:
 - the connection's notification subscriptions are deleted and created again
   with permission changes included; a notification that arrives in those
   seconds is picked up by the 5-minute check. A connection that has no
-  subscriptions yet gets none from the switch: create its webhook secret
-  (`agnes admin sharepoint webhook-secret rotate <connection-id>`) and then its
-  subscriptions (`POST /api/admin/sharepoint/connections/<connection-id>/subscriptions/ensure`)
-  before or right after the switch, or its permission changes
-  arrive only through the 5-minute check;
+  subscriptions yet gets its webhook secret and its subscriptions from the same
+  5-minute check, as long as the SharePoint receiver is on and the instance has
+  a public HTTPS URL; without them a warning is logged and the next check
+  tries again, and permission changes arrive only through the 5-minute check
+  meanwhile. A connection whose secret an admin deleted
+  (`agnes admin sharepoint webhook-secret delete <connection-id>`) is left
+  alone until a new secret is rotated in;
 - the connection's webhook secret moves into the vault; rotating it
   afterwards no longer shows the new value.
 
@@ -1256,7 +1296,18 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   `system:session-analysis`, links each conversation on
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
-  support team, these go to that team too.
+  support team, these go to that team too. If you turn on **issue_triage**
+  in [Instance settings](/admin/server-config), you can decide which
+  reports reach that support team: `agnes admin issue rubric set` saves a
+  rubric of responders (one of your groups, or the support team) and the
+  coordinators group that takes every report nobody else does. While the
+  rubric is on, a new report waits until it is assigned, and only a report
+  assigned to the support team is sent there. Agnes reads each new report
+  against the responders' descriptions with your instance's AI key, and a
+  report it is unsure of, or cannot read, goes to the coordinators. The
+  model and how sure it must be are **issue_triage** settings in Instance
+  settings. Reports filed before you switched the
+  rubric on are sent as before.
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and

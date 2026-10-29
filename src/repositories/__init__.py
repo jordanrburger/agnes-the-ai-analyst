@@ -261,6 +261,7 @@ __all__ = [
     "sharepoint_connection_merge_repo",
     # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
     "issue_reports_repo",
+    "issue_triage_repo",
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
@@ -318,6 +319,7 @@ __all__ = [
     "artifact_decisions_repo",
     "workflows_repo",
     "workflow_activations_repo",
+    "workflow_borrowed_copies_repo",
     "workflow_authority_repo",
     "workflow_runs_repo",
     "workflow_dispatch_repo",
@@ -1092,6 +1094,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "issue_reports": {
         PG: ("src.repositories.issue_reports_pg", "IssueReportsPgRepository"),
     },
+    "issue_triage": {
+        PG: ("src.repositories.issue_triage_pg", "IssueTriagePgRepository"),
+    },
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
     # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
     # worker job resolves ``llm_calls_repo()`` (itself PG-only) FIRST and
@@ -1210,6 +1215,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "workflow_activations": {
         PG: ("src.repositories.workflow_activations_pg", "WorkflowActivationsPgRepository"),
+    },
+    "workflow_borrowed_copies": {
+        PG: ("src.repositories.workflow_borrowed_copies_pg", "WorkflowBorrowedCopiesPgRepository"),
     },
     "workflow_authority": {
         PG: ("src.repositories.workflow_authority_pg", "WorkflowAuthorityPgRepository"),
@@ -2105,6 +2113,10 @@ def issue_reports_repo() -> Any:
     return _build("issue_reports")
 
 
+def issue_triage_repo() -> Any:
+    return _build("issue_triage")
+
+
 # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; the ledger sink
 # (src.observability.llm_ledger.record_call) and UsageAccumulator.flush()
@@ -2363,6 +2375,10 @@ def workflows_repo() -> Any:
 
 def workflow_activations_repo() -> Any:
     return _build("workflow_activations")
+
+
+def workflow_borrowed_copies_repo() -> Any:
+    return _build("workflow_borrowed_copies")
 
 
 def workflow_authority_repo() -> Any:

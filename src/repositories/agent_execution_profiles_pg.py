@@ -28,7 +28,7 @@ _SELECT = (
 )
 
 
-def _hosts(raw: Any) -> list[str]:
+def egress_hosts(raw: Any) -> list[str]:
     if isinstance(raw, list):
         return [h for h in raw if isinstance(h, str)]
     if isinstance(raw, str):
@@ -46,7 +46,7 @@ def _row(r: Any) -> dict[str, Any]:
     return {
         "agent_id": m["agent_id"],
         "sandbox_template": m["sandbox_template"],
-        "egress_allow": _hosts(m["egress_allow"]),
+        "egress_allow": egress_hosts(m["egress_allow"]),
         "max_turns": m["max_turns"],
         "tool_timeout_s": m["tool_timeout_s"],
         "run_budget_usd": float(budget) if budget is not None else None,

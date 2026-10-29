@@ -32,6 +32,6 @@ do:
           do:
             - notify:
                 call: slack.post_message
-                input: {channel: $bindings.channel, text: $assess.output}
+                input: {channel: $bindings.channel, text: "Problem: $assess.output.quotes"}
                 approval: none
         - default: end

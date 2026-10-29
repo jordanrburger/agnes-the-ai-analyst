@@ -23,21 +23,39 @@ class Fix:
     others_text: str | None = None
     admin_text: str | None = None
     admin_extra_link: str | None = None
+    designer: bool = False
+    manage_ask_text: str | None = None
+    admin_manage_ask_text: str | None = None
+    settings_only: bool = False
+    super_ask_text: str | None = None
 
-    def project(self, *, admin: bool, owner: bool = False) -> dict[str, Any]:
-        if admin and self.admin_text is not None:
+    def project(
+        self, *, admin: bool, owner: bool = False, manage: bool = True, settings: bool = True
+    ) -> dict[str, Any]:
+        steps = [{"id": step_id, "label": label} for step_id, label in self.steps]
+        if admin and settings and self.admin_text is not None:
+            blocked = self.designer and not manage and self.admin_manage_ask_text is not None
             return {
-                "fix_text": self.admin_text,
-                "fix_link": self.admin_extra_link or self.link,
+                "fix_text": self.admin_manage_ask_text if blocked else self.admin_text,
+                "fix_link": self.admin_extra_link or (None if blocked else self.link),
                 "fix_actor": self.actor,
-                "steps": [{"id": step_id, "label": label} for step_id, label in self.steps],
+                "steps": steps,
             }
         if self.owner_only and not owner:
+            return {"fix_text": self.others_text, "fix_link": None, "fix_actor": self.actor, "steps": steps}
+        if self.settings_only and not settings:
             return {
-                "fix_text": self.others_text,
+                "fix_text": self.super_ask_text or self.ask_text or self.text,
                 "fix_link": None,
                 "fix_actor": self.actor,
-                "steps": [{"id": step_id, "label": label} for step_id, label in self.steps],
+                "steps": steps,
+            }
+        if self.designer and not manage:
+            return {
+                "fix_text": self.manage_ask_text or self.text,
+                "fix_link": None,
+                "fix_actor": self.actor,
+                "steps": steps,
             }
         show_link = self.link is not None and (admin or not self.admin_link)
         text = self.text if admin or self.ask_text is None else self.ask_text
@@ -45,7 +63,7 @@ class Fix:
             "fix_text": text,
             "fix_link": self.link if show_link else None,
             "fix_actor": self.actor,
-            "steps": [{"id": step_id, "label": label} for step_id, label in self.steps],
+            "steps": steps,
         }
 
 
@@ -99,7 +117,21 @@ def ask_admin(action: str) -> str:
     return f"Ask an admin to {action}"
 
 
-def admin_fix(action: str, link: str | None, steps: tuple[tuple[str, str], ...] = (), actor: str = "admin") -> Fix:
+def ask_super_admin(action: str) -> str:
+    return f"Ask a super admin to {action}"
+
+
+def ask_owner_to_change(what: str) -> str:
+    return f"Ask the workflow's owner to change it in the workflow designer: {what}"
+
+
+def admin_fix(
+    action: str,
+    link: str | None,
+    steps: tuple[tuple[str, str], ...] = (),
+    actor: str = "admin",
+    settings_only: bool | None = None,
+) -> Fix:
     return Fix(
         text=action[:1].upper() + action[1:],
         actor=actor,
@@ -107,6 +139,23 @@ def admin_fix(action: str, link: str | None, steps: tuple[tuple[str, str], ...] 
         admin_link=True,
         ask_text=ask_admin(action),
         steps=steps,
+        settings_only=link == SERVER_CONFIG if settings_only is None else settings_only,
+        super_ask_text=ask_super_admin(action),
+    )
+
+
+def designer_fix(what: str, extra: str | None = None, extra_link: str | None = None, workflow_id: str = "") -> Fix:
+    text = f"{DESIGNER_PREFIX}{what}"
+    ask = ask_owner_to_change(what)
+    return Fix(
+        text=text,
+        actor="owner",
+        link=designer_link(workflow_id) if workflow_id else None,
+        designer=True,
+        manage_ask_text=ask,
+        admin_text=f"{text}, or {extra}" if extra else None,
+        admin_manage_ask_text=f"{ask}, or {extra}" if extra else None,
+        admin_extra_link=extra_link if extra else None,
     )
 
 
@@ -138,6 +187,7 @@ def mutating_fix(
 
 
 DESIGNER = "/workflows/{wf}?designer=1"
+DESIGNER_PREFIX = "Change it in the workflow designer: "
 WORKFLOW_PAGE = "/workflows/{wf}"
 WORKFLOW_SETTINGS = "/workflows/{wf}?tab=settings"
 SERVER_CONFIG = "/admin/server-config"
@@ -153,14 +203,19 @@ class Rule:
     link: str | None = None
     person_text: str | None = None
     person_link: str | None = None
+    settings: bool = False
 
 
 def _designer(what: str, person_text: str | None = None, person_link: str | None = None) -> Rule:
-    return Rule(f"Change it in the workflow designer: {what}", "owner", DESIGNER, person_text, person_link)
+    return Rule(f"{DESIGNER_PREFIX}{what}", "owner", DESIGNER, person_text, person_link)
 
 
-def _admin(action: str, link: str | None = SERVER_CONFIG) -> Rule:
-    return Rule(action, "admin", link)
+def _admin(action: str, link: str | None = SERVER_CONFIG, settings: bool | None = None) -> Rule:
+    return Rule(action, "admin", link, settings=link == SERVER_CONFIG if settings is None else settings)
+
+
+def _operator(action: str) -> Rule:
+    return Rule(action, "operator")
 
 
 _LENDER_CONSENT = (
@@ -285,6 +340,8 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "nested_missing": _designer("name a workflow that exists"),
     "nested_other_owner": _designer("nest only your own workflows"),
     "nested_cycle": _designer("remove the cycle or flatten the nesting"),
+    "connection_not_pinned": Rule("Activate this version again to pin the connection", "owner"),
+    "connection_pin_gone": Rule("Set up a connection, then activate this version again", "owner"),
     "nested_not_active": Rule("Activate the nested workflow at the pinned version first", "owner"),
     "nested_not_ready": Rule("Fix the nested workflow named above first", "owner"),
     "probe_limit": _designer("split the workflow so it uses fewer connections"),
@@ -299,8 +356,13 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "phone_switched_off": _admin("turn on phone calls from workflows"),
     "voice_switched_off": _admin("turn on voice"),
     "shared_agents_off": _admin("turn on lending agents to workflows"),
-    "mail_not_configured": _admin("set up outgoing mail"),
-    "mail_insecure": _admin("make outgoing mail use a secure connection"),
+    "mail_not_configured": _operator(
+        "The operator of this deployment has to set SMTP_HOST and the related SMTP settings (SMTP_PORT, SMTP_USER, "
+        "SMTP_PASSWORD) in the server environment"
+    ),
+    "mail_insecure": _operator(
+        "The operator of this deployment has to set SMTP_USE_TLS=true in the server environment"
+    ),
     "voice_twilio_missing": _admin("set the Twilio credentials"),
     "voice_gemini_missing": _admin("set the Gemini credentials for voice"),
     "phone_extraction_llm_missing": _admin("configure an extraction model"),
@@ -309,12 +371,16 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "phone_caller_id_missing": _admin("set a number to ring from for this agent"),
     "phone_daily_cap_zero": _admin("raise the daily call cap above zero"),
     "egress_not_enforced": _designer("remove the unsupported per-step egress_allow setting"),
-    "network_not_enforced": _admin("enforce network limits for the sandbox"),
+    "network_not_enforced": _operator(
+        "The operator of this deployment has to set chat.docker_egress_mode to none in the instance configuration file"
+    ),
     "sandbox_config_unreadable": _admin("repair the sandbox configuration"),
     "replies_template_invalid": _admin("correct the reply address template"),
     "replies_authserv_missing": _admin("set the trusted authentication server id for replies"),
-    "replies_mailbox_missing": _admin("set the reply mailbox credentials"),
-    "replies_mailbox_unreachable": _admin("check the reply mailbox credentials and server"),
+    "replies_mailbox_missing": _admin(
+        "set the reply mailbox credentials with the command agnes workflow reply-mailbox set", None, True
+    ),
+    "replies_mailbox_unreachable": _admin("check the reply mailbox credentials and server", None, True),
 }
 
 
@@ -345,17 +411,30 @@ def default_fix(
         if rule.person_text in _OWNER_RELAYED:
             return Fix(text=text, actor="owner", link=link, owner_only=True, others_text=text)
         return Fix(text=text, actor=f"person:{person}")
+    designer_what = rule.text.removeprefix(DESIGNER_PREFIX) if rule.link == DESIGNER else None
     if code in ADMIN_ALSO:
         extra, extra_link = ADMIN_ALSO[code]
+        ask = ask_owner_to_change(designer_what) if designer_what is not None else None
         return Fix(
             text=rule.text,
             actor=rule.actor,
             link=link,
             admin_text=f"{rule.text}, or {extra}",
             admin_extra_link=extra_link,
+            designer=designer_what is not None,
+            manage_ask_text=ask,
+            admin_manage_ask_text=f"{ask}, or {extra}" if ask else None,
         )
     if rule.actor == "admin":
-        return admin_fix(rule.text, link)
+        return admin_fix(rule.text, link, settings_only=rule.settings)
     if rule.link == WORKFLOW_SETTINGS:
         return Fix(text=rule.text, actor=rule.actor, link=link, owner_only=True, others_text=rule.text)
+    if designer_what is not None:
+        return Fix(
+            text=rule.text,
+            actor=rule.actor,
+            link=link,
+            designer=True,
+            manage_ask_text=ask_owner_to_change(designer_what),
+        )
     return Fix(text=rule.text, actor=rule.actor, link=link)

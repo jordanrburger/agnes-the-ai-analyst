@@ -61,10 +61,13 @@ def latest_slot(schedule: str, activated_at: datetime, now: datetime) -> datetim
     text = schedule.strip()
     interval = _INTERVAL.match(text)
     if interval is not None:
-        period = timedelta(minutes=int(interval.group(1)) * (60 if interval.group(2) == "h" else 1))
-        if now < activated_at + period:
+        try:
+            period = timedelta(minutes=int(interval.group(1)) * (60 if interval.group(2) == "h" else 1))
+            if now < activated_at + period:
+                return None
+            return activated_at + period * int((now - activated_at) // period)
+        except OverflowError:
             return None
-        return activated_at + period * int((now - activated_at) // period)
     cron = _CRON.match(text)
     if cron is None:
         return None
@@ -93,10 +96,13 @@ def next_slot(schedule: str, activated_at: datetime, now: datetime) -> datetime 
     text = schedule.strip()
     interval = _INTERVAL.match(text)
     if interval is not None:
-        period = timedelta(minutes=int(interval.group(1)) * (60 if interval.group(2) == "h" else 1))
-        if now < activated_at + period:
-            return activated_at + period
-        return activated_at + period * (int((now - activated_at) // period) + 1)
+        try:
+            period = timedelta(minutes=int(interval.group(1)) * (60 if interval.group(2) == "h" else 1))
+            if now < activated_at + period:
+                return activated_at + period
+            return activated_at + period * (int((now - activated_at) // period) + 1)
+        except OverflowError:
+            return None
     cron = _CRON.match(text)
     if cron is None:
         return None
@@ -128,7 +134,15 @@ def start_due_schedules(now: datetime) -> int:
     runs = workflow_runs_repo()
     started = 0
     for candidate in engine.schedule_candidates():
-        slot = latest_slot(candidate["schedule"], candidate["activated_at"], now)
+        try:
+            slot = latest_slot(candidate["schedule"], candidate["activated_at"], now)
+        except Exception:
+            logger.warning(
+                "workflow sweep: the schedule of activation %s could not be evaluated",
+                candidate["activation_id"],
+                exc_info=True,
+            )
+            continue
         if slot is None:
             continue
         cap = Decimal(candidate["budget_usd"]) if candidate.get("budget_usd") else None

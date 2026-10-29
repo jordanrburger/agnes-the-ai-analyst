@@ -34,6 +34,7 @@ from src.repositories import (
     sync_state_repo,
     table_registry_repo,
 )
+from src.table_retirement import catalog_retirement_fields
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v2", tags=["v2"])
@@ -340,8 +341,10 @@ def invalidate_for_table(table_id: str, *, _publish: bool = True) -> None:
     onto the channel.
     """
     from app.api import v2_sample, v2_schema
+    from src import table_retirement
 
     _table_rows_cache.clear()
+    table_retirement.invalidate()
     v2_schema._schema_cache.invalidate(table_id)
     # A POLICIED table's schema is cached per caller identity (user id,
     # email and live groups), under
@@ -375,8 +378,10 @@ def invalidate_all(*, _publish: bool = True) -> None:
     ``_publish`` — see :func:`invalidate_for_table`; identical echo-loop guard.
     """
     from app.api import v2_sample, v2_schema
+    from src import table_retirement
 
     _table_rows_cache.clear()
+    table_retirement.invalidate()
     v2_schema._schema_cache.clear()
     v2_sample._sample_cache.clear()
     if _publish:
@@ -436,6 +441,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
     # admin/all; otherwise membership is a plain set lookup.
     _accessible_ids = get_accessible_tables(user, conn)
     allowed = None if _accessible_ids is None else set(_accessible_ids)
+    retirement_fields = catalog_retirement_fields()
 
     parquet_index = LocalParquetIndex()
     visible = []
@@ -503,6 +509,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
                 "refresh_mode": refresh_mode_for_row(r),
                 "downloaded_at": fresh["downloaded_at"],
                 "upstream_changed_at": fresh["upstream_changed_at"],
+                **retirement_fields(r["id"]),
             }
         )
 

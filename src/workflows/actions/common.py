@@ -139,17 +139,31 @@ def verify_destinations(
     return out
 
 
-def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
-    from src.workflows.rights import resolve_connection
+def _pinned_connection_id(ctx: StepContext, provider: str) -> str | None:
+    activation_id = getattr(ctx, "activation_id", None)
+    if not activation_id:
+        return None
+    from src.workflows.agent_steps import pinned_connections
 
-    value = binding_value(ctx.bindings, provider, ("connection",))
-    if value is None:
-        raise ActionBlocked(
-            f"the workflow needs a binding named {provider!r} of kind connection", code="connection_missing"
-        )
-    source = resolve_connection(value)
-    if source is None:
-        raise ActionBlocked(f"the {provider} connection {value!r} does not exist", code="connection_missing")
+    return pinned_connections(activation_id).get(provider) or None
+
+
+def find_connection(ctx: StepContext, provider: str) -> dict[str, Any]:
+    from src.workflows.definition_view import bound_connection_ref
+    from src.workflows.rights import norm_connection, resolve_connection
+
+    pinned = _pinned_connection_id(ctx, norm_connection(provider))
+    if pinned is not None:
+        from src.repositories import mcp_sources_repo
+
+        source = mcp_sources_repo().get(pinned)
+        if source is None:
+            raise ActionBlocked(f"the pinned {provider} connection no longer exists", code="connection_missing")
+    else:
+        value = bound_connection_ref(binding_value(ctx.bindings, provider, ("connection",)), provider)
+        source = resolve_connection(value)
+        if source is None:
+            raise ActionBlocked(f"the {provider} connection {value!r} does not exist", code="connection_missing")
     if not source.get("enabled", True):
         raise ActionBlocked(f"the {provider} connection is switched off", code="connection_disabled")
     return dict(source)

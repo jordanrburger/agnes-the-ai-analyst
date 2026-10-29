@@ -1224,8 +1224,33 @@
 }
 .agent-panel-run {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 12px;
+}
+.agent-panel-run[data-variant='facts'] {
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-12, 0.75rem);
+}
+.agent-panel-run__facts-line {
+  margin: 0;
+  color: var(--ds-text-muted);
+}
+.agent-panel-run__fixes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.agent-panel-run__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.agent-panel-run__findings {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .agent-panel-run__title,
 .agent-panel-run__heading {
@@ -1317,6 +1342,10 @@
   font-size: var(--fs-12, 12px);
 }
 
+.split-view:has(.agents-pane__aside) {
+  --split-view-aside-width: 440px;
+}
+
 .agents-pane__aside {
   display: flex;
   flex: 1 1 auto;
@@ -1380,6 +1409,61 @@
 .run-card__body {
   align-self: stretch;
   min-width: 0;
+}
+
+.run-card[data-reading] .run-card__title {
+  font-size: var(--fs-15, 0.9375rem);
+}
+
+.run-card[data-reading] .run-card__body :is(h1, h2, h3, h4) {
+  margin-block: 12px 4px;
+  font-size: var(--fs-14, 0.875rem);
+  font-weight: var(--fw-600, 600);
+  line-height: 1.4;
+}
+
+.run-card[data-reading] .run-card__body :is(h1, h2, h3, h4):first-child {
+  margin-top: 0;
+}
+
+.run-card__source {
+  color: var(--ds-text-muted);
+  font-size: inherit;
+  text-decoration: none;
+}
+
+.run-card__source:hover {
+  color: var(--ds-text-primary);
+  text-decoration: underline;
+}
+
+.run-card__more {
+  font-size: var(--fs-13, 0.8125rem);
+}
+
+.run-card__body--clamped {
+  max-height: 240px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black 160px, transparent 100%);
+}
+
+.run-card-slot {
+  border-radius: var(--ds-radius-card);
+  transition: box-shadow var(--ds-motion-med) var(--ds-ease-standard);
+}
+
+.run-card-slot[data-reading][data-pulsing] {
+  box-shadow: 0 0 0 2px var(--ds-primary);
+}
+
+.run-card-slot[data-reading][data-pulsing]:not(:has(> .run-card)) {
+  box-shadow: 0 0 0 2px var(--ds-border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-card-slot {
+    transition: none;
+  }
 }
 
 .run-card__files {

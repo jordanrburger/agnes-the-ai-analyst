@@ -30,6 +30,7 @@ from src.workflows.dsl import (
     MAX_LOOP_NESTING,
     MAX_NESTING_DEPTH,
     MAX_REWORK_REPEATS,
+    MAX_SCHEDULE_MINUTES,
     MAX_STEPS,
     MIN_SCHEDULE_MINUTES,
     NAME_PATTERN,
@@ -67,7 +68,7 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "agent": frozenset(
         {"agent", "task", "tools", "input", "output_schema", "checks", "sandbox", "budget", "profile", "retry"}
     ),
-    "call": frozenset({"call", "action", "input", "output_schema", "approval", "checks", "dedupe_by", "as", "retry"}),
+    "call": frozenset({"call", "action", "input", "output_schema", "approval", "dedupe_by", "as", "retry"}),
     "human": frozenset({"human", "task", "output_schema", "checks"}),
     "workflow": frozenset({"workflow", "digest", "input", "output_schema", "checks"}),
     "by": frozenset({"by", "scope", "source"}),
@@ -254,6 +255,12 @@ class _Walk:
         self.loop_vars: set[str] = set()
         self.read_sources: list[tuple[str, dict[str, Any]]] = []
         self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.step_schemas: dict[str, dict[str, Any]] = {}
+        self.loop_schemas: dict[str, dict[str, Any]] = {}
+        self.conditional_count = 0
+        self.conditional_stack: list[int] = []
+        self.maybe_absent: dict[str, int] = {}
+        self.run_input_schema: dict[str, Any] | None = None
         self.nested_sources: list[dict[str, Any]] = []
         self.rework_stack: list[dict[str, bool]] = []
         self.form_by: list[str] = []
@@ -343,6 +350,12 @@ class _Walk:
                         "trigger.schedule",
                         f"a schedule runs at most every {MIN_SCHEDULE_MINUTES} minutes",
                     )
+                elif minutes > MAX_SCHEDULE_MINUTES:
+                    self.error(
+                        "invalid_schedule",
+                        "trigger.schedule",
+                        f"a schedule runs at least every {MAX_SCHEDULE_MINUTES // (24 * 60)} days",
+                    )
             elif cron is not None:
                 from src.scheduler import _parse_cron_fields
 
@@ -385,6 +398,7 @@ class _Walk:
 
     def form_trigger(self, raw: dict[str, Any]) -> dict[str, Any]:
         _schema, problems = form_rules.compile_fields(raw["fields"])
+        self.run_input_schema = _schema if not problems else None
         for path, message in problems:
             self.error("invalid_trigger", path, message)
         out: dict[str, Any] = {"form": {"fields": copy.deepcopy(raw["fields"])}}
@@ -538,7 +552,89 @@ class _Walk:
             if key not in allowed:
                 self.error("key_not_allowed", f"{path}.{key}", f"{key!r} is not allowed on a {kind} step")
         handler = getattr(self, f"kind_{kind}")
-        return handler(name, body, path, scope, control_depth, loop_depth)
+        conditional = kind in ("switch", "for")
+        if conditional:
+            self.conditional_count += 1
+            self.conditional_stack.append(self.conditional_count)
+        try:
+            out = handler(name, body, path, scope, control_depth, loop_depth)
+        finally:
+            if conditional:
+                self.conditional_stack.pop()
+        self.remember_output_schema(name, kind, out)
+        return out
+
+    def remember_output_schema(self, name: str, kind: str, out: dict[str, Any]) -> None:
+        schema: dict[str, Any] | None = None
+        if isinstance(out.get("output_schema"), dict):
+            try:
+                schema = compile_shorthand(out["output_schema"])
+            except ShorthandError:
+                schema = None
+        elif kind == "call":
+            contract = contract_registry.available_contract(out.get("call"))
+            if contract is not None:
+                schema = contract.output_schema
+        elif kind == "workflow" or kind == "fork":
+            schema = {"type": "object"}
+        elif kind == "for":
+            schema = {
+                "type": "object",
+                "properties": {"iterations": {"type": "integer"}},
+                "required": ["iterations"],
+            }
+        if schema:
+            self.step_schemas[name] = schema
+            if self.conditional_stack:
+                self.maybe_absent[name] = self.conditional_stack[-1]
+
+    def referenced_type(self, value: Any) -> tuple[str, set[str], bool] | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            ref = parse_reference(value)
+        except ExpressionError:
+            return None
+        resolved = self.reference_schema(ref)
+        if resolved is None:
+            return None
+        node, missing = resolved
+        kind = node.get("type")
+        if isinstance(kind, str):
+            types = {kind}
+        elif isinstance(kind, list) and kind and all(isinstance(k, str) for k in kind):
+            types = set(kind)
+        else:
+            return None
+        return ref.text, types, missing or "null" in types
+
+    def reference_schema(self, ref: Reference) -> tuple[dict[str, Any], bool] | None:
+        if ref.root in self.loop_schemas:
+            node, path = self.loop_schemas[ref.root], ref.path
+        elif ref.root == "run":
+            if self.run_input_schema is None or not ref.path or ref.path[0] != "input":
+                return None
+            node, path = self.run_input_schema, ref.path[1:]
+        else:
+            node = self.step_schemas.get(ref.root)
+            if node is None or not ref.path or ref.path[0] != "output":
+                return None
+            path = ref.path[1:]
+        missing = ref.root in self.maybe_absent and self.maybe_absent[ref.root] not in self.conditional_stack
+        for segment in path:
+            kind = node.get("type")
+            if kind == "object" and isinstance(node.get("properties"), dict) and segment in node["properties"]:
+                if segment not in (node.get("required") or []):
+                    missing = True
+                node = node["properties"][segment]
+            elif kind == "array" and segment.isdigit() and isinstance(node.get("items"), dict):
+                missing = True
+                node = node["items"]
+            else:
+                return None
+            if not isinstance(node, dict):
+                return None
+        return node, missing
 
     def common(self, body: dict[str, Any], out: dict[str, Any], path: str, scope: set[str]) -> None:
         if "output_schema" in body:
@@ -737,6 +833,28 @@ class _Walk:
                     f"{path}.input.{field_.name}",
                     f"{contract.name} takes {field_.name!r} as {field_.schema}",
                 )
+            elif field_.name in input_value:
+                self.check_reference_type(contract, field_, input_value[field_.name], path)
+
+    def check_reference_type(self, contract, field_, value: Any, path: str) -> None:
+        known = self.referenced_type(value)
+        if known is None or REFERENCE_PATTERN.fullmatch(value) is None:
+            return
+        text, types, may_be_absent = known
+        refused = {
+            "string": {"object", "array", "number", "integer", "boolean"},
+            "integer": {"object", "array", "boolean", "string", "number"},
+        }.get(field_.schema, set())
+        present = types - {"null"}
+        if not refused or not present <= refused:
+            return
+        if not field_.required and may_be_absent:
+            return
+        kind = "/".join(sorted(present)) or "null"
+        message = f"{contract.name} takes {field_.name!r} as {field_.schema}, but {text} is {kind}"
+        if field_.schema == "string":
+            message += '; put it inside text, e.g. "Count: $count.output.rows.0.0", or reference a text field'
+        self.error("input_reference_type", f"{path}.input.{field_.name}", message)
 
     def send_step_name(self, input_value: dict[str, Any]) -> str | None:
         ref = input_value.get("send")
@@ -992,6 +1110,11 @@ class _Walk:
                     where,
                     f"{contract.name} writes outside; declare approval: none, agent or person",
                 )
+            return "none"
+        if isinstance(raw, list) and not raw:
+            self.error(
+                "invalid_approval", where, "approval is 'none' or at least one approver; an empty list is refused"
+            )
             return "none"
         items = raw if isinstance(raw, list) else [raw]
         parsed: list[dict[str, Any]] = []
@@ -1263,8 +1386,8 @@ class _Walk:
                 f"{where}.max_iterations",
                 f"a loop needs max_iterations from 1 to {MAX_LOOP_ITERATIONS}",
             )
-        if "in" not in loop and "while" not in loop:
-            self.error("invalid_loop", where, "a loop iterates 'in' a list or runs 'while' an expression holds")
+        if ("in" in loop) == ("while" in loop):
+            self.error("invalid_loop", where, "a loop has exactly one of 'in' (a list) or 'while' (an expression)")
         if loop_depth + 1 > MAX_LOOP_NESTING:
             self.error("loop_nesting", where, f"loops nest at most {MAX_LOOP_NESTING} levels")
         steps = loop.get("do")
@@ -1298,13 +1421,32 @@ class _Walk:
             )
         entered = variable not in self.loop_vars
         self.loop_vars.add(variable)
+        item_schema = self.loop_item_schema(loop.get("in"))
+        previous_schema = self.loop_schemas.pop(variable, None)
+        if item_schema is not None:
+            self.loop_schemas[variable] = item_schema
         out_loop["as"] = variable
         inner.add(variable)
         out_loop["do"] = self.steps(steps, f"{where}.do", inner, control_depth + 1, loop_depth + 1)
         if entered:
             self.loop_vars.discard(variable)
+        self.loop_schemas.pop(variable, None)
+        if previous_schema is not None:
+            self.loop_schemas[variable] = previous_schema
         scope |= inner - {variable}
         return {"for": out_loop}
+
+    def loop_item_schema(self, source: Any) -> dict[str, Any] | None:
+        if not isinstance(source, str):
+            return None
+        try:
+            resolved = self.reference_schema(parse_reference(source))
+        except ExpressionError:
+            return None
+        if resolved is None or resolved[0].get("type") != "array":
+            return None
+        items = resolved[0].get("items")
+        return items if isinstance(items, dict) else None
 
     def kind_rework(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         block = body["rework"]

@@ -587,3 +587,216 @@ def test_an_agent_of_someone_else_is_swapped_by_the_owner_and_an_admin_may_switc
     assert plain["fix_actor"] == "owner" and plain["fix_link"] == f"/workflows/{aid}?designer=1"
     admin = check.public(admin=True)
     assert admin["fix_link"] == "/admin/server-config" and admin["fix_text"] != plain["fix_text"]
+
+
+@pytest.mark.parametrize("how", ["revoked", "expired"])
+def test_a_loan_that_ends_during_the_probes_refuses_the_activation_and_leaves_no_copy(world, shared, how):  # noqa: F811
+    from src.repositories import agents_repo, notifications_inbox_repo
+
+    _lender_agent()
+    aid = _save_raw(world, _lent_definition())
+    _grant(aid)
+    _lend(aid)
+    clone_id = _ready(aid).pins["borrowed_agents"]["cos"]["agent_id"]
+    fired: list[bool] = []
+
+    def end_loan() -> None:
+        if not fired:
+            fired.append(True)
+            _stop(world, how, {"artifact_id": aid}, shared)
+
+    with pytest.raises(E.WorkflowError):
+        _activate(aid, Prober(hook=end_loan))
+    assert fired
+    assert agents_repo().get_by_id(clone_id, include_managed=True) is None
+    assert "workflow_agent_borrowed" not in [n["kind"] for n in notifications_inbox_repo().list_for_user(LENDER)]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"system_prompt": "x" * 4001}, id="instructions over the limit"),
+        pytest.param({"model": "not-a-real-model"}, id="unsupported model"),
+    ],
+)
+def test_a_lent_approver_the_runtime_would_refuse_is_not_ready(rework_on, world, shared, change):  # noqa: F811
+    _lender_agent()
+    column, value = next(iter(change.items()))
+    _sql(world, f"UPDATE agents SET {column} = :v WHERE id = 'wfa-chief'", v=value)
+    aid = _save_raw(world, _lent_definition())
+    _grant(aid)
+    _lend(aid)
+    report = _ready(aid)
+    assert not report.ready
+    assert "approver_unusable" in _codes(report)
+
+
+LIVE_STEP_STATE = {
+    "run_state": "running",
+    "run_cancel": None,
+    "run_epoch": 3,
+    "mode": "live",
+    "root_state": "running",
+    "root_cancel": None,
+    "workflow_paused": False,
+    "epoch_moved": False,
+    "activation_inactive": False,
+    "step_state": "running",
+    "open_attempt": "1",
+    "step_finished": None,
+}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "live step",
+        "no step claim",
+        "another agent's step",
+        "not a workflow step session",
+        "finished step",
+        "cancelled run",
+        "retired activation",
+        "revoked loan",
+    ],
+)
+def test_a_borrowed_copy_authenticates_only_inside_its_own_live_step(world, shared, monkeypatch, case):  # noqa: F811
+    import types
+
+    from app.auth.access import mint_agent_session_jwt
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.chat.types import Surface
+    from src.agent_action_policy import WORKFLOW_STEP_PROFILE
+    from src.repositories import chat_session_repo, users_repo
+    from src.workflows import agent_claims
+    from src.workflows.agent_claims import StepClaim
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    aid = _save_raw(world, _lent_definition(approver=False, step_agent=True))
+    _grant(aid)
+    _lend(aid, connection="agent:analyst", operations=["run:assess"])
+    entry = _activate(aid)["execution_snapshot"]["agents"]["assess"]
+    clone_id = entry["agent_id"]
+
+    state = dict(LIVE_STEP_STATE)
+    monkeypatch.setattr(agent_claims, "_switch_on", lambda: True)
+    monkeypatch.setattr(
+        "src.repositories.workflow_engine_repo",
+        lambda: types.SimpleNamespace(step_claim_state=lambda run_id, step_run_id: dict(state) if state else None),
+    )
+
+    def claim_for(agent_id: str) -> dict:
+        return StepClaim(
+            agent_id=agent_id,
+            run_id="r",
+            root_run_id="r",
+            step_run_id="sr",
+            step_name="assess",
+            attempt=1,
+            mode="live",
+            owner_user_id=OWNER,
+            authority_epoch=3,
+            tools=(),
+            tool_ids=(),
+            profile=None,
+            bound_usd=None,
+            loan=entry["borrowed"],
+        ).to_context()
+
+    context = {"agent_id": clone_id} if case == "no step claim" else claim_for(clone_id)
+    if case == "another agent's step":
+        context = claim_for("bw-someotheragent")
+    if case == "finished step":
+        state.clear()
+    elif case == "cancelled run":
+        state["run_cancel"] = "t"
+    elif case == "retired activation":
+        state["activation_inactive"] = True
+    elif case == "revoked loan":
+        _sql(
+            world,
+            "UPDATE workflow_consents SET expires_at = CURRENT_TIMESTAMP - interval '1 minute' "
+            "WHERE connection_ref = 'agent:analyst'",
+        )
+    session = chat_session_repo().create_session(
+        user_email=users_repo().get_by_id(OWNER)["email"],
+        surface=Surface.API,
+        agent_id=clone_id,
+        profile=None if case == "not a workflow step session" else WORKFLOW_STEP_PROFILE,
+        profile_context=context,
+    )
+    principal, reason = resolve_token_to_user(None, mint_agent_session_jwt(session.id))
+    if case == "live step":
+        assert principal is not None, reason
+        assert principal.agent_id == clone_id
+    else:
+        assert principal is None and reason == "invalid_token"
+
+
+def _two_loans(world, shared):  # noqa: F811
+    _lender_agent()
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    aid = _save_raw(world, _lent_definition(step_agent=True))
+    _grant(aid)
+    _lend(aid)
+    _lend(aid, connection="agent:analyst", operations=["run:assess"])
+    pins = _ready(aid).pins["borrowed_agents"]
+    return aid, [pin["agent_id"] for pin in pins.values()]
+
+
+@pytest.mark.parametrize("failure", ["second copy refused", "consent expires while copying"])
+def test_a_refused_activation_leaves_no_copy_of_any_lent_agent(world, shared, monkeypatch, failure):  # noqa: F811
+    from src.repositories import agents_repo, notifications_inbox_repo
+    from src.workflows import shared_agents
+
+    aid, clone_ids = _two_loans(world, shared)
+    assert len(clone_ids) == 2
+    real = shared_agents.materialize
+    calls: list[str] = []
+
+    def flaky(spec, borrower_user_id, clone_id, *args, **kwargs):
+        calls.append(clone_id)
+        result = real(spec, borrower_user_id, clone_id, *args, **kwargs)
+        if len(calls) == 2:
+            if failure == "second copy refused":
+                raise shared_agents.SpecRefused("the second copy is refused")
+            _sql(
+                world,
+                "UPDATE workflow_consents SET expires_at = CURRENT_TIMESTAMP - interval '1 minute' "
+                "WHERE connection_ref = 'agent:analyst'",
+            )
+        return result
+
+    monkeypatch.setattr(shared_agents, "materialize", flaky)
+    with pytest.raises(E.WorkflowError):
+        _activate(aid)
+    assert len(calls) == 2
+    for clone_id in clone_ids:
+        assert agents_repo().get_by_id(clone_id, include_managed=True) is None
+    assert "workflow_agent_borrowed" not in [n["kind"] for n in notifications_inbox_repo().list_for_user(LENDER)]
+
+
+@pytest.mark.parametrize("egress", [[], ["api.example.com", "hooks.example.com"]], ids=["no hosts", "hosts"])
+def test_a_lent_agent_with_a_saved_execution_profile_activates_and_its_copy_carries_the_profile(
+    world,  # noqa: F811
+    shared,  # noqa: F811
+    egress,
+):
+    from src.repositories import agent_execution_profiles_repo
+
+    _lender_agent(slug="analyst", agent_id="wfa-analyst")
+    agent_execution_profiles_repo().upsert(
+        "wfa-analyst",
+        sandbox_template=None,
+        egress_allow=egress,
+        max_turns=10,
+        tool_timeout_s=None,
+        run_budget_usd=None,
+        updated_by=LENDER,
+    )
+    aid = _save_raw(world, _lent_definition(approver=False, step_agent=True))
+    _grant(aid)
+    _lend(aid, connection="agent:analyst", operations=["run:assess"])
+    clone_id = _activate(aid)["execution_snapshot"]["agents"]["assess"]["agent_id"]
+    copied = agent_execution_profiles_repo().get(clone_id)
+    assert copied["max_turns"] == 10 and copied["egress_allow"] == egress
