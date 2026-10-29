@@ -7,6 +7,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.lib.user_input import read_user_text
 
 admin_ops_export_app = typer.Typer(help="Admin: ops export to Keboola Storage", no_args_is_help=True)
 
@@ -37,7 +38,7 @@ def _fail(resp) -> None:
 
 def _read_token(token_file: Path | None) -> str:
     if token_file is not None:
-        value = token_file.read_text(encoding="utf-8").strip()
+        value = read_user_text(token_file).strip()
     elif sys.stdin.isatty():
         value = typer.prompt("Storage token", hide_input=True).strip()
     else:

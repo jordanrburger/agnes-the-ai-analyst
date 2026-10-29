@@ -114,9 +114,10 @@ def test_two_people_filing_the_same_report_are_two_supporters(world):
 
 
 class _ContradictTheReportedItem:
-    def __init__(self, item_id, domain_ids=("md_company",)):
+    def __init__(self, item_id, domain_ids=("md_company",), statement="The returns window is fourteen days."):
         self.item_id = item_id
         self.domain_ids = list(domain_ids)
+        self.statement = statement
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         assert f"[item {self.item_id}]" in prompt
@@ -125,7 +126,7 @@ class _ContradictTheReportedItem:
             "target_id": self.item_id,
             "conflict_item_ids": [],
             "title": "returns window",
-            "statement": "The returns window is fourteen days.",
+            "statement": self.statement,
             "statement_kind": "rule",
             "domain_ids": self.domain_ids,
             "reason": "people reported the item was never right",
@@ -173,6 +174,62 @@ def test_a_decision_owner_report_never_joins_a_correction_someone_else_wrote(wor
         if p["status"] != "applied"
     ]
     assert sorted(statement_author(p) for p in proposals) == ["fin1", "sales1"]
+
+
+def test_only_a_decision_owners_memory_note_keeps_their_words_when_the_model_rewords_it(world, monkeypatch):
+    from app.api import agent_memory
+    from app.chat import user_memory
+    from src.corporate_memory import explicit_capture
+    from src.corporate_memory.conflict_owner import conflict_owner, statement_author
+    from src.corporate_memory.improvement_agent import run_improvement
+    from src.repositories import improvement_proposals_repo, resource_grants_repo
+
+    monkeypatch.setattr(explicit_capture, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(agent_memory, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(user_memory, "chat_user_memory_available", lambda: True)
+    monkeypatch.setattr(explicit_capture, "_enqueue", lambda: True)
+    resource_grants_repo().create(world.groups["Finance"], "decision_domain", "md_company", assigned_by="admin1")
+    for group in ("Finance", "Sales"):
+        resource_grants_repo().create(world.groups[group], "chat", "chat", assigned_by="admin1")
+    note = "The returns window is fourteen days."
+    reworded = "Customers may return items within fourteen days of purchase, not thirty."
+    cases = (
+        ("fin1", "note", note),
+        ("fin1", "report", "No, it is fourteen days."),
+        ("sales1", "note", "Returns are accepted for fourteen days."),
+        ("fin1", "note", " ".join(["The returns window is fourteen days for every order and every store."] * 4)),
+    )
+    for n, (person, channel, text) in enumerate(cases):
+        item_id = world.approve(f"The returns window is thirty days ({n}).", domains=["md_company"], title="returns")
+        if channel == "note":
+            response = world.client.post(
+                "/api/me/memory/notes",
+                json={"content": text, "scope": "organization"},
+                headers=world.headers(person),
+            )
+            assert response.status_code == 201, response.text
+        else:
+            response = world.client.post(
+                f"/api/memory/received/{item_id}/reports", json={"note": text}, headers=world.headers(person)
+            )
+            assert response.status_code == 202, response.text
+        run_improvement(
+            _ContradictTheReportedItem(item_id, statement=reworded), deadline=time.monotonic() + 60, direct_only=True
+        )
+
+    proposals = [
+        improvement_proposals_repo().get(p["id"], reader=MemoryReader.organisation())
+        for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
+        if p["status"] != "applied"
+    ]
+    assert sorted(
+        (p["payload"]["statement"], statement_author(p) or "", conflict_owner(p) or "") for p in proposals
+    ) == [
+        (reworded, "", ""),
+        (reworded, "", ""),
+        (reworded, "", ""),
+        (note, "fin1", "fin1"),
+    ]
 
 
 def test_an_owner_report_joins_a_correction_the_owner_path_could_never_settle(world):

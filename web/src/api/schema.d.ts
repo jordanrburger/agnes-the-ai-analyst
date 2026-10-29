@@ -26988,6 +26988,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/studio/domains/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Studio Domain */
+        get: operations["get_studio_domain_api_studio_domains__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/studio/suggestions": {
         parameters: {
             query?: never;
@@ -37059,6 +37076,29 @@ export interface components {
             voice: components["schemas"]["VoiceState"];
             wallet?: components["schemas"]["WalletSpending"] | null;
         };
+        /** AgentBuilderTurnOut */
+        AgentBuilderTurnOut: {
+            /** Agent */
+            agent?: {
+                [key: string]: unknown;
+            } | null;
+            /** Engine */
+            engine: string;
+            /** Offered */
+            offered?: {
+                [key: string]: unknown;
+            };
+            /** Patch */
+            patch: {
+                [key: string]: unknown;
+            };
+            /** Reply */
+            reply: string;
+            /** Slots */
+            slots: components["schemas"]["BuilderSlotOut"][];
+            /** Suggestions */
+            suggestions: string[];
+        };
         /** AgentIndexCounts */
         AgentIndexCounts: {
             /**
@@ -45468,6 +45508,11 @@ export interface components {
         };
         /** CreateGrantRequest */
         CreateGrantRequest: {
+            /**
+             * Access Level
+             * @description Collections only: "read" (the default) or "edit"; "reader" and "editor" are accepted too.
+             */
+            access_level?: string | null;
             /** Group Id */
             group_id: string;
             /** Requirement */
@@ -51258,6 +51303,12 @@ export interface components {
         };
         /** GrantResponse */
         GrantResponse: {
+            /**
+             * Access Level
+             * @description Collections only: "read" (list, open, search, download) or "edit" (also upload, replace, move, delete and re-ingest files). Every other resource type is "read".
+             * @default read
+             */
+            access_level: string;
             /** Assigned At */
             assigned_at?: string | null;
             /** Assigned By */
@@ -66069,7 +66120,7 @@ export interface components {
             group_ids?: string[] | null;
             /**
              * Levels
-             * @description Artifacts only: group_id -> "read"|"contribute"|"manage", or the role names "reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer grant). Ignored for every other resource type.
+             * @description Artifacts: group_id -> "read"|"contribute"|"manage", or the role names "reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer grant). Collections: group_id -> "read"|"edit", or "reader"|"editor"; a named group is shared with, a granted group left out is set to read, and everyone can only be read. Ignored for every other resource type.
              */
             levels?: {
                 [key: string]: string;
@@ -68154,6 +68205,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** StudioDomainDetail */
+        StudioDomainDetail: {
+            /** Endpoint */
+            endpoint: string;
+            /** Fields */
+            fields: components["schemas"]["StudioFieldSpec"][];
+            /** Profile */
+            profile: string;
+            /** Slug */
+            slug: string;
+            /** Submit Directly */
+            submit_directly: boolean;
+            /** Subtitle */
+            subtitle: string;
+            /** Title */
+            title: string;
+        };
         /** StudioDomainSummary */
         StudioDomainSummary: {
             /** Slug */
@@ -68162,6 +68230,24 @@ export interface components {
             subtitle: string;
             /** Title */
             title: string;
+        };
+        /** StudioFieldSpec */
+        StudioFieldSpec: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Options */
+            options: string[];
+            /** Placeholder */
+            placeholder: string;
+            /** Required */
+            required: boolean;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "text" | "textarea" | "select";
         };
         /** SubscribeRequest */
         SubscribeRequest: {
@@ -70825,8 +70911,13 @@ export interface components {
         };
         /** UpdateGrantRequirementRequest */
         UpdateGrantRequirementRequest: {
+            /**
+             * Access Level
+             * @description Collections only: "read" or "edit" ("reader" and "editor" are accepted too).
+             */
+            access_level?: string | null;
             /** Requirement */
-            requirement: string;
+            requirement?: string | null;
         };
         /** UpdateGroupRequest */
         UpdateGroupRequest: {
@@ -100796,7 +100887,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentBuilderTurnOut"];
                 };
             };
             /** @description Not authenticated */
@@ -100847,7 +100938,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AgentBuilderTurnOut"];
                 };
             };
             /** @description Not authenticated */
@@ -129517,6 +129608,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StudioDomainSummary"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_studio_domain_api_studio_domains__slug__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioDomainDetail"];
                 };
             };
             /** @description Not authenticated */

@@ -5253,6 +5253,63 @@
         "title": "AgentBuilderPageContext",
         "type": "object"
       },
+      "AgentBuilderTurnOut": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "offered": {
+            "additionalProperties": true,
+            "title": "Offered",
+            "type": "object"
+          },
+          "patch": {
+            "additionalProperties": true,
+            "title": "Patch",
+            "type": "object"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reply",
+          "patch",
+          "suggestions",
+          "engine",
+          "slots"
+        ],
+        "title": "AgentBuilderTurnOut",
+        "type": "object"
+      },
       "AgentIndexCounts": {
         "properties": {
           "knowledge": {
@@ -31456,6 +31513,18 @@
       },
       "CreateGrantRequest": {
         "properties": {
+          "access_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Collections only: \"read\" (the default) or \"edit\"; \"reader\" and \"editor\" are accepted too.",
+            "title": "Access Level"
+          },
           "group_id": {
             "title": "Group Id",
             "type": "string"
@@ -48811,6 +48880,12 @@
       },
       "GrantResponse": {
         "properties": {
+          "access_level": {
+            "default": "read",
+            "description": "Collections only: \"read\" (list, open, search, download) or \"edit\" (also upload, replace, move, delete and re-ingest files). Every other resource type is \"read\".",
+            "title": "Access Level",
+            "type": "string"
+          },
           "assigned_at": {
             "anyOf": [
               {
@@ -90418,7 +90493,7 @@
                 "type": "null"
               }
             ],
-            "description": "Artifacts only: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
+            "description": "Artifacts: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Collections: group_id -> \"read\"|\"edit\", or \"reader\"|\"editor\"; a named group is shared with, a granted group left out is set to read, and everyone can only be read. Ignored for every other resource type.",
             "title": "Levels"
           },
           "remove_group_ids": {
@@ -96537,6 +96612,52 @@
         "title": "StoredToolCall",
         "type": "object"
       },
+      "StudioDomainDetail": {
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StudioFieldSpec"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "submit_directly": {
+            "title": "Submit Directly",
+            "type": "boolean"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "subtitle",
+          "profile",
+          "endpoint",
+          "submit_directly",
+          "fields"
+        ],
+        "title": "StudioDomainDetail",
+        "type": "object"
+      },
       "StudioDomainSummary": {
         "properties": {
           "slug": {
@@ -96558,6 +96679,52 @@
           "subtitle"
         ],
         "title": "StudioDomainSummary",
+        "type": "object"
+      },
+      "StudioFieldSpec": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "textarea",
+              "select"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "placeholder",
+          "required",
+          "options"
+        ],
+        "title": "StudioFieldSpec",
         "type": "object"
       },
       "SubscribeRequest": {
@@ -105034,14 +105201,30 @@
       },
       "UpdateGrantRequirementRequest": {
         "properties": {
+          "access_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Collections only: \"read\" or \"edit\" (\"reader\" and \"editor\" are accepted too).",
+            "title": "Access Level"
+          },
           "requirement": {
-            "title": "Requirement",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement"
           }
         },
-        "required": [
-          "requirement"
-        ],
         "title": "UpdateGrantRequirementRequest",
         "type": "object"
       },
@@ -153718,7 +153901,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBuilderTurnOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -153791,7 +153976,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBuilderTurnOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -195937,6 +196124,70 @@
           }
         },
         "summary": "List Studio Domains",
+        "tags": [
+          "authoring-suggestions"
+        ]
+      }
+    },
+    "/api/studio/domains/{slug}": {
+      "get": {
+        "operationId": "get_studio_domain_api_studio_domains__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioDomainDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Studio Domain",
         "tags": [
           "authoring-suggestions"
         ]
