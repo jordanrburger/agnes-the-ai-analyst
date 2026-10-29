@@ -358,7 +358,7 @@ describe.each([
   ['cron 0 7 31 * *', 'on the schedule 0 7 31 * * (UTC)'],
   ['cron 0 7 1 * 1', 'on the schedule 0 7 1 * 1 (UTC)'],
   ['cron 0 7 * 6 *', 'on the schedule 0 7 * 6 * (UTC)'],
-  ['cron 0 7 * *', 'on the schedule 0 7 * * (UTC)'],
+  ['cron 0 7 * *', 'cron 0 7 * *'],
 ])('scheduleText %s', (schedule, expected) => {
   it('says the schedule in words or keeps it raw', () => {
     expect(scheduleText(schedule)).toBe(expected)

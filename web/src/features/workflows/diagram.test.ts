@@ -83,7 +83,10 @@ describe('diagramModel', () => {
 
   it('starts at a trigger card that says when it runs', () => {
     const g = graphOf(DEFINITION_V2)
-    expect(g.nodes[0]).toMatchObject({ kindLabel: 'Starts', title: 'Runs every 3 hours (counted from activation)' })
+    expect(g.nodes[0]).toMatchObject({
+      kindLabel: 'Starts',
+      title: 'Runs every 3 hours (counted from activation)',
+    })
     expect(g.next(g.nodes[0]!.id)).toEqual([g.byTitle('Read').id])
   })
 
