@@ -64,7 +64,7 @@ export function LongList<T>({
           {found.length.toLocaleString('en-US')} of {rows.length.toLocaleString('en-US')}
         </span>
       )}
-      {!controlled && rows.length > searchFrom && (
+      {!controlled && (rows.length > searchFrom || searching) && (
         <div className="long-list__toolbar">
           <SearchInput
             type="search"

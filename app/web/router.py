@@ -4589,6 +4589,7 @@ def _feature_off_page(request: Request, user: dict | None, guard: str) -> Respon
     return templates.TemplateResponse(request, "feature_off.html", ctx, status_code=404)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/artifact-watches", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/artifact-watches", response_class=HTMLResponse)
 async def me_artifact_watches_page(
     request: Request,
