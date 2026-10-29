@@ -10589,6 +10589,14 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .tag-chip__toggle {
   height: auto;
-  min-width: 0;
   padding: 0;
+}
+
+.tag-chip {
+  min-width: min(1.75rem, 30%);
+  flex-shrink: 100;
+}
+
+.tag-chip--active {
+  flex-shrink: 1;
 }
