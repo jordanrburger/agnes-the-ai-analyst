@@ -28,6 +28,7 @@ from connectors.llm.exceptions import (
     LLMError,
 )
 from connectors.llm.factory import MODEL_TIERS, _load_ai_config_or_none, create_vertex_extractor, vertex_config_or_none
+from src.llm_pricing import known_model, resolve_price
 from src.observability import llm_context
 
 from .content_check import component_descriptions
@@ -100,6 +101,11 @@ def review_bundle(
         description=description,
         large=large,
     )
+    enabled = routing.routing_enabled()
+    ai_config = _load_ai_config_or_none()
+    first_model = routing.resolve_route(
+        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=model, enabled=enabled
+    ).model
     review = partial(
         _review_once,
         user_payload,
@@ -107,22 +113,30 @@ def review_bundle(
         large=large,
         api_key=api_key,
         label=f"{type_}/{name}@{version}",
-        review_model=model,
+        review_model=first_model,
     )
-    first_model = routing.route_model("store_guardrails", "llm_review", legacy_model=model)
     verdict = review(model=first_model, purpose="llm_review")
     if not large or verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
         return verdict
-    second_model = routing.next_tier_model(
-        first_model, _load_ai_config_or_none(), enabled=routing.routing_enabled()
-    )
-    if second_model is None:
-        second_model = second_opinion_model(model)
+    second_model = _second_review_model(first_model, model, ai_config, enabled=enabled)
     second = review(model=second_model, purpose="llm_review_second_opinion")
     first_opinion = {key: verdict.get(key) for key in ("reviewed_by_model", "risk_level", "summary", "findings")}
     if second.get("error"):
         return {**verdict, "second_opinion": {"model": second_model, "error": second["error"]}}
-    return {**second, "review_model": model, "first_opinion": first_opinion}
+    return {**second, "review_model": first_model, "first_opinion": first_opinion}
+
+
+def _second_review_model(first_model: str, legacy_model: str, ai_config: dict | None, *, enabled: bool) -> str:
+    fallback = second_opinion_model(legacy_model)
+    if not enabled:
+        return fallback
+    escalated = routing.next_tier_model(first_model, ai_config, enabled=True)
+    candidates = [m for m in (escalated, fallback, first_model) if m]
+    priced = [(m, resolve_price(m).input_per_mtok) for m in candidates if known_model(m)]
+    if not priced:
+        return fallback
+    top = max(price for _, price in priced)
+    return next(m for m, price in priced if price == top)
 
 
 def reused_verdict(

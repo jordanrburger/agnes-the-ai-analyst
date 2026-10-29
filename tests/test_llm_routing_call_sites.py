@@ -398,24 +398,40 @@ def test_second_opinion_is_one_tier_above_the_routed_first_review(tmp_path, inst
     instance_config(
         ai=_ai(
             routes={"store_guardrails": "light"},
-            tiers={"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"},
+            tiers={"light": "claude-haiku-5-5", "standard": "claude-opus-5-5"},
         )
     )
     with patch("connectors.llm.routing.routing_enabled", return_value=True):
         ran, verdict = _two_stage_review(tmp_path)
-    assert ran == [("llm_review", "claude-haiku-5-5"), ("llm_review_second_opinion", "claude-sonnet-5-5")]
-    assert verdict["reviewed_by_model"] == "claude-sonnet-5-5"
-    assert verdict["review_model"] == MODEL
+    assert ran == [("llm_review", "claude-haiku-5-5"), ("llm_review_second_opinion", "claude-opus-5-5")]
+    assert verdict["reviewed_by_model"] == "claude-opus-5-5"
+    assert verdict["review_model"] == "claude-haiku-5-5"
+
+
+def test_second_opinion_is_never_cheaper_than_the_first_review(tmp_path, instance_config):
+    from src.llm_pricing import resolve_price
+
+    instance_config(
+        ai=_ai(
+            routes={"store_guardrails": "light"},
+            tiers={"light": "claude-opus-5", "standard": "claude-sonnet-5"},
+        )
+    )
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        ran, _verdict = _two_stage_review(tmp_path)
+    (_, first), (_, second) = ran
+    assert first == "claude-opus-5"
+    assert resolve_price(second).input_per_mtok >= resolve_price(first).input_per_mtok
 
 
 def test_failed_second_opinion_records_the_model_that_ran(tmp_path, instance_config):
     instance_config(
         ai=_ai(
             routes={"store_guardrails": "light"},
-            tiers={"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"},
+            tiers={"light": "claude-haiku-5-5", "standard": "claude-opus-5-5"},
         )
     )
     with patch("connectors.llm.routing.routing_enabled", return_value=True):
         ran, verdict = _two_stage_review(tmp_path, second_error="boom")
-    assert verdict["second_opinion"] == {"model": "claude-sonnet-5-5", "error": "boom"}
-    assert ran[-1] == ("llm_review_second_opinion", "claude-sonnet-5-5")
+    assert verdict["second_opinion"] == {"model": "claude-opus-5-5", "error": "boom"}
+    assert ran[-1] == ("llm_review_second_opinion", "claude-opus-5-5")
