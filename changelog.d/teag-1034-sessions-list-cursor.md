@@ -9,3 +9,9 @@
   follows it. On Postgres a new index on `usage_session_summary
   (started_at, session_file)` serves the default sort. See
   `docs/api-reference.md`.
+
+### Internal
+- The boot repair for a database stamped at a renumbered migration id now
+  runs each replayed revision with the Alembic configuration, so a revision
+  that reads it (as `0435_ops_memory_cost_columns` does) no longer stops the
+  app from starting.
