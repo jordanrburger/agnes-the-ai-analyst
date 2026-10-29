@@ -83,6 +83,7 @@ from app.web.admin_nav import resolve_section_tabs
 from app.web.feature_off import feature_off, off_payload
 from app.web.look import look_next
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
+from app.web.rail_model import client_navigation_enabled, rail_model
 from app.web.router import (
     _artifacts_enabled,
     _artifacts_nav_enabled,
@@ -1607,6 +1608,7 @@ def build_bootstrap(
     can_chat: bool = False,
     chat_return: Mapping[str, str] | None = None,
     request: Request | None = None,
+    nav: Mapping[str, Any] | None = None,
     off_page: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     user = user or {}
@@ -1637,6 +1639,9 @@ def build_bootstrap(
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
+    if nav is not None:
+        bootstrap["client_navigation"] = True
+        bootstrap["nav"] = dict(nav)
     if off_page:
         bootstrap["feature_off"] = dict(off_page)
     if chat_return:
@@ -1857,7 +1862,13 @@ def render_shell(
     dev_server = dev_server_from_env()
     siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
+    react_chrome = (
+        user is not None and route.chrome != "bare" and ctx.get("nav_style") != "topbar" and client_navigation_enabled()
+    )
+    admin_inbox = request.url.path == "/inbox" and request.query_params.get("from") == "admin"
+    nav = rail_model(ctx, admin_attention=route.chrome == "admin" or admin_inbox) if react_chrome else None
     ctx.update(
+        spa_react_chrome=react_chrome,
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
         spa_sheet=route.sheet,
@@ -1874,6 +1885,7 @@ def render_shell(
                 chat_return=ctx.get("chat_return"),
                 request=request,
                 off_page=off_page,
+                nav=nav,
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),

@@ -10,7 +10,7 @@ PAGES_DIR: Final = REPO_ROOT / "web" / "pages"
 GATE_CONFIG: Final = REPO_ROOT / "web" / "gates" / "config.json"
 FRAGMENT_KEYS: Final = frozenset({"path", "route", "gate", "mirror", "staged", "status"})
 _CONVERTER_RE: Final = re.compile(r"\{(\w+):\w+\}")
-STATES: Final = ("blocked", "building", "staged", "jinja", "flipped")
+STATES: Final = ("blocked", "building", "staged", "jinja", "flipped", "server")
 _STATUS_KEYS: Final = frozenset({"state", "pr", "blocked"})
 
 
