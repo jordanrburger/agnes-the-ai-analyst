@@ -1042,6 +1042,17 @@ class QueryCostPeriod(str, Enum):
     last_90_days = "last_90_days"
 
 
+def _duration_label(ms: int) -> str:
+    if 0 < ms < 50:
+        return f"{ms} ms"
+    seconds = ms / 1000
+    if seconds < 60:
+        return f"{seconds:.1f} s"
+    if seconds < 3600:
+        return f"{seconds / 60:.1f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
 def _bytes_label(n: int) -> str:
     value = float(n)
     for unit in ("B", "KiB", "MiB", "GiB"):
@@ -1059,7 +1070,7 @@ def query_cost_app(
 ):
     """Show what an app's queries cost.
 
-    Lists the queries an app ran, the data they scanned and an estimated spend, and who was
+    Lists the queries an app ran, how long they ran, the data they scanned and billed, and who was
     using the app. For the owner, collaborators and admins, once an admin has turned on query
     cost tracking.
     """
@@ -1081,11 +1092,11 @@ def query_cost_app(
         return
     summary = body["summary"]
     typer.echo(f"Period:          {body['since']} to {body['until']}")
-    typer.echo(
-        f"Estimated spend: ${summary['spend_usd']:.2f} ({_bytes_label(summary['bytes_billed'])} billed at ${body['usd_per_tib']} per TiB)"
-    )
+    typer.echo(f"Query time:      {_duration_label(summary['duration_ms'])}")
     typer.echo(f"Queries:         {summary['queries']} ({summary['failed']} failed)")
     typer.echo(f"Data scanned:    {_bytes_label(summary['bytes_scanned'])}")
+    if summary["bytes_billed"]:
+        typer.echo(f"Data billed:     {_bytes_label(summary['bytes_billed'])}")
     if body["data_identity"] == "owner":
         typer.echo(
             "This app reads data as its owner, so its queries are counted under the owner. "
@@ -1093,11 +1104,13 @@ def query_cost_app(
         )
     if not body["by_user"]:
         return
-    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'BILLED':>10s} {'SPEND':>9s}")
+    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'TIME':>10s} {'SCANNED':>10s} {'BILLED':>10s}")
     for person in body["by_user"]:
         label = person.get("email") or person["name"]
+        billed = _bytes_label(person["bytes_billed"]) if person["bytes_billed"] else "-"
         typer.echo(
-            f"{label:40s} {person['queries']:>8d} {_bytes_label(person['bytes_billed']):>10s} ${person['spend_usd']:>8.2f}"
+            f"{label:40s} {person['queries']:>8d} {_duration_label(person['duration_ms']):>10s} "
+            f"{_bytes_label(person['bytes_scanned']):>10s} {billed:>10s}"
         )
 
 

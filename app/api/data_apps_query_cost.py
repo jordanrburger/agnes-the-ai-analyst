@@ -19,15 +19,15 @@ class DataAppQueryCostSummary(BaseModel):
     failed: int
     bytes_scanned: int
     bytes_billed: int
+    duration_ms: int
     people: int
-    spend_usd: float
 
 
 class DataAppQueryCostDay(BaseModel):
     day: str
     queries: int
     bytes_billed: int
-    spend_usd: float
+    duration_ms: int
 
 
 class DataAppQueryCostPerson(BaseModel):
@@ -37,7 +37,7 @@ class DataAppQueryCostPerson(BaseModel):
     queries: int
     bytes_scanned: int
     bytes_billed: int
-    spend_usd: float
+    duration_ms: int
     share: float
 
 
@@ -47,7 +47,6 @@ class DataAppQueryCostOut(BaseModel):
     since: str
     until: str
     data_identity: Literal["owner", "viewer"]
-    usd_per_tib: float
     summary: DataAppQueryCostSummary
     daily: list[DataAppQueryCostDay]
     by_user: list[DataAppQueryCostPerson]
@@ -59,11 +58,11 @@ def get_data_app_query_cost(
     period: QueryCostPeriod = Query(default=query_cost.DEFAULT_PERIOD),
     user: dict = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.
+    """Queries a hosted data app sent, the data they scanned and billed, how long they ran and who ran them.
 
     Owner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the
-    ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:
-    billed bytes times the configured price per TiB, and only BigQuery reports billed bytes.
+    ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Only BigQuery reports
+    billed bytes.
     """
     _feature_gate()
     if not query_cost.enabled():
