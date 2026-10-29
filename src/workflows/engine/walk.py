@@ -747,7 +747,7 @@ class Walk:
             if state == "succeeded":
                 if getattr(contract, "asynchronous", False):
                     return self.observe_async(name, current, scope, executor, sctx, plan, contract, invocation)
-                return self.finish_recorded(name, current, scope, invocation, plan)
+                return self.finish_recorded(name, current, scope, invocation, plan, executor, sctx)
             if state == "outcome_unknown":
                 self.repo.update_step(
                     self.root_id,
@@ -917,7 +917,14 @@ class Walk:
         return S.DONE
 
     def finish_recorded(
-        self, name: str, sr: dict[str, Any], scope: Scope, invocation: dict[str, Any], plan: EffectPlan
+        self,
+        name: str,
+        sr: dict[str, Any],
+        scope: Scope,
+        invocation: dict[str, Any],
+        plan: EffectPlan,
+        executor: Any,
+        sctx: StepContext,
     ) -> Status:
         receipt = next((r for r in self.repo.invocations_for_root(self.root_id) if r["id"] == invocation["id"]), None)
         provider_ref = None
@@ -930,6 +937,10 @@ class Walk:
         if plan.effect == "write" and provider_ref and "ref" not in output:
             output["ref"] = provider_ref
         output = plan.recovered(output)
+        committed = getattr(executor, "committed_output", None)
+        if plan.effect == "write" and committed is not None:
+            for key, value in (committed(sctx, plan, invocation["id"]) or {}).items():
+                output.setdefault(key, value)
         if plan.effect == "read":
             contract = contract_registry.get_contract(plan.contract_name)
             problems = self.read_problems({}, contract, output) if contract else ["the contract is gone"]

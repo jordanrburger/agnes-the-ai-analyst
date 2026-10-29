@@ -402,6 +402,9 @@ class WorkflowApprovalGate:
                 return ApprovalState("denied", detail={"reason": exc.reason})
             state = row["state"]
             if state in ("approved", "consumed") and row.get("approver_agent_id"):
+                stopped = _runnable_problem(row["approver_agent_id"])
+                if stopped:
+                    return ApprovalState("denied", detail={"reason": stopped})
                 problem = _loan_problem(ctx, row["approver_agent_id"])
                 if problem:
                     _loan_notice(ctx, problem)
@@ -533,6 +536,9 @@ class WorkflowApprovalGate:
         agent = agents_repo().get_by_id(row["approver_agent_id"], include_managed=True)
         if agent is None:
             raise _Refused("the approver agent no longer exists")
+        stopped = _runnable_problem(agent["id"])
+        if stopped:
+            raise _Refused(stopped)
         problem = _loan_problem(ctx, agent["id"])
         if problem:
             raise _Refused(problem, notify=True)
@@ -652,7 +658,10 @@ class WorkflowApprovalGate:
         self, ctx: StepContext, repo: Any, row: dict[str, Any], verdict: Verdict, run_id: str, spec: ApprovalSpec
     ) -> dict:
         if verdict.allow:
-            problem = _loan_problem(ctx, row["approver_agent_id"])
+            stopped = _runnable_problem(row["approver_agent_id"])
+            if stopped:
+                verdict = Verdict(False, stopped, verdict.usage, unavailable=True)
+            problem = _loan_problem(ctx, row["approver_agent_id"]) if verdict.allow else None
             if problem:
                 _loan_notice(ctx, problem)
                 verdict = Verdict(False, problem, verdict.usage)
@@ -738,6 +747,19 @@ def _approver_agent_id(ctx: StepContext, binding: str) -> str:
     if agent_id is None:
         raise _Refused(f"the approver agent {binding!r} is not one of the owner's agents")
     return agent_id
+
+
+def _runnable_problem(agent_id: str) -> str | None:
+    from src.repositories import agent_pauses_repo, agents_repo
+
+    agent = agents_repo().get_by_id(agent_id, include_managed=True)
+    if agent is None or agent.get("deleted_at") is not None:
+        return "the approver agent no longer exists"
+    if str(agent.get("status") or "draft") != "ready":
+        return "the approver agent is not ready"
+    if agent_pauses_repo().is_paused(agent_id):
+        return "the approver agent is paused"
+    return None
 
 
 def _loan_problem(ctx: StepContext, agent_id: str) -> str | None:

@@ -1,0 +1,6 @@
+### Fixed
+- Workflow actions: an approver agent that is paused or no longer ready can no longer approve a Slack, Linear or artifact action.
+- Workflow actions: a Slack or Linear write that waited in the queue is not sent if its permission was removed in the meantime.
+- Workflow actions: a published artifact version is no longer lost from the step result when the confirmation was lost; the result is restored without publishing again.
+- Workflow actions: pausing a workflow right before an action is sent now holds the action until it is resumed instead of failing the run.
+- Workflow actions: a Linear answer that is an error or not understood is now reported as a failed read instead of an empty list.

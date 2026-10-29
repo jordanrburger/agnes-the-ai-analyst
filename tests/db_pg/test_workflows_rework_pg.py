@@ -260,7 +260,7 @@ def test_an_expired_approval_does_not_repeat_the_block(svc):
 def test_an_approver_that_cannot_answer_ends_the_run_without_a_repeat(svc, monkeypatch):
     from src.repositories import agents_repo
 
-    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer")
+    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer", status="ready")
     _, activation = _save(svc, ESCALATING)
     root = _root(activation)
     scripted = Recording(outputs={"draft": {"text": "note"}})
@@ -898,8 +898,8 @@ def test_readiness_ignores_the_approver_agents_state_while_the_switch_is_off(svc
     from src.repositories import agents_repo
     from src.workflows import readiness as readiness_module
 
-    agents_repo().create(id="ag-writer", owner_user_id=OWNER, name="Writer", slug="writer")
-    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer")
+    agents_repo().create(id="ag-writer", owner_user_id=OWNER, name="Writer", slug="writer", status="ready")
+    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer", status="ready")
     plain = (
         HEAD
         + """
@@ -994,7 +994,7 @@ def test_a_switch_turned_off_inside_the_claim_stops_an_allowed_conditional_appro
     from src.repositories import agents_repo
     from src.repositories.workflow_dispatch_pg import WorkflowDispatchPgRepository
 
-    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer")
+    agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer", status="ready")
     _, activation = _save(svc, CONDITIONAL)
     root = _root(activation)
     scripted = Recording()
