@@ -1392,7 +1392,7 @@ def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
         #   (the sum of its live per-source counts here), not the stale
         #   fit-time column — the stored column stays in the database as the
         #   historical, fit-time record, untouched.
-        breakdown = topics_repo.topic_source_breakdown(run["id"])
+        breakdown = topics_repo.topic_source_breakdown(run["id"], visible_only=True)
         for topic in topics_list:
             by_source = breakdown.get(topic["topic_id"], {})
             topic["by_source"] = by_source

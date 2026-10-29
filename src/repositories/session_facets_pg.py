@@ -25,6 +25,7 @@ from sqlalchemy.engine import Engine
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
+from src.repositories.session_taxonomy_pg import not_private_sql
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
 _DELETE_CHUNK = 1000
@@ -62,6 +63,10 @@ def category_filter_sql(value: str, *, facet: str, param: str) -> tuple[str, dic
 
 
 MAX_SEARCH_TERMS = 8
+
+
+def _not_private() -> Any:
+    return sa.text(not_private_sql(SessionFacet.__tablename__))
 
 
 def _escape_like(term: str) -> str:
@@ -411,6 +416,7 @@ class SessionFacetsPgRepository:
         table = SessionFacet.__table__
 
         def _filtered(stmt):
+            stmt = stmt.where(_not_private())
             if since is not None:
                 stmt = stmt.where(table.c.conversation_start >= since)
             if source:
@@ -551,6 +557,7 @@ class SessionFacetsPgRepository:
             .where(table.c.conversation_start.isnot(None))
             .where(table.c.conversation_start >= since)
             .where(table.c.is_probe.is_(False))
+            .where(_not_private())
         )
         if source:
             stmt = stmt.where(table.c.source == source)
@@ -639,6 +646,7 @@ class SessionFacetsPgRepository:
         table = SessionFacet.__table__
 
         def _filtered(stmt):
+            stmt = stmt.where(_not_private())
             if since is not None:
                 stmt = stmt.where(table.c.conversation_start >= since)
             if source:
@@ -702,6 +710,7 @@ class SessionFacetsPgRepository:
             pair.c.key.label("tool"),
             sa.func.sum(sa.cast(pair.c.value, sa.Integer)).label("calls"),
         ).select_from(table.join(pair, sa.true()))
+        stmt = stmt.where(_not_private())
         if since is not None:
             stmt = stmt.where(table.c.conversation_start >= since)
         if source:
@@ -749,6 +758,7 @@ class SessionFacetsPgRepository:
             )
             .select_from(_with_paths(table))
             .where(sa.tuple_(table.c.source, table.c.thread_id).in_(wanted))
+            .where(_not_private())
         )
         with self._engine.connect() as conn:
             rows = conn.execute(stmt).mappings().all()
@@ -790,7 +800,7 @@ class SessionFacetsPgRepository:
         rows is worse than one with no count at all.
         """
         table = SessionFacet.__table__
-        terms: list[Any] = []
+        terms: list[Any] = [_not_private()]
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
         if agent_id:
@@ -966,6 +976,7 @@ class SessionFacetsPgRepository:
             )
             .select_from(_with_paths(SessionFacet.__table__))
             .where(SessionFacet.failure_type.in_(list(failure_types)))
+            .where(_not_private())
             .where(SessionFacet.task_succeeded.is_(False))
             .where(ended >= since)
             .order_by(ended, SessionFacet.source, SessionFacet.thread_id)

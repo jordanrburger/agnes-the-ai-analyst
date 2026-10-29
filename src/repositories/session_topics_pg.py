@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from src.db_transient import is_transient_db_error
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment, SessionTopicRun
-from src.repositories.session_taxonomy_pg import apply_fit_match
+from src.repositories.session_taxonomy_pg import apply_fit_match, not_private_sql
 from src.session_analysis.taxonomy import ClusterLink, MatchPolicy
 
 # Same 384-dim bge-small space as SessionFacetEmbedding.embedding (see
@@ -398,7 +398,7 @@ class SessionTopicsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
-    def topic_source_breakdown(self, run_id: str) -> dict[int, dict[str, int]]:
+    def topic_source_breakdown(self, run_id: str, *, visible_only: bool = False) -> dict[int, dict[str, int]]:
         """Each topic's LIVE per-source assignment counts, in ONE grouped query.
 
         Two Devin-review findings on PR #2746 share this one method:
@@ -420,6 +420,8 @@ class SessionTopicsPgRepository:
         """
         a = SessionTopicAssignment
         stmt = select(a.topic_id, a.source, func.count()).where(a.run_id == run_id).group_by(a.topic_id, a.source)
+        if visible_only:
+            stmt = stmt.where(sa.text(not_private_sql(a.__tablename__)))
         with self._engine.connect() as conn:
             rows = conn.execute(stmt).all()
         out: dict[int, dict[str, int]] = {}
@@ -455,6 +457,7 @@ class SessionTopicsPgRepository:
             )
             .select_from(a.__table__.join(f.__table__, (a.source == f.source) & (a.thread_id == f.thread_id)))
             .where((a.run_id == run_id) & (a.topic_id == topic_id))
+            .where(sa.text(not_private_sql(a.__tablename__)))
             .order_by(a.distance.asc(), a.thread_id.asc())
             .limit(limit)
         )
