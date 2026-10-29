@@ -248,6 +248,22 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   only, not in Slack or Teams. Your time zone is the one in your personal
   agent settings, else the instance default.
 
+- **Ask your agent to change them:** where the chat card is switched on, say
+  in plain words what you want about the agent's schedules: "move the morning
+  report to 8:16", "pause the weekly digest", "resume it", "delete the Friday
+  check", "run it in Prague time". The agent looks at the agent's schedules
+  first; if your words could mean several, it asks you once which one, then
+  puts one card under its reply. The card says what it will do (Change
+  schedule, Pause, Resume or Delete), shows each changed field as before and
+  after, and the next runs after the change. Press **Apply change**, **Pause**,
+  **Resume** or **Delete schedule**, or **Decline**; the list on the Agents
+  page updates by itself. Nothing changes until you press the button. If the
+  schedule was edited after the card appeared, or the agent proposed again for
+  the same schedule, the card says so and has no buttons: ask the agent again.
+  A deleted schedule stops future runs; a run already queued or running
+  finishes and the run history stays. Pausing and deleting also work while the
+  agent is paused.
+
 **When a schedule needs you.** A scheduled run that failed, asked you a question
 or had a tool call refused while nobody was watching adds to the count beside
 [Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with

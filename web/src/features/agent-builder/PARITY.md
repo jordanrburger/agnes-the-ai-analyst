@@ -1174,440 +1174,440 @@ deletes the template.
 
 ### Boundaries / spending limits
 
-- [ ] Section "Boundaries", note "limits it runs within", sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent's own settings." — `boundariesSection`, `AgentBoundaries.note/sub`
-- [ ] Summary: "Daily limit reached", "$X a day", "$X of $Y today", "N tokens a month", "No daily or monthly cap" or "No monthly cap" — `AgentBoundaries.summary`
-- [ ] Rows Model ("Workspace default"), Monthly tokens ("No cap"), Your daily AI spend ("No daily limit" / "$X a day" / "$X of $Y used today" / "Used up — resets at midnight UTC"), Data access "Your access, narrowed to what you attach above", Sensitive actions "Require confirmation" — `AgentBoundaries.body`
-- [ ] Daily-limit note "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $X, set by your admin. It resets at midnight UTC." plus "The amount used is as of when you opened this page." — `AgentBoundaries.body`
-- [ ] Note "This agent reaches only what you attached under Data & resources, within your permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
-- [ ] Scope warning listing policied tables ("only the N rows you can see" / "filtered by an access policy") and SharePoint collections — `AgentBoundaries.scopeWarning`
-- [ ] Limits come from server-rendered `#ag-limits-data` — `LIMITS`
-- [ ] Gate's `agnes:daily-limit-reached` event marks the limit reached and redraws Boundaries in place — `window` listener, `redrawBoundaries`
-- [ ] Redraw just after each UTC midnight and when the tab becomes visible again (only when a daily cap exists), so yesterday's figure never sticks — `scheduleMidnightRedraw`, `visibilitychange`
-- [ ] Redraw replaces only the summary text and the section body, never the header toggle or other sections (focus and caret kept) — `redrawBoundaries`
+- [x] Section "Boundaries", note "limits it runs within", sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent's own settings." — `boundariesSection`, `AgentBoundaries.note/sub`
+- [x] Summary: "Daily limit reached", "$X a day", "$X of $Y today", "N tokens a month", "No daily or monthly cap" or "No monthly cap" — `AgentBoundaries.summary`
+- [x] Rows Model ("Workspace default"), Monthly tokens ("No cap"), Your daily AI spend ("No daily limit" / "$X a day" / "$X of $Y used today" / "Used up — resets at midnight UTC"), Data access "Your access, narrowed to what you attach above", Sensitive actions "Require confirmation" — `AgentBoundaries.body`
+- [x] Daily-limit note "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $X, set by your admin. It resets at midnight UTC." plus "The amount used is as of when you opened this page." — `AgentBoundaries.body`
+- [x] Note "This agent reaches only what you attached under Data & resources, within your permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
+- [x] Scope warning listing policied tables ("only the N rows you can see" / "filtered by an access policy") and SharePoint collections — `AgentBoundaries.scopeWarning`
+- [x] Limits come from server-rendered `#ag-limits-data` (decided: read from `daily_limit` in `GET /api/v1/agent-builder/page-context`) — `LIMITS`
+- [x] Gate's `agnes:daily-limit-reached` event marks the limit reached and redraws Boundaries in place — `window` listener, `redrawBoundaries`
+- [x] Redraw just after each UTC midnight and when the tab becomes visible again (only when a daily cap exists), so yesterday's figure never sticks — `scheduleMidnightRedraw`, `visibilitychange`
+- [x] Redraw replaces only the summary text and the section body, never the header toggle or other sections (focus and caret kept) (decided: React updates only the changed text) — `redrawBoundaries`
 
 ### Autonomy sections (`agents_autonomy.js`)
 
 #### Host wiring and permissions
 
-- [ ] Five sections render in order Triggers · Unattended approvals · Git access · Execution · Runs, inside "More settings", numbered after Schedules/Surfaces (and Standing instructions when on) — `AgentAutonomy.KEYS`, `sectionsHtml`, `cfgBodyHtml` (`agents.html`)
-- [ ] Sections render only for a saved agent with id and slug that is not shared with the viewer (`card.ownership.kind !== 'shared'`); a recipient never sees them — `appliesTo`, `openBuilder` recipient branch calls `AgentAutonomy.close()`
-- [ ] New unsaved agent: no sections; note "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml` (`agents.html`)
-- [ ] Spending section is slotted right after Execution when the spending switch is on (numbering shifts by one) — `sectionsHtml(..., {after:'execution', render})`, `cfgBodyHtml`
-- [ ] All five sections start collapsed on open — `openBuilder` (`collapsed[k] = true` for `AgentAutonomy.KEYS`)
-- [ ] All panels load in parallel on open; a response for a previously opened agent is dropped (generation token) — `open`, `live`, `gen`
-- [ ] Open after first save (draft → saved) re-opens the sections for the new agent — `createOnServer` → `AgentAutonomy.open` (`agents.html`)
-- [ ] "More settings" auto-opens once loads land when the agent is customized (any trigger, approval, credential, execution profile, or runtime = tools) — `customized`, `advancedCustomized`, `syncMoreOpen` (`agents.html`)
-- [ ] Each panel re-renders only its own body and header summary; typing elsewhere is never interrupted; form values survive a full builder re-render — `refresh`, `bodyOf`, `summaryOf`
-- [ ] Keyboard focus is kept on the same control across a panel re-render (restored by `data-aa-*` attribute + `data-aa-ctx`; retried when the control came back disabled) — `focusMemo`, `focusRestore`, `refresh`
-- [ ] Builder closed or another agent opened drops all state (incl. revealed secrets) — `close`
+- [x] Five sections render in order Triggers · Unattended approvals · Git access · Execution · Runs, inside "More settings", numbered after Schedules/Surfaces (and Standing instructions when on) (decided: numbered from `ConfigPane` `more(first)`; Schedules/Surfaces from slices 2 and 5 take the numbers before them when they land) — `AgentAutonomy.KEYS`, `sectionsHtml`, `cfgBodyHtml` (`agents.html`)
+- [x] Sections render only for a saved agent with id and slug that is not shared with the viewer (`card.ownership.kind !== 'shared'`); a recipient never sees them — `appliesTo`, `openBuilder` recipient branch calls `AgentAutonomy.close()`
+- [x] New unsaved agent: no sections; note "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml` (`agents.html`)
+- [x] Spending section is slotted right after Execution when the spending switch is on (numbering shifts by one) — `sectionsHtml(..., {after:'execution', render})`, `cfgBodyHtml`
+- [x] All five sections start collapsed on open — `openBuilder` (`collapsed[k] = true` for `AgentAutonomy.KEYS`)
+- [x] All panels load in parallel on open; a response for a previously opened agent is dropped (generation token) (decided: one react-query per panel keyed by agent id, so an older agent's response never paints) — `open`, `live`, `gen`
+- [x] Open after first save (draft → saved) re-opens the sections for the new agent — `createOnServer` → `AgentAutonomy.open` (`agents.html`)
+- [x] "More settings" auto-opens once loads land when the agent is customized (any trigger, approval, credential, execution profile, or runtime = tools) — `customized`, `advancedCustomized`, `syncMoreOpen` (`agents.html`)
+- [x] Each panel re-renders only its own body and header summary; typing elsewhere is never interrupted; form values survive a full builder re-render — `refresh`, `bodyOf`, `summaryOf`
+- [x] Keyboard focus is kept on the same control across a panel re-render (restored by `data-aa-*` attribute + `data-aa-ctx`; retried when the control came back disabled) (decided: React keeps the same elements across updates, so focus never moves; no memo needed) — `focusMemo`, `focusRestore`, `refresh`
+- [x] Builder closed or another agent opened drops all state (incl. revealed secrets) (decided: sections are keyed by agent id and unmount with it) — `close`
 
 #### Shared load / error states
 
-- [ ] Load failure on DuckDB backend (501 / `requires_postgres_backend`): note "This section needs the Postgres app-state backend. This instance still runs the DuckDB one, so it is unavailable here — an admin can migrate it."; summary "Needs Postgres" — `loadErr`, `loadErrHtml`, `loadErrSummary`
-- [ ] Agents disabled (`agent_profiles_disabled`): "{Section} is turned off on this instance (agents are disabled) — ask an admin to enable them."; summary "Off for this instance" — `loadErrHtml`
-- [ ] No chat access (`chat_access_denied`): "Run history needs web chat access, and none of your groups has it — ask an admin."; summary "No chat access" — `loadErrHtml`
-- [ ] Other load failure: "Could not load {section} right now — try reloading the page." (error note) — `loadErrHtml`
-- [ ] Generic mutation error mapping, 501 → "This needs the Postgres app-state backend, which this instance does not run."; server message used when no mapped code; validation codes append server detail ("…: {message}") — `errMsg`, `MESSAGES`, `WITH_DETAIL`
-- [ ] Interactive-only error: "This can only be changed from an interactive login." — `MESSAGES.not_available_to_agent_session`
-- [ ] Danger confirms use `confirmModal` (danger, "Cancel"); without it the action is refused — `confirmDanger`
+- [x] Load failure on DuckDB backend (501 / `requires_postgres_backend`): note "This section needs the Postgres app-state backend. This instance still runs the DuckDB one, so it is unavailable here — an admin can migrate it."; summary "Needs Postgres" — `loadErr`, `loadErrHtml`, `loadErrSummary`
+- [x] Agents disabled (`agent_profiles_disabled`): "{Section} is turned off on this instance (agents are disabled) — ask an admin to enable them."; summary "Off for this instance" — `loadErrHtml`
+- [x] No chat access (`chat_access_denied`): "Run history needs web chat access, and none of your groups has it — ask an admin."; summary "No chat access" — `loadErrHtml`
+- [x] Other load failure: "Could not load {section} right now — try reloading the page." (error note) — `loadErrHtml`
+- [x] Generic mutation error mapping, 501 → "This needs the Postgres app-state backend, which this instance does not run."; server message used when no mapped code; validation codes append server detail ("…: {message}") — `errMsg`, `MESSAGES`, `WITH_DETAIL`
+- [x] Interactive-only error: "This can only be changed from an interactive login." — `MESSAGES.not_available_to_agent_session`
+- [x] Danger confirms use `confirmModal` (danger, "Cancel"); without it the action is refused (decided: `ConfirmAction`) — `confirmDanger`
 
 #### Chip list editor (repos, event filter, egress hosts)
 
-- [ ] Chips with "×" remove button (aria-label "Remove {value}"), text input with placeholder, "Add" button — `chipEditor`
-- [ ] Add splits input on whitespace/commas, dedupes, clears draft, refocuses input — `addChip`
-- [ ] Enter in a chip input adds the chip (no form submit) — `keydown` listener
-- [ ] Pending chip draft is folded in automatically on save/create — `addChipSilently`
+- [x] Chips with "×" remove button (aria-label "Remove {value}"), text input with placeholder, "Add" button (decided: `ChipField`, design Badge pills with a remove button) — `chipEditor`
+- [x] Add splits input on whitespace/commas, dedupes, clears draft, refocuses input — `addChip`
+- [x] Enter in a chip input adds the chip (no form submit) — `keydown` listener
+- [x] Pending chip draft is folded in automatically on save/create — `addChipSilently`
 
 #### Copy to clipboard
 
-- [ ] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" — `copyText`
+- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (decided: `CopyValue` (design `CopyField`) copies and says Copied; no execCommand fallback) — `copyText`
 
 ### Triggers (`agents_autonomy.js`)
 
 #### Section chrome
 
-- [ ] Title "Triggers", note "when something happens", sub "Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away." — `DEFS.triggers`
-- [ ] Summary "…" / "None yet" / "{on} of {n} on" — `summaryOf('triggers')`
-- [ ] Loading "Loading triggers…" — `triggersBody`
-- [ ] Instance flag off warning: "Inbound triggers are off on this instance: every fire URL answers 404 until an admin sets agents.inbound_triggers.enabled. You can still create and edit triggers ahead of time." — `triggersBody`, `CONFIG.inbound_triggers_enabled`
-- [ ] Empty "No triggers yet — add one below to let another system start this agent." — `triggersBody`
-- [ ] Footer note "Each delivery runs as you, like a scheduled run. The sender never gets the answer back — only a run id; you read the result under Runs." — `triggersBody`
+- [x] Title "Triggers", note "when something happens", sub "Signed webhooks from another system — GitHub, Linear, a script — that start one unattended run each. Changes here apply right away." — `DEFS.triggers`
+- [x] Summary "…" / "None yet" / "{on} of {n} on" — `summaryOf('triggers')`
+- [x] Loading "Loading triggers…" — `triggersBody`
+- [x] Instance flag off warning: "Inbound triggers are off on this instance: every fire URL answers 404 until an admin sets agents.inbound_triggers.enabled. You can still create and edit triggers ahead of time." — `triggersBody`, `CONFIG.inbound_triggers_enabled`
+- [x] Empty "No triggers yet — add one below to let another system start this agent." — `triggersBody`
+- [x] Footer note "Each delivery runs as you, like a scheduled run. The sender never gets the answer back — only a run id; you read the result under Runs." — `triggersBody`
 
 #### Trigger rows
 
-- [ ] Row: name, verifier kind chip, "Events: {codes}" or "every event", "· {n}/hour", "Only when: {conditions}" when payload filter set — `triggerRow`, `conditionText`
-- [ ] "Last fired {ts} UTC · {status chip}" or "Has not fired yet"; disabled rows dimmed — `triggerRow`, `DELIVERY_TONE`
-- [ ] On/Off toggle "✓ On" / "Off" (aria-pressed) → PATCH enabled; error toast "Could not update the trigger: {msg}" — `toggleTrigger`
-- [ ] "Delete" → confirm "Delete trigger “{name}”?" / "Its fire URL answers 404 from now on. Runs it already started are unaffected." / "Delete trigger"; error toast "Could not delete the trigger: {msg}" — `deleteTrigger`
-- [ ] "Copy fire URL" — `data-aa-copy-url`, `copyText`
-- [ ] "Rotate secret" → confirm "Rotate the secret of “{name}”?" / "The current secret stops verifying immediately — deliveries fail until the sender has the new one." / "Rotate secret"; reveals new secret; error toast "Could not rotate the secret: {msg}" — `rotateTrigger`
-- [ ] "Recent deliveries" / "Hide deliveries" (aria-expanded) loads last 20 — `toggleDeliveries`
-- [ ] Deliveries: "Loading deliveries…", "Could not load deliveries.", empty "Nothing has arrived yet (deliveries are kept 30 days).", table Received / Status / Delivery (16 chars) / Run (8 chars or "—") — `deliveriesHtml`
+- [x] Row: name, verifier kind chip, "Events: {codes}" or "every event", "· {n}/hour", "Only when: {conditions}" when payload filter set — `triggerRow`, `conditionText`
+- [x] "Last fired {ts} UTC · {status chip}" or "Has not fired yet"; disabled rows dimmed (decided: times through `formatTimestamp` (D28), not raw UTC) — `triggerRow`, `DELIVERY_TONE`
+- [x] On/Off toggle "✓ On" / "Off" (aria-pressed) → PATCH enabled; error toast "Could not update the trigger: {msg}" (decided: the word beside a design `Switch`, as in the agent panel) — `toggleTrigger`
+- [x] "Delete" → confirm "Delete trigger “{name}”?" / "Its fire URL answers 404 from now on. Runs it already started are unaffected." / "Delete trigger"; error toast "Could not delete the trigger: {msg}" — `deleteTrigger`
+- [x] "Copy fire URL" (decided: the fire URL is a `CopyValue` field on the row) — `data-aa-copy-url`, `copyText`
+- [x] "Rotate secret" → confirm "Rotate the secret of “{name}”?" / "The current secret stops verifying immediately — deliveries fail until the sender has the new one." / "Rotate secret"; reveals new secret; error toast "Could not rotate the secret: {msg}" — `rotateTrigger`
+- [x] "Recent deliveries" / "Hide deliveries" (aria-expanded) loads last 20 — `toggleDeliveries`
+- [x] Deliveries: "Loading deliveries…", "Could not load deliveries.", empty "Nothing has arrived yet (deliveries are kept 30 days).", table Received / Status / Delivery (16 chars) / Run (8 chars or "—") (decided: `ResultTable`, status as its word, times through `formatTimestamp`) — `deliveriesHtml`
 
 #### Secret reveal (shown once)
 
-- [ ] Reveal box (role=status): "Signing secret for {name} — shown once", "Store it in the sender now. Agnes keeps it encrypted and will not show it again; rotate the secret if it is lost." — `revealedHtml`
-- [ ] Read-only secret field + "Copy secret"; read-only fire URL field + "Copy URL" — `revealedHtml`
-- [ ] "I have stored it" dismisses the reveal — `data-aa-reveal-done`
-- [ ] Secret is never logged/stored; dropped on Done or when another agent opens — module contract, `close`
+- [x] Reveal box (role=status): "Signing secret for {name} — shown once", "Store it in the sender now. Agnes keeps it encrypted and will not show it again; rotate the secret if it is lost." — `revealedHtml`
+- [x] Read-only secret field + "Copy secret"; read-only fire URL field + "Copy URL" — `revealedHtml`
+- [x] "I have stored it" dismisses the reveal — `data-aa-reveal-done`
+- [x] Secret is never logged/stored; dropped on Done or when another agent opens — module contract, `close`
 
 #### Add a trigger form
 
-- [ ] Heading "Add a trigger" — `triggerFormHtml`
-- [ ] Name "— unique per agent", placeholder "e.g. pr-review", maxlength 64 — `triggerFormHtml`
-- [ ] Verifier select "— how a delivery proves it came from the sender": "Agnes signature (any script)", "GitHub webhook", "Linear webhook"; switching to agnes clears secret — `triggerFormHtml`, change listener
-- [ ] Signing secret (GitHub/Linear only) "— optional; the one you typed into GitHub|Linear", placeholder "Leave empty and Agnes generates one to paste there" — `triggerFormHtml`
-- [ ] Prompt template "— what the agent is asked on every delivery", placeholder "e.g. Review pull request {{ payload.pull_request.html_url }} and comment with findings.", hint "Jinja2, sandboxed. Variables: {{ payload... }} (the JSON body), {{ event }}, {{ delivery_id }}, {{ trigger }}. Every value is fenced as untrusted content before the agent sees it." — `triggerFormHtml`
-- [ ] Event filter chips "— empty accepts every event", verifier-specific placeholder ("e.g. Comment.create" / "e.g. pull_request.opened" / "e.g. ticket.created"), hint "An entry without a dot matches every action of that type (Comment matches Comment.create)." — `triggerFormHtml`
-- [ ] "Run only when" textarea "— one condition per line, all must hold; empty runs on every matching event", placeholder "e.g. data.labels[].name contains bot", ops hint (eq, ne, in, contains, not_contains, exists, missing; `[]` list path) — `triggerFormHtml`, `whenLines`
-- [ ] Rate limit "— deliveries per hour, 1–10000", default 60 — `triggerFormHtml`, `blankTrigForm`
-- [ ] "Enabled" checkbox, default on — `data-aa-trig-enabled`
-- [ ] Button "Add trigger" / "Creating…" / disabled "Limit reached (20)"; fine print "The signing secret is shown once, right after you add it." — `triggerFormHtml`
-- [ ] Client validation: "Name and prompt template are required."; bad rate → "Rate limit must be a whole number from 1 to 10000 per hour." — `createTrigger`
-- [ ] Create success: row appended, form reset, secret revealed; failure "Could not add the trigger — try again." or mapped code — `createTrigger`
-- [ ] Mapped errors: invalid_name, invalid_verifier ("Pick a verifier: agnes, github or linear."), invalid_prompt_template, invalid_event_filter, invalid_payload_filter, secret_not_allowed, invalid_secret ("A supplied secret must be 16–512 characters."), trigger_limit, trigger_name_taken, trigger_not_found, agent_not_found — `MESSAGES`
+- [x] Heading "Add a trigger" — `triggerFormHtml`
+- [x] Name "— unique per agent", placeholder "e.g. pr-review", maxlength 64 — `triggerFormHtml`
+- [x] Verifier select "— how a delivery proves it came from the sender": "Agnes signature (any script)", "GitHub webhook", "Linear webhook"; switching to agnes clears secret — `triggerFormHtml`, change listener
+- [x] Signing secret (GitHub/Linear only) "— optional; the one you typed into GitHub|Linear", placeholder "Leave empty and Agnes generates one to paste there" — `triggerFormHtml`
+- [x] Prompt template "— what the agent is asked on every delivery", placeholder "e.g. Review pull request {{ payload.pull_request.html_url }} and comment with findings.", hint "Jinja2, sandboxed. Variables: {{ payload... }} (the JSON body), {{ event }}, {{ delivery_id }}, {{ trigger }}. Every value is fenced as untrusted content before the agent sees it." — `triggerFormHtml`
+- [x] Event filter chips "— empty accepts every event", verifier-specific placeholder ("e.g. Comment.create" / "e.g. pull_request.opened" / "e.g. ticket.created"), hint "An entry without a dot matches every action of that type (Comment matches Comment.create)." — `triggerFormHtml`
+- [x] "Run only when" textarea "— one condition per line, all must hold; empty runs on every matching event", placeholder "e.g. data.labels[].name contains bot", ops hint (eq, ne, in, contains, not_contains, exists, missing; `[]` list path) — `triggerFormHtml`, `whenLines`
+- [x] Rate limit "— deliveries per hour, 1–10000", default 60 — `triggerFormHtml`, `blankTrigForm`
+- [x] "Enabled" checkbox, default on — `data-aa-trig-enabled`
+- [x] Button "Add trigger" / "Creating…" / disabled "Limit reached (20)"; fine print "The signing secret is shown once, right after you add it." — `triggerFormHtml`
+- [x] Client validation: "Name and prompt template are required."; bad rate → "Rate limit must be a whole number from 1 to 10000 per hour." — `createTrigger`
+- [x] Create success: row appended, form reset, secret revealed; failure "Could not add the trigger — try again." or mapped code — `createTrigger`
+- [x] Mapped errors: invalid_name, invalid_verifier ("Pick a verifier: agnes, github or linear."), invalid_prompt_template, invalid_event_filter, invalid_payload_filter, secret_not_allowed, invalid_secret ("A supplied secret must be 16–512 characters."), trigger_limit, trigger_name_taken, trigger_not_found, agent_not_found — `MESSAGES`
 
 ### Unattended approvals (`agents_autonomy.js`)
 
 #### Section chrome
 
-- [ ] Title "Unattended approvals", note "what it may do alone", sub "A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking." — `DEFS.approvals`
-- [ ] Summary "…" / "{n} approved" / "Always asks", suffix " · not saved" when dirty — `summaryOf('approvals')`
-- [ ] Loading "Loading tools…"; empty "Nothing this agent can reach asks for approval." — `approvalsBody`
+- [x] Title "Unattended approvals", note "what it may do alone", sub "A run nobody is watching cannot answer an approval card, so it is denied. Pre-approve the tools it may use without asking." — `DEFS.approvals`
+- [x] Summary "…" / "{n} approved" / "Always asks", suffix " · not saved" when dirty — `summaryOf('approvals')`
+- [x] Loading "Loading tools…"; empty "Nothing this agent can reach asks for approval." — `approvalsBody`
 
 #### MCP source groups
 
-- [ ] One group per connected MCP source; source-wide toggle "All tools of this source" / "✓ All tools of this source" — `mcpGroupHtml`, `loadSources`
-- [ ] Per-tool toggle "Asks" / "✓ Without asking" / disabled "✓ Via source" (title "Covered by the source-wide approval"); aria-label "Run {tool} without asking in unattended runs" — `apprItemRow`
-- [ ] "Mutating" warn badge (title "Can change state") — `apprItemRow`
+- [x] One group per connected MCP source; source-wide toggle "All tools of this source" / "✓ All tools of this source" — `mcpGroupHtml`, `loadSources`
+- [x] Per-tool toggle "Asks" / "✓ Without asking" / disabled "✓ Via source" (title "Covered by the source-wide approval"); aria-label "Run {tool} without asking in unattended runs" — `apprItemRow`
+- [x] "Mutating" warn badge (title "Can change state") — `apprItemRow`
 
 #### Approved block and Agnes tools
 
-- [ ] "Approved ({n})" block listing every approved key (tool, whole source "All tools of {source}", Agnes tool) with source meta and "✓ Without asking" toggle (aria-label "Stop running {label} without asking") — `apprApprovedBlock`
-- [ ] "Agnes tools" group with search "Search Agnes tools by name…" and live "{shown} of {total}" count; caret/focus kept while typing — `apprAgnesToolsHtml`, `refreshApprovalsSearch`
-- [ ] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Other, meta "{n} tool(s) · {k} approved" — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
-- [ ] Area pages 10 at a time, "Show more ({n} left)"; focus lands on first revealed row — `showMoreApprArea`
-- [ ] Search opens all matching areas; no match "Nothing matches “{query}”." — `apprAgnesToolsHtml`
+- [x] "Approved ({n})" block listing every approved key (tool, whole source "All tools of {source}", Agnes tool) with source meta and "✓ Without asking" toggle (aria-label "Stop running {label} without asking") — `apprApprovedBlock`
+- [x] "Agnes tools" group with search "Search Agnes tools by name…" and live "{shown} of {total}" count; caret/focus kept while typing — `apprAgnesToolsHtml`, `refreshApprovalsSearch`
+- [x] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Other, meta "{n} tool(s) · {k} approved" (decided: design `Collapsible` per area) — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
+- [x] Area pages 10 at a time, "Show more ({n} left)"; focus lands on first revealed row — `showMoreApprArea`
+- [x] Search opens all matching areas; no match "Nothing matches “{query}”." — `apprAgnesToolsHtml`
 
 #### Dirty, save, stale
 
-- [ ] Toggles change local working set only; foot "Not saved yet. Use Save at the top." + "Revert" — `toggleApproval`, `approvalsBody`, `data-aa-appr-revert`
-- [ ] Saved by the header Save (PUT tool-approvals); failure "Could not save the approvals — try again." in section — `saveApprovals`, `commit`, `pending`
-- [ ] Reload keeps unsaved working set when dirty — `loadApprovals`
-- [ ] Stale approvals note "{n} earlier approval(s) is/are for tools this agent can no longer reach. They stay inert and are kept unless you clear them." + "Clear them" — `approvalsBody`, `data-aa-appr-clear-stale`
-- [ ] Footer note "Approving never widens what the agent can reach — only whether an unattended run may use it without a card. A mutating MCP tool also needs an admin’s allow_mutating grant for this agent; without it the call is still refused." — `approvalsBody`
+- [x] Toggles change local working set only; foot "Not saved yet. Use Save at the top." + "Revert" — `toggleApproval`, `approvalsBody`, `data-aa-appr-revert`
+- [x] Saved by the header Save (PUT tool-approvals); failure "Could not save the approvals — try again." in section — `saveApprovals`, `commit`, `pending`
+- [x] Reload keeps unsaved working set when dirty — `loadApprovals`
+- [x] Stale approvals note "{n} earlier approval(s) is/are for tools this agent can no longer reach. They stay inert and are kept unless you clear them." + "Clear them" — `approvalsBody`, `data-aa-appr-clear-stale`
+- [x] Footer note "Approving never widens what the agent can reach — only whether an unattended run may use it without a card. A mutating MCP tool also needs an admin’s allow_mutating grant for this agent; without it the call is still refused." — `approvalsBody`
 
 #### Deep link `&tool=`
 
-- [ ] `?open=<id>&tool=<name>` focuses that tool (matches label/key, tolerates `mcp__server__` prefix), narrows Agnes search to it, highlights and scrolls row into view — `applyFocusTool`, `revealFocusedTool`, `open(o.focusTool)`, `wantTool` (`agents.html`)
-- [ ] Focus note before save: "A scheduled run was refused {tool} because nobody was there to approve it. Switch it to Without asking below, then press Save at the top." — `approvalsBody`
-- [ ] Focus note after save: "{tool} can now run without asking in unattended runs. The flagged run stays on the Schedules tab until you dismiss it or a later run succeeds." (link `/agents/schedules?show=attention`) — `approvalsBody`
-- [ ] Unknown tool: "This agent can’t use {tool}: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it." — `approvalsBody`
+- [x] `?open=<id>&tool=<name>` focuses that tool (matches label/key, tolerates `mcp__server__` prefix), narrows Agnes search to it, highlights and scrolls row into view (decided: the row is bold with a "The tool the run needed" badge) — `applyFocusTool`, `revealFocusedTool`, `open(o.focusTool)`, `wantTool` (`agents.html`)
+- [x] Focus note before save: "A scheduled run was refused {tool} because nobody was there to approve it. Switch it to Without asking below, then press Save at the top." — `approvalsBody`
+- [x] Focus note after save: "{tool} can now run without asking in unattended runs. The flagged run stays on the Schedules tab until you dismiss it or a later run succeeds." (link `/agents/schedules?show=attention`) — `approvalsBody`
+- [x] Unknown tool: "This agent can’t use {tool}: none of its connections offers it, or an admin hasn’t allowed it yet, so it isn’t in this list. Ask an admin to add or allow it." — `approvalsBody`
 
 ### Git access / credentials (`agents_autonomy.js`)
 
-- [ ] Title "Git access", note "which repositories it may clone and push", sub "A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all. A token is stored the moment you add it." — `DEFS.credentials`
-- [ ] Summary "…" / "{n} held" / "None" — `summaryOf('credentials')`
-- [ ] Loading "Loading credentials…"; empty "No token — this agent cannot reach any repository." — `credentialsBody`
-- [ ] Row: label/ref, kind chip "Git host"/"MCP source", "Repositories: {codes}", "Updated {ts} UTC[ by you]" — `credRow`
-- [ ] "Replace" / "Cancel" toggles inline form: "New value — replaces the stored one" (password), "Allowed repositories — owner/repo or owner/*" chips, hint "Changing the repositories needs the token again — the stored one is never read back.", button "Replace token" / "Replacing…" — `toggleReplace`, `replaceFormHtml`, `saveReplace`
-- [ ] Replace validation "Paste the credential value." / "Keep at least one repository."; success toast "Credential replaced"; failure "Could not replace the credential — try again." (value cleared) — `saveReplace`
-- [ ] "Remove" → confirm "Remove the token for “{label}”?" / "The stored token is deleted. From the next run the agent cannot clone or push these repositories." / "Remove token"; error toast "Could not remove the credential: {msg}" — `removeCredential`
-- [ ] Add form "Add a git token": Host select (github.com only); hint "This agent already holds a github.com token — use Replace above to change it."; "Allowed repositories — owner/repo or owner/*; at least one" chips (placeholder "e.g. acme/api"); "Token — write-only" placeholder "A fine-grained token for these repositories"; button "Store token" / "Saving…" — `credFormHtml`
-- [ ] Add validation "Paste the credential value." / "Add at least one repository the token may be used for."; success toast "Credential stored" and reload; failure "Could not store the credential — try again." (value cleared) — `saveNewCredential`
-- [ ] Footer note "Values are write-only: stored encrypted, never shown again, not even to you. Remove it and the agent loses access to those repositories." — `credentialsBody`
-- [ ] Mapped errors: mcp_source_not_found, oauth_source_not_supported, source_auth_method_not_supported, source_not_in_agent_scope, unknown_git_host, value_required, value_too_long ("…16 KiB at most."), vault_key_not_configured, vault_key_invalid, credential_not_found — `MESSAGES`
+- [x] Title "Git access", note "which repositories it may clone and push", sub "A GitHub token the agent clones and pushes with, limited to the repositories you list. Without one it has no git access at all. A token is stored the moment you add it." — `DEFS.credentials`
+- [x] Summary "…" / "{n} held" / "None" — `summaryOf('credentials')`
+- [x] Loading "Loading credentials…"; empty "No token — this agent cannot reach any repository." — `credentialsBody`
+- [x] Row: label/ref, kind chip "Git host"/"MCP source", "Repositories: {codes}", "Updated {ts} UTC[ by you]" — `credRow`
+- [x] "Replace" / "Cancel" toggles inline form: "New value — replaces the stored one" (password), "Allowed repositories — owner/repo or owner/*" chips, hint "Changing the repositories needs the token again — the stored one is never read back.", button "Replace token" / "Replacing…" — `toggleReplace`, `replaceFormHtml`, `saveReplace`
+- [x] Replace validation "Paste the credential value." / "Keep at least one repository."; success toast "Credential replaced"; failure "Could not replace the credential — try again." (value cleared) — `saveReplace`
+- [x] "Remove" → confirm "Remove the token for “{label}”?" / "The stored token is deleted. From the next run the agent cannot clone or push these repositories." / "Remove token"; error toast "Could not remove the credential: {msg}" — `removeCredential`
+- [x] Add form "Add a git token": Host select (github.com only); hint "This agent already holds a github.com token — use Replace above to change it."; "Allowed repositories — owner/repo or owner/*; at least one" chips (placeholder "e.g. acme/api"); "Token — write-only" placeholder "A fine-grained token for these repositories"; button "Store token" / "Saving…" — `credFormHtml`
+- [x] Add validation "Paste the credential value." / "Add at least one repository the token may be used for."; success toast "Credential stored" and reload; failure "Could not store the credential — try again." (value cleared) — `saveNewCredential`
+- [x] Footer note "Values are write-only: stored encrypted, never shown again, not even to you. Remove it and the agent loses access to those repositories." — `credentialsBody`
+- [x] Mapped errors: mcp_source_not_found, oauth_source_not_supported, source_auth_method_not_supported, source_not_in_agent_scope, unknown_git_host, value_required, value_too_long ("…16 KiB at most."), vault_key_not_configured, vault_key_invalid, credential_not_found — `MESSAGES`
 
 ### Execution (`agents_autonomy.js`)
 
-- [ ] Title "Execution"; note "where its runs execute and how they are bounded" (tools runtime on) or "how its runs are bounded"; sub "Runtime, sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets." (or "Sandbox image, …") — `DEFS.execution`, `CONFIG.tools_runtime`
-- [ ] Summary "…" / "Tools only" / "Customized" / "Defaults", suffix " · not saved" — `summaryOf('execution')`
-- [ ] Loading "Loading execution settings…" — `executionBody`
-- [ ] Runtime select "— unattended runs": "Sandbox (shell and files)" / "Tools only (no sandbox)" with hint per choice — `runtimeField`
-- [ ] Tools runtime off but agent set to tools: read-only "Sandbox" + "It is set to tools only, which is off on this instance, so its unattended runs use a sandbox." — `runtimeField`
-- [ ] Sandbox template select ("Default image" + admin-allowed), or read-only "Default image" + "Your admin has not allowed any other template." — `executionBody`
-- [ ] Extra egress hosts "— kai engine only" chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
-- [ ] Numeric fields "Max turns per message", "Tool timeout" (seconds, hint varies with tools runtime), "Run budget" (USD, hint "Per session: a scheduled or triggered run is one session; a chat shares it across its messages."), each "— at most {ceiling}", placeholder "Instance default" — `executionBody`
-- [ ] Admin-tightened warning "Your admin has tightened the bounds since this was saved. Runs get: {diffs}." — `effectiveHtml`
-- [ ] Foot: "Not saved yet. Use Save at the top.", "Reset to defaults", "Revert" (disabled while busy); live-updated while typing — `execFootHtml`, `syncExecFoot`
-- [ ] Saved by the header Save: validation "{Field} must be a positive whole number|number, or empty for the default."; PUT execution-profile then PUT agent runtime; errors "Could not save the execution settings — try again." / "The limits were saved, but the runtime could not be changed — try again."; tools_runtime_unavailable mapped — `saveExecution`, `saveRuntime`, `commit`
+- [x] Title "Execution"; note "where its runs execute and how they are bounded" (tools runtime on) or "how its runs are bounded"; sub "Runtime, sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets." (or "Sandbox image, …") — `DEFS.execution`, `CONFIG.tools_runtime`
+- [x] Summary "…" / "Tools only" / "Customized" / "Defaults", suffix " · not saved" — `summaryOf('execution')`
+- [x] Loading "Loading execution settings…" — `executionBody`
+- [x] Runtime select "— unattended runs": "Sandbox (shell and files)" / "Tools only (no sandbox)" with hint per choice — `runtimeField`
+- [x] Tools runtime off but agent set to tools: read-only "Sandbox" + "It is set to tools only, which is off on this instance, so its unattended runs use a sandbox." — `runtimeField`
+- [x] Sandbox template select ("Default image" + admin-allowed), or read-only "Default image" + "Your admin has not allowed any other template." — `executionBody`
+- [x] Extra egress hosts "— kai engine only" chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
+- [x] Numeric fields "Max turns per message", "Tool timeout" (seconds, hint varies with tools runtime), "Run budget" (USD, hint "Per session: a scheduled or triggered run is one session; a chat shares it across its messages."), each "— at most {ceiling}", placeholder "Instance default" — `executionBody`
+- [x] Admin-tightened warning "Your admin has tightened the bounds since this was saved. Runs get: {diffs}." — `effectiveHtml`
+- [x] Foot: "Not saved yet. Use Save at the top.", "Reset to defaults", "Revert" (disabled while busy); live-updated while typing — `execFootHtml`, `syncExecFoot`
+- [x] Saved by the header Save: validation "{Field} must be a positive whole number|number, or empty for the default."; PUT execution-profile then PUT agent runtime; errors "Could not save the execution settings — try again." / "The limits were saved, but the runtime could not be changed — try again."; tools_runtime_unavailable mapped — `saveExecution`, `saveRuntime`, `commit`
 
 ### Runs (`agents_autonomy.js`)
 
-- [ ] Title "Runs", note "what it did", sub "Every run of this agent, whatever started it — newest first." — `DEFS.runs`
-- [ ] Summary "…" / "None yet" / "{n} need(s) you" / "{n}[+] recent" — `summaryOf('runs')`
-- [ ] Loading "Loading runs…"; empty "No runs yet. Schedules, triggers, the agent API and chat all land here." — `runsBody`
-- [ ] "Refresh" reloads first page (resets details/cancel state) — `data-aa-runs-refresh`
-- [ ] "Show older runs" / "Loading…" cursor paging (20 per page); failure "Could not load older runs. Try again." keeps rows — `loadRuns`
-- [ ] Row: status mark, "Needs you" chip (asks_owner), "Stopped"/"Stop requested" chips, summary, error "{code}: {message}", attention reason, meta trigger kind · started · duration · cost — `runRow`, `fmtTs`, `fmtDuration`, `fmtCost`
-- [ ] "Cleared by a later run" muted label — `runRow`
-- [ ] "Dismiss" (title "Stop this run asking for attention. It keeps its status.") → acknowledge, refresh rail badge count; failure button text "Couldn’t dismiss — try again" — `dismissRun`
-- [ ] "Cancel run" / "Stopping…" → confirm "Request a stop of this run?" / cancel note / "Request stop"; result headlines ("Stopped — it had not started, so nothing ran.", "Already stopped.", "Already finished — it ended on its own before the stop.", "Finished without confirmed completion — stop requested…", "Stop requested — it was already running…") and "Purchases: paid … · signed, not yet settled … · reserved … · refused …"; error "Could not request the stop — try again." — `cancelRun`, `cancelHeadline`, `cancelResultHtml`
-- [ ] "Transcript" link to `/chat?session={id}` — `runRow`
-- [ ] "Details" / "Hide": "Loading…", "Could not load this run.", Outcome (kind · result, URL, recorded ts) or "None reported", Prompt — `toggleRunDetail`, `runDetailHtml`
+- [x] Title "Runs", note "what it did", sub "Every run of this agent, whatever started it — newest first." — `DEFS.runs`
+- [x] Summary "…" / "None yet" / "{n} need(s) you" / "{n}[+] recent" — `summaryOf('runs')`
+- [x] Loading "Loading runs…"; empty "No runs yet. Schedules, triggers, the agent API and chat all land here." — `runsBody`
+- [x] "Refresh" reloads first page (resets details/cancel state) — `data-aa-runs-refresh`
+- [x] "Show older runs" / "Loading…" cursor paging (20 per page); failure "Could not load older runs. Try again." keeps rows — `loadRuns`
+- [x] Row: status mark, "Needs you" chip (asks_owner), "Stopped"/"Stop requested" chips, summary, error "{code}: {message}", attention reason, meta trigger kind · started · duration · cost (decided: `StatusMark` words from `statusWords.ts`; rows are `BuilderItem`) — `runRow`, `fmtTs`, `fmtDuration`, `fmtCost`
+- [x] "Cleared by a later run" muted label — `runRow`
+- [x] "Dismiss" (title "Stop this run asking for attention. It keeps its status.") → acknowledge, refresh rail badge count; failure button text "Couldn’t dismiss — try again" (decided: refreshes the agents index the header reads; the React rail reads its own count) — `dismissRun`
+- [x] "Cancel run" / "Stopping…" → confirm "Request a stop of this run?" / cancel note / "Request stop"; result headlines ("Stopped — it had not started, so nothing ran.", "Already stopped.", "Already finished — it ended on its own before the stop.", "Finished without confirmed completion — stop requested…", "Stop requested — it was already running…") and "Purchases: paid … · signed, not yet settled … · reserved … · refused …"; error "Could not request the stop — try again." — `cancelRun`, `cancelHeadline`, `cancelResultHtml`
+- [x] "Transcript" link to `/chat?session={id}` — `runRow`
+- [x] "Details" / "Hide": "Loading…", "Could not load this run.", Outcome (kind · result, URL, recorded ts) or "None reported", Prompt — `toggleRunDetail`, `runDetailHtml`
 
 ### Save integration (`agents.html` ↔ autonomy)
 
-- [ ] Unsaved approvals/execution count as dirty work (header Save enabled, leave guard) — `sectionWork`, `hasUnsaved`, `AgentAutonomy.pending`
-- [ ] Header Save commits approvals then execution after the agent save; a failed section is expanded, More opened, scrolled to, and toast "Saved everything except {sections}. The section shows why." / "{section} wasn’t saved. The section shows why." — `saveAll` path, `AgentAutonomy.commit` (`agents.html`)
+- [x] Unsaved approvals/execution count as dirty work (header Save enabled, leave guard) — `sectionWork`, `hasUnsaved`, `AgentAutonomy.pending`
+- [x] Header Save commits approvals then execution after the agent save; a failed section is expanded, More opened, scrolled to, and toast "Saved everything except {sections}. The section shows why." / "{section} wasn’t saved. The section shows why." — `saveAll` path, `AgentAutonomy.commit` (`agents.html`)
 
 ### Section placement and ordering
 
 #### Where these sections sit in the builder
 
-- [ ] Spending, Instructions from artifact, Voice calls, Action policy and Boundaries all render inside the collapsed "More settings" `<details>`, never in the core sections — `cfgBodyHtml` (`agents.html`), `[data-ag-more]`
-- [ ] Owner's Spending section is inserted by AgentAutonomy right after its `execution` section (numbered in that run) — `cfgBodyHtml` → `AgentAutonomy.sectionsHtml(..., {after: 'execution', render})`
-- [ ] Recipient (shared agent) Spending section is rendered on its own after the autonomy block when autonomy renders nothing and the agent's ownership is `shared` — `cfgBodyHtml` `sharedSpendingHtml`
-- [ ] Section numbers continue in order: autonomy (+spending) → Voice (instructions, voice) → Action policy → Channels → Instruction history → Boundaries last — `cfgBodyHtml` `voiceNo` arithmetic
-- [ ] New (unsaved) agent: no Spending, Instructions-from-artifact, Voice calls or Action policy section; Boundaries still shows — `sectionHtml`/`sectionsHtml` `isNew` guards, `boundariesSection`
-- [ ] New agent note "Triggers, approvals, credentials and run limits are here once you save the draft." in More settings — `cfgBodyHtml`
-- [ ] All four sections start collapsed on open (`spending`, `instructions`, `voice`, `actionpolicy`, `boundaries` = true) — `agents.html` `collapsed` init (~1718)
-- [ ] Each section is a `BuilderShell.section` with number, title, note, sub, collapsed summary and body; summary text updates in place without re-rendering the header — `refresh()` in each module (`.ag-sec-sum`)
-- [ ] Modules are opened when an agent opens in the builder and closed (pending fetches dropped via `gen`) on leave/switch — `AgentSpending.open/close`, `AgentVoice.open/close`, `AgentActionPolicy.open/close` (`agents.html` ~821, ~1696, ~1765, ~1814)
-- [ ] Stale async results for a previously opened agent never paint (generation counter) — `gen` in all three modules
+- [x] Spending, Instructions from artifact, Voice calls, Action policy and Boundaries all render inside the collapsed "More settings" `<details>`, never in the core sections — `cfgBodyHtml` (`agents.html`), `[data-ag-more]`
+- [x] Owner's Spending section is inserted by AgentAutonomy right after its `execution` section (numbered in that run) — `cfgBodyHtml` → `AgentAutonomy.sectionsHtml(..., {after: 'execution', render})`
+- [x] Recipient (shared agent) Spending section is rendered on its own after the autonomy block when autonomy renders nothing and the agent's ownership is `shared` — `cfgBodyHtml` `sharedSpendingHtml`
+- [x] Section numbers continue in order: autonomy (+spending) → Voice (instructions, voice) → Action policy → Channels → Instruction history → Boundaries last — `cfgBodyHtml` `voiceNo` arithmetic
+- [x] New (unsaved) agent: no Spending, Instructions-from-artifact, Voice calls or Action policy section; Boundaries still shows — `sectionHtml`/`sectionsHtml` `isNew` guards, `boundariesSection`
+- [x] New agent note "Triggers, approvals, credentials and run limits are here once you save the draft." in More settings — `cfgBodyHtml`
+- [x] All four sections start collapsed on open (`spending`, `instructions`, `voice`, `actionpolicy`, `boundaries` = true) — `agents.html` `collapsed` init (~1718)
+- [x] Each section is a `BuilderShell.section` with number, title, note, sub, collapsed summary and body; summary text updates in place without re-rendering the header — `refresh()` in each module (`.ag-sec-sum`)
+- [x] Modules are opened when an agent opens in the builder and closed (pending fetches dropped via `gen`) on leave/switch — `AgentSpending.open/close`, `AgentVoice.open/close`, `AgentActionPolicy.open/close` (`agents.html` ~821, ~1696, ~1765, ~1814)
+- [x] Stale async results for a previously opened agent never paint (generation counter) (decided: queries keyed by agent id) — `gen` in all three modules
 
 ### Boundaries
 
 #### Header
 
-- [ ] Title "Boundaries", note "limits it runs within" — `boundariesSection`, `AgentBoundaries.note`
-- [ ] Sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent’s own settings." — `AgentBoundaries.sub`
-- [ ] Collapsed summary with daily cap: "Daily limit reached" / "$X.XX a day" (spend unknown) / "$S.SS of $C.CC today" — `AgentBoundaries.summary`
-- [ ] Collapsed summary without daily cap: "N tokens a month" (en-US grouping) when monthly cap set, else "No daily or monthly cap" (limits known) or "No monthly cap" (no chat config) — `AgentBoundaries.summary`
+- [x] Title "Boundaries", note "limits it runs within" — `boundariesSection`, `AgentBoundaries.note`
+- [x] Sub "Your admin sets one daily AI spend limit per person; the model and the monthly token cap are this agent’s own settings." — `AgentBoundaries.sub`
+- [x] Collapsed summary with daily cap: "Daily limit reached" / "$X.XX a day" (spend unknown) / "$S.SS of $C.CC today" — `AgentBoundaries.summary`
+- [x] Collapsed summary without daily cap: "N tokens a month" (en-US grouping) when monthly cap set, else "No daily or monthly cap" (limits known) or "No monthly cap" (no chat config) — `AgentBoundaries.summary`
 
 #### Readout rows
 
-- [ ] Row "Model": agent's model or "Workspace default" — `AgentBoundaries.body`
-- [ ] Row "Monthly tokens": formatted `token_budget_monthly` or "No cap" — `AgentBoundaries.body`
-- [ ] Row "Your daily AI spend" (omitted when `ag-limits-data` is null): "No daily limit" / "Used up — resets at midnight UTC" / "$C.CC a day" / "$S.SS of $C.CC used today" — `dailyValue`
-- [ ] Row "Data access": "Your access, narrowed to what you attach above" — `AgentBoundaries.body`
-- [ ] Row "Sensitive actions": "Require confirmation" — `AgentBoundaries.body`
-- [ ] Note (when cap > 0): "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $C.CC, set by your admin. It resets at midnight UTC." plus " The amount used is as of when you opened this page." when a figure is shown and not reached — `AgentBoundaries.body`
-- [ ] Note: "This agent reaches only what you attached under Data & resources, within **your** permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
-- [ ] Warning note when `policied_tables` or `sharepoint_collections_in_scope` non-empty: "A schedule, “run now” or an inbound trigger runs this agent with **your** access. For this data that means:" + list — `scopeWarning`
-- [ ] Policied table item "<name> (table) — only the N row(s) you can see" or "— filtered by an access policy" — `scopeWarning`
-- [ ] SharePoint item "<name> (SharePoint collection) — all documents in the collection" / "— only the documents you can open in SharePoint" — `scopeWarning`
+- [x] Row "Model": agent's model or "Workspace default" — `AgentBoundaries.body`
+- [x] Row "Monthly tokens": formatted `token_budget_monthly` or "No cap" — `AgentBoundaries.body`
+- [x] Row "Your daily AI spend" (omitted when `ag-limits-data` is null): "No daily limit" / "Used up — resets at midnight UTC" / "$C.CC a day" / "$S.SS of $C.CC used today" — `dailyValue`
+- [x] Row "Data access": "Your access, narrowed to what you attach above" — `AgentBoundaries.body`
+- [x] Row "Sensitive actions": "Require confirmation" — `AgentBoundaries.body`
+- [x] Note (when cap > 0): "Everyone who chats here — with this agent, its preview, or anything else — has their own daily AI spend limit of $C.CC, set by your admin. It resets at midnight UTC." plus " The amount used is as of when you opened this page." when a figure is shown and not reached — `AgentBoundaries.body`
+- [x] Note: "This agent reaches only what you attached under Data & resources, within **your** permissions, and it loses that the moment you do. When a teammate runs it, a Slack mention included, it also stays within their own access." — `AgentBoundaries.body`
+- [x] Warning note when `policied_tables` or `sharepoint_collections_in_scope` non-empty: "A schedule, “run now” or an inbound trigger runs this agent with **your** access. For this data that means:" + list — `scopeWarning`
+- [x] Policied table item "<name> (table) — only the N row(s) you can see" or "— filtered by an access policy" — `scopeWarning`
+- [x] SharePoint item "<name> (SharePoint collection) — all documents in the collection" / "— only the documents you can open in SharePoint" — `scopeWarning`
 
 #### Daily-limit freshness
 
-- [ ] A figure whose `as_of` is from an earlier UTC day is dropped (treated as unknown, not reached) — `today()`
-- [ ] `spent_today_usd: null` means "could not read it", never "nothing spent"; `daily_cap_usd: 0` means no daily limit — `today`, `dailyCap`
-- [ ] `agnes:daily-limit-reached` window event (from the preview's `daily_budget` frame) flips `limit_reached` and redraws Boundaries in place — `agents.html` listener (~2779), `redrawBoundaries`
-- [ ] Redraw just after each UTC midnight and when the tab becomes visible again (only if a cap > 0) — `scheduleMidnightRedraw`, `visibilitychange` listener
-- [ ] In-place redraw replaces only `.ag-sec-sum` text and `.ag-sec-body` HTML, keeping focus on the header toggle and any field being edited — `redrawBoundaries`
+- [x] A figure whose `as_of` is from an earlier UTC day is dropped (treated as unknown, not reached) — `today()`
+- [x] `spent_today_usd: null` means "could not read it", never "nothing spent"; `daily_cap_usd: 0` means no daily limit — `today`, `dailyCap`
+- [x] `agnes:daily-limit-reached` window event (from the preview's `daily_budget` frame) flips `limit_reached` and redraws Boundaries in place — `agents.html` listener (~2779), `redrawBoundaries`
+- [x] Redraw just after each UTC midnight and when the tab becomes visible again (only if a cap > 0) — `scheduleMidnightRedraw`, `visibilitychange` listener
+- [x] In-place redraw replaces only `.ag-sec-sum` text and `.ag-sec-body` HTML, keeping focus on the header toggle and any field being edited (decided: React updates only the changed text) — `redrawBoundaries`
 
 ### Spending
 
 #### Visibility and header
 
-- [ ] Section shown only when `ag-wallet-data` is present (wallet switch on) — `AgentSpending.enabled`, `readConfig`
-- [ ] Title "Spending", note "what it may buy" — `sectionHtml`
-- [ ] Owner sub "A USD budget for paid services, paid from your own spending allowance." — `sectionHtml`
-- [ ] Recipient sub "What pays for your runs of this agent: your own USD budget, or the owner's if they shared it." — `sectionHtml`
-- [ ] Summary: "Save the agent first" / "…" (loading) / "Paid from <payer>" / "No budget" / "$N" or "$N / month" — `summary`
-- [ ] Body without an open agent: "Save the agent first, then give it a spending budget." — `bodyHtml`
-- [ ] Loading body "Loading budget…" until mandate (and recipient funding) arrive — `bodyHtml`
+- [x] Section shown only when `ag-wallet-data` is present (wallet switch on) — `AgentSpending.enabled`, `readConfig`
+- [x] Title "Spending", note "what it may buy" — `sectionHtml`
+- [x] Owner sub "A USD budget for paid services, paid from your own spending allowance." — `sectionHtml`
+- [x] Recipient sub "What pays for your runs of this agent: your own USD budget, or the owner's if they shared it." — `sectionHtml`
+- [x] Summary: "Save the agent first" / "…" (loading) / "Paid from <payer>" / "No budget" / "$N" or "$N / month" — `summary`
+- [x] Body without an open agent: "Save the agent first, then give it a spending budget." — `bodyHtml`
+- [x] Loading body "Loading budget…" until mandate (and recipient funding) arrive — `bodyHtml`
 
 #### Intro and allowance
 
-- [ ] Owner intro "This is USD spending on paid services, separate from the model token budget. This agent's agent tokens (PATs) can spend this budget. It is a standing budget: one-off, or resetting every month, until it expires or you revoke it." — `introHtml`
-- [ ] Recipient intro "…separate from the model token budget. This is your own budget for your runs of this agent. It is a standing budget: one-off, or resetting every month, until it expires or you revoke it." — `introHtml`
-- [ ] No Postgres: warn "Agent spending needs the Postgres app-state backend, which this instance does not run." — `allowanceHtml` (`available: false`)
-- [ ] No allowance: warn "You have no spending allowance yet. Ask your wallet admin to set one before you give an agent a budget." — `allowanceHtml`
-- [ ] Allowance line "You pay from your own spending allowance: $L of $D left today, $L of $M left this month." (+ " Your allowance is frozen." and warn style when frozen) — `allowanceHtml`
+- [x] Owner intro "This is USD spending on paid services, separate from the model token budget. This agent's agent tokens (PATs) can spend this budget. It is a standing budget: one-off, or resetting every month, until it expires or you revoke it." — `introHtml`
+- [x] Recipient intro "…separate from the model token budget. This is your own budget for your runs of this agent. It is a standing budget: one-off, or resetting every month, until it expires or you revoke it." — `introHtml`
+- [x] No Postgres: warn "Agent spending needs the Postgres app-state backend, which this instance does not run." — `allowanceHtml` (`available: false`)
+- [x] No allowance: warn "You have no spending allowance yet. Ask your wallet admin to set one before you give an agent a budget." — `allowanceHtml`
+- [x] Allowance line "You pay from your own spending allowance: $L of $D left today, $L of $M left this month." (+ " Your allowance is frozen." and warn style when frozen) — `allowanceHtml`
 
 #### Set a budget (no active mandate)
 
-- [ ] Field "Budget — USD" (decimal, placeholder "e.g. 5.00") — `formHtml` `data-sp-field="amount"`
-- [ ] Field "Period" select: "One-off" (`none`, default) / "Monthly, resets each month" — `formHtml`
-- [ ] Field "Expires" date, defaulting to today + 30 days (UTC) — `formHtml`, `blankForm`
-- [ ] Field "Per-purchase cap — optional, USD" (placeholder "No cap") — `formHtml`
-- [ ] Field "What it is for" (max 2000, placeholder "e.g. Buy hourly weather data for Prague from weather.example to feed the flood-risk dashboard") — `formHtml`, `TASK_EXAMPLE`
-- [ ] Hint "Name what is bought and from whom or why. The agent can only spend on what this describes." — `formHtml`
-- [ ] Primary button "Set budget" → "Saving…" while busy (disabled) — `formHtml`, `save`
-- [ ] Client validation: bad/≤0 amount or bad cap → "Enter a valid USD amount; the per-purchase cap cannot exceed the budget."; empty task → "Describe what the budget is for."; no expiry → "Pick an expiry date in the future." — `save`
-- [ ] Amounts accept digits with up to 6 decimals only — `parseUsd`
-- [ ] Expiry sent as `<date>T23:59:59Z`; budget saves immediately (not via header Save) — `save`
-- [ ] Recipient's new budget switches funding to own and clears "use own" mode — `save`
+- [x] Field "Budget — USD" (decimal, placeholder "e.g. 5.00") — `formHtml` `data-sp-field="amount"`
+- [x] Field "Period" select: "One-off" (`none`, default) / "Monthly, resets each month" — `formHtml`
+- [x] Field "Expires" date, defaulting to today + 30 days (UTC) — `formHtml`, `blankForm`
+- [x] Field "Per-purchase cap — optional, USD" (placeholder "No cap") — `formHtml`
+- [x] Field "What it is for" (max 2000, placeholder "e.g. Buy hourly weather data for Prague from weather.example to feed the flood-risk dashboard") — `formHtml`, `TASK_EXAMPLE`
+- [x] Hint "Name what is bought and from whom or why. The agent can only spend on what this describes." — `formHtml`
+- [x] Primary button "Set budget" → "Saving…" while busy (disabled) — `formHtml`, `save`
+- [x] Client validation: bad/≤0 amount or bad cap → "Enter a valid USD amount; the per-purchase cap cannot exceed the budget."; empty task → "Describe what the budget is for."; no expiry → "Pick an expiry date in the future." — `save`
+- [x] Amounts accept digits with up to 6 decimals only — `parseUsd`
+- [x] Expiry sent as `<date>T23:59:59Z`; budget saves immediately (not via header Save) — `save`
+- [x] Recipient's new budget switches funding to own and clears "use own" mode — `save`
 
 #### Active budget
 
-- [ ] Row "$N per month" / "$N one-off", task line, "Expires YYYY-MM-DD" (+ " · at most $C per purchase") — `mandateHtml`
-- [ ] Buttons "Edit" and "Revoke" (disabled while busy) — `mandateHtml`
-- [ ] Hint "Edit the budget, cap, expiry or task, or revoke it to stop all spending." — `mandateHtml`
-- [ ] Payment window hint "Payment window for newly signed payments: up to <N h|N min|N s>. A merchant can collect a signed payment until its window ends. Until it is collected, or confirmed unused after the window, the amount counts as outstanding. Revoking stops new payments and re-sends, not a payment the merchant already holds." — `windowHtml`, `duration`
-- [ ] Misconfigured window hint "Payment window: misconfigured on this instance, so no new payment is signed. Ask an admin." — `windowHtml`
-- [ ] Revoke has no confirm dialog; removes mandate immediately (recipient: re-loads funding) — `revoke`
+- [x] Row "$N per month" / "$N one-off", task line, "Expires YYYY-MM-DD" (+ " · at most $C per purchase") — `mandateHtml`
+- [x] Buttons "Edit" and "Revoke" (disabled while busy) — `mandateHtml`
+- [x] Hint "Edit the budget, cap, expiry or task, or revoke it to stop all spending." — `mandateHtml`
+- [x] Payment window hint "Payment window for newly signed payments: up to <N h|N min|N s>. A merchant can collect a signed payment until its window ends. Until it is collected, or confirmed unused after the window, the amount counts as outstanding. Revoking stops new payments and re-sends, not a payment the merchant already holds." — `windowHtml`, `duration`
+- [x] Misconfigured window hint "Payment window: misconfigured on this instance, so no new payment is signed. Ask an admin." — `windowHtml`
+- [x] Revoke has no confirm dialog; removes mandate immediately (recipient: re-loads funding) — `revoke`
 
 #### Edit budget
 
-- [ ] Edit form fields "Budget — USD", "Expires", "Per-purchase cap — optional, USD", "What it is for" prefilled from the mandate (period not editable) — `editHtml`, `editForm`
-- [ ] Hint "Name what is bought and from whom or why. Purchases already being paid are not affected; a purchase the agent started before you update is refused and the agent retries it. Updating applies right away." — `editHtml`
-- [ ] Buttons "Update budget" → "Updating…" and "Cancel" — `editHtml`
-- [ ] Only changed fields are sent with `expected_revision`; nothing changed → "Nothing differs from the current budget." — `saveEdit`
-- [ ] Revision conflict: exit edit, reload/replace mandate and show "This budget changed while you were editing; review and save again." — `recoverConflict`
+- [x] Edit form fields "Budget — USD", "Expires", "Per-purchase cap — optional, USD", "What it is for" prefilled from the mandate (period not editable) — `editHtml`, `editForm`
+- [x] Hint "Name what is bought and from whom or why. Purchases already being paid are not affected; a purchase the agent started before you update is refused and the agent retries it. Updating applies right away." — `editHtml`
+- [x] Buttons "Update budget" → "Updating…" and "Cancel" — `editHtml`
+- [x] Only changed fields are sent with `expected_revision`; nothing changed → "Nothing differs from the current budget." — `saveEdit`
+- [x] Revision conflict: exit edit, reload/replace mandate and show "This budget changed while you were editing; review and save again." (decided: always reloads the budget, then shows the message) — `recoverConflict`
 
 #### Sharing the budget (owner)
 
-- [ ] Heading "Others who may spend from this budget" with hint "Everything they buy counts against your allowance and this budget. A group includes people who join it later. Their own budget for this agent is used first." — `ownerShareHtml`
-- [ ] Spender rows ("Group <name>" or "<name> (<email>)") with "Remove" — `ownerShareHtml`, `spenderLabel`
-- [ ] Empty list "Only you can spend from this budget." — `ownerShareHtml`
-- [ ] "Add a person — by email" input (placeholder "name@example.com") + "Add person" — `ownerShareHtml`, `addSpender('user')`
-- [ ] "Add a group" select ("Choose a group", Everyone group excluded) + "Add group" — `ownerShareHtml`, `loadGroups`
-- [ ] Adding an already-listed spender just clears the input; empty input does nothing — `addSpender`
-- [ ] Hidden while editing the budget — `ownerShareHtml` (`S.edit`)
+- [x] Heading "Others who may spend from this budget" with hint "Everything they buy counts against your allowance and this budget. A group includes people who join it later. Their own budget for this agent is used first." — `ownerShareHtml`
+- [x] Spender rows ("Group <name>" or "<name> (<email>)") with "Remove" — `ownerShareHtml`, `spenderLabel`
+- [x] Empty list "Only you can spend from this budget." — `ownerShareHtml`
+- [x] "Add a person — by email" input (placeholder "name@example.com") + "Add person" — `ownerShareHtml`, `addSpender('user')`
+- [x] "Add a group" select ("Choose a group", Everyone group excluded) + "Add group" — `ownerShareHtml`, `loadGroups`
+- [x] Adding an already-listed spender just clears the input; empty input does nothing — `addSpender`
+- [x] Hidden while editing the budget — `ownerShareHtml` (`S.edit`)
 
 #### Recipient funding
 
-- [ ] Shared funding: "Paid from <payer>'s budget. Your runs of this agent are paid from <payer>'s budget. You see your own purchases, not its balance." (payer fallback "the agent owner") — `sharedHtml`, `payerName`
-- [ ] Switched-payer warning shows server `notice` when `switched_from` set — `sharedHtml`
-- [ ] "Your purchases from this budget" list: "<merchant> · $amount · <state> · <date>", "Loading your purchases…", "Nothing bought yet.", "Some of your purchases could not be loaded. Reload to try again." (up to 10, paged up to 10 pages) — `purchasesHtml`, `loadPurchases`
-- [ ] Button "Use my own budget instead" → shows own-budget form — `data-sp-use-own`
-- [ ] Back button "Keep using <payer>'s budget" in own mode — `backToSharedHtml`
-- [ ] No funding: "No budget pays for your runs of this agent yet. Set your own below, or ask the agent's owner to share theirs. Without one, a purchase is refused with `no_active_mandate`." — `noBudgetHtml`
+- [x] Shared funding: "Paid from <payer>'s budget. Your runs of this agent are paid from <payer>'s budget. You see your own purchases, not its balance." (payer fallback "the agent owner") — `sharedHtml`, `payerName`
+- [x] Switched-payer warning shows server `notice` when `switched_from` set — `sharedHtml`
+- [x] "Your purchases from this budget" list: "<merchant> · $amount · <state> · <date>", "Loading your purchases…", "Nothing bought yet.", "Some of your purchases could not be loaded. Reload to try again." (up to 10, paged up to 10 pages) — `purchasesHtml`, `loadPurchases`
+- [x] Button "Use my own budget instead" → shows own-budget form — `data-sp-use-own`
+- [x] Back button "Keep using <payer>'s budget" in own mode — `backToSharedHtml`
+- [x] No funding: "No budget pays for your runs of this agent yet. Set your own below, or ask the agent's owner to share theirs. Without one, a purchase is refused with `no_active_mandate`." — `noBudgetHtml`
 
 #### Agent token for desktop use (owner)
 
-- [ ] Heading "Create agent token for desktop use", hint "A desktop coding agent such as Claude Code uses it with `agnes wallet` to spend this agent's budget." — `tokenHtml`
-- [ ] Agent not fully scoped (any of plugins/connections/tables/memory mode ≠ selected): warn "This agent can reach everything you can, so it cannot get an agent token. Only an agent with its own scope can." — `tokenHtml`, `scoped`
-- [ ] Fields "Token name" (default "desktop") and "Expires after" (30 days / 90 days (default) / 1 year) + "Create token" → "Creating…" — `tokenFormHtml`
-- [ ] Validation "Give the token a name." / "Choose an expiry between 1 day and 10 years." — `createToken`
-- [ ] Issued: warn "Copy the token now. It is shown once and cannot be retrieved again.", token in `<pre>`, "Copy token" → "Copied", "Done" (resets form) — `issuedHtml`
-- [ ] Issued: "On the desktop, in a terminal, run:" with `export AGNES_CONFIG_DIR=~/.config/agnes-<slug>` / `agnes auth import-token --server <origin> --skip-verify` / `agnes wallet status` — `issuedHtml`
-- [ ] Issued footer "It expires on YYYY-MM-DD. The token acts as this agent, never as you, and spends the budget above." — `issuedHtml`
-- [ ] Copy failure "Copy failed. Select the token and copy it by hand." — `copyToken`
+- [x] Heading "Create agent token for desktop use", hint "A desktop coding agent such as Claude Code uses it with `agnes wallet` to spend this agent's budget." — `tokenHtml`
+- [x] Agent not fully scoped (any of plugins/connections/tables/memory mode ≠ selected): warn "This agent can reach everything you can, so it cannot get an agent token. Only an agent with its own scope can." — `tokenHtml`, `scoped`
+- [x] Fields "Token name" (default "desktop") and "Expires after" (30 days / 90 days (default) / 1 year) + "Create token" → "Creating…" — `tokenFormHtml`
+- [x] Validation "Give the token a name." / "Choose an expiry between 1 day and 10 years." — `createToken`
+- [x] Issued: warn "Copy the token now. It is shown once and cannot be retrieved again.", token in `<pre>`, "Copy token" → "Copied", "Done" (resets form) (decided: the token is a `CopyValue` field; the commands are a `CodeBlock`) — `issuedHtml`
+- [x] Issued: "On the desktop, in a terminal, run:" with `export AGNES_CONFIG_DIR=~/.config/agnes-<slug>` / `agnes auth import-token --server <origin> --skip-verify` / `agnes wallet status` — `issuedHtml`
+- [x] Issued footer "It expires on YYYY-MM-DD. The token acts as this agent, never as you, and spends the budget above." — `issuedHtml`
+- [x] Copy failure "Copy failed. Select the token and copy it by hand." (decided: `CopyValue` handles copying and its failure) — `copyToken`
 
 #### Errors
 
-- [ ] Inline error line under the section (`data-sp-err`) and under token block — `bodyHtml`, `tokenHtml`
-- [ ] 501 / `requires_postgres_backend` → "Agent spending needs the Postgres app-state backend, which this instance does not run." — `errMsg`
-- [ ] Server codes mapped to copy: standing_mandate_exists "This agent already has a standing budget. Revoke it first to set a new one.", allowance_missing, allowance_frozen "Your spending allowance is frozen.", wallet_frozen "The company wallet is frozen.", wallet_not_provisioned "The company wallet is not set up yet.", wallet_disabled "Agent spending is switched off on this instance.", invalid_period "Choose one-off or monthly.", task_is_placeholder "That is interface text, not a task. …", task_too_long "The task is too long. Keep it under 2000 characters.", purchase_in_flight "A purchase is in progress; try again in a moment." — `MESSAGES`
-- [ ] Spender codes: spenders_owner_only, too_many_spenders "A budget can be shared with at most 50 people and groups.", spender_cannot_run_agent, spender_not_found "No account matches that email.", spender_group_not_found "That group no longer exists." — `MESSAGES`
-- [ ] Other codes: amount_below_usage, agent_not_runnable, chat_access_denied, mandate_not_found "That budget no longer exists.", mandate_not_active, not_mandate_owner, agent_not_owned, agent_not_found "This agent no longer exists." — `MESSAGES`
-- [ ] Fallback: server message, else "Something went wrong. Try again." — `errMsg`
+- [x] Inline error line under the section (`data-sp-err`) and under token block — `bodyHtml`, `tokenHtml`
+- [x] 501 / `requires_postgres_backend` → "Agent spending needs the Postgres app-state backend, which this instance does not run." — `errMsg`
+- [x] Server codes mapped to copy: standing_mandate_exists "This agent already has a standing budget. Revoke it first to set a new one.", allowance_missing, allowance_frozen "Your spending allowance is frozen.", wallet_frozen "The company wallet is frozen.", wallet_not_provisioned "The company wallet is not set up yet.", wallet_disabled "Agent spending is switched off on this instance.", invalid_period "Choose one-off or monthly.", task_is_placeholder "That is interface text, not a task. …", task_too_long "The task is too long. Keep it under 2000 characters.", purchase_in_flight "A purchase is in progress; try again in a moment." — `MESSAGES`
+- [x] Spender codes: spenders_owner_only, too_many_spenders "A budget can be shared with at most 50 people and groups.", spender_cannot_run_agent, spender_not_found "No account matches that email.", spender_group_not_found "That group no longer exists." — `MESSAGES`
+- [x] Other codes: amount_below_usage, agent_not_runnable, chat_access_denied, mandate_not_found "That budget no longer exists.", mandate_not_active, not_mandate_owner, agent_not_owned, agent_not_found "This agent no longer exists." — `MESSAGES`
+- [x] Fallback: server message, else "Something went wrong. Try again." — `errMsg`
 
 ### Instructions from artifact
 
 #### Visibility and header
 
-- [ ] Owner only, existing agent, voice `available` config true; hidden when the GET returns 404/501 — `AgentVoice.sectionsHtml`, `visible`, `loadInstructions`
-- [ ] Title "Instructions from artifact", note "where its instructions come from", sub "Let an artifact's current version be this agent's instructions, in chat and in calls." — `DEFS.instructions`
-- [ ] Summary "…" / "Stored prompt" / "From an artifact" / "Unavailable" (bound with warning) — `instructionsSummary`
+- [x] Owner only, existing agent, voice `available` config true; hidden when the GET returns 404/501 — `AgentVoice.sectionsHtml`, `visible`, `loadInstructions`
+- [x] Title "Instructions from artifact", note "where its instructions come from", sub "Let an artifact's current version be this agent's instructions, in chat and in calls." — `DEFS.instructions`
+- [x] Summary "…" / "Stored prompt" / "From an artifact" / "Unavailable" (bound with warning) — `instructionsSummary`
 
 #### Body
 
-- [ ] Note "Anyone who can edit the artifact changes how this agent behaves. Its current version is read at the start of every chat and call; the prompt in Identity is not used while an artifact is set." — `instructionsBody`
-- [ ] "Loading…" while fetching — `instructionsBody`
-- [ ] Git-bound prompt: note "This agent's prompt is bound to a template-repo file; an admin must unbind it first." — `instructionsBody`
-- [ ] Bound: artifact title (or "An artifact you cannot open"), "Who can change how this agent behaves: <names> (group)", buttons "Change" and "Stop using it", server warning note — `boundHtml`, `editorsHtml`
-- [ ] Unbound/Change: "Find an artifact" search (placeholder "Search by title"), debounced 250 ms, opens with an initial search — `pickerHtml`, `onField`, `openPicker`, `SEARCH_DELAY_MS`
-- [ ] Results: "Searching…", "No artifact matches.", rows with title ("Untitled") + owner and "Use" button; trashed excluded — `resultsHtml`, `search`
-- [ ] "Cancel" in picker only when an artifact is already bound — `pickerHtml`
-- [ ] "Use" binds immediately (PUT), "Stop using it" unbinds immediately (DELETE) — not part of header Save — `bind`, `unbind`
-- [ ] Search 403/404 → "Artifacts are switched off on this instance." — `search`
-- [ ] Error copy: artifact_not_found, instructions_too_long "The artifact is too long to be an agent's instructions. Shorten it first.", instruction_artifact_owner_cannot_read "The agent's owner cannot read the artifact. Share it with them first.", instruction_artifact_unreadable, requires_postgres_backend "This needs the Postgres app-state backend, which this instance does not run.", fallback "Something went wrong. Try again." — `MESSAGES`, `errMsg`
+- [x] Note "Anyone who can edit the artifact changes how this agent behaves. Its current version is read at the start of every chat and call; the prompt in Identity is not used while an artifact is set." — `instructionsBody`
+- [x] "Loading…" while fetching — `instructionsBody`
+- [x] Git-bound prompt: note "This agent's prompt is bound to a template-repo file; an admin must unbind it first." — `instructionsBody`
+- [x] Bound: artifact title (or "An artifact you cannot open"), "Who can change how this agent behaves: <names> (group)", buttons "Change" and "Stop using it", server warning note — `boundHtml`, `editorsHtml`
+- [x] Unbound/Change: "Find an artifact" search (placeholder "Search by title"), debounced 250 ms, opens with an initial search (decided: the shared `DebouncedSearchInput`, 300 ms) — `pickerHtml`, `onField`, `openPicker`, `SEARCH_DELAY_MS`
+- [x] Results: "Searching…", "No artifact matches.", rows with title ("Untitled") + owner and "Use" button; trashed excluded — `resultsHtml`, `search`
+- [x] "Cancel" in picker only when an artifact is already bound — `pickerHtml`
+- [x] "Use" binds immediately (PUT), "Stop using it" unbinds immediately (DELETE) — not part of header Save — `bind`, `unbind`
+- [x] Search 403/404 → "Artifacts are switched off on this instance." — `search`
+- [x] Error copy: artifact_not_found, instructions_too_long "The artifact is too long to be an agent's instructions. Shorten it first.", instruction_artifact_owner_cannot_read "The agent's owner cannot read the artifact. Share it with them first.", instruction_artifact_unreadable, requires_postgres_backend "This needs the Postgres app-state backend, which this instance does not run.", fallback "Something went wrong. Try again." — `MESSAGES`, `errMsg`
 
 ### Voice calls
 
 #### Visibility and header
 
-- [ ] Owner only, existing agent, voice `available`; hidden on 404 from voice-settings — `visible`, `loadVoice`
-- [ ] Title "Voice calls", note "how people call it", sub "Let people call this agent from its card or by phone, and see how much it is called." — `DEFS.voice`
-- [ ] Summary "…" / "Unavailable" / "Off" / "On" / "On · <number>" — `voiceSummary`
-- [ ] Not-ready warning "Calls are switched on, but an admin still has to finish setting them up. Until then nobody sees the Call button." when config `ready` false — `voiceBody`
-- [ ] "Loading…" while fetching; load error shown inline — `voiceBody`
+- [x] Owner only, existing agent, voice `available`; hidden on 404 from voice-settings — `visible`, `loadVoice`
+- [x] Title "Voice calls", note "how people call it", sub "Let people call this agent from its card or by phone, and see how much it is called." — `DEFS.voice`
+- [x] Summary "…" / "Unavailable" / "Off" / "On" / "On · <number>" — `voiceSummary`
+- [x] Not-ready warning "Calls are switched on, but an admin still has to finish setting them up. Until then nobody sees the Call button." when config `ready` false — `voiceBody`
+- [x] "Loading…" while fetching; load error shown inline — `voiceBody`
 
 #### Fields
 
-- [ ] Checkbox "People can call this agent" — `data-vv-field="enabled"`
-- [ ] "Voice — optional" text (placeholder "Instance default", max 64) — `data-vv-field="voice_name"`
-- [ ] "Language" select: "Detect from the caller" / "Czech" / "English" — `LANGUAGES`
-- [ ] "Phone number — optional" (tel, placeholder "+420…", max 16) + hint "The number callers dial to reach this agent. Only people who registered their own number in their profile get through." — `voiceBody`
-- [ ] Checkbox "Ask phone callers for their personal PIN" + hint "Callers set their PIN on their profile page. Browser calls do not ask for it." — `voiceBody`
-- [ ] Phone number normalized (spaces, parentheses, dashes stripped; empty → null) — `voiceBodyOf`
+- [x] Checkbox "People can call this agent" — `data-vv-field="enabled"`
+- [x] "Voice — optional" text (placeholder "Instance default", max 64) — `data-vv-field="voice_name"`
+- [x] "Language" select: "Detect from the caller" / "Czech" / "English" — `LANGUAGES`
+- [x] "Phone number — optional" (tel, placeholder "+420…", max 16) + hint "The number callers dial to reach this agent. Only people who registered their own number in their profile get through." — `voiceBody`
+- [x] Checkbox "Ask phone callers for their personal PIN" + hint "Callers set their PIN on their profile page. Browser calls do not ask for it." — `voiceBody`
+- [x] Phone number normalized (spaces, parentheses, dashes stripped; empty → null) — `voiceBodyOf`
 
 #### Extension and dial string
 
-- [ ] "Agent extension: <ext>"; without dial string hint "Callers type this code after dialling the switchboard, once an admin sets one up." — `phoneLineHtml`
-- [ ] Read-only "Dial string" field + hint "Callers dial the switchboard <number> and type <ext>. Saved in a contact, the dial string waits a few seconds and types the extension by itself." — `phoneLineHtml`
-- [ ] "Copy dial string" → message "Copied." — `copyDial`
-- [ ] "Add to contacts" downloads `<slug>.vcf` vCard (FN/N agent name, TEL dial string, NOTE "Agent extension <ext> on <switchboard>") — `downloadVcard`
+- [x] "Agent extension: <ext>"; without dial string hint "Callers type this code after dialling the switchboard, once an admin sets one up." — `phoneLineHtml`
+- [x] Read-only "Dial string" field + hint "Callers dial the switchboard <number> and type <ext>. Saved in a contact, the dial string waits a few seconds and types the extension by itself." (decided: `CopyValue` field) — `phoneLineHtml`
+- [x] "Copy dial string" → message "Copied." (decided: the dial string is a `CopyValue` field, which copies and says Copied) — `copyDial`
+- [x] "Add to contacts" downloads `<slug>.vcf` vCard (FN/N agent name, TEL dial string, NOTE "Agent extension <ext> on <switchboard>") — `downloadVcard`
 
 #### Usage
 
-- [ ] "This month: N call(s), M of L minutes." (+ " On a call now: K.") — `usageHtml`
-- [ ] "Up to N calls at once, each up to M minutes." — `usageHtml`
+- [x] "This month: N call(s), M of L minutes." (+ " On a call now: K.") — `usageHtml`
+- [x] "Up to N calls at once, each up to M minutes." — `usageHtml`
 
 #### Save / dirty
 
-- [ ] Changes are staged, not saved: footer "Not saved yet. Use Save at the top." + "Revert" appear only when form differs from saved — `voicePending`, `data-vv-foot`
-- [ ] Contributes pending item {key 'voice', title 'Calls'} to the header's unsaved state — `AgentVoice.pending`, `sectionWork`
-- [ ] Header Save commits voice via PUT; on success updates `agent.voice_enabled` — `commit`, `saveVoice`
-- [ ] Editing a field hides the "Copied." message — `onField`
-- [ ] Error copy: twilio_number_taken "Another agent already answers this phone number.", agent_extensions_exhausted "Every agent extension on this instance is in use, so calls cannot be turned on for another agent.", 422 fallback "Check the voice name and the phone number. Write the number in international format, for example +420 followed by the number." — `MESSAGES`, `errMsg(e, 'invalid_voice_settings')`
+- [x] Changes are staged, not saved: footer "Not saved yet. Use Save at the top." + "Revert" appear only when form differs from saved — `voicePending`, `data-vv-foot`
+- [x] Contributes pending item {key 'voice', title 'Calls'} to the header's unsaved state — `AgentVoice.pending`, `sectionWork`
+- [x] Header Save commits voice via PUT; on success updates `agent.voice_enabled` — `commit`, `saveVoice`
+- [x] Editing a field hides the "Copied." message (decided: no separate Copied line; `CopyValue` announces it) — `onField`
+- [x] Error copy: twilio_number_taken "Another agent already answers this phone number.", agent_extensions_exhausted "Every agent extension on this instance is in use, so calls cannot be turned on for another agent.", 422 fallback "Check the voice name and the phone number. Write the number in international format, for example +420 followed by the number." — `MESSAGES`, `errMsg(e, 'invalid_voice_settings')`
 
 #### In-progress call presence
 
-- [ ] On page load an in-progress phone call is restored as a presence pill (browser calls ignored; terminal state shows end text) — `AgnesVoiceCall.restore` (`agents.html` ~7182), `voice_call.js` `showPresence`, `applyPendingEnd`
-- [ ] Leaving the page hangs up an active browser call — `voice_call.js` `onPageHide`
-- [ ] Call button (`data-ag-call`) appears only on list cards, not in the builder (out of scope; Call availability = `ready` + `voice_enabled` + can_chat) — `callButtonHtml`
+- [x] On page load an in-progress phone call is restored as a presence pill (browser calls ignored; terminal state shows end text) (decided: the builder reuses chat's `useVoiceCall` + `VoiceCallBar` at the top of the configuration pane) — `AgnesVoiceCall.restore` (`agents.html` ~7182), `voice_call.js` `showPresence`, `applyPendingEnd`
+- [x] Leaving the page hangs up an active browser call (decided: `useVoiceCall` sends the hang-up on `pagehide` and on unmount) — `voice_call.js` `onPageHide`
+- [x] Call button (`data-ag-call`) appears only on list cards, not in the builder (out of scope; Call availability = `ready` + `voice_enabled` + can_chat) — `callButtonHtml`
 
 ### Action policy
 
 #### Visibility and header
 
-- [ ] Owner only, existing agent — `AgentActionPolicy.sectionsHtml`
-- [ ] Title "Action policy", note "what it may do as a report action", sub "Choose the tools this agent may call when a reader runs it from a report, and limit the values it may use." — `sectionsHtml`
-- [ ] Summary "…" / "Unavailable" / "Off" / "N tool(s)" — `summary`
+- [x] Owner only, existing agent — `AgentActionPolicy.sectionsHtml`
+- [x] Title "Action policy", note "what it may do as a report action", sub "Choose the tools this agent may call when a reader runs it from a report, and limit the values it may use." — `sectionsHtml`
+- [x] Summary "…" / "Unavailable" / "Off" / "N tool(s)" — `summary`
 
 #### Body
 
-- [ ] Intro "In a report, this agent can run as an action: a reader prepares it, checks the exact task, and approves it, and the agent then makes one write using only the tools you allow here, with the reader's own sign-in. Without an allowed tool the agent cannot be used as an action." — `body`
-- [ ] Switch-off warning "Report actions are switched off on this instance, so a saved policy has no effect yet. Ask an admin to turn on the Report actions switch." — `body`, `ag-action-config.report_actions`
-- [ ] "Loading…" / load error inline — `body`
-- [ ] "Filter tools" text filter shown when more than 6 tools; matches name, description, source — `FILTER_FROM`, `toolsHtml`, `onInput`
-- [ ] Tools grouped under source-name headings — `toolsHtml`
-- [ ] Empty states "No tool matches the filter." / "This agent reaches no connected tools. Connect an MCP server and give the agent access to it first." — `toolsHtml`
+- [x] Intro "In a report, this agent can run as an action: a reader prepares it, checks the exact task, and approves it, and the agent then makes one write using only the tools you allow here, with the reader's own sign-in. Without an allowed tool the agent cannot be used as an action." — `body`
+- [x] Switch-off warning "Report actions are switched off on this instance, so a saved policy has no effect yet. Ask an admin to turn on the Report actions switch." — `body`, `ag-action-config.report_actions`
+- [x] "Loading…" / load error inline — `body`
+- [x] "Filter tools" text filter shown when more than 6 tools; matches name, description, source (decided: design `SearchInput`) — `FILTER_FROM`, `toolsHtml`, `onInput`
+- [x] Tools grouped under source-name headings — `toolsHtml`
+- [x] Empty states "No tool matches the filter." / "This agent reaches no connected tools. Connect an MCP server and give the agent access to it first." — `toolsHtml`
 
 #### Tool rows
 
-- [ ] Checkbox per tool with bold name, "changes data" hint for mutating tools, description — `toolHtml`
-- [ ] Tool unusable in action mode: checkbox disabled when off, warn "Not usable in an action: this connection uses one shared login, and an action always signs in as the reader." (+ " Untick it to save." when on) — `toolHtml`
-- [ ] Tool with no argument schema: "This tool publishes no argument list, so its values cannot be limited here." (+ " Existing limits stay as saved.") — `toolHtml`
-- [ ] Orphan (saved but unreachable) tool row: "Saved, but the agent cannot reach this tool right now. Its limits are kept as they are; untick to remove it." — `orphanHtml`
+- [x] Checkbox per tool with bold name, "changes data" hint for mutating tools, description — `toolHtml`
+- [x] Tool unusable in action mode: checkbox disabled when off, warn "Not usable in an action: this connection uses one shared login, and an action always signs in as the reader." (+ " Untick it to save." when on) — `toolHtml`
+- [x] Tool with no argument schema: "This tool publishes no argument list, so its values cannot be limited here." (+ " Existing limits stay as saved.") — `toolHtml`
+- [x] Orphan (saved but unreachable) tool row: "Saved, but the agent cannot reach this tool right now. Its limits are kept as they are; untick to remove it." — `orphanHtml`
 
 #### Argument limits
 
-- [ ] Argument label: bold name + kind hint ("one of a fixed list" / type / "any") + description — `argHtml`
-- [ ] Non-scalar argument: "Not constrainable here: only text, number, yes/no and fixed-list arguments can be limited." — `argHtml`
-- [ ] Mode select "Anything the agent decides" / "Always this value" / "One of these values" — `argHtml`
-- [ ] Fixed value input: select for enum (JSON-quoted strings) and boolean, number input (step 1 for integer), text (max 512) — `valueInputHtml`
-- [ ] Allowed values: checkboxes for enum/boolean, textarea "One value per line" for others — `allowedInputHtml`
-- [ ] Switching to fixed on enum/boolean preselects first option / "true" — `onChange`
-- [ ] Saved limit the form cannot represent: warn "Kept as saved: <json>. This form cannot edit it." + "Remove this restriction" — `lockedHtml`
-- [ ] Saved limits for args not in schema: warn "Saved limits this form cannot show, kept as they are: …" + "Remove <arg>" buttons — `toolHtml`
-- [ ] Validation on save: "<tool> / <arg>: enter the value", "<tool> / <arg>: give at least one allowed value", "<arg>: enter a whole number" / "enter a number", "<arg>: choose one of the listed values" — `compose`, `typed`
+- [x] Argument label: bold name + kind hint ("one of a fixed list" / type / "any") + description — `argHtml`
+- [x] Non-scalar argument: "Not constrainable here: only text, number, yes/no and fixed-list arguments can be limited." — `argHtml`
+- [x] Mode select "Anything the agent decides" / "Always this value" / "One of these values" — `argHtml`
+- [x] Fixed value input: select for enum (JSON-quoted strings) and boolean, number input (step 1 for integer), text (max 512) — `valueInputHtml`
+- [x] Allowed values: checkboxes for enum/boolean, textarea "One value per line" for others — `allowedInputHtml`
+- [x] Switching to fixed on enum/boolean preselects first option / "true" — `onChange`
+- [x] Saved limit the form cannot represent: warn "Kept as saved: <json>. This form cannot edit it." + "Remove this restriction" — `lockedHtml`
+- [x] Saved limits for args not in schema: warn "Saved limits this form cannot show, kept as they are: …" + "Remove <arg>" buttons — `toolHtml`
+- [x] Validation on save: "<tool> / <arg>: enter the value", "<tool> / <arg>: give at least one allowed value", "<arg>: enter a whole number" / "enter a number", "<arg>: choose one of the listed values" — `compose`, `typed`
 
 #### Save / dirty
 
-- [ ] Staged: footer "Not saved yet. Use Save at the top." + "Revert" when view differs from baseline — `pending`, `body`
-- [ ] Contributes pending item {key 'actionpolicy', title 'Action policy'} to header unsaved state — `AgentActionPolicy.pending`, `sectionWork`
-- [ ] Header Save commits via PUT agent `{action_policy}` after any in-flight tool reload; server `action_policy_warnings` shown as warn note — `commit`, `save`
-- [ ] After an agent save, tool list reloads keeping unsaved drafts and toggles — `reloadTools` (`agents.html` ~707), `carryDrafts`
-- [ ] Any edit clears the section's message/error — `clearMessages`
-- [ ] Controls disabled while busy — `dis()`
-- [ ] Error copy: 501 → "Action policies need the Postgres app-state backend, which this instance does not run.", unknown_action_tool "One of the tools is no longer available. Reload the page and pick again.", fallback "Something went wrong. Try again." — `MESSAGES`, `errMsg`
+- [x] Staged: footer "Not saved yet. Use Save at the top." + "Revert" when view differs from baseline — `pending`, `body`
+- [x] Contributes pending item {key 'actionpolicy', title 'Action policy'} to header unsaved state — `AgentActionPolicy.pending`, `sectionWork`
+- [x] Header Save commits via PUT agent `{action_policy}` after any in-flight tool reload; server `action_policy_warnings` shown as warn note — `commit`, `save`
+- [x] After an agent save, tool list reloads keeping unsaved drafts and toggles — `reloadTools` (`agents.html` ~707), `carryDrafts`
+- [x] Any edit clears the section's message/error — `clearMessages`
+- [x] Controls disabled while busy — `dis()`
+- [x] Error copy: 501 → "Action policies need the Postgres app-state backend, which this instance does not run.", unknown_action_tool "One of the tools is no longer available. Reload the page and pick again.", fallback "Something went wrong. Try again." — `MESSAGES`, `errMsg`
 
 ### Save integration (these sections)
 
 #### Header Save and toasts
 
-- [ ] Header Save saves the agent first, then commits AgentAutonomy, AgentActionPolicy, AgentVoice in turn — `saveAll`
-- [ ] Partial failure: failed sections are expanded, More settings opened, first failed section scrolled into view — `saveAll`
-- [ ] Toast (error) "Saved everything except <names>. The section shows why." or "<names> wasn’t saved. The section shows why." — `saveAll`
-- [ ] Success toast "Saved." or "Saved. Everyone it's shared with sees the change right away." — `savedToast`
-- [ ] Unexpected failure toast "Could not save. Try again." — `saveAll`
-- [ ] Pending voice/action-policy work counts as unsaved for the leave guard and Save button — `hasUnsaved`, `sectionWork`
+- [x] Header Save saves the agent first, then commits AgentAutonomy, AgentActionPolicy, AgentVoice in turn — `saveAll`
+- [x] Partial failure: failed sections are expanded, More settings opened, first failed section scrolled into view — `saveAll`
+- [x] Toast (error) "Saved everything except <names>. The section shows why." or "<names> wasn’t saved. The section shows why." — `saveAll`
+- [x] Success toast "Saved." or "Saved. Everyone it's shared with sees the change right away." — `savedToast`
+- [x] Unexpected failure toast "Could not save. Try again." — `saveAll`
+- [x] Pending voice/action-policy work counts as unsaved for the leave guard and Save button — `hasUnsaved`, `sectionWork`
 
 ## API calls
 

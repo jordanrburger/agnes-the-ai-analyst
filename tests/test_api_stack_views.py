@@ -370,6 +370,11 @@ class TestMemoryDomainView:
         assert resp.status_code == 200
         after = _telemetry_count("memory_domain.view", "analyst1", "granted-dom")
         assert after == before + 1
+        check = seeded_app["client"].get(
+            "/api/memory/domains/granted-dom?track=false", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert check.status_code == 200
+        assert _telemetry_count("memory_domain.view", "analyst1", "granted-dom") == after
 
     def test_unknown_slug_404(self, seeded_app):
         resp = seeded_app["client"].get(

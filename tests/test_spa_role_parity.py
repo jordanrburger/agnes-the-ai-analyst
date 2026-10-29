@@ -65,6 +65,9 @@ def _concrete_path(route) -> str:
             .replace("{skill_name}", "probe")
             .replace("{agent_name}", "probe")
         )
+    if route.entity == "collection_file":
+        slug, file_id = _mk_collection_file()
+        return route.path.replace("{slug}", slug).replace("{file_id}", file_id)
     match = _PARAM_RE.search(route.path)
     if match is None:
         return route.path
@@ -83,12 +86,16 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_store_entity())
     if route.entity == "user":
         return route.path.replace(match.group(0), "analyst1")
+    if route.entity == "artifact":
+        return route.path.replace(match.group(0), "missing-artifact")
     if route.entity == "studio_domain":
         return route.path.replace(match.group(0), "skill")
     if route.entity == "recipe_by_slug":
         return route.path.replace(match.group(0), _mk_recipe())
     if route.entity == "data_app":
         return route.path.replace(match.group(0), _mk_data_app())
+    if route.entity == "memory_domain_by_slug":
+        return route.path.replace(match.group(0), _mk_memory_domain())
     pytest.fail(f"no seed factory for {route.entity!r} — add one")
 
 
@@ -168,6 +175,32 @@ def _mk_data_app() -> str:
 
     slug = f"parity-{uuid.uuid4().hex[:8]}"
     data_apps_repo().create(slug=slug, name="Parity app", owner_user_id="admin1")
+    return slug
+
+
+def _mk_collection_file() -> tuple[str, str]:
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    corpus_id = file_corpora_repo().create(name="Parity collection", slug=slug, description=None, created_by="analyst1")
+    file_id = corpus_files_repo().add(
+        corpus_id=corpus_id,
+        filename="plan.pdf",
+        sha256=f"sha_{slug}",
+        file_type="pdf",
+        size_bytes=1,
+        storage_path=None,
+    )
+    return slug, file_id
+
+
+def _mk_memory_domain() -> str:
+    from src.repositories import memory_domains_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    memory_domains_repo().create(
+        name="Parity domain", slug=slug, description=None, icon=None, color=None, created_by="admin1"
+    )
     return slug
 
 

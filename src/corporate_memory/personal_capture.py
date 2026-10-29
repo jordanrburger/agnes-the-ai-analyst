@@ -193,12 +193,7 @@ def _notebook(signals, agent, owner_user_id: str) -> Notebook:
             user_id=owner_user_id,
             action="memory.personal_capture",
             resource=note["id"],
-            params={
-                "signal_id": row["id"],
-                "note_id": note["id"],
-                "status": note.get("status"),
-                "turn_ids": list(row.get("evidence_turn_ids") or []),
-            },
+            params={"note_id": note["id"], "status": note.get("status")},
             result="success",
         )
 

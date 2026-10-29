@@ -622,10 +622,12 @@ def test_run_due_records_the_authored_prompt_not_the_directive(env, owner_client
 
 
 def test_run_due_skips_disabled_schedule(admin_client, owner_client):
-    created = owner_client.post(
-        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "enabled": False}
-    ).json()
-    _backdate(created["id"])  # due-but-disabled — the skip must be the flag
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    disabled = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"enabled": False}
+    )
+    assert disabled.status_code == 200
 
     resp = admin_client.post("/api/v1/agents/run-due")
 
