@@ -108,6 +108,10 @@ def test_tool_names_are_matched_exactly_per_provider():
     assert ap.artifact_write_kind("mcp__host__artifact_comment", engine=False) is None
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment", engine=True) is None
     assert ap.artifact_write_kind("mcp__host__artifact_hub.comment", engine=True) is None
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_comment") == "comment"
+    assert ap.artifact_write_kind("mcp__agnes-foundation__workflow_update") == "action"
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_hub.comment") is None
+    assert ap.artifact_write_kind("mcp__agnes-foundation__artifact_comment", engine=True) is None
 
 
 def test_engine_name_that_a_passthrough_source_also_exposes_gets_no_preview(monkeypatch):
