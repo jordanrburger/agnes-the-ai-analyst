@@ -255,6 +255,57 @@ def test_a_new_model_taking_a_freed_id_does_not_inherit_the_previous_models_acce
     assert _granted_ids() == {"git/repo-a/retail-m-2"}
 
 
+def test_models_arriving_in_another_order_keep_their_ids_and_a_repeat_sync_writes_nothing(system_db):
+    import_documents(SOURCE, [_doc_with_upstream_id("m-1"), _doc_with_upstream_id("m-2", "cost")])
+
+    report = import_documents(SOURCE, [_doc_with_upstream_id("m-2", "cost"), _doc_with_upstream_id("m-1")])
+
+    assert sorted(r["slug"] for r in semantic_model_repo().list_all()) == ["retail", "retail-m-2"]
+    assert report.models_written == 0
+    assert report.models_pruned == []
+    assert report.models_unchanged == 2
+
+
+def test_a_model_renamed_upstream_follows_its_new_name(system_db):
+    import_documents(SOURCE, [_doc_with_upstream_id("m-1")])
+
+    import_documents(SOURCE, [_doc_with_upstream_id("m-1").replace("name: retail", "name: wholesale")])
+
+    assert [r["slug"] for r in semantic_model_repo().list_all()] == ["wholesale"]
+
+
+def test_a_hyphenated_slug_is_not_kept_when_the_model_is_renamed_to_its_prefix(system_db):
+    import_documents(SOURCE, [_doc_with_upstream_id("m-1").replace("name: retail", "name: retail-eu")])
+
+    import_documents(SOURCE, [_doc_with_upstream_id("m-1")])
+
+    assert [r["slug"] for r in semantic_model_repo().list_all()] == ["retail"]
+
+
+def test_a_different_model_written_over_an_id_loses_its_package_links(system_db):
+    import_documents(SOURCE, [_doc_with_upstream_id("m-1")])
+    repo = semantic_model_repo()
+    repo.link_package("pkg-1", "git/repo-a/retail")
+
+    import_documents(SOURCE, [_doc_with_upstream_id("m-3", "margin")])
+
+    assert repo.list_packages_for_model("git/repo-a/retail") == []
+
+
+def test_a_model_never_lands_on_the_slug_of_a_detached_model_it_is_not():
+    """A detached row is never written by sync, so a different upstream model
+    taking its slug would be silently left unstored."""
+    from src.semantic.document_validation import validate_document
+    from src.semantic.importer import allocate_model_slugs
+
+    stored = validate_document(_doc_with_upstream_id("m-1")).parsed
+    incoming = validate_document(_doc_with_upstream_id("m-3", "margin")).parsed
+    rows = [{"slug": "retail", "document_json": stored, "sync_mode": "detached"}]
+
+    assert allocate_model_slugs([("retail", incoming, "h" * 64)], rows) == ["retail-m-3"]
+    assert allocate_model_slugs([("retail", stored, "h" * 64)], rows) == ["retail"]
+
+
 def test_null_source_ref_does_not_read_across_other_refs(system_db):
     """The read scope must match the prune scope.
 

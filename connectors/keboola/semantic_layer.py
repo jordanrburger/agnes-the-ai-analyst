@@ -702,6 +702,8 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
 
     repo = semantic_model_repo()
     existing_rows = repo.list_all(source=source, source_ref=source_ref)
+    if source_ref is None:
+        existing_rows = [m for m in existing_rows if not m.get("source_ref")]
     existing_by_slug = {m["slug"]: m for m in existing_rows}
     keep_slugs: list[str] = []
     parsed_documents: list[tuple[str, dict]] = []

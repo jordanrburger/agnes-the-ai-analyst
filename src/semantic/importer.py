@@ -138,8 +138,9 @@ def _stable_suffix(parsed: Optional[Dict[str, Any]], content_hash: str) -> str:
     return _upstream_id(parsed) or content_hash[:12]
 
 
-def _same_name_family(slug: str, name: str) -> bool:
-    return slug == name or slug.startswith(f"{name}-")
+def _same_name_family(slug: str, name: str, upstream: str) -> bool:
+    own = f"{name}-{upstream}"
+    return slug == name or slug == own or slug.startswith(f"{own}-")
 
 
 def allocate_model_slugs(
@@ -147,23 +148,28 @@ def allocate_model_slugs(
     existing_rows: List[Dict[str, Any]],
 ) -> List[str]:
     slug_by_upstream_id: Dict[str, str] = {}
+    detached_holder: Dict[str, str] = {}
     for row in existing_rows:
         upstream = _upstream_id(row.get("document_json"))
         if upstream is not None:
             slug_by_upstream_id.setdefault(upstream, row["slug"])
+            if row.get("sync_mode") == "detached":
+                detached_holder.setdefault(row["slug"], upstream)
 
     slugs: List[Optional[str]] = [None] * len(candidates)
     claimed: set[str] = set()
     for index, (name, parsed, _content_hash) in enumerate(candidates):
         upstream = _upstream_id(parsed)
         held = slug_by_upstream_id.get(upstream) if upstream is not None else None
-        if held is not None and held not in claimed and _same_name_family(held, name):
+        if held is not None and held not in claimed and _same_name_family(held, name, upstream):
             slugs[index] = held
             claimed.add(held)
 
     for index, (name, parsed, content_hash) in enumerate(candidates):
         if slugs[index] is None:
-            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed)
+            upstream = _upstream_id(parsed)
+            blocked = {slug for slug, holder in detached_holder.items() if holder != upstream}
+            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed | blocked)
             claimed.add(slugs[index])
     return [slug for slug in slugs if slug is not None]
 
