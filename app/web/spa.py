@@ -954,6 +954,12 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _studio_domain_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.web.studio import get_domain
+
+    return get_domain(slug) is not None
+
+
 def _server_config_area_exists(area_id: str, user: dict[str, Any]) -> bool:
     from app.api.server_config_layout import AREAS
 
@@ -1119,6 +1125,7 @@ def _memory_item_denied(item_id: str, user: dict[str, Any]) -> str | None:
 
 ENTITIES: dict[str, EntityLookup] = {
     "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
+    "studio_domain": EntityLookup(exists=_studio_domain_exists, not_found="unknown studio domain"),
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),

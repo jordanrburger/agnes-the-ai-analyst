@@ -1804,6 +1804,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/authoring-suggestions": "exempt:ui_support",
     "GET /api/studio/suggestions/mine": "exempt:self",
     "GET /api/studio/domains": "exempt:ui_support",
+    "GET /api/studio/domains/{slug}": "exempt:ui_support",
     # -- app.api.bq_metadata_refresh --
     "GET /api/v2/metadata-cache/status": "exempt:noise",
     # -- app.api.broker --
@@ -2424,6 +2425,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
     "GET /_legacy/agents/build": "exempt:ui_support",
+    "GET /_legacy/admin/studio/{domain}": "exempt:ui_support",
     "GET /_legacy/marketplace/flea/{entity_id}": "exempt:ui_support",
     "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:ui_support",
     "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": "exempt:ui_support",
@@ -2553,7 +2555,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
-    "GET /_legacy/skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",

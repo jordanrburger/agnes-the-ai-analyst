@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 
 AGENTS = Path("app/web/templates/agents.html")
-SKILLS = Path("app/web/templates/skills.html")
 DRAWER = Path("app/web/static/js/components/package_drawer.js")
 
 
@@ -50,25 +49,6 @@ def test_the_agent_name_is_the_last_field(agent_identity):
 
 
 # ── skills / plugins / agent templates ─────────────────────────────────────
-
-
-@pytest.fixture(scope="module")
-def skill_identity() -> str:
-    return _identity_body(_read(SKILLS), "key: 'identity'", "key: 'content'")
-
-
-def test_the_skill_form_opens_on_the_description(skill_identity):
-    assert skill_identity.index("descLabel") < skill_identity.index('data-sk-field="name"')
-
-
-def test_the_skill_name_is_last_and_keeps_its_hint_and_error(skill_identity):
-    """The name's validity hint and field error have to travel WITH it — a
-    hint for a field three positions below it is worse than no hint."""
-    name = skill_identity.index('data-sk-field="name"')
-    assert skill_identity.index('data-sk-field="description"') < name
-    assert skill_identity.index('data-sk-field="category"') < name
-    assert skill_identity.index("sk-name-hint") > name
-    assert skill_identity.index("fieldErrHtml('name')") > name
 
 
 # ── data package drawer ────────────────────────────────────────────────────

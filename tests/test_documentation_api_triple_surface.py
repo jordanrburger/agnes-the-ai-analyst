@@ -3383,6 +3383,12 @@ _EXEMPT: dict[str, str] = {
         "not a resource an analyst or agent would list or act on through the "
         "CLI/MCP — each domain's own create endpoint carries the contract."
     ),
+    "/api/studio/domains/{slug}": (
+        "backs the /admin/studio/{domain} builder page (web UI only): one "
+        "domain's fields, chat profile and create endpoint from the fixed "
+        "in-code config (app/web/studio.py); agents and the CLI call each "
+        "domain's own create endpoint directly."
+    ),
     "/api/admin/authoring-suggestions/{sid}/approve": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/authoring-suggestions/{sid}/reject": _AUTHORING_SUGGESTIONS_REASON,
     "/api/admin/initial-workspace/sync-if-configured": _IW_SYNC_IF_CONFIGURED_REASON,

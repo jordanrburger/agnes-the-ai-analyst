@@ -20,6 +20,7 @@ export interface IngredientSectionsInput {
   context: PageContext | null
   isNew: boolean
   readOnly: boolean
+  firstNumber: number
   onEdit: <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) => void
 }
 
@@ -30,7 +31,7 @@ export interface IngredientSections {
 
 export function useIngredientSections(
   api: ApiClient,
-  { agent, row, context, isNew, readOnly, onEdit }: IngredientSectionsInput,
+  { agent, row, context, isNew, readOnly, firstNumber, onEdit }: IngredientSectionsInput,
 ): IngredientSections {
   const { bootstrap } = useRouteContext({ from: '__root__' })
   const can = bootstrap.nav?.can ?? {}
@@ -56,7 +57,7 @@ export function useIngredientSections(
     sections: (
       <>
         <KnowledgeSection
-          number={2}
+          number={firstNumber}
           agent={agent}
           readOnly={readOnly}
           owned={owned}
@@ -68,7 +69,7 @@ export function useIngredientSections(
           onAdd={() => setPicker('knowledge')}
         />
         <CapabilitiesSection
-          number={3}
+          number={firstNumber + 1}
           agent={agent}
           readOnly={readOnly}
           mine={mine}
@@ -103,7 +104,7 @@ export function useIngredientSections(
     ),
     moreSections: (
       <SurfacesSection
-        number={5}
+        number={firstNumber + 3}
         surfaces={agent.surfaces}
         readOnly={readOnly}
         onChange={(surfaces) => onEdit('surfaces', surfaces)}

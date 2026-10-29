@@ -80,12 +80,16 @@ export function CreateTab({
       </div>
       {!busy && !noModel && conversation.startersApply && (
         <ChatStarterChips
-          items={config.convStarters.map((label) => ({ id: label, label }))}
+          items={config.convStarters.map((label) => ({
+            id: label,
+            label,
+            ariaLabel: `Put “${label}” in the message box`,
+          }))}
           onPick={(label) => conversation.setComposer(label)}
         />
       )}
       <Composer
-        label="Message the builder"
+        label="Message"
         placeholder={
           noModel
             ? 'No AI is configured here — fill the panel on the right by hand.'
