@@ -17,9 +17,10 @@ export interface RecordBarPanelToggle {
 }
 
 export interface RecordBarProps {
-  back?: { href: string; label: string }
+  back?: { href: string; label: string } | { onClick: () => void; label: string }
   lead?: ReactNode
   title: string
+  titleField?: ReactNode
   marks?: ReactNode
   secondaryAction?: ReactNode
   tools?: ReactNode
@@ -33,6 +34,7 @@ export function RecordBar({
   back,
   lead,
   title,
+  titleField,
   marks,
   secondaryAction,
   tools,
@@ -44,7 +46,12 @@ export function RecordBar({
   const panelLabel = panel?.label ?? 'Side panel'
   return (
     <header className="record-bar" aria-label={title}>
-      {back && (
+      {back && 'onClick' in back && (
+        <IconButton label={back.label} variant="invisible" size="icon-sm" onClick={back.onClick}>
+          <ChevronLeftIcon aria-hidden size={16} />
+        </IconButton>
+      )}
+      {back && 'href' in back && (
         <IconButton label={back.label} variant="invisible" size="icon-sm" asChild>
           <AppLink href={back.href}>
             <ChevronLeftIcon aria-hidden size={16} />
@@ -53,9 +60,16 @@ export function RecordBar({
       )}
       <div className="record-bar__title">
         {lead && <span className="record-bar__lead">{lead}</span>}
-        <h1 className="record-bar__name" title={title}>
-          {title}
-        </h1>
+        {titleField ? (
+          <>
+            <h1 className="tw:sr-only">{title}</h1>
+            <div className="record-bar__field">{titleField}</div>
+          </>
+        ) : (
+          <h1 className="record-bar__name" title={title}>
+            {title}
+          </h1>
+        )}
         {marks && <div className="record-bar__marks">{marks}</div>}
       </div>
       <div className="record-bar__actions">

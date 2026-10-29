@@ -209,6 +209,23 @@ def test_editing_an_existing_artifact_seeds_the_source_and_surfaces_base_not_hea
     assert env["c"].get(f"{BASE}/{wc['id']}", headers=owner).json()["markdown"] == "# Memo\n\nmy edit"
 
 
+def test_the_viewer_says_when_the_caller_has_unpublished_changes(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    url = f"/api/artifacts/{pub['id']}?include=viewer"
+
+    def draft_at() -> str | None:
+        return c.get(url, headers=owner).json()["viewer"]["edit"]["draft_saved_at"]
+
+    assert draft_at() is None
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    assert draft_at() is None
+    saved = _save(env, wc, markdown="# Memo\n\nmy edit").json()
+    assert draft_at() is not None
+    assert _publish(env, saved).status_code == 200
+    assert draft_at() is None
+
+
 def test_publish_of_an_existing_artifact_copies_the_summary_unless_told_otherwise(env):
     c, owner = env["c"], env["owner"]
     pub = c.post(

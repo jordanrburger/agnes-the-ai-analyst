@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
@@ -103,8 +103,9 @@ export interface CommentsContext {
   head: number | null
   reviewUrl: string | null
   foldUrl: string | null
-  onShowVersion: (n: number) => void
+  onShowVersion?: (n: number) => void
   onShowPassage?: (t: Thread) => void
+  extraActions?: (t: Thread) => ReactNode
 }
 
 type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' } | null
@@ -116,6 +117,7 @@ export function useComments(ctx: CommentsContext) {
   const query = useQuery({
     queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', filter],
     queryFn: () => client.list(filter),
+    enabled: !!ctx.id,
   })
   const counts = query.data?.counts
   const refresh = () => queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.threads(ctx.id) })
@@ -294,10 +296,11 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
   const lead = ctx.head ?? ctx.versions[0] ?? null
   const open = t.status === 'open'
   const items: OverflowMenuItem[] = []
-  if (passage && t.version_number && t.version_number !== ctx.head)
+  const showVersion = ctx.onShowVersion
+  if (showVersion && passage && t.version_number && t.version_number !== ctx.head)
     items.push({
       label: `Show v${t.version_number}`,
-      onSelect: () => ctx.onShowVersion(t.version_number!),
+      onSelect: () => showVersion(t.version_number!),
     })
   if (passage && ctx.reviewUrl)
     items.push({
@@ -367,8 +370,10 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         replying ? <ReplyBox t={t} state={state} onDone={() => setReplying(false)} /> : undefined
       }
       actions={
-        replying || (!mayReply && !(ctx.manage && open && lead !== null)) ? undefined : (
+        replying ||
+        (!mayReply && !(ctx.manage && open && lead !== null) && !(open && ctx.extraActions)) ? undefined : (
           <>
+            {open && ctx.extraActions?.(t)}
             {mayReply && (
               <Button variant="invisible" size="small" onClick={() => setReplying(true)}>
                 Reply

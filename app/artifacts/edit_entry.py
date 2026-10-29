@@ -22,6 +22,7 @@ class EditEntry:
     route: str = "editor"
     reason: str | None = None
     agnes_url: str | None = None
+    draft_saved_at: str | None = None
 
 
 def prompt_title(title: object) -> str:
@@ -48,15 +49,15 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None) -> EditEn
     if artifact.get("status") == "final":
         return EditEntry(state="final")
     try:
-        route, reason = working_copies().edit_route(human_id(user), artifact)
+        route, reason, draft_at = working_copies().edit_route(human_id(user), artifact)
     except Exception as exc:
         if not (isinstance(exc, (ArtifactError, OSError)) or is_store_failure(exc)):
             raise
-        route, reason = "agnes", None
+        route, reason, draft_at = "agnes", None, None
     if route == "none":
         return None
     if route == "editor":
-        return EditEntry(state="edit")
+        return EditEntry(state="edit", draft_saved_at=_iso(draft_at))
     if not user_may_start_chat(app, user):
         return None
     if artifact_chat_enabled() and artifact.get("chat_enabled"):
@@ -64,3 +65,9 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None) -> EditEn
     else:
         agnes_url = edit_chat_path(artifact.get("title"), str(artifact["id"]))
     return EditEntry(state="edit", route="agnes", reason=REASON_TEXT.get(reason or ""), agnes_url=agnes_url)
+
+
+def _iso(value: object) -> str | None:
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)

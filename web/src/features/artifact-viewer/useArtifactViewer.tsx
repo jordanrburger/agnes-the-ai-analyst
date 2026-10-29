@@ -197,10 +197,15 @@ export function useArtifactViewer(
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
 
   const brand = bootstrap.instance.brand_short || 'Agnes'
+  const router = useRouter()
   const openEditor = useMutation({
     mutationFn: client.openEditor,
     meta: { errorShownInline: true },
-    onSuccess: (copy) => window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`),
+    onSuccess: (copy) =>
+      void router.navigate({
+        to: '/artifacts/edit/$working_copy_id',
+        params: { working_copy_id: copy.id },
+      }),
     onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not open the editor'),
   })
   const mutateEditor = openEditor.mutate
@@ -208,7 +213,6 @@ export function useArtifactViewer(
     if (!openEditor.isPending) mutateEditor()
   }
   const reopenToEdit = () => setSettings('lifecycle')
-  const router = useRouter()
   const [editAsked] = useState(editParam)
   const editHandled = useRef(false)
   useEffect(() => {
@@ -542,6 +546,9 @@ export function useArtifactViewer(
         onCompare={(from, to) => setComparing({ from, to })}
         requests={requests.data ?? []}
         onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
+        draftSavedAt={
+          !trashed && a.viewer?.edit?.state === 'edit' ? a.viewer.edit.draft_saved_at : null
+        }
       />
     ),
     canvas: (a) =>

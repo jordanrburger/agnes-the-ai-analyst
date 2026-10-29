@@ -39023,6 +39023,11 @@ export interface components {
              */
             agnes_url?: string | null;
             /**
+             * Draft Saved At
+             * @description When the caller last saved a working copy of this artifact that is not published yet; null when there is none.
+             */
+            draft_saved_at?: string | null;
+            /**
              * Reason
              * @description Why the web editor cannot keep this page, when route is agnes.
              */

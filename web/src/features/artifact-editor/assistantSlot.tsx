@@ -130,12 +130,13 @@ export function AskAgnesAboutComment({
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
       <Button
         type="button"
-        variant="secondary"
+        variant="invisible"
         size="small"
         disabled={busy || needsSelection}
         aria-describedby={needsSelection || note ? hintId : undefined}
         onClick={ask}
       >
+        <SparklesIcon aria-hidden size={14} />
         Ask Agnes to fix this
       </Button>
       {needsSelection && (

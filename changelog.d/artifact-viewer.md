@@ -21,7 +21,12 @@
   web editor, **Edit with Agnes** opens editing with Agnes for a page the editor can't keep, and on a Final artifact
   it opens Settings to reopen it as a draft. Links with `?edit=1` (the list's Edit, the document menu) open the
   editor directly in the viewer too, and a public tag in Details opens Artifacts filtered by it, like the classic
-  page. `GET /api/artifacts/{id}?include=viewer` adds `viewer.edit` (`state`, `route`, `reason`, `agnes_url`).
+  page. `GET /api/artifacts/{id}?include=viewer` adds `viewer.edit` (`state`, `route`, `reason`, `agnes_url`,
+  `draft_saved_at`). When you have unpublished changes in the editor, the viewer says so in a note and Edit becomes
+  **Continue editing**. The web editor's bar is now the same bar as the viewer's (Back, the title, the save state,
+  Document/Slides, Page settings, Preview, Publish, ⋯ and a "Comments" button with the open count); Back and
+  Discard return to the artifact instead of the Artifacts list, and its comments use the viewer's comment cards,
+  replies included.
   In the viewer, comments are a "Comments" button with the open count. Each comment shows who wrote it, the
   passage it is about and the comment itself, with Reply and Resolve on the card. Selecting text in the page
   starts a comment on that passage; commented passages are highlighted, clicking one opens its comment and

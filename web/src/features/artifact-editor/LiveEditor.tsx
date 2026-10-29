@@ -4,6 +4,7 @@ import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ApiClient } from '../../api/client'
 import { Note, useNarrow } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -14,7 +15,7 @@ import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
 import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
-import { CommentsList } from './CommentsPanel'
+import { EditorComments, useEditorComments } from './CommentsPanel'
 import { captureCover, coverBlocked } from './coverCapture'
 import {
   composeMarkdown,
@@ -59,11 +60,13 @@ const UNSAVEABLE =
 
 export function LiveEditor({
   api,
+  client,
   copy,
   prepared,
   userId,
 }: {
   api: EditorApi
+  client: ApiClient
   copy: WorkingCopy
   prepared: Prepared
   userId: string
@@ -83,6 +86,11 @@ export function LiveEditor({
   const [recovery, setRecovery] = useState<LocalRecord | null>(null)
   const [panelOpen, setPanelOpen] = useState(false)
   const [activeTab, setActiveTab] = useState('comments')
+  const narrowRef = useRef(narrow)
+  narrowRef.current = narrow
+  const closeOnNarrow = useCallback(() => {
+    if (narrowRef.current) setPanelOpen(false)
+  }, [])
   const [generation, setGeneration] = useState(0)
   const [frontMatter, setFrontMatterState] = useState(prepared.frontMatter)
   const [localBackup, setLocalBackup] = useState(true)
@@ -586,7 +594,7 @@ export function LiveEditor({
       leavingRef.current = true
       statusRef.current = { state: 'saved' }
       await queryClient.invalidateQueries({ queryKey: KEYS.mine })
-      await navigate({ to: '/artifacts' })
+      leave()
     },
     meta: { errorShownInline: true },
   })
@@ -615,7 +623,11 @@ export function LiveEditor({
     void hold()
   }, [blocker, persist])
 
-  const leaveToList = () => void navigate({ to: '/artifacts' })
+  const leave = () => {
+    if (artifactId)
+      void navigate({ to: '/artifacts/$artifact_id', params: { artifact_id: artifactId } })
+    else void navigate({ to: '/artifacts' })
+  }
 
   const readiness: EditorReadiness =
     recovery !== null || !ready
@@ -681,27 +693,27 @@ export function LiveEditor({
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 
+  const comments = useEditorComments({
+    client,
+    artifactId,
+    editor,
+    baseVersion,
+    context: slotContext,
+    onShown: closeOnNarrow,
+  })
   const commentsTab: PanelTab | null =
     artifactId && editor
       ? {
           value: 'comments',
           label: 'Comments',
-          title: 'Open comments',
-          body: (
-            <CommentsList
-              api={api}
-              artifactId={artifactId}
-              editor={editor}
-              baseVersion={baseVersion}
-              context={slotContext}
-              onShown={() => narrow && setPanelOpen(false)}
-            />
-          ),
+          title: 'Comments',
+          body: <EditorComments ctx={comments.ctx} state={comments.state} />,
         }
       : null
   const assistantTab = useAssistantTab(slotContext)
   const tabs = [commentsTab, assistantTab].filter((tab): tab is PanelTab => tab !== null)
-  const panelNoun = tabs.length === 1 && tabs[0]?.value === 'comments' ? 'comments' : 'side panel'
+  const panelEntry = commentsTab ? 'comments' : (tabs[0]?.value ?? null)
+  const entryOpen = panelOpen && (activeTab === panelEntry || tabs.length === 1)
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
 
@@ -729,12 +741,26 @@ export function LiveEditor({
         onMode={changeMode}
         busy={busy || !ready}
         panel={
-          tabs.length > 0
-            ? { label: panelNoun, open: panelOpen, onToggle: () => setPanelOpen((open) => !open) }
+          panelEntry
+            ? {
+                kind: panelEntry === 'comments' ? 'comments' : 'assistant',
+                open: entryOpen,
+                count: comments.state.counts?.open,
+                onToggle: () => {
+                  if (entryOpen) setPanelOpen(false)
+                  else {
+                    setActiveTab(panelEntry)
+                    setPanelOpen(true)
+                  }
+                },
+              }
             : null
         }
         actions={slotContext ? <PageButton context={slotContext} /> : null}
-        onBack={leaveToList}
+        backLabel={artifactId ? 'Back to the artifact' : 'Back to Artifacts'}
+        editingVersion={publishedRevision === revision ? null : baseVersion}
+        publishedAs={publishedRevision !== null && publishedRevision === revision ? baseVersion : null}
+        onBack={leave}
         onPreview={() => void withSettled('preview')}
         onPublish={() => void withSettled('publish')}
         onDownload={() => downloadMarkdown(titleRef.current, read().markdown)}

@@ -1,15 +1,7 @@
-import { Button, DropdownMenu, TextInput, ToggleGroup } from '@keboola/design'
-import {
-  ArrowLeftIcon,
-  DownloadIcon,
-  EyeIcon,
-  MessageSquareIcon,
-  MoreHorizontalIcon,
-  SendIcon,
-  Trash2Icon,
-} from '@keboola/design/icons'
+import { Button, TextInput, ToggleGroup } from '@keboola/design'
+import { EyeIcon, MessageSquareIcon, SparklesIcon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
-import { IconButton } from '../../patterns'
+import { IconButton, KindTile, RecordBar, useNarrow, type OverflowMenuItem } from '../../patterns'
 import type { SaveStatus } from './autosave'
 import type { EditorMode } from './frontMatter'
 
@@ -28,6 +20,13 @@ export function statusWord(status: SaveStatus): string {
     : STATUS_WORDS[status.state]
 }
 
+export interface TopBarPanel {
+  kind: 'comments' | 'assistant'
+  open: boolean
+  count?: number
+  onToggle: () => void
+}
+
 export function TopBar({
   title,
   onTitle,
@@ -37,6 +36,9 @@ export function TopBar({
   busy,
   panel,
   actions,
+  backLabel,
+  editingVersion,
+  publishedAs,
   onBack,
   onPreview,
   onPublish,
@@ -50,8 +52,11 @@ export function TopBar({
   mode: EditorMode
   onMode: (mode: EditorMode) => void
   busy: boolean
-  panel: { label: string; open: boolean; onToggle: () => void } | null
+  panel: TopBarPanel | null
   actions?: ReactNode
+  backLabel: string
+  editingVersion: number | null
+  publishedAs: number | null
   onBack: () => void
   onPreview: () => void
   onPublish: () => void
@@ -59,24 +64,29 @@ export function TopBar({
   onDiscard: () => void
   localBackup: boolean
 }) {
+  const narrow = useNarrow('(max-width: 767px)')
   const problem =
     status.state === 'failed' || status.state === 'conflict' || status.state === 'offline'
+  const other: EditorMode = mode === 'slides' ? 'document' : 'slides'
+  const menu: OverflowMenuItem[] = [
+    ...(narrow
+      ? [
+          { label: 'Preview', onSelect: onPreview, disabled: busy },
+          {
+            label: other === 'slides' ? 'Show as slides' : 'Show as a document',
+            onSelect: () => onMode(other),
+          },
+        ]
+      : []),
+    { label: 'Download as Markdown', onSelect: onDownload, separator: narrow },
+    { label: 'Discard unpublished changes…', onSelect: onDiscard, danger: true, separator: true },
+  ]
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: 8,
-        padding: '8px 16px',
-        borderBottom: '1px solid var(--ds-border)',
-        background: 'var(--ds-surface)',
-      }}
-    >
-      <IconButton label="Back" variant="invisible" size="icon-sm" onClick={onBack}>
-        <ArrowLeftIcon aria-hidden size={16} />
-      </IconButton>
-      <div style={{ flex: '1 1 220px', minWidth: 160 }}>
+    <RecordBar
+      back={{ label: backLabel, onClick: onBack }}
+      lead={<KindTile kind="page" size={20} />}
+      title={title || 'Untitled document'}
+      titleField={
         <TextInput
           aria-label="Title"
           value={title}
@@ -84,66 +94,93 @@ export function TopBar({
           autoComplete="off"
           onValueChange={onTitle}
         />
-      </div>
-      <span
-        role="status"
-        aria-live="polite"
-        style={{
-          fontSize: 13,
-          color: problem ? 'var(--ds-warn-ink)' : 'var(--ds-text-muted)',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {statusWord(status)}
-      </span>
-      {!localBackup && (
-        <span style={{ fontSize: 12, color: 'var(--ds-warn-ink)' }}>No backup on this device</span>
-      )}
-      <ToggleGroup
-        type="single"
-        size="small"
-        aria-label="Document type"
-        value={mode}
-        onValueChange={(next) => {
-          if (next === 'document' || next === 'slides') onMode(next)
-        }}
-      >
-        <ToggleGroup.Item value="document">Document</ToggleGroup.Item>
-        <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
-      </ToggleGroup>
-      {actions}
-      {panel && (
-        <IconButton
-          label={`${panel.open ? 'Hide' : 'Show'} ${panel.label}`}
-          variant={panel.open ? 'secondary' : 'invisible'}
-          size="icon-sm"
-          aria-pressed={panel.open}
-          onClick={panel.onToggle}
-        >
-          <MessageSquareIcon aria-hidden size={16} />
-        </IconButton>
-      )}
-      <Button type="button" variant="secondary" disabled={busy} onClick={onPreview}>
-        <EyeIcon aria-hidden size={16} /> Preview
-      </Button>
-      <Button type="button" variant="primary" disabled={busy} onClick={onPublish}>
-        <SendIcon aria-hidden size={16} /> Publish
-      </Button>
-      <DropdownMenu>
-        <DropdownMenu.Trigger asChild>
-          <IconButton label="More" variant="invisible" size="icon-sm">
-            <MoreHorizontalIcon aria-hidden size={16} />
+      }
+      marks={
+        <>
+          {editingVersion !== null && (
+            <span style={{ fontSize: 13, color: 'var(--ds-text-secondary)', whiteSpace: 'nowrap' }}>
+              Editing v{editingVersion}
+            </span>
+          )}
+          <span
+            role="status"
+            aria-live="polite"
+            style={{
+              fontSize: 13,
+              color: problem ? 'var(--ds-warn-ink)' : 'var(--ds-text-muted)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {publishedAs !== null && status.state === 'saved'
+              ? `Published as v${publishedAs}`
+              : statusWord(status)}
+          </span>
+          {!localBackup && (
+            <span style={{ fontSize: 12, color: 'var(--ds-warn-ink)', whiteSpace: 'nowrap' }}>
+              No backup on this device
+            </span>
+          )}
+        </>
+      }
+      tools={
+        <>
+          <ToggleGroup
+            type="single"
+            size="small"
+            aria-label="Document type"
+            value={mode}
+            onValueChange={(next) => {
+              if (next === 'document' || next === 'slides') onMode(next)
+            }}
+          >
+            <ToggleGroup.Item value="document">Document</ToggleGroup.Item>
+            <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
+          </ToggleGroup>
+          {!narrow && actions}
+          <IconButton
+            label="Preview"
+            variant="invisible"
+            size="icon-sm"
+            disabled={busy}
+            onClick={onPreview}
+          >
+            <EyeIcon aria-hidden size={16} />
           </IconButton>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end">
-          <DropdownMenu.Item onSelect={onDownload}>
-            <DownloadIcon aria-hidden size={14} /> Download as Markdown
-          </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={onDiscard}>
-            <Trash2Icon aria-hidden size={14} /> Discard this working copy
-          </DropdownMenu.Item>
-        </DropdownMenu.Content>
-      </DropdownMenu>
-    </div>
+        </>
+      }
+      primaryAction={
+        <>
+          {narrow && actions}
+          <Button
+            type="button"
+            size="small"
+            variant={publishedAs !== null && status.state === 'saved' ? 'secondary' : 'primary'}
+            disabled={busy}
+            onClick={onPublish}
+          >
+            Publish
+          </Button>
+        </>
+      }
+      menu={menu}
+      panel={
+        panel
+          ? panel.kind === 'comments'
+            ? {
+                open: panel.open,
+                onToggle: panel.onToggle,
+                text: 'Comments',
+                icon: <MessageSquareIcon aria-hidden size={14} />,
+                count: panel.count || undefined,
+              }
+            : {
+                open: panel.open,
+                onToggle: panel.onToggle,
+                text: 'Agnes',
+                icon: <SparklesIcon aria-hidden size={14} />,
+              }
+          : undefined
+      }
+    />
   )
 }

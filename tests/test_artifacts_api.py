@@ -760,6 +760,7 @@ def test_viewer_context_says_how_the_caller_edits_it(client: TestClient, auth_he
         "route": "agnes",
         "reason": "it has footnotes",
         "agnes_url": "/chat?q=edit",
+        "draft_saved_at": None,
     }
 
     def broken(app, user, pub, level):

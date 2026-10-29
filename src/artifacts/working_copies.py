@@ -232,20 +232,28 @@ class WorkingCopies:
         head = next((v for v in versions if int(v["number"]) == int(artifact["head_version"])), newest)
         return head, False
 
-    def edit_route(self, user_id: str, artifact: dict) -> tuple[str, str | None]:
+    def edit_route(self, user_id: str, artifact: dict) -> tuple[str, str | None, Any]:
         existing = self.repo.get_for_artifact(artifact["id"], user_id)
         if existing is not None:
-            return self._route_for(str(existing.get("markdown") or ""))
+            route, reason = self._route_for(str(existing.get("markdown") or ""))
+            return route, reason, self._unpublished_at(existing)
         try:
             version, _ = self._seed_version(artifact)
         except NotFound:
-            return "none", None
+            return "none", None, None
         if version.get("source_type") != "markdown":
-            return "agnes", None
+            return "agnes", None, None
         stored = self.artifacts.read_source(artifact["id"], int(version["number"]))
         if stored is None:
-            return "agnes", None
-        return self._route_for(stored[1])
+            return "agnes", None, None
+        return (*self._route_for(stored[1]), None)
+
+    @staticmethod
+    def _unpublished_at(row: dict) -> Any:
+        published = row.get("published_revision")
+        if int(row["revision"]) <= int(published if published is not None else 1):
+            return None
+        return row.get("updated_at")
 
     def _route_for(self, markdown: str) -> tuple[str, str | None]:
         try:

@@ -181,6 +181,10 @@ class ArtifactEditEntry(_Out):
         default=None, description="Why the web editor cannot keep this page, when route is agnes."
     )
     agnes_url: str | None = Field(default=None, description="Where editing with Agnes starts, when route is agnes.")
+    draft_saved_at: str | None = Field(
+        default=None,
+        description="When the caller last saved a working copy of this artifact that is not published yet; null when there is none.",
+    )
 
 
 class ArtifactViewerContext(_Out):

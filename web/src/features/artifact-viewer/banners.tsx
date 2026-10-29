@@ -1,4 +1,4 @@
-import { Note, byUrgency, type NoteAction, type NoteItem } from '../../patterns'
+import { Note, byUrgency, relativeAgo, type NoteAction, type NoteItem } from '../../patterns'
 import type { Changes } from '../artifact-reading/model'
 import type { AccessRequest } from './api'
 
@@ -17,6 +17,7 @@ export interface BannerInput {
   onCompareOlder: (n: number) => void
   requests: AccessRequest[]
   onDecide: (id: string, decision: 'approve' | 'decline') => void
+  draftSavedAt?: string | null
 }
 
 function requester(r: AccessRequest): string {
@@ -40,6 +41,14 @@ export function Banners(input: BannerInput) {
     onDismiss: () => input.onDecide(r.id, 'decline'),
     dismissLabel: 'Decline',
   }))
+  if (input.draftSavedAt) {
+    items.push({
+      id: 'draft',
+      tone: 'neutral',
+      title: 'You have unpublished changes',
+      detail: `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them from the editor.`,
+    })
+  }
   const extra: { older?: NoteAction; compare?: NoteAction } = {}
   const viewingOld = input.showing !== null && input.head !== null && input.showing !== input.head
   if (viewingOld) {

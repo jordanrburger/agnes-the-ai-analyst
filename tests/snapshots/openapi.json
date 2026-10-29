@@ -11710,6 +11710,18 @@
             "description": "Where editing with Agnes starts, when route is agnes.",
             "title": "Agnes Url"
           },
+          "draft_saved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the caller last saved a working copy of this artifact that is not published yet; null when there is none.",
+            "title": "Draft Saved At"
+          },
           "reason": {
             "anyOf": [
               {

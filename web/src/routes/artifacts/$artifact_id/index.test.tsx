@@ -323,6 +323,21 @@ describe('artifact viewer', () => {
       expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
     })
 
+    it('says unpublished changes wait and offers Continue editing in the bar and ⋯', async () => {
+      handlers.set('POST /api/artifacts/working-copies', () => json({ id: 'wc3' }, 200))
+      const user = userEvent.setup()
+      const { history } = mount(
+        'manage',
+        editor({ state: 'edit', route: 'editor', draft_saved_at: new Date().toISOString() }),
+      )
+      expect(await screen.findByText('You have unpublished changes')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'More actions' }))
+      expect(await screen.findByRole('menuitem', { name: 'Continue editing' })).toBeInTheDocument()
+      await user.keyboard('{Escape}')
+      await user.click(screen.getByRole('button', { name: 'Continue editing' }))
+      await waitFor(() => expect(history.location.pathname).toBe('/artifacts/edit/wc3'))
+    })
+
     it('links Edit with Agnes when the editor cannot keep the page, and says why', async () => {
       mount(
         'manage',
@@ -355,7 +370,7 @@ describe('artifact viewer', () => {
         editor({ state: 'edit', route: 'editor' }),
         `/artifacts/${ID}?edit=1`,
       )
-      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc2'))
+      await waitFor(() => expect(history.location.pathname).toBe('/artifacts/edit/wc2'))
       expect(history.location.search).not.toContain('edit=1')
       vi.unstubAllGlobals()
       window.history.replaceState(null, '', '/')

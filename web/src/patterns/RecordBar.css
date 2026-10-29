@@ -36,6 +36,11 @@
   white-space: nowrap;
 }
 
+.record-bar__field {
+  flex: 0 1 360px;
+  min-width: 120px;
+}
+
 .record-bar__marks {
   display: flex;
   flex: none;
@@ -106,7 +111,8 @@
     display: contents;
   }
 
-  .record-bar__name {
+  .record-bar__name,
+  .record-bar__field {
     flex: 1 1 0;
   }
 

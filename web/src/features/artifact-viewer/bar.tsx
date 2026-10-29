@@ -99,7 +99,8 @@ export function versionWhen(v: VersionRow): string {
 
 export function editLabel(edit: NonNullable<ViewerContext['edit']>, brand: string): string {
   if (edit.state === 'final') return 'Reopen as draft to edit'
-  return edit.route === 'agnes' ? `Edit with ${brand}` : 'Edit'
+  if (edit.route === 'agnes') return `Edit with ${brand}`
+  return edit.draft_saved_at ? 'Continue editing' : 'Edit'
 }
 
 export function editHint(edit: NonNullable<ViewerContext['edit']>, brand: string): string {
@@ -107,6 +108,8 @@ export function editHint(edit: NonNullable<ViewerContext['edit']>, brand: string
     return 'It’s Final. Settings opens where you can reopen it as a draft.'
   if (edit.route === 'agnes')
     return `This page is edited with ${brand}${edit.reason ? ` because ${edit.reason}` : ''}.`
+  if (edit.draft_saved_at)
+    return `Pick up where you left off. Last saved ${relativeAgo(edit.draft_saved_at)}; only you see it until you publish.`
   return 'Open it in the editor. Your changes stay private until you publish.'
 }
 
