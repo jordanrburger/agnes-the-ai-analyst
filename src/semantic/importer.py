@@ -148,13 +148,13 @@ def allocate_model_slugs(
     existing_rows: List[Dict[str, Any]],
 ) -> List[str]:
     slug_by_upstream_id: Dict[str, str] = {}
-    detached_holder: Dict[str, Optional[str]] = {}
+    detached_holder: Dict[str, str] = {}
     for row in existing_rows:
         upstream = _upstream_id(row.get("document_json"))
         if upstream is not None:
             slug_by_upstream_id.setdefault(upstream, row["slug"])
-        if row.get("sync_mode") == "detached":
-            detached_holder.setdefault(row["slug"], upstream)
+            if row.get("sync_mode") == "detached":
+                detached_holder.setdefault(row["slug"], upstream)
 
     slugs: List[Optional[str]] = [None] * len(candidates)
     claimed: set[str] = set()

@@ -307,16 +307,18 @@ def test_a_model_never_lands_on_the_slug_of_a_detached_model_it_is_not():
     assert allocate_model_slugs([("retail", stored, "h" * 64)], rows) == ["retail"]
 
 
-def test_a_detached_model_without_an_upstream_id_still_blocks_its_slug_for_a_model_with_one():
+def test_a_detached_model_whose_edit_dropped_the_upstream_id_keeps_receiving_its_same_named_source_model():
+    """With no id left on the detached row the source's same-named model is
+    taken to be the one that was detached, so it lands on that slug and the
+    importer parks it instead of projecting a second copy over the admin's edit."""
     from src.semantic.document_validation import validate_document
     from src.semantic.importer import allocate_model_slugs
 
     edited = validate_document(_doc("retail")).parsed
-    incoming = validate_document(_doc_with_upstream_id("m-3", "margin")).parsed
+    incoming = validate_document(_doc_with_upstream_id("m-1")).parsed
     rows = [{"slug": "retail", "document_json": edited, "sync_mode": "detached"}]
 
-    assert allocate_model_slugs([("retail", incoming, "h" * 64)], rows) == ["retail-m-3"]
-    assert allocate_model_slugs([("retail", edited, "h" * 64)], rows) == ["retail"]
+    assert allocate_model_slugs([("retail", incoming, "h" * 64)], rows) == ["retail"]
 
 
 def test_null_source_ref_does_not_read_across_other_refs(system_db):
