@@ -1,0 +1,117 @@
+import { LEVELS } from '../share-dialog/model'
+import type { ArtifactDetail, ShareUser } from './api'
+
+export type Reach = 'public' | 'everyone' | 'private'
+
+export const reachOf = (artifact: ArtifactDetail): Reach =>
+  artifact.visibility === 'public'
+    ? 'public'
+    : artifact.instance_audience === 'everyone'
+      ? 'everyone'
+      : 'private'
+
+export const isReach = (value: string): value is Reach =>
+  value === 'public' || value === 'everyone' || value === 'private'
+
+export function reachChoices(brand: string, publicLinks: boolean) {
+  return [
+    ...(publicLinks
+      ? [
+          {
+            value: 'public' as const,
+            title: 'Public link',
+            description: 'Anyone with the link can open it, signed in or not.',
+          },
+        ]
+      : []),
+    {
+      value: 'everyone' as const,
+      title: 'Everyone signed in',
+      description: `Everyone signed in to ${brand} can open it.`,
+    },
+    {
+      value: 'private' as const,
+      title: 'Only the people and groups above',
+      description: 'Only you and the people and groups listed above.',
+    },
+  ]
+}
+
+export const ROLE_ITEMS = LEVELS.map(([value, label]) => ({ value, label }))
+
+export const roleLabel = (level: string | null | undefined) =>
+  LEVELS.find(([value]) => value === (level || 'read'))?.[1] ?? 'Reader'
+
+export interface Person {
+  email: string
+  name: string
+  level: string
+}
+
+export const peopleBody = (people: readonly Person[]): ShareUser[] =>
+  people.map((p) => ({ email: p.email, level: p.level }))
+
+export function addPersonProblem(people: readonly Person[], email: string): string | null {
+  return people.some((p) => p.email.toLowerCase() === email.toLowerCase())
+    ? `${email} already has access to this artifact.`
+    : null
+}
+
+export interface RuleState {
+  comments_open: boolean
+  comments_visible: boolean
+  form_responses: boolean
+}
+
+export const rulesOf = (artifact: ArtifactDetail): RuleState => ({
+  comments_open: Boolean(artifact.comments_open),
+  comments_visible: Boolean(artifact.comments_visible),
+  form_responses: Boolean(artifact.form_responses),
+})
+
+export const RULES: readonly {
+  key: keyof RuleState
+  label: string
+  hint: string
+  on: string
+  off: string
+}[] = [
+  {
+    key: 'comments_open',
+    label: 'Anyone who can open it may comment',
+    hint: 'Off: only Commenters and Editors may comment.',
+    on: 'Anyone who can open it may comment.',
+    off: 'Only Commenters and Editors may comment.',
+  },
+  {
+    key: 'comments_visible',
+    label: 'Comments are visible to everyone who can open it',
+    hint: 'Off: each person sees only their own comments; Editors see all.',
+    on: 'Comments are visible to everyone who can open it.',
+    off: 'Each person sees only their own comments; Editors see all.',
+  },
+  {
+    key: 'form_responses',
+    label: 'The document may ask readers to send answers',
+    hint: 'On: the document can offer a send button; the reader confirms every answer, which is stored as a comment.',
+    on: 'The document may ask readers to send answers.',
+    off: 'The document cannot ask readers to send answers.',
+  },
+]
+
+export function passwordProblem(
+  reach: Reach,
+  requirePassword: boolean,
+  typed: string,
+  stored: boolean,
+): string | null {
+  if (reach !== 'public' || !requirePassword) return null
+  return typed.trim() || stored ? null : 'Enter a password, or untick Require a password.'
+}
+
+export function refusalText(code: string | undefined, message: string, email?: string): string {
+  if (code === 'group_not_shareable')
+    return 'You can only share with groups you belong to. Remove that group, or ask an admin to share it.'
+  if (code === 'unknown_user' && email) return `No Agnes account for ${email}.`
+  return message
+}
