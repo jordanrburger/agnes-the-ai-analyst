@@ -40,10 +40,6 @@ def ai_block() -> dict | None:
     return ai if isinstance(ai, dict) and ai else None
 
 
-def _with_model(ai: dict | None, model: str) -> dict | None:
-    return {**ai, "model": model} if ai and model else ai
-
-
 def _provider(ai: dict | None) -> str | None:
     from connectors.llm.factory import configured_provider
 
@@ -59,10 +55,34 @@ def _session_analysis_model() -> str:
 def _build(ai: dict | None, model: str | None) -> StructuredExtractor:
     from connectors.llm import create_extractor_from_env_or_config
 
-    return create_extractor_from_env_or_config(_with_model(ai, model or ""), model=model or None)
+    return create_extractor_from_env_or_config({**ai, "model": model} if ai and model else ai, model=model or None)
 
 
 def build_default_model_extractor(
+    ai: dict | None,
+    *,
+    pinned: str,
+    default_model: str,
+    fallback_model: str,
+    owner: str,
+    setting: str,
+    workload: str,
+    purpose: str | None = None,
+) -> StructuredExtractor:
+    from connectors.llm.routing import LabelledExtractor, resolve_route, routing_enabled
+
+    decision = resolve_route(workload, purpose, ai_config=ai, legacy_model=pinned, enabled=routing_enabled())
+    if decision.source == "agent_pin" or decision.source.startswith("route:"):
+        from connectors.llm import create_routed_extractor
+
+        return create_routed_extractor(workload, purpose=purpose, legacy_model=pinned, ai_config=ai or {})
+    inner = _default_model_extractor(
+        ai, pinned=pinned, default_model=default_model, fallback_model=fallback_model, owner=owner, setting=setting
+    )
+    return LabelledExtractor(inner, decision, workload, purpose)
+
+
+def _default_model_extractor(
     ai: dict | None, *, pinned: str, default_model: str, fallback_model: str, owner: str, setting: str
 ) -> StructuredExtractor:
     if pinned:
@@ -83,6 +103,7 @@ def build_memory_extractor() -> StructuredExtractor:
         fallback_model=_session_analysis_model() if ai else "",
         owner="corporate memory",
         setting="corporate_memory_v2.model",
+        workload="corporate_memory",
     )
 
 

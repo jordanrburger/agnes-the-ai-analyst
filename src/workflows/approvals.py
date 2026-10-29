@@ -220,15 +220,22 @@ def actual_cost_usd(model: str, usage: Mapping[str, int]) -> Decimal:
     )
 
 
-def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
-    from connectors.llm import create_extractor_from_env_or_config
+def approver_extractor(agent: Mapping[str, Any]) -> Any:
+    from connectors.llm import create_routed_extractor
     from connectors.llm.factory import _load_ai_config_or_none
 
     ai_config = _load_ai_config_or_none()
     model = approver_model(agent, ai_config)
-    if ai_config and agent.get("model"):
-        ai_config = {**ai_config, "model": model}
-    extractor = create_extractor_from_env_or_config(ai_config, model=model)
+    return create_routed_extractor(
+        "verification",
+        purpose="workflow_approval",
+        agent_model=model if agent.get("model") else None,
+        ai_config=ai_config or {},
+    )
+
+
+def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
+    extractor = approver_extractor(agent)
     escalation = bool(action.get("escalation_allowed"))
     data = extractor.extract_json(
         approver_prompt(action),

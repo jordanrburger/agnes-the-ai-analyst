@@ -50,3 +50,156 @@ def test_ai_model_call_sites_follow_routes(instance_ai):
     instance_ai(_ai(routes={"builder": "claude-sonnet-5-5"}))
     with patch("connectors.llm.routing.routing_enabled", return_value=True):
         assert _build_extractor()._model == "claude-sonnet-5-5"
+
+
+LEGACY = "claude-sonnet-5"
+
+
+def _session(model):
+    return {"session_analysis": {"enabled": True, "model": model}}
+
+
+def _facets_worker(_legacy):
+    from app.instance_config import get_session_analysis_config
+    from app.worker.kinds_session_facets import session_analysis_extractor
+
+    return session_analysis_extractor(get_session_analysis_config()["model"], "session_facets")
+
+
+def _facets_service(_legacy):
+    from services.session_processors.facets import build_facets_processor
+
+    return build_facets_processor()._extractor
+
+
+def _taxonomy(_legacy):
+    from app.worker.kinds_session_taxonomy import build_naming_extractor
+    from src.session_analysis.naming import NamingPolicy
+
+    return build_naming_extractor(NamingPolicy())
+
+
+def _admin_reextract(_legacy):
+    from app.api.admin_session_analysis import _build_extractor
+    from app.instance_config import get_session_analysis_config
+
+    return _build_extractor(get_session_analysis_config())[0]
+
+
+def _memory(_legacy):
+    from src.corporate_memory.llm_client import build_memory_extractor
+
+    return build_memory_extractor()
+
+
+def _approvals(legacy):
+    from src.workflows.approvals import approver_extractor
+
+    return approver_extractor({"model": legacy} if legacy else {})
+
+
+def _editor_assistant(_legacy):
+    from src.artifacts.editor_assistant import _model_client
+
+    return _model_client()[0]
+
+
+def _code_review(_legacy):
+    from src.artifacts.code_review import _extractor, review_config
+
+    return _extractor(review_config())
+
+
+def _standing_capture(_legacy):
+    from src.standing_instructions.capture import _extractor
+
+    return _extractor()
+
+
+def _issue_triage(_legacy):
+    import src.issue_triage as triage
+
+    triage._extractor_cache = None
+    return triage.triage_extractor()
+
+
+LEGACY_CALL_SITES = [
+    ("facets_worker", _session, _facets_worker, MODEL),
+    ("facets_service", _session, _facets_service, MODEL),
+    ("taxonomy", _session, _taxonomy, MODEL),
+    ("admin_reextract", _session, _admin_reextract, MODEL),
+    ("memory", lambda m: {"corporate_memory_v2": {"model": m}}, _memory, "claude-haiku-5-5"),
+    ("approvals", lambda m: {}, _approvals, MODEL),
+    ("editor_assistant", lambda m: {"artifacts": {"editor_assistant": {"model": m}}}, _editor_assistant, MODEL),
+    ("code_review", lambda m: {"artifacts": {"code_review": {"model": m}}}, _code_review, MODEL),
+    ("standing_capture", lambda m: {"standing_instructions": {"model": m}}, _standing_capture, "claude-haiku-5-5"),
+    ("issue_triage", lambda m: {"issue_triage": {"model": m}}, _issue_triage, "claude-sonnet-5-5"),
+]
+
+
+@pytest.fixture
+def instance_config(monkeypatch):
+    def configure(**sections):
+        monkeypatch.setattr("app.instance_config.load_instance_config", lambda **_kwargs: sections)
+
+    return configure
+
+
+@pytest.mark.parametrize("legacy", [LEGACY, ""])
+@pytest.mark.parametrize(("site", "sections", "build", "when_empty"), LEGACY_CALL_SITES)
+def test_legacy_call_sites_resolve_as_before(site, sections, build, when_empty, legacy, instance_config):
+    from src.session_analysis.llm_model import extractor_model
+
+    instance_config(ai=_ai(routes={"session_analysis": "claude-opus-5-5"}), **sections(legacy))
+    with patch("connectors.llm.routing.routing_enabled", return_value=False):
+        assert extractor_model(build(legacy)) == (legacy or when_empty)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_memory_haiku_fallback_unchanged(enabled, instance_config, monkeypatch):
+    from connectors.llm.exceptions import LLMModelNotFoundError
+    from src.corporate_memory.llm_client import build_memory_extractor
+    from src.session_analysis.llm_model import extractor_model
+    from tests.test_corporate_memory_llm_client import _Fake
+
+    built = {}
+
+    def factory(_ai_config, model=None):
+        built[model] = _Fake(model, LLMModelNotFoundError("404") if model == "claude-haiku-5-5" else None)
+        return built[model]
+
+    instance_config(ai=_ai(), session_analysis={"model": MODEL})
+    monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", factory)
+    with patch("connectors.llm.routing.routing_enabled", return_value=enabled):
+        extractor = build_memory_extractor()
+        assert extractor.extract_json("p", 10, {}, "s") == {"model": MODEL}
+        assert extractor.extract_json("p", 10, {}, "s") == {"model": MODEL}
+    assert (built["claude-haiku-5-5"].calls, built[MODEL].calls) == (1, 2)
+    assert extractor_model(extractor) == MODEL
+
+
+@pytest.mark.parametrize(
+    ("routes", "sections", "build", "expected"),
+    [
+        ({"session_analysis/session_facets": "claude-haiku-5-5"}, _session(LEGACY), _facets_worker, "claude-haiku-5-5"),
+        (
+            {"session_analysis/session_facets": "claude-haiku-5-5"},
+            _session(LEGACY),
+            _facets_service,
+            "claude-haiku-5-5",
+        ),
+        (
+            {"corporate_memory": "claude-opus-5-5"},
+            {"corporate_memory_v2": {"model": LEGACY}},
+            _memory,
+            "claude-opus-5-5",
+        ),
+        ({"verification": "claude-opus-5-5"}, {}, lambda _legacy: _approvals(LEGACY), LEGACY),
+    ],
+)
+def test_route_overrides_legacy_key(routes, sections, build, expected, instance_config):
+    from src.session_analysis.llm_model import extractor_model
+
+    instance_config(ai=_ai(routes=routes), **sections)
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        assert extractor_model(build(None)) == expected
