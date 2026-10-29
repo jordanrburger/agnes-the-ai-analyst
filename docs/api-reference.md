@@ -8861,6 +8861,7 @@ sharepoint-refresh`.
 - /api/me/elevation
 - /api/me/external-identity
 - /api/me/home-stats
+- /api/me/journey/use-anywhere
 - /api/me/onboarding-status
 - /api/me/onboarded
 - /api/me/profile
@@ -10679,12 +10680,17 @@ While an admin views as someone, a default agent's notebook answers `404` and a 
 
 `PATCH` also accepts `share` and `unshare` (no `content`). A run receives the agent's shared notes, and a caller's own notes only when that caller is the run's one reader: the owner's runs do not receive a colleague's notes until the owner shares them, and a co-session or a Slack channel thread receives only the shared notes. `share` moves the note to the agent's scope for every caller and stamps `shared_at`; `unshare` moves it back to its writer's scope and clears it. `share` and `unshare` work only on a named agent's notes: a note in a person's own scope (a default agent's notebook) is `409 memory_not_shareable`. A note that came from the person's Personal Knowledge Repository is never shared (`422 repository_derived_note`), and a note whose source is private never leaves its owner (`422 private_source_note`); `suggest` refuses a private-sourced note the same way. Each refusal is audited as `agent.memory.<action>` with `denied:<code>`. `in_budget` is computed over the notes the caller of `GET` sees. Notes written before migration `0270` take the user of their source session as writer, and a note with no session takes the owner.
 
+`PATCH` also accepts `promote` and `withdraw`. `promote` needs the `memory_promotion` switch (`404 promotion_unavailable` while it is off, `501 organization_scope_unavailable` while corporate memory or session analysis is off); `withdraw` works with the switch off too, so a suggestion already sent can always be taken back. `promote` with `content` (the statement, required) suggests an `active` note for everyone without giving it up: the statement, whitespace-normalised and with contact details masked, becomes a confirmed corporate-memory signal for the organisation's reviewers, and the note stays active, privately linked to it. Only the note's owner may promote it: a person's own note, an agent's shared note or one of the owner's own notes in the agent; another caller's note is `409 memory_not_shareable` until it is shared. `409 memory_not_active` for a note that is not active, `400 empty_content`, `413 statement_too_long` past 600 characters, `429 memory_rate_limited` past the hourly cap shared with `suggest`, `409 promotion_pending` while an earlier promotion of the note waits, and the `422 private_source_note` and `422 repository_derived_note` refusals as for `share`. `withdraw` takes back a promotion that is still waiting (`409 promotion_settled` once it was decided, `409 promotion_not_submitted` when there is none): the signal and its evidence are withdrawn in one transaction, and a proposal left with no other support is closed as rejected (`policy_decision: "withdrawn"`). For the owner, each row carries `promotion` (`{status: "submitted" | "applied" | "not_applied", target_kind, mark: "shared" | "led_to_correction" | null}`, omitted when there is none or it was withdrawn) and the list carries `can_suggest`; an admin reading an agent's shared notes sees neither. A proposal holding a promotion never applies without a reviewer. The audit row of `promote` carries `memory_id` and `statement_length`, never the statement or the signal.
+
+`POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft` — `200 {statement, reason}`: a generalised statement drafted from an active note, for its owner to edit before `promote`. `statement` is `null`, with a `reason` (`no_model`, `model_failed`, `nothing_to_share`, `too_long`, `unsupported_number`), when the model gives no usable draft; the note's own text is never offered in its place. The owner only, an interactive sign-in, the `memory_promotion` switch; the same refusals as `promote`. Audited as `agent.memory.promotion_draft`.
+
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
-Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/suggest [--content TEXT]/archive/revert/restore <slug> <memory_id>`, `agnes agent memory add <slug> <text>`, `agnes agent memory edit <slug> <memory_id> <text>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
+Mirrored by `agnes agent memory promote <slug> <memory_id> [--statement TEXT] [--yes] [--json]`, `agnes agent memory withdraw <slug> <memory_id>`, `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/suggest [--content TEXT]/archive/revert/restore <slug> <memory_id>`, `agnes agent memory add <slug> <text>`, `agnes agent memory edit <slug> <memory_id> <text>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
 
 - /api/v1/agents/{agent_id}/memories
 - /api/v1/agents/{agent_id}/memories/{memory_id}
+- /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft
 
 ### `/api/v1/agents/{agent_id}/tool-approvals` — unattended tool approvals
 

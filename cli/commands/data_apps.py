@@ -117,6 +117,7 @@ import typer
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
+from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
 from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
@@ -447,7 +448,10 @@ def _print_tables_result(result: dict | None) -> None:
     if not result or result.get("status") == "skipped":
         return
     if result.get("status") == "error":
-        typer.echo(f"Tables: error applying agnes-config/tables.json ({result.get('error')})")
+        error = result.get("error")
+        if result.get("error_class"):
+            error = f"{error}: {result['error_class']}"
+        typer.echo(f"Tables: error applying agnes-config/tables.json ({error})")
         return
     lines: list[str] = []
     for table in result.get("created") or []:
@@ -1991,7 +1995,7 @@ def tables_declare(
     payload: dict = {}
     if schema_file:
         try:
-            data = json_lib.loads(Path(schema_file).read_text())
+            data = json_lib.loads(read_user_text(schema_file))
         except (OSError, json_lib.JSONDecodeError) as exc:
             typer.echo(f"Could not read --schema-file: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -2092,7 +2096,7 @@ def tables_append(
 
     if rows_file:
         try:
-            rows = json_lib.loads(Path(rows_file).read_text())
+            rows = json_lib.loads(read_user_text(rows_file))
         except (OSError, json_lib.JSONDecodeError) as exc:
             typer.echo(f"Could not read --rows-file: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -2109,15 +2113,18 @@ def tables_append(
                 raise typer.Exit(1) from exc
     elif not sys.stdin.isatty():
         rows = []
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json_lib.loads(line))
-            except json_lib.JSONDecodeError as exc:
-                typer.echo(f"Invalid NDJSON line: {exc}", err=True)
-                raise typer.Exit(1) from exc
+        try:
+            for line in sys.stdin:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json_lib.loads(line))
+                except json_lib.JSONDecodeError as exc:
+                    typer.echo(f"Invalid NDJSON line: {exc}", err=True)
+                    raise typer.Exit(1) from exc
+        except UnicodeDecodeError as exc:
+            not_utf8("stdin", exc)
         # An empty pipe reads no different from no `--rows-file`/`--row` at
         # all under a non-interactive stdin (e.g. `CliRunner`'s default empty
         # stream) — proceeding here would silently POST `{"rows": []}`.

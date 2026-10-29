@@ -57,6 +57,7 @@ from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
+from cli.lib.user_input import read_user_text, read_user_text_or_stdin
 
 
 def column_metadata_repo():
@@ -633,7 +634,7 @@ def register_table(
             if not sql_path.exists():
                 typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
                 raise typer.Exit(2)
-            source_query = sql_path.read_text(encoding="utf-8").strip()
+            source_query = read_user_text(sql_path).strip()
         else:
             source_query = query.strip()
 
@@ -728,7 +729,7 @@ def register_table(
             if not wf_path.exists():
                 typer.echo(f"Error: where_filters file not found: {wf_path}", err=True)
                 raise typer.Exit(2)
-            wf_text = wf_path.read_text(encoding="utf-8")
+            wf_text = read_user_text(wf_path)
         else:
             wf_text = where_filters_json
         try:
@@ -1241,7 +1242,7 @@ def update_table(
             if not sql_path.exists():
                 typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
                 raise typer.Exit(2)
-            payload["source_query"] = sql_path.read_text(encoding="utf-8").strip()
+            payload["source_query"] = read_user_text(sql_path).strip()
         else:
             payload["source_query"] = query.strip()
     if policy is not None:
@@ -1252,7 +1253,7 @@ def update_table(
             if not policy_path.exists():
                 typer.echo(f"Error: policy SQL file not found: {policy_path}", err=True)
                 raise typer.Exit(2)
-            payload["access_policy_sql"] = policy_path.read_text(encoding="utf-8").strip()
+            payload["access_policy_sql"] = read_user_text(policy_path).strip()
         else:
             typer.echo(
                 "Error: --policy requires `@path/to.sql` (inline SQL is not "
@@ -1489,7 +1490,7 @@ def table_policy_preview(
         if not sql_path.exists():
             typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
             raise typer.Exit(2)
-        payload["sql"] = sql_path.read_text(encoding="utf-8").strip()
+        payload["sql"] = read_user_text(sql_path).strip()
 
     if matrix:
         payload["personas"] = personas
@@ -2123,6 +2124,7 @@ def grant_list(
             ("resource_type", "RESOURCE TYPE", 22),
             ("resource_id", "RESOURCE ID", 40),
             ("requirement", "REQUIREMENT", 12),
+            ("access_level", "LEVEL", 6),
             ("assigned_by", "ASSIGNED BY", 24),
         ],
     )
@@ -2279,10 +2281,17 @@ def grant_create(
     resource_id: str = typer.Argument(
         ..., help="Resource id (e.g. foundry-ai/metrics-plugin, or a data package's id such as pkg_1a2b3c4d5e6f)"
     ),
-    requirement: str = typer.Option(
-        "available",
+    requirement: str | None = typer.Option(
+        None,
         "--requirement",
-        help="'available' (user opts in via stack) or 'required' (auto-in-stack for all group members)",
+        help="'available' (user opts in via stack; the default for a new grant) or 'required' "
+        "(auto-in-stack for all group members). Left out, an existing grant keeps its tier.",
+    ),
+    level: str | None = typer.Option(
+        None,
+        "--level",
+        help="Collections only: 'read' (list, open, search, download; the default) or 'edit' "
+        "(also upload, replace, move, delete and re-ingest files). Sets the level of an existing grant too.",
     ),
 ):
     """Grant a group access to a specific resource.
@@ -2299,6 +2308,7 @@ def grant_create(
         agnes admin grant create analysts table order_economics
         agnes admin grant create analysts marketplace_plugin foundry-ai/metrics
         agnes admin grant create critical-ops data_package pkg_1a2b3c4d5e6f --requirement required
+        agnes admin grant create finance collection col_1a2b3c4d --level edit
 
     v49: the optional ``--requirement`` flag controls whether the grant
     is opt-in (``available``, default) or always-in-stack (``required``).
@@ -2310,21 +2320,23 @@ def grant_create(
     PUT to flip the requirement (idempotent if it's already at the
     desired level).
     """
-    if requirement not in ("available", "required"):
+    if requirement is not None and requirement not in ("available", "required"):
         typer.echo(
             f"--requirement must be 'available' or 'required', got {requirement!r}",
             err=True,
         )
         raise typer.Exit(2)
+    if level is not None:
+        normalized = {"read": "read", "reader": "read", "edit": "edit", "editor": "edit"}.get(level.strip().lower())
+        if normalized is None:
+            typer.echo(f"--level must be 'read' or 'edit', got {level!r}", err=True)
+            raise typer.Exit(2)
+        level = normalized
     gid = _resolve_group_id(group_ref)
-    resp = api_post(
-        "/api/admin/grants",
-        json={
-            "group_id": gid,
-            "resource_type": resource_type,
-            "resource_id": resource_id,
-        },
-    )
+    body = {"group_id": gid, "resource_type": resource_type, "resource_id": resource_id}
+    if level is not None:
+        body["access_level"] = level
+    resp = api_post("/api/admin/grants", json=body)
     if resp.status_code == 409:
         # Existing grant — find its id so we can PUT a requirement update.
         # Re-list with both filters to scope the lookup tightly.
@@ -2345,19 +2357,22 @@ def grant_create(
             )
             raise typer.Exit(1)
         grant_id = existing["id"]
-        current = existing.get("requirement") or "available"
-        if current == requirement:
+        changes: dict[str, str] = {}
+        if requirement is not None and (existing.get("requirement") or "available") != requirement:
+            changes["requirement"] = requirement
+        if level is not None and existing.get("access_level") != level:
+            changes["access_level"] = level
+        if not changes:
             typer.echo(
-                f"Grant {group_ref}: {resource_type}/{resource_id} already exists with requirement={requirement}"
+                f"Grant {group_ref}: {resource_type}/{resource_id} already exists with "
+                f"requirement={existing.get('requirement') or 'available'}"
             )
             return
-        upd = api_put(
-            f"/api/admin/grants/{grant_id}",
-            json={"requirement": requirement},
-        )
+        upd = api_put(f"/api/admin/grants/{grant_id}", json=changes)
         if upd.status_code != 200:
             _fail(upd)
-        typer.echo(f"Updated existing grant {group_ref}: {resource_type}/{resource_id} requirement={requirement}")
+        updated = " ".join(f"{k}={v}" for k, v in upd.json().items() if k in changes)
+        typer.echo(f"Updated existing grant {group_ref}: {resource_type}/{resource_id} {updated}")
         return
     if resp.status_code != 201:
         _fail(resp)
@@ -2413,7 +2428,7 @@ def grant_batch(
     A create item also takes ``requirement`` and ``scope``. When any item is
     refused nothing changes, and every refused item is listed with its error.
     """
-    raw = typer.get_text_stream("stdin").read() if path == "-" else open(path, encoding="utf-8").read()
+    raw = read_user_text_or_stdin(path)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:

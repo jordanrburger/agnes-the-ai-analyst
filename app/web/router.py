@@ -1685,105 +1685,19 @@ def _compute_data_stats() -> dict:
 
 @router.get("/how-it-works", response_class=HTMLResponse)
 def how_it_works_page(
-    request: Request,
+    tool: str | None = None,
     user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """The single orientation page: what {brand} is, what it knows for you,
-    where you can use it, how to connect each surface, and where your data
-    goes — one scroll with a sticky table of contents.
+    """Retired: folded into ``/home`` (connect and CLI setup) and the
+    documentation (the prose). Answers 302 to ``/home``; the browser keeps the
+    ``#connect`` / ``#cli`` fragment, and a known ``?tool=<agent id>`` carries
+    over so ``/home`` opens that tool's connector guide."""
+    from urllib.parse import quote
 
-    Consolidates what used to be split across /home's "Four places, one
-    workspace" + first-session narrative and the standalone AI Connector
-    page. The connector content is not summarized here, it LIVES here
-    (``#connect`` / ``#cli`` / ``#reference``), so there is exactly one
-    source of truth for "how do I connect" — the two pages had already
-    drifted ("four places" vs. six tool tabs). ``#connect`` is one section
-    with two large tabs, the MCP connector and the CLI; ``#cli`` is the
-    anchor of the second tab, which the page's script opens on arrival.
-    ``/me/ai-connector`` and its legacy aliases redirect to ``#connect``.
+    from app.web.agent_registry import get_agent
 
-    Any authenticated user; nothing on the page is admin-gated.
-    """
-    from app.api.mcp_passthrough import _visible_passthrough_tools
-    from app.api.v2_marketplace import _accessible_plugins, _skills_for_plugin
-    from app.services.journey import mark_journey
-    from src.repositories import mcp_sources_repo
-
-    # "Take Agnes to your tools" is earned by ARRIVING here — this page is where
-    # every connector lives, and it is the checklist row's own destination. The
-    # row used to tick itself the instant it was clicked, before the reader had
-    # seen anything; the tour's closing button already marks it the same way
-    # (tour.js::markUseAnywhereDone). Best-effort and swallowed (see
-    # app/services/journey.py) — a bookkeeping write must never fail a render.
-    mark_journey(user.get("id"), use_anywhere=True)
-
-    # Backend-aware reads (mcp_sources / tool grants live in Postgres on a PG
-    # instance) — a raw DuckDB conn here showed no MCP tools on Cowork.
-    source_names = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
-    raw_tools = _visible_passthrough_tools(user)
-    passthrough_tools = []
-    for t in raw_tools:
-        sname = source_names.get(t["source_id"])
-        if sname:
-            passthrough_tools.append(
-                {
-                    "exposed_name": t["exposed_name"],
-                    "description": t.get("description"),
-                    "source_name": sname,
-                }
-            )
-
-    skills = []
-    for plugin in _accessible_plugins(user):
-        skills.extend(_skills_for_plugin(plugin["marketplace_id"], plugin["name"]))
-
-    _brand = get_instance_brand()
-    static_tools = [
-        {"name": "server_info", "description": f"Check {_brand} connectivity and whether you are an admin."},
-        {"name": "catalog", "description": "List all tables available to you — name, query_mode, row count."},
-        {"name": "schema", "description": "Show column names and types for a table."},
-        {"name": "describe", "description": "Schema + sample rows for a table in one call."},
-        {"name": "query", "description": f"Execute SQL against {_brand} data (DuckDB or BigQuery dialect)."},
-        {"name": "skills", "description": "List marketplace skills you can access — includes full SKILL.md body."},
-    ]
-
-    from app.web.agent_registry import connect_agents
-    from cli.profile import profile_name_from_server
-    from src.repositories import RequiresPostgresBackend, client_sessions_repo
-
-    try:
-        client_sessions_repo()
-        session_telemetry_available = True
-    except RequiresPostgresBackend:
-        session_telemetry_available = False
-
-    server_url = str(request.base_url).rstrip("/")
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        static_tools=static_tools,
-        passthrough_tools=passthrough_tools,
-        skills=skills,
-        server_url=server_url,
-        connect_agents=connect_agents(),
-        session_telemetry_available=session_telemetry_available,
-        cli_profile_name=profile_name_from_server(server_url) or "<name>",
-        macos_app=_macos_app_for_page(),
-        macos_app_connect_url=_macos_app_connect_url(request),
-    )
-    return templates.TemplateResponse(request, "how_it_works.html", ctx)
-
-
-def _macos_app_for_page():
-    from app.api.desktop_artifacts import download_enabled, macos_app_release
-
-    if not download_enabled():
-        return None
-    release = macos_app_release()
-    return release if release.available else None
+    target = f"/home?tool={quote(tool)}" if tool and get_agent(tool) else "/home"
+    return RedirectResponse(target, status_code=302)
 
 
 def _macos_app_connect_url(request: Request) -> str | None:
@@ -1814,7 +1728,7 @@ def _macos_app_connect_url(request: Request) -> str | None:
 async def me_ai_connector_page(
     user: dict = Depends(get_current_user),
 ):
-    """AI Connector — consolidated into /how-it-works#connect.
+    """AI Connector — consolidated into /home#connect.
 
     Redirects there unconditionally (302, not 301: a permanent redirect is
     cached by the browser forever, so it would be very hard to walk back if
@@ -1829,7 +1743,7 @@ async def me_ai_connector_page(
     if not get_mcp_connector_ui_enabled():
         return RedirectResponse("/", status_code=302)
 
-    return RedirectResponse("/how-it-works#connect", status_code=302)
+    return RedirectResponse("/home#connect", status_code=302)
 
 
 @router.get("/me/mcp", response_class=HTMLResponse)
@@ -3246,6 +3160,7 @@ async def library_file_detail(
     404 for missing AND for no-access, matching the collection contract, so the
     URL space can't be probed.
     """
+    from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3277,13 +3192,8 @@ async def library_file_detail(
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
         # An owner (or admin) may change this one file's sharing from here.
         can_share=is_admin or col.get("created_by") == user["id"],
-        # …and remove the file. `DELETE /api/collections/{id}/files/{fid}`
-        # gates on collection ACCESS, which is wider than this: a page that
-        # offered the control to every grant-holder would invite one reader to
-        # delete another's upload, so the CONTROL is owner-or-admin even where
-        # the endpoint is more permissive. (Narrowing the endpoint itself is a
-        # separate change with its own callers — the producer path included.)
         can_manage=is_admin or col.get("created_by") == user["id"],
+        can_edit=can_user_edit_collection(user, col["id"], conn),
         source_managed_by=managing_name,
         # The graph card (TEAG-237) is fetched after paint, like the
         # collection page's Facts section; unset when the graph is off or the
@@ -3645,7 +3555,7 @@ def library_detail(
 ):
     """Collection detail — files + per-file processing status + search box."""
     from app.api.store import _resolve_owner_display
-    from app.auth.access import can_user_access_collection
+    from app.auth.access import can_user_access_collection, can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3841,6 +3751,7 @@ def library_detail(
         # `can_share` would silently follow sharing if that predicate ever
         # widens — e.g. to a group an admin delegated re-sharing to.
         can_manage=is_admin or owner_id == user["id"],
+        can_edit=can_user_edit_collection(user, col["id"], conn),
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
         # The same descriptor the API and the agent see (`source` on
@@ -4006,8 +3917,9 @@ async def corporate_memory(
     return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/memory/d/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/memory/d/{slug}", response_class=HTMLResponse)
-async def memory_domain_detail(
+def memory_domain_detail(
     slug: str,
     request: Request,
     user: dict = Depends(get_current_user),
@@ -7441,15 +7353,6 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     if "newcomer" in _forced:
         home_returning = False
 
-    # The one-time offer, at the only moment it can land. Before anyone has
-    # asked anything, "the same knowledge in your editor" names a thing the
-    # reader has no referent for — which is why this was the weakest half of
-    # the retired card pair, permanently on a page where it could not mean
-    # anything yet. Offered once they HAVE asked, and never again once they
-    # have looked: arriving at /how-it-works sets `use_anywhere` (see that
-    # route), so following the link retires the offer server-side, per user,
-    # for good. Nothing to dismiss and nothing to store.
-    #
     # Never on an instance with nothing registered: an admin looking at a
     # workspace that cannot answer from company data yet has exactly one job,
     # and it is not installing a CLI.
