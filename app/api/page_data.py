@@ -22,6 +22,7 @@ class MemoryReviewPageData(BaseModel):
     curator: bool
     metric_owner: bool
     topic_findings: bool | None = None
+    skill_proposals: bool | None = None
     curator_tools: bool | None = None
     curated_domain_ids: list[str] | None = None
     five_tabs: bool | None = None

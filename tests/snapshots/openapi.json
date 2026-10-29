@@ -65058,6 +65058,17 @@
             ],
             "title": "Review Status"
           },
+          "skill_proposals": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Proposals"
+          },
           "topic_findings": {
             "anyOf": [
               {

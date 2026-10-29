@@ -57548,6 +57548,8 @@ export interface components {
             metric_owner: boolean;
             /** Review Status */
             review_status?: boolean | null;
+            /** Skill Proposals */
+            skill_proposals?: boolean | null;
             /** Topic Findings */
             topic_findings?: boolean | null;
         };
