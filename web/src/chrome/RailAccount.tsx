@@ -226,6 +226,17 @@ export function RailAccount({
           >
             Your activity
           </MenuLink>
+          {nav.can.can_wallet && nav.can.home_dashboard ? (
+            <MenuLink
+              className="app-user-menu-item"
+              icon="wallet"
+              href="/wallet"
+              id="nav-wallet"
+              active={path === '/wallet' || path.startsWith('/wallet/')}
+            >
+              Wallet
+            </MenuLink>
+          ) : null}
           <div className="app-user-menu-sep" role="separator" />
           <ThemeToggle />
           <div className="app-user-menu-sep" role="separator" />
@@ -289,17 +300,12 @@ export function RailAccount({
           <MenuLink
             className="rail-help-item"
             icon="compass"
-            href="/how-it-works"
-            active={path === '/how-it-works'}
+            href="/documentation/getting-started"
+            active={path === '/documentation/getting-started'}
           >
             How {brand.short} works
           </MenuLink>
-          <MenuLink
-            className="rail-help-item"
-            icon="plug"
-            href="/how-it-works#connect"
-            id="nav-connect"
-          >
+          <MenuLink className="rail-help-item" icon="plug" href="/home#connect" id="nav-connect">
             Take {brand.short} to your tools
           </MenuLink>
           {can.can_agnes_features ? (

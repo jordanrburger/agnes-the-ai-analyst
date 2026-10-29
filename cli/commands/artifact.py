@@ -29,6 +29,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.lib import auth_header as auth_header_lib
+from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 
@@ -150,11 +151,11 @@ def _content_body(html: Path | None, markdown: Path | None, markdown_source: Pat
         raise typer.Exit(2)
     body: dict[str, Any] = {}
     if html is not None:
-        body["html"] = html.read_text(encoding="utf-8")
+        body["html"] = read_user_text(html)
     else:
-        body["markdown"] = markdown.read_text(encoding="utf-8")
+        body["markdown"] = read_user_text(markdown)
     if markdown_source is not None:
-        body["markdown_source"] = markdown_source.read_text(encoding="utf-8")
+        body["markdown_source"] = read_user_text(markdown_source)
     return body
 
 
@@ -211,7 +212,7 @@ def _queries_body(queries: Path | None) -> list[dict] | None:
     if queries is None:
         return None
     try:
-        data = json.loads(queries.read_text(encoding="utf-8"))
+        data = json.loads(read_user_text(queries))
     except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Could not read --queries {queries}: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -227,7 +228,7 @@ def _actions_body(actions: Path | None) -> list[dict] | None:
     if actions is None:
         return None
     try:
-        data = json.loads(actions.read_text(encoding="utf-8"))
+        data = json.loads(read_user_text(actions))
     except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Could not read --actions {actions}: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -245,7 +246,7 @@ def _summary_text(summary: str | None, summary_file: Path | None) -> str | None:
         typer.echo("Send one of --summary or --summary-file, not both.", err=True)
         raise typer.Exit(2)
     if summary_file is not None:
-        return summary_file.read_text(encoding="utf-8")
+        return read_user_text(summary_file)
     return summary
 
 
@@ -1599,7 +1600,7 @@ def comment(
     if (file is None) == (body_text is None):
         typer.echo("Send exactly one of --file or --body.", err=True)
         raise typer.Exit(2)
-    text = file.read_text(encoding="utf-8") if file is not None else str(body_text)
+    text = read_user_text(file) if file is not None else str(body_text)
     if thread is not None:
         reply_payload: dict[str, Any] = {"body": text}
         if mention:

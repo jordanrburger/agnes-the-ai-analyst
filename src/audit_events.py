@@ -1494,6 +1494,12 @@ CATALOG: dict[str, AuditEvent] = {
         "(nothing written, params.errors items failed their checks) or error.conflict (lost a race, nothing written). "
         "Each applied item also writes its own resource_grant.created or resource_grant.deleted row.",
     ),
+    "resource_grant.access_level_updated": AuditEvent(
+        "resource_grant.access_level_updated",
+        "mutation",
+        "An admin changed a collection grant's level between read and edit; params carry the prior and new "
+        "level, the group and the collection.",
+    ),
     "access_policy.compile": AuditEvent(
         "access_policy.compile", "mutation", "An admin compiled a table access policy's SQL from its builder form."
     ),

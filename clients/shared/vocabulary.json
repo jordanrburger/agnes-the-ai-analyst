@@ -7,8 +7,8 @@
     "connections": "/settings/connections",
     "activity": "/me/activity",
     "news": "/news",
-    "how_it_works": "/how-it-works",
-    "how_it_works_connect": "/how-it-works#connect",
+    "how_it_works": "/documentation/getting-started",
+    "how_it_works_connect": "/home#connect",
     "agents_new": "/agents?new=1",
     "build_skill": "/skills?type=skill",
     "build_plugin": "/skills?type=plugin",
@@ -140,7 +140,7 @@
       ],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#railHelpPanel a[href='/how-it-works#connect']"
+        "selector": "#railHelpPanel a[href='/home#connect']"
       }
     },
     "rail.getting_started": {
@@ -190,7 +190,7 @@
       ],
       "web": {
         "file": "app/web/templates/_app_rail.html",
-        "selector": "#railHelpPanel a[href='/how-it-works']"
+        "selector": "#railHelpPanel a[href='/documentation/getting-started']"
       }
     },
     "chat.greeting_morning": {

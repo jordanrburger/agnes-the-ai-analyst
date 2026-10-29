@@ -8,11 +8,12 @@ import {
   useState,
   type ComponentType,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
 import { Button, FullScreenModal, SearchInput } from '@keboola/design'
-import { ChevronDown, Maximize2, X } from '@keboola/design/icons'
+import { ChevronDown, Maximize2, Minus, Plus, Scan, SparklesIcon, X } from '@keboola/design/icons'
 import type {
   ForceGraphMethods,
   ForceGraphProps,
@@ -23,7 +24,7 @@ import { IconButton } from './IconButton'
 import { identityByName, type IdentityName } from './identityColors'
 import { ListRow } from './ListRow'
 import { useMotionEnv } from './motion/motionEnv'
-import { matchesAllTerms } from './quickFilter'
+import { foldText, matchesAllTerms } from './quickFilter'
 import { StateView } from './StateView'
 import './KnowledgeMap.css'
 
@@ -74,9 +75,14 @@ export interface KnowledgeMapPanel {
   title: string
   subtitle?: ReactNode
   actions?: ReactNode
+  leading?: ReactNode
+  above?: ReactNode
+  toolbar?: ReactNode
   onClose: () => void
   content: ReactNode
 }
+
+export type KnowledgeMapCommand = { kind: 'in' | 'out' | 'fit'; at: number }
 
 export interface KnowledgeMapExplorerProps extends MapData {
   open: boolean
@@ -84,6 +90,11 @@ export interface KnowledgeMapExplorerProps extends MapData {
   title: ReactNode
   meta?: ReactNode
   panels?: readonly KnowledgeMapPanel[]
+  query?: string
+  onQueryChange?: (query: string) => void
+  results?: readonly KnowledgeMapNode[]
+  resultsNote?: string
+  onAsk?: (question: string) => void
 }
 
 const GROUP_PALETTE: readonly IdentityName[] = [
@@ -157,6 +168,51 @@ const LABEL_MAX = 24
 const SEARCH_RESULTS = 8
 const PANEL_WIDTH = 392
 
+function matchScore(label: string, term: string): number {
+  const name = foldText(label)
+  const wanted = foldText(term)
+  if (name === wanted) return 100
+  if (name.startsWith(wanted)) return 80
+  if (name.split(/[\s·\-–—_/(),.]+/).some((word) => word.startsWith(wanted))) return 60
+  if (name.includes(wanted)) return 30
+  return matchesAllTerms(label, term) ? 20 : 0
+}
+
+export function rankKnowledgeMatches(
+  term: string,
+  nodes: readonly KnowledgeMapNode[],
+  limit = SEARCH_RESULTS,
+): KnowledgeMapNode[] {
+  const wanted = term.trim().toLowerCase()
+  if (!wanted) return []
+  const seen = new Set<string>()
+  return nodes
+    .map((node) => ({ node, score: matchScore(node.label, wanted) }))
+    .filter(({ node, score }) => score > 0 && !seen.has(node.id) && seen.add(node.id))
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.node.label.length - b.node.label.length ||
+        (b.node.weight ?? 0) - (a.node.weight ?? 0) ||
+        a.node.label.localeCompare(b.node.label),
+    )
+    .slice(0, limit)
+    .map(({ node }) => node)
+}
+
+function highlightMatch(label: string, term: string): ReactNode {
+  const at = term ? label.toLowerCase().indexOf(term.trim().toLowerCase()) : -1
+  if (at < 0) return label
+  const end = at + term.trim().length
+  return (
+    <>
+      {label.slice(0, at)}
+      <mark className="knowledge-explorer__match">{label.slice(at, end)}</mark>
+      {label.slice(end)}
+    </>
+  )
+}
+
 const shortLabel = (label: string, full: boolean) =>
   full || label.length <= LABEL_MAX ? label : `${label.slice(0, LABEL_MAX - 1).trimEnd()}…`
 
@@ -224,7 +280,9 @@ function useHiddenGroups(groups: readonly KnowledgeMapGroup[]) {
       else if (next.size < groups.length - 1) next.add(key)
       return next
     })
-  return { hidden, toggle, reveal, reset: () => setHidden(new Set()) }
+  const only = (key: string) =>
+    setHidden(new Set(groups.map((g) => g.key).filter((k) => k !== key)))
+  return { hidden, toggle, only, reveal, reset: () => setHidden(new Set()) }
 }
 
 interface CanvasProps extends MapData {
@@ -234,6 +292,8 @@ interface CanvasProps extends MapData {
   inset?: number
   loading?: boolean
   failed?: string
+  spotlight?: ReadonlySet<string> | null
+  command?: KnowledgeMapCommand | null
 }
 
 function MapCanvas({
@@ -249,6 +309,8 @@ function MapCanvas({
   inset = 0,
   loading = false,
   failed,
+  spotlight = null,
+  command = null,
 }: CanvasProps) {
   const env = useMotionEnv()
   const still = env.reduced || !env.look
@@ -294,13 +356,13 @@ function MapCanvas({
 
   const shown = useMemo(() => {
     if (hidden.size === 0) return data
-    const nodesShown = data.nodes.filter((n) => !hidden.has(n.group))
+    const nodesShown = data.nodes.filter((n) => !hidden.has(n.group) || n.id === selectedId)
     const ids = new Set(nodesShown.map((n) => String(n.id)))
     return {
       nodes: nodesShown,
       links: data.links.filter((l) => ids.has(endId(l.source)) && ids.has(endId(l.target))),
     }
-  }, [data, hidden])
+  }, [data, hidden, selectedId])
 
   const neighbours = useMemo(() => {
     const out = new Map<string, Set<string>>()
@@ -332,9 +394,10 @@ function MapCanvas({
 
   const focusId = hover ?? selectedId
   const focus = useMemo(() => {
+    if (!hover && spotlight && spotlight.size > 0) return spotlight
     if (!focusId) return null
     return new Set([focusId, ...(neighbours.get(focusId) ?? [])])
-  }, [focusId, neighbours])
+  }, [focusId, hover, spotlight, neighbours])
 
   const colour = useCallback(
     (group: string) => knowledgeMapColor(groups, group, env.dark),
@@ -363,6 +426,13 @@ function MapCanvas({
     }, 100)
     return () => window.clearInterval(timer)
   }, [width, shownHeight, data, still, space])
+
+  useEffect(() => {
+    if (space || !command || !graph.current) return
+    const methods = graph.current
+    if (command.kind === 'fit') methods.zoomToFit(still ? 0 : 400, 28)
+    else methods.zoom(methods.zoom() * (command.kind === 'in' ? 1.4 : 1 / 1.4), still ? 0 : 250)
+  }, [command, space, still])
 
   useEffect(() => {
     if (space || !selectedId || !graph.current) return
@@ -503,6 +573,7 @@ function MapCanvas({
               paused={env.hidden}
               immersive={variant === 'full'}
               inset={inset}
+              command={command}
               label={shortLabel}
               onHover={setHover}
               onSelect={onSelect}
@@ -564,12 +635,14 @@ function Legend({
   groups,
   hidden,
   onToggle,
+  onOnly,
   onReset,
   floating = false,
 }: {
   groups: readonly KnowledgeMapGroup[]
   hidden: ReadonlySet<string>
   onToggle: (key: string) => void
+  onOnly?: (key: string) => void
   onReset: () => void
   floating?: boolean
 }) {
@@ -608,11 +681,26 @@ function Legend({
                 {group.label}
               </span>
             </Button>
+            {onOnly && groups.length > 1 && (
+              <Button
+                type="button"
+                variant="inline"
+                size="small"
+                className="knowledge-map__only"
+                aria-label={`Show only ${group.label.toLowerCase()}`}
+                onClick={() => onOnly(group.key)}
+              >
+                Only
+              </Button>
+            )}
           </li>
         )
       })}
       {hidden.size > 0 && (
-        <li>
+        <li className="knowledge-map__hidden">
+          <span>
+            {hidden.size} {hidden.size === 1 ? 'type' : 'types'} hidden
+          </span>
           <Button type="button" variant="inline" size="small" onClick={onReset}>
             Show all
           </Button>
@@ -698,12 +786,34 @@ export function KnowledgeMap({
             groups={groups}
             hidden={legend.hidden}
             onToggle={legend.toggle}
+            onOnly={legend.only}
             onReset={legend.reset}
           />
         </>
       )}
     </section>
   )
+}
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])'
+
+function keepFocusInside(event: ReactKeyboardEvent<HTMLElement>) {
+  if (event.key !== 'Tab') return
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) => el.offsetParent !== null,
+  )
+  const first = items[0]
+  const last = items[items.length - 1]
+  if (!first || !last) return
+  const active = document.activeElement
+  if (event.shiftKey && (active === first || !event.currentTarget.contains(active))) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && (active === last || !event.currentTarget.contains(active))) {
+    event.preventDefault()
+    first.focus()
+  }
 }
 
 export function KnowledgeMapExplorer({
@@ -718,23 +828,34 @@ export function KnowledgeMapExplorer({
   selectedId = null,
   onSelect,
   panels = [],
+  query: controlledQuery,
+  onQueryChange,
+  results: providedResults,
+  resultsNote,
+  onAsk,
 }: KnowledgeMapExplorerProps) {
   const legend = useHiddenGroups(groups)
-  const { hidden, reveal } = legend
-  const pickedGroup = selectedId ? nodes.find((n) => n.id === selectedId)?.group : undefined
-  useEffect(() => {
-    if (pickedGroup && hidden.has(pickedGroup)) reveal(pickedGroup)
-  }, [pickedGroup, hidden, reveal])
-  const [query, setQuery] = useState('')
+  const [ownQuery, setOwnQuery] = useState('')
+  const query = controlledQuery ?? ownQuery
+  const setQuery = (next: string) => {
+    if (onQueryChange) onQueryChange(next)
+    else setOwnQuery(next)
+    setActive(0)
+  }
+  const [active, setActive] = useState(0)
+  const [command, setCommand] = useState<KnowledgeMapCommand | null>(null)
+  const frame = useRef<HTMLDivElement>(null)
   const groupLabel = useMemo(() => new Map(groups.map((g) => [g.key, g.one ?? g.label])), [groups])
-  const results = useMemo(() => {
-    const term = query.trim()
-    if (!term) return []
-    return [...nodes]
-      .filter((n) => matchesAllTerms(n.label, term))
-      .sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0))
-      .slice(0, SEARCH_RESULTS)
-  }, [nodes, query])
+  const term = query.trim()
+  const results = useMemo(
+    () => (term ? (providedResults ?? rankKnowledgeMatches(term, nodes)) : []),
+    [term, providedResults, nodes],
+  )
+  const spotlight = useMemo(
+    () => (results.length > 0 ? new Set(results.map((r) => r.id)) : null),
+    [results],
+  )
+  const options = results.length + (term && onAsk ? 1 : 0)
 
   if (!open) return null
 
@@ -742,6 +863,13 @@ export function KnowledgeMapExplorer({
     setQuery('')
     onSelect?.(id)
   }
+  const choose = (index: number) => {
+    const hit = results[index]
+    if (hit) pick(hit.id)
+    else if (term && onAsk) onAsk(term)
+  }
+  const zoom = (kind: KnowledgeMapCommand['kind']) => setCommand({ kind, at: Date.now() })
+  const inset = panels.length === 0 ? 0 : panels.length * PANEL_WIDTH
 
   return (
     <FullScreenModal
@@ -749,100 +877,195 @@ export function KnowledgeMapExplorer({
       aria-label={typeof title === 'string' ? title : label}
       onEscapeKeyDown={(event) => {
         event.preventDefault()
+        if (!frame.current?.contains(document.activeElement)) return
+        if (term) {
+          setQuery('')
+          return
+        }
         const last = panels[panels.length - 1]
         if (last) last.onClose()
         else onClose()
       }}
     >
-      <div className="knowledge-explorer__stage">
-        <MapCanvas
-          label={label}
-          nodes={nodes}
-          links={links}
-          groups={groups}
-          selectedId={selectedId}
-          onSelect={onSelect}
-          height="fill"
-          variant="full"
-          hidden={legend.hidden}
-          inset={panels.length === 0 ? 0 : panels.length * PANEL_WIDTH}
-        />
-      </div>
-      <div className="knowledge-explorer__bar">
-        <div className="knowledge-explorer__heading">
-          <h2 className="knowledge-explorer__title">{title}</h2>
-          {meta && <p className="knowledge-explorer__meta">{meta}</p>}
-        </div>
-        <div className="knowledge-explorer__search">
-          <SearchInput
-            value={query}
-            onValueChange={setQuery}
-            allowClear
-            disableDebounce
-            placeholder="Find a client, person, topic…"
-            aria-label="Find on the map"
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && results[0]) pick(results[0].id)
-            }}
+      <div
+        ref={frame}
+        className="knowledge-explorer__frame"
+        style={{ '--knowledge-explorer-inset': `${inset}px` } as CSSProperties}
+        onKeyDown={keepFocusInside}
+      >
+        <div className="knowledge-explorer__stage">
+          <MapCanvas
+            label={label}
+            nodes={nodes}
+            links={links}
+            groups={groups}
+            selectedId={selectedId}
+            onSelect={onSelect}
+            height="fill"
+            variant="full"
+            hidden={legend.hidden}
+            inset={inset}
+            spotlight={spotlight}
+            command={command}
           />
-          {results.length > 0 && (
-            <div className="knowledge-explorer__results" aria-label="Matches">
-              {results.map((node) => (
-                <ListRow
-                  key={node.id}
-                  selected={node.id === selectedId}
-                  title={node.label}
-                  sub={groupLabel.get(node.group) ?? node.group}
-                  onClick={() => pick(node.id)}
-                />
-              ))}
-            </div>
-          )}
         </div>
-        <span className="knowledge-explorer__close">
-          <IconButton variant="invisible" size="icon-sm" label="Close the map" onClick={onClose}>
-            <X />
+        <div className="knowledge-explorer__bar">
+          <div className="knowledge-explorer__heading">
+            <h2 className="knowledge-explorer__title">{title}</h2>
+            {meta && <p className="knowledge-explorer__meta">{meta}</p>}
+          </div>
+          <div className="knowledge-explorer__search">
+            <SearchInput
+              value={query}
+              onValueChange={setQuery}
+              allowClear
+              disableDebounce
+              placeholder="Find a client, person, project… or ask"
+              aria-label="Find on the map"
+              aria-controls="knowledge-explorer-results"
+              aria-activedescendant={term ? `knowledge-result-${active}` : undefined}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowDown' && options > 0) {
+                  event.preventDefault()
+                  setActive((i) => (i + 1) % options)
+                } else if (event.key === 'ArrowUp' && options > 0) {
+                  event.preventDefault()
+                  setActive((i) => (i - 1 + options) % options)
+                } else if (event.key === 'Enter' && options > 0) {
+                  event.preventDefault()
+                  choose(active)
+                }
+              }}
+            />
+            {term && (
+              <div
+                className="knowledge-explorer__results"
+                id="knowledge-explorer-results"
+                role="listbox"
+                aria-label="Matches"
+              >
+                {resultsNote && <p className="knowledge-explorer__empty">{resultsNote}</p>}
+                {results.length === 0 && !resultsNote && (
+                  <p className="knowledge-explorer__empty">
+                    Nothing named “{term}” in what Agnes knows.
+                  </p>
+                )}
+                {results.map((node, index) => (
+                  <ListRow
+                    key={node.id}
+                    id={`knowledge-result-${index}`}
+                    role="option"
+                    aria-selected={index === active}
+                    selected={index === active || node.id === selectedId}
+                    mark={
+                      <span
+                        className="knowledge-map__dot"
+                        style={
+                          {
+                            '--knowledge-map-dot': knowledgeMapColor(groups, node.group),
+                          } as CSSProperties
+                        }
+                        aria-hidden="true"
+                      />
+                    }
+                    title={highlightMatch(node.label, term)}
+                    meta={groupLabel.get(node.group) ?? node.group}
+                    onMouseMove={() => setActive(index)}
+                    onClick={() => pick(node.id)}
+                  />
+                ))}
+                {onAsk && (
+                  <ListRow
+                    id={`knowledge-result-${results.length}`}
+                    role="option"
+                    aria-selected={active === results.length}
+                    selected={active === results.length}
+                    mark={<SparklesIcon size={14} aria-hidden />}
+                    title={`Ask Agnes: “${term}”`}
+                    onMouseMove={() => setActive(results.length)}
+                    onClick={() => onAsk(term)}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+          <span className="knowledge-explorer__close">
+            <IconButton variant="invisible" size="icon-sm" label="Close the map" onClick={onClose}>
+              <X />
+            </IconButton>
+          </span>
+        </div>
+        <Legend
+          groups={groups}
+          hidden={legend.hidden}
+          onToggle={legend.toggle}
+          onOnly={legend.only}
+          onReset={legend.reset}
+          floating
+        />
+        <div className="knowledge-explorer__zoom" role="group" aria-label="Zoom">
+          <IconButton variant="invisible" size="icon-sm" label="Zoom in" onClick={() => zoom('in')}>
+            <Plus />
           </IconButton>
-        </span>
-      </div>
-      <Legend
-        groups={groups}
-        hidden={legend.hidden}
-        onToggle={legend.toggle}
-        onReset={legend.reset}
-        floating
-      />
-      {panels.length > 0 && (
-        <div className="knowledge-explorer__panels" data-count={panels.length}>
-          {panels.map((panel) => (
-            <section key={panel.key} className="knowledge-explorer__panel" aria-label={panel.title}>
-              <header className="knowledge-explorer__panel-head">
-                <div className="knowledge-explorer__panel-text">
-                  <h3 className="knowledge-explorer__panel-title">{panel.title}</h3>
-                  {panel.subtitle && (
-                    <div className="knowledge-explorer__panel-sub">{panel.subtitle}</div>
-                  )}
-                </div>
-                {panel.actions}
-                <IconButton
-                  variant="invisible"
-                  size="icon-sm"
-                  label={`Close ${panel.title}`}
-                  onClick={panel.onClose}
-                >
-                  <X />
-                </IconButton>
-              </header>
-              <div className="knowledge-explorer__panel-body">{panel.content}</div>
-            </section>
-          ))}
+          <IconButton
+            variant="invisible"
+            size="icon-sm"
+            label="Zoom out"
+            onClick={() => zoom('out')}
+          >
+            <Minus />
+          </IconButton>
+          <IconButton
+            variant="invisible"
+            size="icon-sm"
+            label="Fit to view"
+            onClick={() => zoom('fit')}
+          >
+            <Scan />
+          </IconButton>
         </div>
-      )}
+        {panels.length > 0 && (
+          <div className="knowledge-explorer__panels" data-count={panels.length}>
+            {panels.map((panel) => (
+              <section
+                key={panel.key}
+                className="knowledge-explorer__panel"
+                aria-label={panel.title}
+              >
+                <header className="knowledge-explorer__panel-head">
+                  {panel.above}
+                  <div className="knowledge-explorer__panel-row">
+                    {panel.leading}
+                    <div className="knowledge-explorer__panel-text">
+                      <h3 className="knowledge-explorer__panel-title">{panel.title}</h3>
+                      {panel.subtitle && (
+                        <div className="knowledge-explorer__panel-sub">{panel.subtitle}</div>
+                      )}
+                    </div>
+                    {panel.actions}
+                    <IconButton
+                      variant="invisible"
+                      size="icon-sm"
+                      label={`Close ${panel.title}`}
+                      onClick={panel.onClose}
+                    >
+                      <X />
+                    </IconButton>
+                  </div>
+                  {panel.toolbar}
+                </header>
+                <div className="knowledge-explorer__panel-body">{panel.content}</div>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
     </FullScreenModal>
   )
 }
 
-export function KnowledgeMapExcerpt({ text, quote }: { text: string; quote: string }) {
+export function KnowledgeMapExcerpt({ text: raw, quote }: { text: string; quote: string }) {
+  const text = raw.replace(/^#{1,6}\s+/gm, '')
   const at = quote ? text.indexOf(quote) : -1
   if (at < 0) return <p className="knowledge-map__excerpt">{text}</p>
   return (

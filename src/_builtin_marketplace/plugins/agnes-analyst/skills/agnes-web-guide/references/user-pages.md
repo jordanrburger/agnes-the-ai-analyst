@@ -6,7 +6,9 @@ user sees there, and when to send them.
 ## Rail destinations
 
 - `/chat` — a new conversation with you. The empty state is the landing
-  dashboard: greeting, composer, task-starter suggestions.
+  dashboard: greeting, composer, task-starter suggestions. With Home on, the
+  way in is the "Ask or search" field at the top of the sidebar (⌘K or ⇧⌘O):
+  its first row starts a new chat, and typing a question asks it right away.
 - `/chats` — every conversation the user has had: tabs (Active, Pinned,
   Shared, Archived, All), search, filter, ordering under Display, rename,
   pin, bulk cleanup. "Where did our conversation from last week go?"
@@ -217,7 +219,7 @@ user sees there, and when to send them.
 - `/auth/password/change` — self-serve password change (Settings › Profile →
   *Change password*); only for password accounts, not SSO.
 - `/me/activity` — the Activity center (user menu → *Your activity*; a rail row when
-  `named_browse_destinations` is on): a "Your activity" strip — active days,
+  `named_browse_destinations` is on and Home is off): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own
   prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
   usage, Data access and Sync activity tabs. When the admin has turned on
@@ -235,12 +237,13 @@ user sees there, and when to send them.
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
-- `/how-it-works` — the product explainer; owns the "connect an AI client"
-  walkthrough and links the setup pages. Its **Terminal & data agent** tab
-  (`#cli`) is where a user gets their login token onto a machine: step 1
-  mints one and copies a line that writes `~/.agnes/token`, step 2 hands the
-  rest to Claude Code. Send anyone asking "how do I set up the CLI / a second
-  machine / where is my token" here — not to `/home`, which no page links to.
+- `/home` → **Set up your tools** — owns the "connect an AI client"
+  walkthrough: the **Connect your AI tool** tab (`#connect`) has the connector
+  URL and a guide per tool, and the **Terminal & data agent** tab (`#cli`) is
+  where a user gets their login token onto a machine: step 1 mints one and
+  copies a line that writes `~/.agnes/token`, step 2 hands the rest to Claude
+  Code. Send anyone asking "how do I set up the CLI / a second machine / where
+  is my token" to `/home#cli`.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
 - `/whats-new` — what changed in the build this instance runs, newest release

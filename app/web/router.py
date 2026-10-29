@@ -1685,105 +1685,19 @@ def _compute_data_stats() -> dict:
 
 @router.get("/how-it-works", response_class=HTMLResponse)
 def how_it_works_page(
-    request: Request,
+    tool: str | None = None,
     user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """The single orientation page: what {brand} is, what it knows for you,
-    where you can use it, how to connect each surface, and where your data
-    goes — one scroll with a sticky table of contents.
+    """Retired: folded into ``/home`` (connect and CLI setup) and the
+    documentation (the prose). Answers 302 to ``/home``; the browser keeps the
+    ``#connect`` / ``#cli`` fragment, and a known ``?tool=<agent id>`` carries
+    over so ``/home`` opens that tool's connector guide."""
+    from urllib.parse import quote
 
-    Consolidates what used to be split across /home's "Four places, one
-    workspace" + first-session narrative and the standalone AI Connector
-    page. The connector content is not summarized here, it LIVES here
-    (``#connect`` / ``#cli`` / ``#reference``), so there is exactly one
-    source of truth for "how do I connect" — the two pages had already
-    drifted ("four places" vs. six tool tabs). ``#connect`` is one section
-    with two large tabs, the MCP connector and the CLI; ``#cli`` is the
-    anchor of the second tab, which the page's script opens on arrival.
-    ``/me/ai-connector`` and its legacy aliases redirect to ``#connect``.
+    from app.web.agent_registry import get_agent
 
-    Any authenticated user; nothing on the page is admin-gated.
-    """
-    from app.api.mcp_passthrough import _visible_passthrough_tools
-    from app.api.v2_marketplace import _accessible_plugins, _skills_for_plugin
-    from app.services.journey import mark_journey
-    from src.repositories import mcp_sources_repo
-
-    # "Take Agnes to your tools" is earned by ARRIVING here — this page is where
-    # every connector lives, and it is the checklist row's own destination. The
-    # row used to tick itself the instant it was clicked, before the reader had
-    # seen anything; the tour's closing button already marks it the same way
-    # (tour.js::markUseAnywhereDone). Best-effort and swallowed (see
-    # app/services/journey.py) — a bookkeeping write must never fail a render.
-    mark_journey(user.get("id"), use_anywhere=True)
-
-    # Backend-aware reads (mcp_sources / tool grants live in Postgres on a PG
-    # instance) — a raw DuckDB conn here showed no MCP tools on Cowork.
-    source_names = {s["id"]: s["name"] for s in mcp_sources_repo().list_all(enabled_only=True)}
-    raw_tools = _visible_passthrough_tools(user)
-    passthrough_tools = []
-    for t in raw_tools:
-        sname = source_names.get(t["source_id"])
-        if sname:
-            passthrough_tools.append(
-                {
-                    "exposed_name": t["exposed_name"],
-                    "description": t.get("description"),
-                    "source_name": sname,
-                }
-            )
-
-    skills = []
-    for plugin in _accessible_plugins(user):
-        skills.extend(_skills_for_plugin(plugin["marketplace_id"], plugin["name"]))
-
-    _brand = get_instance_brand()
-    static_tools = [
-        {"name": "server_info", "description": f"Check {_brand} connectivity and whether you are an admin."},
-        {"name": "catalog", "description": "List all tables available to you — name, query_mode, row count."},
-        {"name": "schema", "description": "Show column names and types for a table."},
-        {"name": "describe", "description": "Schema + sample rows for a table in one call."},
-        {"name": "query", "description": f"Execute SQL against {_brand} data (DuckDB or BigQuery dialect)."},
-        {"name": "skills", "description": "List marketplace skills you can access — includes full SKILL.md body."},
-    ]
-
-    from app.web.agent_registry import connect_agents
-    from cli.profile import profile_name_from_server
-    from src.repositories import RequiresPostgresBackend, client_sessions_repo
-
-    try:
-        client_sessions_repo()
-        session_telemetry_available = True
-    except RequiresPostgresBackend:
-        session_telemetry_available = False
-
-    server_url = str(request.base_url).rstrip("/")
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        static_tools=static_tools,
-        passthrough_tools=passthrough_tools,
-        skills=skills,
-        server_url=server_url,
-        connect_agents=connect_agents(),
-        session_telemetry_available=session_telemetry_available,
-        cli_profile_name=profile_name_from_server(server_url) or "<name>",
-        macos_app=_macos_app_for_page(),
-        macos_app_connect_url=_macos_app_connect_url(request),
-    )
-    return templates.TemplateResponse(request, "how_it_works.html", ctx)
-
-
-def _macos_app_for_page():
-    from app.api.desktop_artifacts import download_enabled, macos_app_release
-
-    if not download_enabled():
-        return None
-    release = macos_app_release()
-    return release if release.available else None
+    target = f"/home?tool={quote(tool)}" if tool and get_agent(tool) else "/home"
+    return RedirectResponse(target, status_code=302)
 
 
 def _macos_app_connect_url(request: Request) -> str | None:
@@ -1814,7 +1728,7 @@ def _macos_app_connect_url(request: Request) -> str | None:
 async def me_ai_connector_page(
     user: dict = Depends(get_current_user),
 ):
-    """AI Connector — consolidated into /how-it-works#connect.
+    """AI Connector — consolidated into /home#connect.
 
     Redirects there unconditionally (302, not 301: a permanent redirect is
     cached by the browser forever, so it would be very hard to walk back if
@@ -1829,7 +1743,7 @@ async def me_ai_connector_page(
     if not get_mcp_connector_ui_enabled():
         return RedirectResponse("/", status_code=302)
 
-    return RedirectResponse("/how-it-works#connect", status_code=302)
+    return RedirectResponse("/home#connect", status_code=302)
 
 
 @router.get("/me/mcp", response_class=HTMLResponse)
@@ -3022,66 +2936,6 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
         return None
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/skills", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/skills", response_class=HTMLResponse)
-async def skills_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Builder — one authoring surface for skills, plugins and agent templates.
-
-    Formerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,
-    then a type-adapted BUILDER that keeps one shell (identity, access,
-    numbered sections, live preview, advisory check) and swaps only the
-    content section and its validation.
-
-    Markdown types (skill, agent) publish to
-    ``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles
-    and publish to the multipart ``POST /api/store/entities``. Both honour the
-    builder's private/everyone ``access`` choice, and both run the same quota,
-    guardrail and review pipeline. Category options come from the shared store
-    taxonomy.
-
-    The route keeps its ``/skills`` path: it is the target of the Marketplace
-    "submit" CTA, the ``?from=skills`` detail back-link and the tour anchors.
-    ``?type=skill|plugin|agent`` deep-links past the picker."""
-    if request.query_params.get("type") == "agent":
-        return RedirectResponse("/agents?view=templates", status_code=302)
-    from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
-    from src.store_categories import STORE_CATEGORIES
-    from src.store_naming import sanitize_username
-
-    # The name an author types is not the name their item answers to — the
-    # store appends `-by-<owner>`. /store/new has always shown that; the
-    # builder replaced that page without carrying it over, so the preview
-    # promised a handle the save then changed.
-    try:
-        owner_username = sanitize_username(user.get("email") or "")
-    except ValueError:
-        owner_username = ""
-    _guardrails_enabled = get_guardrails_enabled()
-    ctx = _build_context(
-        request,
-        user=user,
-        store_categories=list(STORE_CATEGORIES),
-        owner_username=owner_username,
-        # The floors Check and Save actually enforce, so the form can state
-        # them instead of letting the author discover them in a refusal.
-        guardrail=_guardrail_thresholds(),
-        guardrails_enabled=_guardrails_enabled,
-        guardrails_llm_ready=_guardrails_enabled and get_guardrails_llm_provider_ready(),
-        # Whether the BUILDER's assistant can answer at all — a different
-        # question from the guardrail reviewer's provider above. Resolved
-        # here so the page opens in the right state: it used to find out by
-        # dispatching a turn, which meant greeting the author, taking their
-        # message, and only then withdrawing the offer and discarding what
-        # they wrote. Worse on the edit path, which fires no opening turn, so
-        # the notice waited until they had typed.
-        builder_llm_ready=_builder_llm_ready(),
-    )
-    return templates.TemplateResponse(request, "skills.html", ctx)
-
-
 def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> str | None:
     """The flat-registry URL that lands on this document metric's projected
     row — the model list's "All metrics" tab — or ``None`` when the metric
@@ -3265,7 +3119,7 @@ def _resolve_library_file(
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
+        raise HTTPException(status_code=404, detail="file_not_found")
     row = corpus_files_repo().get(file_id)
     if not row or row.get("corpus_id") != col["id"]:
         raise HTTPException(status_code=404, detail="file_not_found")
@@ -3306,6 +3160,7 @@ async def library_file_detail(
     404 for missing AND for no-access, matching the collection contract, so the
     URL space can't be probed.
     """
+    from app.auth.access import can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3337,13 +3192,8 @@ async def library_file_detail(
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
         # An owner (or admin) may change this one file's sharing from here.
         can_share=is_admin or col.get("created_by") == user["id"],
-        # …and remove the file. `DELETE /api/collections/{id}/files/{fid}`
-        # gates on collection ACCESS, which is wider than this: a page that
-        # offered the control to every grant-holder would invite one reader to
-        # delete another's upload, so the CONTROL is owner-or-admin even where
-        # the endpoint is more permissive. (Narrowing the endpoint itself is a
-        # separate change with its own callers — the producer path included.)
         can_manage=is_admin or col.get("created_by") == user["id"],
+        can_edit=can_user_edit_collection(user, col["id"], conn),
         source_managed_by=managing_name,
         # The graph card (TEAG-237) is fetched after paint, like the
         # collection page's Facts section; unset when the graph is off or the
@@ -3624,6 +3474,7 @@ def library_folder_peek_rows(
     """
     from app.auth.access import can_user_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -3670,6 +3521,7 @@ async def library_matching_file_rows(
     """
     from app.auth.access import can_user_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     q_norm = (q or "").strip()
     if not q_norm:
         return HTMLResponse("")
@@ -3703,7 +3555,7 @@ def library_detail(
 ):
     """Collection detail — files + per-file processing status + search box."""
     from app.api.store import _resolve_owner_display
-    from app.auth.access import can_user_access_collection
+    from app.auth.access import can_user_access_collection, can_user_edit_collection
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
@@ -3899,6 +3751,7 @@ def library_detail(
         # `can_share` would silently follow sharing if that predicate ever
         # widens — e.g. to a group an admin delegated re-sharing to.
         can_manage=is_admin or owner_id == user["id"],
+        can_edit=can_user_edit_collection(user, col["id"], conn),
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
         # The same descriptor the API and the agent see (`source` on
@@ -4473,6 +4326,7 @@ async def me_artifact_watches_page(
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/studio/{{domain}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/studio/{domain}", response_class=HTMLResponse)
 async def studio(
     domain: str,
@@ -4492,7 +4346,7 @@ async def studio(
     own guardrail/review pipeline instead.
     """
     if not get_studio_enabled():
-        return _feature_off_page(request, user, "studio") or RedirectResponse("/")
+        return _feature_off_page(request, user, "studio") or RedirectResponse("/", status_code=302)
     spec = get_studio_domain(domain)
     if spec is None:
         raise HTTPException(status_code=404, detail="unknown studio domain")
@@ -4910,45 +4764,8 @@ async def install_redirect(request: Request):
 # ---------------------------------------------------------------------------
 
 
-def _builder_llm_ready() -> bool:
-    """Whether a builder turn could reach a model, without building a client.
-
-    ``stub_enabled()`` counts as ready: the stub answers every turn, which is
-    what the page needs to know. Never raises — a page must render whatever
-    the config says.
-    """
-    try:
-        from app.api.builder_core import stub_enabled
-
-        if stub_enabled():
-            return True
-        from connectors.llm import llm_configured
-
-        return llm_configured()
-    except Exception:  # noqa: BLE001 - any failure here means "assume not configured"
-        return False
 
 
-def _guardrail_thresholds() -> dict[str, int]:
-    """Live admin-configurable thresholds surfaced into the upload UI.
-
-    Each render reads the current value so the disclosure / counter /
-    examples-table copy stays in lock-step with the
-    /admin/server-config patch — no app restart required.
-    """
-    from app.instance_config import (
-        get_guardrails_min_body_chars,
-        get_guardrails_min_command_description_chars,
-        get_guardrails_min_description_chars,
-        get_guardrails_min_distinct_words,
-    )
-
-    return {
-        "min_description_chars": get_guardrails_min_description_chars(),
-        "min_command_description_chars": get_guardrails_min_command_description_chars(),
-        "min_distinct_words": get_guardrails_min_distinct_words(),
-        "min_body_chars": get_guardrails_min_body_chars(),
-    }
 
 
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
@@ -7163,15 +6980,6 @@ def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection 
     if "newcomer" in _forced:
         home_returning = False
 
-    # The one-time offer, at the only moment it can land. Before anyone has
-    # asked anything, "the same knowledge in your editor" names a thing the
-    # reader has no referent for — which is why this was the weakest half of
-    # the retired card pair, permanently on a page where it could not mean
-    # anything yet. Offered once they HAVE asked, and never again once they
-    # have looked: arriving at /how-it-works sets `use_anywhere` (see that
-    # route), so following the link retires the offer server-side, per user,
-    # for good. Nothing to dismiss and nothing to store.
-    #
     # Never on an instance with nothing registered: an admin looking at a
     # workspace that cannot answer from company data yet has exactly one job,
     # and it is not installing a CLI.

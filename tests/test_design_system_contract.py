@@ -1282,7 +1282,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "data_app_detail_legacy.html",
     "library_detail_legacy.html",
     "me_connections_legacy.html",
-    "skills.html",
 }
 
 

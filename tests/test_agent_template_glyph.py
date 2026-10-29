@@ -20,9 +20,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MACRO = ROOT / "app/web/templates/macros/_catalog_card.html"
 JS = ROOT / "app/web/static/js/kind_glyph.js"
-ROUTER = ROOT / "app/web/router.py"
-SKILLS = ROOT / "app/web/templates/skills.html"
-DETAIL = ROOT / "web/src/features/marketplace-detail/page.tsx"
 
 # The sheet (folded corner) and the face inside it — the two strokes that make
 # the drawing a template rather than either of its parents ('doc', 'agent').
@@ -58,13 +55,3 @@ def test_a_running_agent_wears_the_agents_mark_not_the_template():
     assert "'agent': 'agents'" in src
     assert 'agent: window.AgnesIconSvg["agents"],' in JS.read_text(encoding="utf-8")
     assert SHEET not in (ROOT / "app/web/static/js/agnes_icons.js").read_text(encoding="utf-8")
-
-
-def test_the_builder_type_card_and_the_detail_hero_agree():
-    """/skills is where a template is authored and /marketplace/flea/<id> where
-    it is read; both must show the mark the Library shows, or the thing changes
-    shape between the three pages that hold it."""
-    skills = SKILLS.read_text(encoding="utf-8")
-    assert re.search(rf"^    agent: '<svg[^\n]*{re.escape(SHEET)}[^\n]*{re.escape(FACE)}", skills, re.MULTILINE)
-    detail = DETAIL.read_text(encoding="utf-8")
-    assert "view.kind === 'agent' ? 'agent_template'" in detail

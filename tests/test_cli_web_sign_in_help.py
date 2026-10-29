@@ -25,6 +25,8 @@ SESSION_ONLY = [
     (("agent", "memory", "archive"), "PATCH", "/api/v1/agents/{agent_id}/memories/{memory_id}"),
     (("agent", "memory", "edit"), "PATCH", "/api/v1/agents/{agent_id}/memories/{memory_id}"),
     (("agent", "memory", "restore"), "PATCH", "/api/v1/agents/{agent_id}/memories/{memory_id}"),
+    (("agent", "memory", "promote"), "PATCH", "/api/v1/agents/{agent_id}/memories/{memory_id}"),
+    (("agent", "memory", "withdraw"), "PATCH", "/api/v1/agents/{agent_id}/memories/{memory_id}"),
     (("agent", "memory", "add"), "POST", "/api/v1/agents/{agent_id}/memories"),
     (("agent", "memory", "delete"), "DELETE", "/api/v1/agents/{agent_id}/memories/{memory_id}"),
     (("agent", "credential", "set"), "PUT", "/api/v1/agents/{agent_id}/credentials/{kind}/{ref}"),
