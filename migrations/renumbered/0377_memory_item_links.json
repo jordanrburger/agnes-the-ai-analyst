@@ -39,7 +39,25 @@
     "0412_projection_dirty_trigger",
     "0413_workflow_human_tasks",
     "0414_agents_runtime",
-    "0415_artifact_working_copy_chat"
+    "0415_artifact_working_copy_chat",
+    "0417_workflow_approval_decisions",
+    "0418_usage_turn_days_long_prompt",
+    "0419_workflow_event_webhooks",
+    "0420_otlp_inbox",
+    "0421_workflow_webhook_trigger",
+    "0422_mcp_source_instructions",
+    "0423_workflow_restored_from",
+    "0424_workflow_jira_trigger",
+    "0425_cant_answer_reports",
+    "0426_voice_outbound_calls",
+    "0427_workflow_form_trigger",
+    "0428_usage_turn_prompts",
+    "0429_workflow_activation_note",
+    "0430_workflow_replay",
+    "0431_source_modified_at",
+    "0432_table_retirement",
+    "0433_issue_triage",
+    "0434_agent_max_run_minutes"
   ],
-  "stamp": "0417_memory_item_links"
+  "stamp": "0435_memory_item_links"
 }
