@@ -238,8 +238,7 @@ export function useArtifactDetailPage(
         menuLabel: `More actions for ${artifact.title ?? 'this artifact'}`,
       }
     },
-    aside: ({ artifact, context }) => {
-      const can = abilities(artifact, context)
+    aside: ({ context }) => {
       return [
         {
           id: 'pd-reach',
