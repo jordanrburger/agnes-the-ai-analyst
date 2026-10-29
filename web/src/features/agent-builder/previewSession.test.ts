@@ -138,4 +138,15 @@ describe('createPreviewSession', () => {
     expect(h.archived).toEqual(['sess-1'])
     expect(h.state()?.msgs).toEqual([])
   })
+
+  it('releases a handed-off session without cancelling its turn or archiving it', async () => {
+    const h = harness()
+    const sending = h.session.send('Keep going')
+    await flush()
+    h.socket.open()
+    await sending
+    h.session.release()
+    expect(h.sent).toEqual([{ type: 'user_msg', text: 'Keep going', client_msg_id: 'submit-1' }])
+    expect(h.archived).toEqual([])
+  })
 })

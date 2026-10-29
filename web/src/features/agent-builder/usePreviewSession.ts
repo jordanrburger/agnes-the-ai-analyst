@@ -47,7 +47,7 @@ export function usePreviewSession(options: PreviewHookOptions) {
   useEffect(() => {
     if (!archiveOnLeave) return
     const leave = () => {
-      if (handedOff.current) engine.reset()
+      if (handedOff.current) engine.release()
       else if (engine.state().sessionId) engine.restart()
     }
     window.addEventListener('pagehide', leave)

@@ -249,6 +249,12 @@ export function createPreviewSession(options: PreviewOptions) {
     answered = null
   }
 
+  const release = () => {
+    closeSocket()
+    s = blank()
+    answered = null
+  }
+
   const restart = () => {
     const id = s.session?.id
     reset()
@@ -633,6 +639,7 @@ export function createPreviewSession(options: PreviewOptions) {
     send,
     cancel,
     reset,
+    release,
     restart,
     answerQuestion,
     decideApproval,
