@@ -11,6 +11,8 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { ChannelsSection } from './ChannelsSection'
+import { IdentitySection } from './IdentitySection'
+import { newAgent } from './model'
 import { InstructionHistorySection } from './InstructionHistorySection'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -45,6 +47,29 @@ function mount(node: (api: ReturnType<typeof createApiClient>) => ReactNode) {
 
 const open = async (title: string) =>
   userEvent.click(await screen.findByRole('button', { name: new RegExp(title) }))
+
+describe('IdentitySection', () => {
+  it('keeps each field’s help as its accessible description', () => {
+    render(
+      <IdentitySection number={1} agent={newAgent()} readOnly={false} onEdit={() => undefined} />,
+    )
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAccessibleDescription(
+      'Last, once you know what it is.',
+    )
+    expect(screen.getByRole('textbox', { name: 'Role' })).toHaveAccessibleDescription(
+      'One line, for people choosing the agent; the agent never sees it.',
+    )
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveAccessibleDescription(
+      'What it should do, and what it should avoid.',
+    )
+    expect(screen.getByRole('textbox', { name: 'Greeting' })).toHaveAccessibleDescription(
+      'Its first line; the agent knows it opened with it.',
+    )
+    expect(screen.getByRole('radiogroup', { name: 'Tone' })).toHaveAccessibleDescription(
+      'How the agent speaks.',
+    )
+  })
+})
 
 describe('ChannelsSection', () => {
   const allowance = {

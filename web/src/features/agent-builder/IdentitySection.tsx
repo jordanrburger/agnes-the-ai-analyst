@@ -21,6 +21,13 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
     greeting: useId(),
     name: useId(),
   }
+  const help = {
+    role: useId(),
+    instructions: useId(),
+    tone: useId(),
+    greeting: useId(),
+    name: useId(),
+  }
   const bound = agent.prompt_binding
   return (
     <BuilderSection
@@ -34,6 +41,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
         <Label htmlFor={ids.role}>Role</Label>
         <TextInput
           id={ids.role}
+          aria-describedby={help.role}
           data-ag-field="role"
           value={agent.role}
           maxLength={ROLE_MAX}
@@ -41,7 +49,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
           placeholder="e.g. Answers revenue questions from our governed metrics."
           onValueChange={(value) => onEdit('role', value)}
         />
-        <FormGroup.Help>
+        <FormGroup.Help id={help.role}>
           One line, for people choosing the agent; the agent never sees it.
         </FormGroup.Help>
       </FormGroup>
@@ -51,6 +59,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
         </Label>
         <Textarea
           id={ids.instructions}
+          aria-describedby={help.instructions}
           data-ag-field="instructions"
           value={agent.instructions}
           readOnly={readOnly || !!bound}
@@ -59,7 +68,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
           placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers."
           onValueChange={(value) => onEdit('instructions', value)}
         />
-        <FormGroup.Help>
+        <FormGroup.Help id={help.instructions}>
           {bound
             ? `Bound to ${bound.git_path} in the template repository — edit it there. Ask an admin to unbind it to edit here.`
             : 'What it should do, and what it should avoid.'}
@@ -70,6 +79,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
         <ToggleGroup
           type="single"
           aria-labelledby={ids.tone}
+          aria-describedby={help.tone}
           data-ag-field="tone"
           value={agent.tone}
           disabled={readOnly}
@@ -81,23 +91,28 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
             </ToggleGroup.Item>
           ))}
         </ToggleGroup>
+        <FormGroup.Help id={help.tone}>How the agent speaks.</FormGroup.Help>
       </FormGroup>
       <FormGroup>
         <Label htmlFor={ids.greeting}>Greeting</Label>
         <TextInput
           id={ids.greeting}
+          aria-describedby={help.greeting}
           data-ag-field="greeting"
           value={agent.greeting}
           readOnly={readOnly}
           placeholder="Hi, I'm …"
           onValueChange={(value) => onEdit('greeting', value)}
         />
-        <FormGroup.Help>Its first line; the agent knows it opened with it.</FormGroup.Help>
+        <FormGroup.Help id={help.greeting}>
+          Its first line; the agent knows it opened with it.
+        </FormGroup.Help>
       </FormGroup>
       <FormGroup>
         <Label htmlFor={ids.name}>Name</Label>
         <TextInput
           id={ids.name}
+          aria-describedby={help.name}
           data-ag-field="name"
           value={agent.name}
           maxLength={NAME_MAX}
@@ -105,7 +120,7 @@ export function IdentitySection({ number, agent, readOnly, onEdit }: IdentitySec
           placeholder="e.g. Revenue Analyst"
           onValueChange={(value) => onEdit('name', value)}
         />
-        <FormGroup.Help>Last, once you know what it is.</FormGroup.Help>
+        <FormGroup.Help id={help.name}>Last, once you know what it is.</FormGroup.Help>
       </FormGroup>
       <Note tone="neutral">
         Instructions replace the default analyst prompt. Agnes still adds its own rules for reading

@@ -15,15 +15,10 @@ const isAgentRow = (value: unknown): value is AgentRow =>
   'name' in value &&
   typeof value.name === 'string'
 
-const rowsOf = (body: unknown): AgentRow[] => {
-  const list =
-    typeof body === 'object' && body !== null && 'agents' in body && Array.isArray(body.agents)
-      ? body.agents
-      : Array.isArray(body)
-        ? body
-        : []
-  return list.filter(isAgentRow)
-}
+const rowsOf = (body: unknown): AgentRow[] =>
+  typeof body === 'object' && body !== null && 'data' in body && Array.isArray(body.data)
+    ? body.data.filter(isAgentRow)
+    : []
 
 export async function ensureAgent(page: Page): Promise<string> {
   const listed = await page.request.get('/api/v1/agents')
@@ -42,7 +37,8 @@ export async function ensureAgent(page: Page): Promise<string> {
   })
   if (!made.ok()) throw new Error(`create agent: ${made.status()} ${await made.text()}`)
   const created: unknown = await made.json()
-  if (!isAgentRow(created)) throw new Error(`create agent: unexpected body ${JSON.stringify(created)}`)
+  if (!isAgentRow(created))
+    throw new Error(`create agent: unexpected body ${JSON.stringify(created)}`)
   return created.id
 }
 
