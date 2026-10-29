@@ -8,7 +8,8 @@
     "title": "Marketplace",
     "chrome": "app",
     "admin": false,
-    "entity": "store_entity_inner"
+    "entity": "store_entity_inner",
+    "detail_back": "skill"
   },
   "staged": {
     "heads": {

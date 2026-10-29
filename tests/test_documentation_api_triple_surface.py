@@ -1392,6 +1392,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/marketplace/flea/{entity_id}/viewer": (
+        "the detail page's read of what its own reader may do with a flea item (the owner/admin menu, the review "
+        "verdict, the version list); the CLI reads the verdict with `agnes store status` and an agent the item with "
+        "`marketplace_detail`, and the actions behind the menu keep their own commands"
+    ),
     "/api/workflows/{artifact_id}/webhook-trigger": (
         "the owner arms, shows and disarms the signed webhook that starts a workflow with `agnes workflow "
         "webhook-trigger show|arm|disarm`; no MCP tool, because an agent that could arm an entry point that starts "

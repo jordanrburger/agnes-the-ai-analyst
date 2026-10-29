@@ -119,7 +119,9 @@ function banner(viewer: FleaViewer, sub: FleaViewerSubmission | null): Banner {
   if (st === 'blocked_inline') {
     return {
       tone: 'danger',
-      heading: editReview ? 'Latest edit failed automated checks' : 'Quarantined — automated checks failed',
+      heading: editReview
+        ? 'Latest edit failed automated checks'
+        : 'Quarantined — automated checks failed',
       body: editReview
         ? `Your latest edit failed at least one automated check. ${keepsServing} Fix the issues below and re-upload, or wait for an admin to resolve the quarantine.`
         : 'Your submission failed at least one automated check and has been quarantined. It is hidden from the Store and from every other user; nobody can install it. Fix the issues below and re-upload, or wait for an admin to resolve the quarantine.',
@@ -181,7 +183,11 @@ function banner(viewer: FleaViewer, sub: FleaViewerSubmission | null): Banner {
     lines: [
       ...inlineLines(sub, true),
       ...(text(llm.summary) ? [text(llm.summary)] : []),
-      ...capped(list(llm.findings), 6, (f) => `[${text(f.severity)}] ${text(f.file)} — ${text(f.explanation)}`),
+      ...capped(
+        list(llm.findings),
+        6,
+        (f) => `[${text(f.severity)}] ${text(f.file)} — ${text(f.explanation)}`,
+      ),
     ],
   }
 }
@@ -201,11 +207,23 @@ export function quarantineNote(viewer: FleaViewer | null): ReactNode {
   const b = banner(viewer, sub)
   const actions = [
     ...(hasContentIssues(sub) && viewer.is_owner
-      ? [{ label: 'Re-upload as new version', href: `/marketplace/flea/${encodeURIComponent(viewer.entity_id)}/edit` }]
+      ? [
+          {
+            label: 'Re-upload as new version',
+            href: `/marketplace/flea/${encodeURIComponent(viewer.entity_id)}/edit`,
+          },
+        ]
       : []),
-    ...(hasContentIssues(sub) ? [{ label: 'See submission examples', href: '/store/examples', target: '_blank' }] : []),
+    ...(hasContentIssues(sub)
+      ? [{ label: 'See submission examples', href: '/store/examples', target: '_blank' }]
+      : []),
     ...(viewer.is_admin && sub
-      ? [{ label: 'Open submission detail', href: `/admin/store/submissions/${encodeURIComponent(sub.id)}` }]
+      ? [
+          {
+            label: 'Open submission detail',
+            href: `/admin/store/submissions/${encodeURIComponent(sub.id)}`,
+          },
+        ]
       : []),
   ]
   return (
@@ -213,7 +231,20 @@ export function quarantineNote(viewer: FleaViewer | null): ReactNode {
       tone={b.tone}
       heading={b.heading}
       actions={actions.length > 0 ? actions : undefined}
-      details={b.lines.length > 0 ? { summary: 'Details', body: <>{b.lines.map((l) => <p key={l}>{l}</p>)}</> } : undefined}
+      details={
+        b.lines.length > 0
+          ? {
+              summary: 'Details',
+              body: (
+                <>
+                  {b.lines.map((l) => (
+                    <p key={l}>{l}</p>
+                  ))}
+                </>
+              ),
+            }
+          : undefined
+      }
     >
       {b.body}
     </Note>

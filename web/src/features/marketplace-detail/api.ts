@@ -1,11 +1,23 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { toView } from './model'
-import type { FleaViewer, InnerDetail, MarketplaceDetail, MarketplaceTarget, PluginDetail } from './types'
+import type {
+  FleaViewer,
+  InnerDetail,
+  MarketplaceDetail,
+  MarketplaceTarget,
+  PluginDetail,
+} from './types'
 
 export function detailQueryKey(target: MarketplaceTarget) {
   return target.source === 'curated'
-    ? ['marketplace-detail', 'curated', target.marketplaceId, target.pluginName, target.inner ?? null]
+    ? [
+        'marketplace-detail',
+        'curated',
+        target.marketplaceId,
+        target.pluginName,
+        target.inner ?? null,
+      ]
     : ['marketplace-detail', 'flea', target.entityId, target.inner ?? null]
 }
 
@@ -83,7 +95,9 @@ export function marketplaceDetailApi(api: ApiClient) {
           },
         }
         await (add
-          ? unwrap(api.POST('/api/marketplace/curated/{marketplace_id}/{plugin_name}/install', params))
+          ? unwrap(
+              api.POST('/api/marketplace/curated/{marketplace_id}/{plugin_name}/install', params),
+            )
           : unwrap(
               api.DELETE('/api/marketplace/curated/{marketplace_id}/{plugin_name}/install', params),
             ))

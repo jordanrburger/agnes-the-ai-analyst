@@ -68,7 +68,11 @@ export function videoEmbed(url: string): VideoEmbed {
     }
   const vimeo = url.match(/vimeo\.com\/(?:video\/)?(\d+)/)
   if (vimeo)
-    return { kind: 'iframe', src: `https://player.vimeo.com/video/${vimeo[1]}`, title: 'Vimeo video player' }
+    return {
+      kind: 'iframe',
+      src: `https://player.vimeo.com/video/${vimeo[1]}`,
+      title: 'Vimeo video player',
+    }
   if (/\.(mp4|webm|ogg)(\?|$)/i.test(url)) return { kind: 'file', src: url }
   return { kind: 'link', href: url }
 }
@@ -121,7 +125,10 @@ function fromPlugin(
     descriptionHtml: d.description_long_html?.trim() ? d.description_long_html : null,
     description: d.description?.trim() ? d.description : null,
     useCases: d.use_cases,
-    sample: d.sample_interaction?.user && d.sample_interaction.assistant_html ? d.sample_interaction : null,
+    sample:
+      d.sample_interaction?.user && d.sample_interaction.assistant_html
+        ? d.sample_interaction
+        : null,
     whenToUseHtml: null,
     docs: d.docs,
     files: d.files,
@@ -131,16 +138,12 @@ function fromPlugin(
     commands: d.commands,
     hooks: d.hooks,
     mcps: d.mcps,
-    telemetry: readTelemetry(
-      d.telemetry,
-      installed,
-      `Currently installed by ${installed} users`,
-    ),
+    telemetry: readTelemetry(d.telemetry, installed, `Currently installed by ${installed} users`),
     bundleSize: d.bundle_size ?? null,
     author:
       d.source === 'curated'
         ? { label: 'Curator', name: authorName(d.author_name) }
-        : (d.owner_display || (!isPlugin && d.author_name))
+        : d.owner_display || (!isPlugin && d.author_name)
           ? { label: 'Owner', name: d.owner_display || d.author_name || null }
           : null,
     parent: null,
@@ -187,7 +190,10 @@ function fromInner(
     descriptionHtml: d.description_long_html?.trim() ? d.description_long_html : null,
     description: d.description?.trim() ? d.description : null,
     useCases: d.use_cases,
-    sample: d.sample_interaction?.user && d.sample_interaction.assistant_html ? d.sample_interaction : null,
+    sample:
+      d.sample_interaction?.user && d.sample_interaction.assistant_html
+        ? d.sample_interaction
+        : null,
     whenToUseHtml: d.when_to_use_html?.trim() ? d.when_to_use_html : null,
     docs: d.docs,
     files: d.files,
@@ -236,7 +242,10 @@ export function kindLabel(kind: ItemKind): string {
   return kind === 'agent' ? 'Agent template' : kind === 'skill' ? 'Skill' : 'Plugin'
 }
 
-export function installBlockedReason(install: MarketplaceView['install'], source: string): string | null {
+export function installBlockedReason(
+  install: MarketplaceView['install'],
+  source: string,
+): string | null {
   if (!install || install.installed || install.isRequired) return null
   if (install.visibility && install.visibility !== 'approved' && !install.installable)
     return install.visibility === 'archived'

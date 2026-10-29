@@ -54,7 +54,13 @@ export function telemetryFacts(t: Telemetry): PageHeaderFact[] {
       hint: `${t.calls} invocations in the last 30 days`,
     },
     ...(t.trend !== null
-      ? [{ label: 'Trend', value: trendText(t.trend), hint: 'Week-over-week change in invocations' }]
+      ? [
+          {
+            label: 'Trend',
+            value: trendText(t.trend),
+            hint: 'Week-over-week change in invocations',
+          },
+        ]
       : []),
     { label: 'Installed', value: compactNumber(t.installed), hint: t.installedHint },
   ]
@@ -203,7 +209,10 @@ export function mainSections(view: MarketplaceView): DetailSection[] {
         <FactList
           facts={[
             { label: 'You', value: view.sample.user },
-            { label: 'Claude', value: <ProseHtml html={view.sample.assistant_html as ServerSanitizedHtml} /> },
+            {
+              label: 'Claude',
+              value: <ProseHtml html={view.sample.assistant_html as ServerSanitizedHtml} />,
+            },
           ]}
         />
       ),
@@ -301,7 +310,8 @@ export function detailFacts(view: MarketplaceView): Fact[] {
     })
   if (view.parent) facts.push({ label: 'Parent plugin', value: view.parent.label })
   if (view.category) facts.push({ label: 'Category', value: view.category })
-  if (view.releasedAt) facts.push({ label: 'Released', value: <Timestamp value={view.releasedAt} /> })
+  if (view.releasedAt)
+    facts.push({ label: 'Released', value: <Timestamp value={view.releasedAt} /> })
   if (view.updatedAt) facts.push({ label: 'Updated', value: <Timestamp value={view.updatedAt} /> })
   if (t.activeDays > 0) {
     if (t.lastUsed)
@@ -309,6 +319,7 @@ export function detailFacts(view: MarketplaceView): Fact[] {
     facts.push({ label: 'Active days', value: `${t.activeDays} of ${t.seriesDays}` })
   }
   if (view.versionLabel) facts.push({ label: 'Version', value: view.versionLabel })
-  if (view.bundleSize !== null) facts.push({ label: 'Bundle size', value: formatSize(view.bundleSize) })
+  if (view.bundleSize !== null)
+    facts.push({ label: 'Bundle size', value: formatSize(view.bundleSize) })
   return facts
 }

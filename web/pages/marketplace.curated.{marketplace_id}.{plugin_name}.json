@@ -8,7 +8,8 @@
     "title": "Marketplace",
     "chrome": "app",
     "admin": false,
-    "entity": "curated_plugin"
+    "entity": "curated_plugin",
+    "detail_back": "plugin"
   },
   "staged": {
     "heads": {

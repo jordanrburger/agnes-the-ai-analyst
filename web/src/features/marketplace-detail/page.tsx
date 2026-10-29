@@ -1,6 +1,5 @@
 import { Button, FormGroup, Label, TooltipProvider } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
@@ -80,10 +79,7 @@ function restoreError(error: unknown, versionNo: number): string {
   }
 }
 
-function ownerMenu(
-  viewer: FleaViewer,
-  onConfirm: (c: Confirm) => void,
-): OverflowMenuItem[] {
+function ownerMenu(viewer: FleaViewer, onConfirm: (c: Confirm) => void): OverflowMenuItem[] {
   const id = encodeURIComponent(viewer.entity_id)
   const items: OverflowMenuItem[] = []
   if (viewer.edit_in_flight) items.push({ label: 'Edit (review in flight)', disabled: true })
@@ -127,14 +123,21 @@ function versionsSection(viewer: FleaViewer, onRestore: (n: number) => void): De
           ) : v.review_state === 'in_review' ? (
             <StatusMark tone="running" label="In review" />
           ) : v.review_state ? (
-            <StatusMark tone="failed" label={v.review_state === 'blocked' ? 'Blocked' : 'Review errored'} />
+            <StatusMark
+              tone="failed"
+              label={v.review_state === 'blocked' ? 'Blocked' : 'Review errored'}
+            />
           ) : undefined
           return (
             <ListRow
               key={v.n}
               interactive={false}
               title={`v${v.n}${current ? ' · current' : ''}`}
-              sub={[v.hash?.slice(0, 12), v.size ? formatSize(v.size) : null].filter(Boolean).join(' · ') || undefined}
+              sub={
+                [v.hash?.slice(0, 12), v.size ? formatSize(v.size) : null]
+                  .filter(Boolean)
+                  .join(' · ') || undefined
+              }
               meta={v.created_at ? <Timestamp value={v.created_at} dateOnly /> : undefined}
               action={action}
             />
@@ -166,15 +169,33 @@ function publisherSection(
   if (canVerify && viewer.is_admin) {
     actions.push(
       viewer.verification_state !== 'verified' ? (
-        <Button key="verify" variant="secondary" size="small" disabled={busy} onClick={() => onVerify('verified')}>
+        <Button
+          key="verify"
+          variant="secondary"
+          size="small"
+          disabled={busy}
+          onClick={() => onVerify('verified')}
+        >
           Verify
         </Button>
       ) : (
-        <Button key="unverify" variant="secondary" size="small" disabled={busy} onClick={() => onVerify('none')}>
+        <Button
+          key="unverify"
+          variant="secondary"
+          size="small"
+          disabled={busy}
+          onClick={() => onVerify('none')}
+        >
           Remove verification
         </Button>
       ),
-      <Button key="changes" variant="secondary" size="small" disabled={busy} onClick={onRequestChanges}>
+      <Button
+        key="changes"
+        variant="secondary"
+        size="small"
+        disabled={busy}
+        onClick={onRequestChanges}
+      >
         Request changes
       </Button>,
     )
@@ -184,7 +205,13 @@ function publisherSection(
     (viewer.verification_state === 'none' || viewer.verification_state === 'changes_requested')
   ) {
     actions.push(
-      <Button key="request" variant="secondary" size="small" disabled={busy} onClick={onRequestVerification}>
+      <Button
+        key="request"
+        variant="secondary"
+        size="small"
+        disabled={busy}
+        onClick={onRequestVerification}
+      >
         Request verification
       </Button>,
     )
@@ -252,7 +279,6 @@ export function useMarketplaceDetailPage({
 }): MarketplaceDetailPage {
   const client = useMemo(() => marketplaceDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const router = useRouter()
   const queryKey = detailQueryKey(target)
   const query = useQuery({
     queryKey,
@@ -281,8 +307,7 @@ export function useMarketplaceDetailPage({
   })
 
   const viewer = query.data?.viewer ?? null
-  const back =
-    (from ? FROM_BACK[from] : undefined) ??
+  const back = (from ? FROM_BACK[from] : undefined) ??
     viewer?.back ??
     detailBackFor(bootstrap, path) ?? { href: '/marketplace', label: 'Marketplace' }
 
@@ -291,9 +316,10 @@ export function useMarketplaceDetailPage({
     onSuccess: (_d, hard) => {
       setConfirm(null)
       toast(hard ? 'Deleted' : 'Archived', 'success')
-      router.history.push(back.href)
+      window.location.assign(back.href)
     },
-    onError: (e: unknown, hard) => toast.error(`${hard ? 'Hard delete' : 'Archive'} failed: ${humanError(e)}`),
+    onError: (e: unknown, hard) =>
+      toast.error(`${hard ? 'Hard delete' : 'Archive'} failed: ${humanError(e)}`),
   })
 
   const restore = useMutation({
@@ -305,7 +331,10 @@ export function useMarketplaceDetailPage({
     },
     onError: (e: unknown, versionNo) => {
       setConfirm(null)
-      if (e instanceof ApiError && (rawDetail(e) as { code?: string } | undefined)?.code === 'submission_blocked')
+      if (
+        e instanceof ApiError &&
+        (rawDetail(e) as { code?: string } | undefined)?.code === 'submission_blocked'
+      )
         return refresh()
       toast.error(restoreError(e, versionNo))
     },
@@ -313,7 +342,9 @@ export function useMarketplaceDetailPage({
 
   const verification = useMutation({
     mutationFn: (
-      args: { kind: 'set'; state: 'verified' | 'changes_requested' | 'none'; note: string | null } | { kind: 'request' },
+      args:
+        | { kind: 'set'; state: 'verified' | 'changes_requested' | 'none'; note: string | null }
+        | { kind: 'request' },
     ) =>
       args.kind === 'request'
         ? client.requestVerification(viewer!.entity_id)
@@ -351,13 +382,21 @@ export function useMarketplaceDetailPage({
     } else if (view.install && !view.install.isRequired) {
       if (view.install.installed)
         secondaryAction = (
-          <Button variant="secondary" disabled={install.isPending} onClick={() => install.mutate(false)}>
+          <Button
+            variant="secondary"
+            disabled={install.isPending}
+            onClick={() => install.mutate(false)}
+          >
             Remove from my agents
           </Button>
         )
       else
         primaryAction = (
-          <Button disabled={install.isPending || blocked !== null} title={blocked ?? undefined} onClick={() => install.mutate(true)}>
+          <Button
+            disabled={install.isPending || blocked !== null}
+            title={blocked ?? undefined}
+            onClick={() => install.mutate(true)}
+          >
             Add to my agents
           </Button>
         )
@@ -406,7 +445,9 @@ export function useMarketplaceDetailPage({
                 void navigator.clipboard
                   .writeText(UPDATE_COMMAND)
                   .then(() => toast('Copied', 'success'))
-                  .catch(() => toast.error('Could not copy: select the command and copy it by hand.')),
+                  .catch(() =>
+                    toast.error('Could not copy: select the command and copy it by hand.'),
+                  ),
             },
           ]}
           onDismiss={() => {
@@ -425,7 +466,12 @@ export function useMarketplaceDetailPage({
     const sections: DetailSection[] = []
     const facts = detailFacts(view)
     if (facts.length > 0)
-      sections.push({ id: 'details', title: 'Details', frame: false, body: <FactList facts={facts} /> })
+      sections.push({
+        id: 'details',
+        title: 'Details',
+        frame: false,
+        body: <FactList facts={facts} />,
+      })
     if (v)
       sections.push(
         publisherSection(
@@ -438,7 +484,9 @@ export function useMarketplaceDetailPage({
       )
     const availability = availabilitySection(view)
     if (availability) sections.push(availability)
-    const versions = v ? versionsSection(v, (n) => setConfirm({ kind: 'restore', version: n })) : null
+    const versions = v
+      ? versionsSection(v, (n) => setConfirm({ kind: 'restore', version: n }))
+      : null
     if (versions) sections.push(versions)
     return sections
   }
@@ -453,11 +501,16 @@ export function useMarketplaceDetailPage({
     loading: `Loading ${noun}…`,
     failed:
       query.error instanceof ApiError && query.error.status === 403 ? (
-        <StateView state="failed" message="You do not have access to this plugin. Ask your admin to grant your group access." />
+        <StateView
+          state="failed"
+          message="You do not have access to this plugin. Ask your admin to grant your group access."
+        />
       ) : (
         <StateView state="failed" message={`Failed to load this ${noun}.`} />
       ),
-    notFound: <StateView state="not_found" message="This item no longer exists in the marketplace." />,
+    notFound: (
+      <StateView state="not_found" message="This item no longer exists in the marketplace." />
+    ),
   }
 
   const currentVersion = viewer?.version_no ?? 0
