@@ -1490,6 +1490,24 @@ routes `POST /api/admin/memory-domains/{domain_id}/items` and `DELETE
 legacy store. `GET /api/admin/memory-domains/{domain_id}` lists the
 domain's active items as `{id, title, status, revision, disputed}`.
 
+### `/api/admin/memory/notes` — Sensitive note screen (admin)
+
+- /api/admin/memory/notes/screen
+
+`POST /api/admin/memory/notes/screen` with `{before, label, archive, dry_run}`
+walks the active personal notes capture saved automatically before `before` (notes a
+person typed are never included) and runs personal capture's term screens on
+them; their hits are only counted (`term_hits`), never flagged on their own.
+The answer reports the model and the estimated cost of labelling every
+screened note; only with `label: true` does the model label them, one category
+each, and only a note it labels sensitive is flagged. `archive: true` needs
+`label: true` (422 otherwise) and takes every flagged note out of use (the
+owner can restore it), writes one `memory.sensitive_note_archive` audit
+row per note with its category, and sends each owner one notice per run. The
+answer is counts by category and by owner, never a note's text. Behind the
+`personal_notes_sensitive_screen` switch (404 while off); 409 `no_label_model`
+when labelling is asked for and no model is configured.
+
 ### `/api/admin/memory-domain-suggestions` — Domain suggestion review (admin)
 
 - /api/admin/memory-domain-suggestions
@@ -1598,6 +1616,10 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
   health. Admin-only; PAT-gated for headless callers.
 
 ### `/api/admin/telemetry` — Query telemetry
+
+`GET /query` pages with `offset` (at most 50000) and `next_offset`, which is
+`null` once the next page would start past 50000. For every raw event in a
+window, use `GET /export`.
 
 - /api/admin/telemetry/ask
 - /api/admin/telemetry/chat-cost
@@ -1720,6 +1742,26 @@ reports what it could NOT read (`candidates`, `scanned`, `unsearched`,
 exhaustive one. `q` needs two characters. See
 [`observability.md`](observability.md) → *Finding a session by what it was
 about*.
+
+`GET /list` pages two ways. `offset` (at most 50000) with `next_offset` is
+for jumping to a page, and `next_offset` is `null` once the next page would
+start past 50000. `cursor` with `next_cursor` walks a whole window: pass the
+previous page's `next_cursor` with the same `sort` and `anchor` and no
+`offset`, until
+`next_cursor` is `null`. Each page resumes after the previous page's last row
+(its sort value, then `session_file`), so a session arriving during the walk
+does not shift the rest, and the cursor keeps the first page's window start,
+so the window does not slide either. A session whose sort value changes
+mid-walk can cross the cursor: `started_at` and `uploaded_at` never change, while
+`tool_calls`, `total_tokens`, `ended_at` and `active_seconds` grow as a session
+is reprocessed. Every page also carries `next_cursor`, so an offset walk can
+switch to the cursor at any page. A cursor that is malformed, or minted for
+another `sort` or `anchor`, is `400 invalid_cursor`; `cursor` with `offset` is
+`400 invalid_query`. On Postgres, with `sort=started_at` a page's rows come from
+one range of `idx_usage_session_started_file`; other sorts read the window for
+each page, and `total` counts the window on every page whatever the sort. CLI:
+`agnes admin sessions list --cursor <next_cursor>`, with the same options as
+the page that printed it.
 
 `source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. A row's `source` may also be `telemetry+upload` (one session that arrived as telemetry and as an uploaded file); `source=telemetry` matches it, `source=upload` does not. `/list` and `/search` rows carry `origin`, `source`, `client`,
 `identity`, `subagent_tokens` and `os_type` (the client's `os.type` resource
@@ -3859,7 +3901,8 @@ except for the wallet) returns the Remaining Exposure of that scope with its
 
 `GET /merchants` lists Merchants with spend, `purchase_count`,
 `settled_count`, the agent that first used them and who last changed their
-status. `GET /notices` (`limit` 1..500 default 50, optional `kind`, keyset
+status; `GET /merchants/{merchant_id}` is one of them, `404 merchant_not_found`
+otherwise. `GET /notices` (`limit` 1..500 default 50, optional `kind`, keyset
 cursor `before` plus `before_id`) returns `{notices}`, each with `severity`,
 `incident_key` and the related record, newest first.
 
@@ -7722,12 +7765,11 @@ the `params` of its `query.remote` / `query.local` audit row, and its BigQuery j
 `data_app` label. `GET /{slug}/query-cost?period=` (`today`, `yesterday`, `last_7_days`
 (default), `last_30_days`, `last_90_days`; owner, collaborator or Admin, `403` otherwise,
 `400 linked_app_not_hosted` for a linked app) returns `{slug, period, since,
-until, data_identity, usd_per_tib, summary: {queries, failed, bytes_scanned,
-bytes_billed, people, spend_usd}, daily: [{day, queries, bytes_billed, spend_usd}],
-by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, spend_usd,
-share}]}`. `spend_usd` is `bytes_billed` times the price per TiB
-(`features.data_app_query_cost_usd_per_tib`, default 6.25), an estimate that only BigQuery
-can fill; rows written before the switch was turned on carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
+until, data_identity, summary: {queries, failed, bytes_scanned,
+bytes_billed, duration_ms, people}, daily: [{day, queries, bytes_billed, duration_ms}],
+by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, duration_ms,
+share}]}`. `duration_ms` is the summed run time of the queries; only BigQuery reports
+`bytes_billed`; rows written before the switch was turned on carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
 person for new queries; rows from before the identity was switched keep the people who
 ran them. Counts cover `query.remote`, `query.local` and `query.internal` rows stamped
 with the app; a request the app query cache answers writes no row and is not counted.
@@ -8625,6 +8667,7 @@ credential, never the agent's.
 - /api/marketplace/flea/{entity_id}/agent/{agent_name}
 - /api/marketplace/flea/{entity_id}/detail
 - /api/marketplace/flea/{entity_id}/skill/{skill_name}
+- /api/marketplace/flea/{entity_id}/viewer
 - /api/marketplace/format-guide
 - /api/marketplace/items
 - /api/marketplaces
@@ -8854,6 +8897,29 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/pins/order
 - /api/me/home/pins/{pin_id}
 - /api/me/home/tile-candidates
+
+### `/api/page-data` — values one web page reads
+
+What a single page of the web app needs to draw itself and that used to ride in
+that page's bootstrap (D55 in `.claude/rules/frontend-decisions.md`). Every
+route answers `200` for any signed-in caller, `401` otherwise, and is exempt
+from audit as UI support.
+
+`GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, topic_findings?, curator_tools?, curated_domain_ids?, five_tabs?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
+`GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
+`GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
+`GET /api/page-data/home` — `{artifacts, agents}`: which Home blocks have a feature behind them.
+
+REST + web UI only: these describe how one page is drawn, so there is no CLI or MCP surface.
+
+- /api/page-data/settings
+- /api/page-data/memory-review
+- /api/page-data/artifacts
+- /api/page-data/chat
+- /api/page-data/personal-agent
+- /api/page-data/home
 
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 

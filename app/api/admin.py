@@ -6267,7 +6267,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "api_version": {
             "kind": "string",
-            "default": "v1alpha",
+            "default": "v1beta",
             "hint": "Gemini Live API version the model is served on.",
         },
         "max_concurrent_calls": {
@@ -6303,7 +6303,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "say_voice_follow_agent": {
             "kind": "bool",
             "default": False,
-            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Google offers it for the phone line.",
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Twilio offers it for the call's language (not Czech).",
         },
         "transcription_language_hint": {
             "kind": "bool",
@@ -7612,14 +7612,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Rows written while it is off carry no slug and never appear in the report."
             ),
         },
-        "data_app_query_cost_usd_per_tib": {
-            "kind": "float",
-            "default": 6.25,
-            "hint": (
-                "US dollars per TiB of billed data, used to turn a data app's billed BigQuery bytes "
-                "into the estimated spend shown on its Query cost section. Read on every call."
-            ),
-        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),
@@ -7663,6 +7655,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "themselves, their work and the people they work with; each waits for them "
                 "to save it. OFF by default. Requires corporate memory, session analysis "
                 "and chat user memory."
+            ),
+        },
+        "personal_notes_sensitive_screen": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_notes_sensitive_screen", False),
+            "hint": (
+                "Admins can screen the notes saved automatically about people for sensitive topics with "
+                "agnes admin memory notes screen, and archive the ones a model labels sensitive; owners can "
+                "restore them. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "agent_memory_capture": {

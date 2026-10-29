@@ -3,9 +3,37 @@ import { useEffect } from 'react'
 import type { RouterContext } from '../router'
 import { RailPortal } from '../chrome/RailPortal'
 import { FeatureOff } from '../patterns/FeatureOff'
+import { StateView } from '../patterns/StateView'
+import type { Bootstrap } from '../bootstrap'
+import { pageBootstrap } from '../pageData'
+import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
 import { matchesTemplate, servedAsSpa, shellSection } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
+  beforeLoad: async ({ context, location }): Promise<{ gate: Gate; bootstrap: Bootstrap }> => {
+    const memory = (context.gateMemory ??= createGateMemory())
+    const gate = context.embedded
+      ? OPEN
+      : await clientGate(
+          context.bootstrap,
+          context.api,
+          memory,
+          location.pathname,
+          location.searchStr,
+        )
+    if (gate.state === 'leave') {
+      handoff.go(gate.href)
+      return { gate, bootstrap: context.bootstrap }
+    }
+    const bootstrap = await pageBootstrap(
+      context.bootstrap,
+      context.api,
+      memory.pageData,
+      location.pathname,
+      location.searchStr,
+    )
+    return { gate, bootstrap }
+  },
   component: ServerGate,
   notFoundComponent: LegacyHandoff,
 })
@@ -33,7 +61,7 @@ function ServerGate() {
 }
 
 function GatedPage() {
-  const { bootstrap, embedded } = Route.useRouteContext()
+  const { bootstrap, embedded, gate } = Route.useRouteContext()
   const { pathname } = useLocation()
   if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
   if (!embedded && shellSection(pathname) !== shellSection(bootstrap.route))
@@ -46,6 +74,39 @@ function GatedPage() {
         what={off.what}
         settingHref={off.setting_href}
         askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
+      />
+    )
+  return <GateState gate={gate} />
+}
+
+function GateState({ gate }: { gate: Gate }) {
+  const { bootstrap } = Route.useRouteContext()
+  if (gate.state === 'leave') return null
+  if (gate.state === 'off')
+    return (
+      <FeatureOff
+        name={gate.off.name}
+        what={gate.off.what}
+        settingHref={gate.off.setting_href}
+        askHref={bootstrap.instance.support?.find((part) => part.href)?.href}
+      />
+    )
+  if (gate.state === 'not_found')
+    return (
+      <StateView
+        state="not_found"
+        size="page"
+        title="Page not found"
+        message="It may have been moved or deleted, or the link is wrong."
+      />
+    )
+  if (gate.state === 'forbidden')
+    return (
+      <StateView
+        state="blocked"
+        size="page"
+        title="You don’t have access to this page"
+        message="Ask an admin if you need it."
       />
     )
   return <Outlet />

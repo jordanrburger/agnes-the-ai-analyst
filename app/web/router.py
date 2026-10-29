@@ -3265,7 +3265,7 @@ def _resolve_library_file(
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
+        raise HTTPException(status_code=404, detail="file_not_found")
     row = corpus_files_repo().get(file_id)
     if not row or row.get("corpus_id") != col["id"]:
         raise HTTPException(status_code=404, detail="file_not_found")
@@ -3624,6 +3624,7 @@ def library_folder_peek_rows(
     """
     from app.auth.access import can_user_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -3670,6 +3671,7 @@ async def library_matching_file_rows(
     """
     from app.auth.access import can_user_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     q_norm = (q or "").strip()
     if not q_norm:
         return HTMLResponse("")
@@ -5058,8 +5060,11 @@ async def marketplace_listing(
     return RedirectResponse(url=target, status_code=302)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/marketplace/flea/{entity_id}", response_class=HTMLResponse)
-async def marketplace_flea_detail(
+def marketplace_flea_detail(
     request: Request,
     entity_id: str,
     from_source: str | None = Query(None, alias="from"),
@@ -5218,6 +5223,11 @@ async def marketplace_flea_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}",
     response_class=HTMLResponse,
 )
@@ -5248,6 +5258,11 @@ async def marketplace_curated_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}/skill/{{skill_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}",
     response_class=HTMLResponse,
 )
@@ -5274,6 +5289,11 @@ async def marketplace_curated_skill_detail(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}/agent/{{agent_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}",
     response_class=HTMLResponse,
@@ -5302,10 +5322,15 @@ async def marketplace_curated_agent_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}/skill/{{skill_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/flea/{entity_id}/skill/{skill_name}",
     response_class=HTMLResponse,
 )
-async def marketplace_flea_skill_detail(
+def marketplace_flea_skill_detail(
     request: Request,
     entity_id: str,
     skill_name: str,
@@ -5354,10 +5379,15 @@ async def marketplace_flea_skill_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}/agent/{{agent_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/flea/{entity_id}/agent/{agent_name}",
     response_class=HTMLResponse,
 )
-async def marketplace_flea_agent_detail(
+def marketplace_flea_agent_detail(
     request: Request,
     entity_id: str,
     agent_name: str,
@@ -10222,7 +10252,9 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             # Instance-visible + open to everyone signed in reaches the whole
             # instance whatever the group grants say — never show "Private".
             "share_visibility": (
-                "workspace"
+                "public"
+                if pub.get("visibility") == "public" and cfg.get("external_access") != "deny"
+                else "workspace"
                 if pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone"
                 else visibility_for("artifact", pub["id"])
             ),

@@ -566,7 +566,7 @@ class TestDeleteCollection:
         )
         assert get_resp.status_code == 404
 
-    def test_non_admin_delete_returns_403(self, seeded_app):
+    def test_non_reader_delete_returns_404(self, seeded_app):
         c = seeded_app["client"]
         cr = c.post(
             "/api/collections",
@@ -578,7 +578,7 @@ class TestDeleteCollection:
             f"/api/collections/{corpus_id}",
             headers=_auth(seeded_app["analyst_token"]),
         )
-        assert resp.status_code == 403
+        assert resp.status_code == 404
 
 
 class TestFileUpload:
@@ -783,8 +783,8 @@ class TestNarrowedAdminCredential:
         assert raw.status_code == 404
         assert b"analyst-private-value" not in raw.content
 
-        assert c.patch(f"/api/collections/{cid}", json={"name": "Renamed"}, headers=stack).status_code == 403
-        assert c.delete(f"/api/collections/{cid}", headers=stack).status_code == 403
+        assert c.patch(f"/api/collections/{cid}", json={"name": "Renamed"}, headers=stack).status_code == 404
+        assert c.delete(f"/api/collections/{cid}", headers=stack).status_code == 404
 
         full = _auth(seeded_app["admin_token"])
         assert cid in {x["id"] for x in c.get("/api/collections", headers=full).json()["items"]}

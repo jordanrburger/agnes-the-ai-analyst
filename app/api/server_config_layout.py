@@ -3797,16 +3797,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "basic",
-        "help": "Shows each hosted app how many queries it ran and how much data they scanned, and labels its BigQuery jobs with the app.",
+        "help": "Shows each hosted app how many queries it ran, how long they ran and how much data they scanned, and labels its BigQuery jobs with the app.",
         "control": "toggle",
-    },
-    "features.data_app_query_cost_usd_per_tib": {
-        "label": "Price per TiB for app query spend",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "advanced",
-        "unit": "USD per TiB",
-        "help": "Turns the billed BigQuery bytes of a hosted app into the estimated spend on its page.",
     },
     "artifacts.editor_assistant.model": {
         "label": "Editor assistant model",
@@ -3849,6 +3841,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Session analysis proposes a note to a person from what they said about themselves, their work or the people they work with; each waits for them to save it. Needs corporate memory, session analysis and chat memory.",
+        "control": "toggle",
+    },
+    "features.personal_notes_sensitive_screen": {
+        "label": "Screen notes saved automatically for sensitive topics",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Admins can screen the notes saved automatically about people for sensitive topics and take the ones a model labels sensitive out of use; each owner is told and can restore them. Counts only, never a note's text.",
         "control": "toggle",
     },
     "features.agent_memory_capture": {
@@ -3989,7 +3989,7 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Voice calls",
         "tier": "advanced",
-        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Uses Twilio's beta voices; off by default.",
+        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Works only for languages Twilio's beta voices support, which does not include Czech (Czech calls keep the standard voice); off by default.",
     },
     "voice.transcription_language_hint": {
         "label": "Transcribe in the call's language",

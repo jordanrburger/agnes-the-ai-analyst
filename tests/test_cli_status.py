@@ -467,3 +467,59 @@ def test_pending_uploads_without_configured_workspace_root(tmp_path, monkeypatch
     body = json.loads(result_json.output)
     assert body["session_anchor"] is None
     assert body["session_anchor_differs_from_workspace"] is False
+
+
+class _UploadOk:
+    status_code = 200
+
+
+def test_pending_uploads_count_only_what_push_would_upload(tmp_path, monkeypatch):
+    from cli.commands.doctor import _collect_workspace
+    from cli.commands.push import push_app
+    from cli.config import set_workspace_root
+    from cli.lib.content_export import write_policy
+    from cli.lib.private_list import add_private
+    from cli.lib.session_paths import session_dir
+    from cli.lib.upload_log import mark_failed_permanent, mark_uploaded
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    monkeypatch.setenv("AGNES_PUSH_NO_GZIP", "1")
+    ws = tmp_path / "ws"
+    _init(ws)
+    set_workspace_root(str(ws))
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(ws))
+    write_policy(ws, enabled=True, recorded_by="test")
+    monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
+    monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
+    monkeypatch.setattr("cli.commands.push.api_post", lambda *a, **k: _UploadOk())
+
+    folder = session_dir(ws)
+    folder.mkdir(parents=True)
+    turn = '{"type":"user","message":"x"}\n'
+    for sid in ("new", "unchanged", "private", "failed"):
+        (folder / f"{sid}.jsonl").write_text(turn, encoding="utf-8")
+    (folder / "empty.jsonl").write_text('{"type":"file-history-snapshot"}\n', encoding="utf-8")
+    mark_uploaded(ws, "unchanged", len(turn))
+    add_private(ws, "private")
+    mark_failed_permanent(ws, "failed", folder / "failed.jsonl", 403)
+
+    def reported():
+        dry_run = json.loads(runner.invoke(push_app, ["--dry-run", "--json"]).output)
+        status = json.loads(runner.invoke(status_app, ["--json"]).output)
+        doctor = _collect_workspace()
+        return (
+            dry_run["summary"]["sessions_count"],
+            status["sessions_pending_upload"],
+            doctor["sessions_pending_upload"],
+            status["sessions_skipped"],
+        )
+
+    assert reported() == (1, 1, 1, {"unchanged": 1, "empty": 1, "private": 1, "failed": 1})
+
+    assert runner.invoke(push_app, ["--quiet"]).exit_code == 0
+    assert reported() == (0, 0, 0, {"unchanged": 2, "empty": 1, "private": 1, "failed": 1})
+
+    (folder / "while-off.jsonl").write_text(turn, encoding="utf-8")
+    write_policy(ws, enabled=False, recorded_by="test")
+    assert reported() == (0, 0, 0, {"unchanged": 0, "empty": 0, "private": 0, "failed": 0})

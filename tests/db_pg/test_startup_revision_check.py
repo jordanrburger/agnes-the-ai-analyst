@@ -522,21 +522,26 @@ def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair
     assert sa.inspect(pg_under_app).has_table("memory_open_questions")
 
 
-def test_ensure_repairs_through_a_revision_that_reads_its_alembic_config(pg_under_app, monkeypatch):
+def test_ensure_repair_runs_a_revision_that_reads_its_alembic_config(pg_under_app):
     import sqlalchemy as sa
     from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
 
-    from src import db_pg
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
 
-    stranded = "0435_stranded_ops_cost"
-    repair = {"apply": ("0435_ops_memory_cost_columns",), "stamp": "0435_ops_memory_cost_columns"}
-    monkeypatch.setattr(db_pg, "RENUMBERED_REVISION_REPAIRS", {**db_pg.RENUMBERED_REVISION_REPAIRS, stranded: repair})
-
-    command.upgrade(_alembic_config(str(pg_under_app.url)), "0434_agent_max_run_minutes")
+    stranded = "0435_usage_session_started_idx"
+    assert list(RENUMBERED_REVISION_REPAIRS[stranded]["apply"]) == ["0435_ops_memory_cost_columns"]
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0434_agent_max_run_minutes")
+    rev = ScriptDirectory.from_config(cfg).get_revision("0436_usage_session_started_idx")
     with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            rev.module.upgrade()
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
 
-    db_pg.ensure_pg_at_head()
+    ensure_pg_at_head()
 
     head, _prev = _head_and_prev()
     with pg_under_app.connect() as conn:

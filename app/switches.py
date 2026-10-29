@@ -638,6 +638,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_notes_sensitive_screen",
+        purpose="rollout",
+        issue=4846,
+        introduced="2026-10-29",
+        config_keys=("features", "personal_notes_sensitive_screen"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admins can screen the notes personal capture saved automatically before a given time for sensitive "
+            "topics (`agnes admin memory notes screen`): the term screens personal capture uses now are counted, "
+            "and only when asked a model labels each note with one category. The answer is counts by category "
+            "and by owner, never a note's text. With --archive the notes the model labelled sensitive are taken "
+            "out of use, each owner is told once and can restore them. Requires a Postgres-backed instance. Off: "
+            "the command is refused."
+        ),
+    ),
+    Switch(
         name="agent_memory_capture",
         purpose="rollout",
         introduced="2026-10-15",
@@ -1776,7 +1797,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Workflow phone calls: speak the opening lines the phone line says before the agent connects in the "
-            "agent's own voice (a Google Chirp 3 HD voice of the same name) instead of the fixed phone voice. "
+            "agent's own voice (a Google Chirp 3 HD voice of the same name) instead of the fixed phone voice, for languages Twilio's "
+            "Chirp 3 HD voices support (not Czech). "
             "Needs `workflow_phone_calls`. Off by default. Read on every call."
         ),
     ),
