@@ -221116,7 +221116,7 @@
     },
     "/corporate-memory": {
       "get": {
-        "description": "Retired per-domain Memory browse. 302 to `/memory` when named browse\ndestinations are on, else to the Library's Memory band when it holds a row\nfor the caller; otherwise the Memory listing renders here with its own\nempty state.",
+        "description": "Retired per-domain Memory browse: 302 to `/memory` when named browse\ndestinations are on, else to the Library's Memory section.",
         "operationId": "corporate_memory_corporate_memory_get",
         "parameters": [
           {
