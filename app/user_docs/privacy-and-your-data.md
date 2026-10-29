@@ -8,8 +8,7 @@ order: 10
 {{ brand }} is self-hosted: this instance serves your organization alone and
 runs on a server that someone operates, either your organization on its own
 infrastructure or a company that hosts it for you. This page covers what the
-product records about your work, who can see it, and what you control. For the
-short version, see [Where your data goes](/how-it-works#privacy). The public
+product records about your work, who can see it, and what you control. The public
 statement for this instance is at [/privacy](/privacy).
 
 ## You only see what you have been given

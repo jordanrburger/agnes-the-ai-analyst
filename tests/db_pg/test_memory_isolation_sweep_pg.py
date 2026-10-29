@@ -444,6 +444,7 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
     from src.repositories import (
         improvement_proposals_repo,
         memory_checks_repo,
+        memory_item_links_repo,
         memory_item_usage_repo,
         memory_items_repo,
         memory_notes_repo,
@@ -460,6 +461,7 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
         "MemoryChecksPgRepository": memory_checks_repo(),
         "MemoryItemUsagePgRepository": memory_item_usage_repo(),
         "MemoryOpenQuestionsPgRepository": memory_open_questions_repo(),
+        "MemoryItemLinksPgRepository": memory_item_links_repo(),
     }
     closed = next(g for g in user_groups_repo().list_all() if g["name"] == "Closed group")
     outsiders = (

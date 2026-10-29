@@ -1,0 +1,44 @@
+{
+  "path": "/memory/d/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Memory",
+    "chrome": "app",
+    "admin": false,
+    "entity": "memory_domain_by_slug",
+    "detail_back": "memory_domain"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      ".detail-type",
+      ".page-header__eyebrow",
+      ".detail-side__title",
+      ".detail-page__aside .detail-page__open-head"
+    ],
+    "seed": "memory-domain",
+    "reason": "The twin's type badge and rail section titles are uppercased by CSS; React draws the type as the header eyebrow and the rail titles as plain section titles."
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/memory/d/{slug}",
+    "flipped": "2026-10-29",
+    "heads": {
+      "jinja": [
+        "app/web/templates/memory_domain_detail.html"
+      ],
+      "react": [
+        "web/src/routes/memory/d/$slug.tsx",
+        "web/src/features/memory-domain/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/api/stack_views.py",
+        "note": "domain_detail_payload builds the items both heads list (the twin through the route, React through GET /api/memory/domains/{slug}); requirement and in_stack are computed there too"
+      }
+    ]
+  }
+}

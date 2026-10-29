@@ -78,7 +78,7 @@ agnes auth login        # sign in again in your browser
 agnes auth status       # check who you are and when the token expires
 ```
 
-You can also repeat step 1 on [How it works](/how-it-works#cli). In a
+You can also repeat step 1 of **Set up your tools** on [Home](/home#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
@@ -111,7 +111,7 @@ installed CLI version takes effect the next time you run `agnes` or start a
 Claude Code session.
 
 If `agnes` isn't found at all, add `~/.local/bin` to your `PATH` or reinstall
-it using [How it works](/how-it-works#cli).
+it using **Set up your tools** on [Home](/home#cli).
 
 ## The CLI is too old to upgrade itself
 
@@ -129,8 +129,8 @@ are. On macOS or Linux:
 curl -fsSL {{ server_url }}/cli/install.sh | bash
 ```
 
-On Windows, repeat the CLI step of the guided setup on
-[How it works](/how-it-works#cli).
+On Windows, repeat the CLI step of **Set up your tools** on
+[Home](/home#cli).
 
 Then run `agnes --version`. If it still shows the old version, an older copy
 installed with pip or pipx comes first on your `PATH`. Remove it with
@@ -256,8 +256,7 @@ try again in a minute, and tell an admin if it persists.
 See the troubleshooting section of
 [Connecting your AI tools](/documentation/connect-your-tools). The most common
 fixes are restarting the tool after adding {{ brand }}, and waiting a few
-seconds after signing in before you ask your first question. The **Having
-trouble?** section on [How it works](/how-it-works#reference) lists more.
+seconds after signing in before you ask your first question.
 
 ## Reporting a problem
 

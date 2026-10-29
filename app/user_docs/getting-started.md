@@ -38,7 +38,7 @@ account, or a link sent to your email. If you are not sure which to use, ask
 whoever invited you.
 
 Depending on how your instance is configured, your first sign-in lands you
-either in the chat or on the [How {{ brand }} works](/how-it-works) page. You
+either in the chat or on [Home](/home), which walks you through the setup. You
 can always go straight to [a new chat](/chat).
 
 ### 2. Follow the Getting started checklist
@@ -52,7 +52,7 @@ actually do the thing — you do not need to tick boxes by hand:
 |---|---|
 | Ask your first question | Start a conversation in [chat](/chat). |
 | Add knowledge to your agents | Add something from the [Library](/library) so {{ brand }} can use it. |
-| Take {{ brand }} to your tools | Connect an AI tool you already use — see [How {{ brand }} works](/how-it-works#connect). |
+| Take {{ brand }} to your tools | Connect an AI tool you already use — see **Set up your tools** on [Home](/home#connect). |
 
 The row disappears once every step is done, so many people never see it after
 their first days. **Hide getting started** inside the checklist puts it away
@@ -103,7 +103,7 @@ its address.
 | [Library](/library) | Everything you can use or already use — data packages, documents and files, knowledge, skills and plugins, and what others have shared with you — and the place to add more. **Definitions**, your organization's official metric definitions and glossary, opens from here. |
 | [Chats](/chats) | Every conversation you have had, listed under **Chats** in the navigation: search, pin, rename, archive or delete them. |
 
-[How {{ brand }} works](/how-it-works) and [What's new](/whats-new) are in the
+**How {{ brand }} works** (this page) and [What's new](/whats-new) are in the
 **Help** menu.
 
 You can shrink the navigation to a column of icons with the **Collapse
@@ -173,10 +173,10 @@ are typing):
 - **Report a problem** and **My reports**, if your instance has issue
   reporting turned on — see
   [Troubleshooting and getting help](/documentation/troubleshooting).
-- [How {{ brand }} works](/how-it-works) and [Documentation](/documentation)
-  — the product tour and this user guide.
+- **How {{ brand }} works** and [Documentation](/documentation) — this
+  getting-started guide and the rest of the user guide.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
-  you already use, in [How {{ brand }} works](/how-it-works#connect).
+  you already use, in **Set up your tools** on [Home](/home#connect).
 - **What's new** — what changed in the version your instance runs — and
   **News** if your instance has news turned on. When your instance has
   [Agnes features](/features) turned on, Help also
