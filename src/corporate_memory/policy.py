@@ -87,7 +87,8 @@ def policy_decision(
     if widened_scope(proposal, target_scope) is not None:
         return "review"
     if _contradicts(proposal, payload):
-        return "auto" if owner and _owner_resolves(proposal, payload, config) else "review"
+        resolves = proposal.get("action") == "resolve_conflict" and _owner_resolves(proposal, payload, config)
+        return "auto" if owner and resolves else "review"
     if owner and _owner_resolves(proposal, payload, config):
         return "auto"
     if _trusted_upstream(proposal, payload, config):

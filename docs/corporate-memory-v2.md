@@ -79,19 +79,21 @@ corporate_memory_v2:
   owner path: a `verified` conflict that names one domain, reaches everyone and
   whose newer statement is the confirmed own words of a Decision Owner of every
   contradicted item's domain and of the proposal's own domain
-  (`src/corporate_memory/conflict_owner.py`, `policy._owner_resolves`). An
-  `update` takes the same owner path without `min_distinct_users`: a `verified`
-  update that names one domain, reaches everyone, keeps its item's domains and
-  whose statement is, word for word, a confirmed organization Memory Note
-  (origin `explicit_capture`) by a Decision Owner of every domain of the item it
-  revises applies with that owner as the decider (`decision_owner`).
-  `decided_as` is `policy` and the audit row names the owner as
-  `resolving_author`, as for a conflict. An item report or open-question answer
-  never puts an `update` on the owner path, and `retire` and `create` never take
-  it. So is an `update` the
+  (`src/corporate_memory/conflict_owner.py`, `policy._owner_resolves`). So is an `update` the
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
+  An `update` takes the owner path too, without `min_distinct_users`: a
+  `verified` update that names no `conflict_item_ids`, names one of the domains
+  its item is already in, reaches everyone, and whose statement is, word for
+  word, a confirmed organization Memory Note (origin `explicit_capture`) by a
+  Decision Owner of every domain of the item it revises, applies with that
+  owner as the decider (`conflict_owner.decision_owner`). `decided_as` is
+  `policy` and the audit row names the owner as `resolving_author`, as for a
+  conflict. An item report or open-question answer never puts an `update` on
+  the owner path, an `update` naming `conflict_item_ids` never takes it (it
+  would revise its target without retiring the other items), and neither do
+  `retire` and `create`.
   `auto` never widens an item: an `update` or `resolve_conflict` whose scope
   would reach more people than the item it revises (a `group:` item proposed
   for `all`, or for another group) always waits for a person. The improvement

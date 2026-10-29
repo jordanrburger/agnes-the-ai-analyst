@@ -7,10 +7,10 @@ from sqlalchemy.engine import Connection
 
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
+from src.repositories.memory_signals_pg import ORIGIN_EXPLICIT_CAPTURE
 
 RESOLVE_CONFLICT = "resolve_conflict"
 OWNER_UPDATE = "update"
-NOTE_ORIGIN = "explicit_capture"
 SIGNAL_EVIDENCE = "signal"
 ORGANISATION_SCOPE = "all"
 STATEMENT_AUTHOR_KEY = "statement_author"
@@ -43,6 +43,7 @@ def is_owner_update(proposal: dict[str, Any]) -> bool:
         (proposal.get("target_kind") or "memory") == "memory"
         and proposal.get("action") == OWNER_UPDATE
         and bool(proposal.get("target_id"))
+        and not _ids((proposal.get("payload") or {}).get("conflict_item_ids"))
     )
 
 
@@ -160,13 +161,13 @@ def _reaches_only_the_organisation(proposal: dict[str, Any], item_ids: Sequence[
 
 def _from_note(proposal: dict[str, Any]) -> bool:
     stored = (proposal.get("payload") or {}).get(STATEMENT_AUTHOR_KEY)
-    return isinstance(stored, dict) and stored.get("origin") == NOTE_ORIGIN
+    return isinstance(stored, dict) and stored.get("origin") == ORIGIN_EXPLICIT_CAPTURE
 
 
 def decision_owner(proposal: dict[str, Any], *, conn: Connection | None = None) -> str | None:
     if not on_owner_path(proposal):
         return None
-    if proposal.get("action") == OWNER_UPDATE and not _from_note(proposal):
+    if is_owner_update(proposal) and not _from_note(proposal):
         return None
     author = statement_author(proposal)
     return author if author is not None and _settles(author, proposal, conn) else None

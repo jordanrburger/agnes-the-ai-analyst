@@ -273,13 +273,25 @@ def test_only_a_decision_owners_confirmed_update_applies_in_their_words_under_au
     long_note = " ".join(["The returns window is fourteen days for every order and every store."] * 4)
     proposals = improvement_proposals_repo()
     outcome = []
-    for n, (person, text) in enumerate((("fin1", note), ("sales1", "Returns are accepted for fourteen days."), ("fin1", long_note))):
+    cases = (
+        ("fin1", "note", note, reworded),
+        ("sales1", "note", "Returns are accepted for fourteen days.", reworded),
+        ("fin1", "note", long_note, reworded),
+        ("fin1", "report", note, note),
+    )
+    for n, (person, channel, text, model_statement) in enumerate(cases):
         item_id = world.approve(f"The returns window is thirty days ({n}).", domains=["md_company"], title="returns")
-        response = world.client.post(
-            "/api/me/memory/notes", json={"content": text, "scope": "organization"}, headers=world.headers(person)
-        )
-        assert response.status_code == 201, response.text
-        run_improvement(_UpdateTheItem(item_id, reworded), deadline=time.monotonic() + 60, direct_only=True)
+        if channel == "note":
+            response = world.client.post(
+                "/api/me/memory/notes", json={"content": text, "scope": "organization"}, headers=world.headers(person)
+            )
+            assert response.status_code == 201, response.text
+        else:
+            response = world.client.post(
+                f"/api/memory/received/{item_id}/reports", json={"note": text}, headers=world.headers(person)
+            )
+            assert response.status_code == 202, response.text
+        run_improvement(_UpdateTheItem(item_id, model_statement), deadline=time.monotonic() + 60, direct_only=True)
         [proposal] = proposals.open_for_item(item_id, reader=MemoryReader.organisation())
         assert proposals.claim_for_evaluation(limit=1, proposal_ids=[proposal["id"]])
         assert proposals.finish_evaluation(proposal["id"], status="verified")
@@ -291,6 +303,7 @@ def test_only_a_decision_owners_confirmed_update_applies_in_their_words_under_au
         (note, "fin1", note),
         (reworded, None, "The returns window is thirty days (1)."),
         (reworded, None, "The returns window is thirty days (2)."),
+        (note, None, "The returns window is thirty days (3)."),
     ]
 
 

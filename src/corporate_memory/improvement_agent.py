@@ -11,13 +11,13 @@ from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.conflict_owner import (
-    OWNER_UPDATE,
     RESOLVE_CONFLICT,
     STATEMENT_AUTHOR_KEY,
     authored_by,
     could_settle,
     decision_owner,
     is_conflict,
+    is_owner_update,
     on_owner_path,
     statement_author,
 )
@@ -348,7 +348,7 @@ class _Run:
             return decision
         statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
         author = authored_by(signal, statement)
-        if author is None or decision.fallback or decision.action not in OWNER_ACTIONS:
+        if author is None or decision.fallback:
             return decision
         if decision.statement_kind != STATEMENT_RULE:
             return decision
@@ -363,13 +363,15 @@ class _Run:
                 "conflict_item_ids": list(decision.conflict_item_ids),
             },
         }
+        if decision.action != RESOLVE_CONFLICT and not is_owner_update(candidate):
+            return decision
         return replace(decision, statement=statement) if could_settle(author["user_id"], candidate) else decision
 
     def _withholds_owner_path(self, proposal_id: str, signal: dict) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
         if not on_owner_path(proposal):
             return False
-        if proposal.get("action") == OWNER_UPDATE and signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
+        if is_owner_update(proposal) and signal.get("origin") != ORIGIN_EXPLICIT_CAPTURE:
             return False
         author = authored_by(signal, (proposal.get("payload") or {}).get("statement"))
         if author is None or author["user_id"] == statement_author(proposal):
