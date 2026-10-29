@@ -175,6 +175,10 @@ SWEEP: dict[str, SweptFlag] = {
         ("library", "rail_bands"),
         (MarkerProbe("analyst_a", "/home", 'id="nav-marketplace"'),),
     ),
+    "spa_client_navigation": SweptFlag(
+        ("instance", "client_navigation"),
+        (MarkerProbe("analyst_a", "/settings/profile", 'id="agnes-rail"'),),
+    ),
     "named_browse_destinations": SweptFlag(
         ("instance", "named_browse_destinations"),
         (
