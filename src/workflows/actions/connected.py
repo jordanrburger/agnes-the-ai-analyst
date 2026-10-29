@@ -97,10 +97,25 @@ class _Base:
         subject = reauthorize(plan, ctx, self.authorize(plan, ctx))
         return source, subject
 
-    def _recheck(self, ctx: StepContext, plan: EffectPlan, subject: str) -> Callable[[], None]:
+    def _recheck(self, ctx: StepContext, plan: EffectPlan, subject: str, attempt: AttemptRef) -> Callable[[], None]:
         def check() -> None:
-            if reauthorize(plan, ctx, self.authorize(plan, ctx)) != subject:
-                raise ActionBlocked("the credential subject changed since the action was planned", code="plan_changed")
+            from src.workflows import approvals
+
+            try:
+                _, current = self._prepare(ctx, plan)
+                if current != subject:
+                    raise ActionBlocked(
+                        "the credential subject changed since the action was planned", code="plan_changed"
+                    )
+                problem = approvals.approver_problem(ctx, attempt.invocation_id)
+                if problem:
+                    raise ActionBlocked(problem, code="approver_unavailable")
+            except ActionBlocked:
+                raise
+            except ActionRefused as exc:
+                raise ActionBlocked(exc.message, code=exc.code) from None
+            except Exception as exc:  # noqa: BLE001
+                raise ActionBlocked(f"the action could not be rechecked: {type(exc).__name__}") from None
 
         return check
 
@@ -123,7 +138,7 @@ class LinearReadIssues(_Base):
                 LINEAR_LIST_ISSUES,
                 arguments,
                 subject_user_id=subject,
-                recheck=self._recheck(ctx, plan, subject),
+                recheck=self._recheck(ctx, plan, subject, attempt),
             )
         except NotSent as exc:
             return SendResult("rejected", error=str(exc))
@@ -151,7 +166,7 @@ class LinearReadComments(_Base):
         comments: list[dict[str, Any]] = []
         digests: list[str] = []
         try:
-            recheck = self._recheck(ctx, plan, subject)
+            recheck = self._recheck(ctx, plan, subject, attempt)
             issues = call_connected_tool(source, LINEAR_LIST_ISSUES, listing, subject_user_id=subject, recheck=recheck)
             digests.append(issues.digest)
             if issues.is_error:
@@ -188,7 +203,12 @@ class LinearCreateComment(_Base):
         content = plan.payload["input"]
         arguments = {"issueId": content["issue"], "body": content["body"]}
         return _write(
-            source, subject, LINEAR_CREATE_COMMENT, arguments, linear_envelope, self._recheck(ctx, plan, subject)
+            source,
+            subject,
+            LINEAR_CREATE_COMMENT,
+            arguments,
+            linear_envelope,
+            self._recheck(ctx, plan, subject, attempt),
         )
 
 
@@ -202,7 +222,9 @@ class SlackPostMessage(_Base):
             return SendResult("rejected", error=exc.message)
         content = plan.payload["input"]
         arguments = {"channel_id": content["channel"], "message": content["text"]}
-        return _write(source, subject, SLACK_POST_MESSAGE, arguments, slack_envelope, self._recheck(ctx, plan, subject))
+        return _write(
+            source, subject, SLACK_POST_MESSAGE, arguments, slack_envelope, self._recheck(ctx, plan, subject, attempt)
+        )
 
 
 def slack_envelope(data: Any) -> tuple[str, str | None, str | None]:

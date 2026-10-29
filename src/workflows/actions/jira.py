@@ -178,7 +178,7 @@ class JiraCreateIssue(_Base):
             return SendResult("rejected", error=exc.message)
         except ValueError as exc:
             return SendResult("rejected", error=str(exc))
-        recheck = self._recheck(ctx, plan, subject)
+        recheck = self._recheck(ctx, plan, subject, attempt)
         if "description" not in content:
             try:
                 needed = fetch_required_fields(source, subject, site, project, issue_type, recheck)

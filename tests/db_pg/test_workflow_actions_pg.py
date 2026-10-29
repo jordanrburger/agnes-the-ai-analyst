@@ -840,18 +840,41 @@ def test_a_pause_between_the_claim_and_the_send_withdraws_the_attempt_and_a_refu
 
 
 @pytest.mark.parametrize("executor", _ALL_CONNECTED)
-@pytest.mark.parametrize("revoked", [True, False])
-def test_authority_revoked_while_a_call_waits_for_a_worker_stops_the_call_inside_the_worker(
-    running, monkeypatch, executor, revoked
+@pytest.mark.parametrize("change", ["none", "authority", "disclosure", "switched_off", "approver", "subject"])
+def test_what_changes_while_a_call_waits_for_a_worker_stops_the_call_inside_the_worker(
+    running, monkeypatch, executor, change
 ):
-    monkeypatch.setattr(connected._Base, "_prepare", lambda self, c, p: ({"id": "c"}, "subject"))
-    decision = SimpleNamespace(
-        allowed=not revoked, message="the grant was removed", code="grant_revoked", credential_subject_user_id="subject"
+    ctx = _ctx(running)
+    plan = _connected_plan()
+    stage = {"worker": False}
+
+    def fresh_plan(context):
+        if stage["worker"] and change == "disclosure":
+            raise ActionBlocked("data reads are switched off", code="feature_disabled")
+        if stage["worker"] and change == "switched_off":
+            raise ActionRefused("the contract is turned off", code="unknown_contract")
+        return plan, {"id": "c"}
+
+    monkeypatch.setattr(connected, "_plan", fresh_plan)
+
+    def decide(self, p, c):
+        denied = stage["worker"] and change == "authority"
+        subject = "other" if stage["worker"] and change == "subject" else "subject"
+        return SimpleNamespace(
+            allowed=not denied,
+            message="the grant was removed",
+            code="grant_revoked",
+            credential_subject_user_id=subject,
+        )
+
+    monkeypatch.setattr(connected._Base, "authorize", decide)
+    monkeypatch.setattr(
+        A, "approver_problem", lambda c, i: "the approver agent is paused" if change == "approver" else None
     )
-    monkeypatch.setattr(connected._Base, "authorize", lambda self, p, c: decision)
     reached: list[str] = []
 
     def worker(source, tool, arguments, *, subject_user_id, recheck=None):
+        stage["worker"] = True
         recheck()
         reached.append(tool)
         return SimpleNamespace(
@@ -865,13 +888,35 @@ def test_authority_revoked_while_a_call_waits_for_a_worker_stops_the_call_inside
     monkeypatch.setattr(connected, "call_connected_tool", worker)
     monkeypatch.setattr(jira, "call_connected_tool", worker)
     attempt = AttemptRef("inv", "att", 1, False)
-    if revoked:
-        with pytest.raises(ActionBlocked):
-            executor().send(_ctx(running), _connected_plan(), attempt)
-        assert reached == []
-    else:
-        assert executor().send(_ctx(running), _connected_plan(), attempt).outcome == "accepted"
+    if change == "none":
+        assert executor().send(ctx, plan, attempt).outcome == "accepted"
         assert reached
+    else:
+        with pytest.raises(ActionBlocked):
+            executor().send(ctx, plan, attempt)
+        assert reached == []
+
+
+def test_an_approver_paused_after_the_gate_passed_is_refused_where_the_approval_is_consumed(
+    running, switch_on, pg_engine
+):
+    from src.repositories import agent_pauses_repo
+    from src.workflows import authority
+    from src.workflows.errors import AuthorityRevoked
+
+    agent_id = _agent()
+    payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
+    invocation = _invocation(running, 1, payload)
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(True, "fine"))
+    state = gate.evaluate(
+        _ctx(running, bindings=_bindings()), invocation, _plan(payload, (ApprovalSpec("agent", "reviewer"),))
+    )
+    assert state.status == "ready"
+    with pg_engine.connect() as conn:
+        authority._check_approvers_runnable(conn, invocation)
+    agent_pauses_repo().pause(agent_id, OWNER)
+    with pg_engine.connect() as conn, pytest.raises(AuthorityRevoked):
+        authority._check_approvers_runnable(conn, invocation)
 
 
 def _linear_router(monkeypatch, issues, comments):

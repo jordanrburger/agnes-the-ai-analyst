@@ -185,6 +185,36 @@ def test_a_send_whose_receipt_was_lost_after_the_commit_restores_the_committed_r
     assert [c for c in scripted.calls if c[0] == "send" and c[1] == "notify"] == [("send", "notify", 1)]
 
 
+def test_a_committed_result_is_restored_even_when_the_target_was_deleted_before_the_confirmation(svc, kicks):
+    from dataclasses import dataclass
+
+    from src.repositories import workflow_engine_repo
+    from src.workflows.engine.deterministic import Scripted as Base
+    from tests.db_pg.test_workflows_engine_pg import _steps
+
+    @dataclass
+    class Gone(Base):
+        def committed_output(self, ctx, plan, invocation_id):
+            return {"version": 7} if ctx.step_name == "notify" else None
+
+    _, activation = _save(svc, BASIC)
+    root = _root(activation)
+    scripted = Gone(
+        outputs={"read": READ_OUT, "assess": {"problem": True}},
+        sends={"notify": [SendResult("unknown", error="the worker was lost after the commit")]},
+    )
+    assert _tick(root, scripted).state == "outcome_unknown"
+    notify = next(
+        i for i in workflow_engine_repo().invocations_for_root(root) if i["contract_name"] == "slack.post_message"
+    )
+    scripted.denied["notify"] = "artifact_missing"
+    _reconcile(notify, OWNER, "accepted", "published, receipt lost")
+    assert _tick(root, scripted).state == "succeeded"
+    outputs = [s["output"] for s in _steps(root).values() if s["step_path"].endswith("notify")]
+    assert outputs[0]["version"] == 7
+    assert [c for c in scripted.calls if c[0] == "send" and c[1] == "notify"] == [("send", "notify", 1)]
+
+
 def test_a_failed_wake_after_the_commit_does_not_undo_or_fail_the_answer(svc, monkeypatch):
     _, root, notify, _, scripted = _unknown(svc)
 

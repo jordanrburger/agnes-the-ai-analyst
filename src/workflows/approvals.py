@@ -749,6 +749,18 @@ def _approver_agent_id(ctx: StepContext, binding: str) -> str:
     return agent_id
 
 
+def approver_problem(ctx: StepContext, invocation_id: str) -> str | None:
+    from src.repositories import workflow_approvals_repo
+
+    for row in workflow_approvals_repo().for_invocation(invocation_id):
+        agent_id = row.get("approver_agent_id")
+        if row.get("policy") == "agent" and row.get("state") in ("approved", "consumed") and agent_id:
+            problem = _runnable_problem(agent_id) or _loan_problem(ctx, agent_id)
+            if problem:
+                return problem
+    return None
+
+
 def _runnable_problem(agent_id: str) -> str | None:
     from src.repositories import agent_pauses_repo, agents_repo
 

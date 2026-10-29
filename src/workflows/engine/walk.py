@@ -701,6 +701,9 @@ class Walk:
         stopped = self.guard()
         if stopped is not None:
             return stopped
+        recovered = self.recover_committed(name, sr, scope, executor, sctx, plan)
+        if recovered is not None:
+            return recovered
         granted = self.verdict(getattr(executor, "authorize", None), plan, sctx)
         if isinstance(granted, Status):
             return granted
@@ -915,6 +918,21 @@ class Walk:
         )
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
+
+    def recover_committed(
+        self, name: str, sr: dict[str, Any], scope: Scope, executor: Any, sctx: StepContext, plan: EffectPlan
+    ) -> Status | None:
+        committed = getattr(executor, "committed_output", None)
+        if plan.effect != "write" or committed is None:
+            return None
+        key = self.full_key(sr)
+        found = next(
+            (i for i in self.repo.invocations_for_root(self.root_id) if i["invocation_key"] == key),
+            None,
+        )
+        if found is None or found["state"] != "succeeded" or not committed(sctx, plan, found["id"]):
+            return None
+        return self.finish_recorded(name, self.repo.get_step(sr["id"]) or sr, scope, found, plan, executor, sctx)
 
     def finish_recorded(
         self,
