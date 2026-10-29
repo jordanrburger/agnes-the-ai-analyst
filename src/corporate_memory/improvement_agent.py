@@ -339,9 +339,9 @@ class _Run:
     def _in_owner_words(self, decision: Decision, signal: dict) -> Decision:
         statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
         author = authored_by(signal, statement)
-        if author is None or decision.fallback or decision.statement_kind != STATEMENT_RULE:
+        if author is None or decision.fallback or decision.action != RESOLVE_CONFLICT:
             return decision
-        if decision.action != RESOLVE_CONFLICT and not decision.conflict_item_ids:
+        if decision.statement_kind != STATEMENT_RULE:
             return decision
         candidate = {
             "action": decision.action,

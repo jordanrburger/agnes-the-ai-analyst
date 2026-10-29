@@ -177,7 +177,7 @@ def test_a_decision_owner_report_never_joins_a_correction_someone_else_wrote(wor
 
 
 def test_only_a_decision_owners_report_keeps_their_words_when_the_model_rewords_it(world):
-    from src.corporate_memory.conflict_owner import statement_author
+    from src.corporate_memory.conflict_owner import conflict_owner, statement_author
     from src.corporate_memory.improvement_agent import run_improvement
     from src.repositories import improvement_proposals_repo, resource_grants_repo
 
@@ -200,10 +200,12 @@ def test_only_a_decision_owners_report_keeps_their_words_when_the_model_rewords_
         for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
         if p["status"] != "applied"
     ]
-    assert sorted((p["payload"]["statement"], statement_author(p) or "") for p in proposals) == [
-        (reworded, ""),
-        (reworded, ""),
-        (note, "fin1"),
+    assert sorted(
+        (p["payload"]["statement"], statement_author(p) or "", conflict_owner(p) or "") for p in proposals
+    ) == [
+        (reworded, "", ""),
+        (reworded, "", ""),
+        (note, "fin1", "fin1"),
     ]
 
 
