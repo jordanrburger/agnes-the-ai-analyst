@@ -1,0 +1,61 @@
+import { Button, Checkbox } from '@keboola/design'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Note } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
+import { RULES, rulesOf, type RuleState } from './access'
+
+export interface CommentRulesProps {
+  client: ArtifactDetailApi
+  artifact: ArtifactDetail
+}
+
+export function CommentRules({ client, artifact }: CommentRulesProps) {
+  const queryClient = useQueryClient()
+  const [rules, setRules] = useState<RuleState>(() => rulesOf(artifact))
+  const saved = rulesOf(artifact)
+  const dirty = RULES.some((rule) => rules[rule.key] !== saved[rule.key])
+  const save = useMutation({
+    mutationFn: () => client.updateSettings(artifact.id, rules),
+    onSuccess: () => {
+      toast.success('Access saved')
+      void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
+    },
+  })
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <p className="tw:m-0 tw:font-semibold">How others can contribute</p>
+      <p className="tw:m-0 tw:text-muted-foreground">
+        <strong>Passage comments</strong> — people on the page select text and comment on it.{' '}
+        <strong>Document comments</strong> — a whole Markdown reply from a person or their
+        assistant, often a complete suggested text. The author folds comments into a new version and
+        marks them addressed.
+      </p>
+      {RULES.map((rule) => (
+        <Checkbox
+          key={rule.key}
+          checked={rules[rule.key]}
+          description={rule.hint}
+          onCheckedChange={(checked: boolean) =>
+            setRules((current) => ({ ...current, [rule.key]: checked }))
+          }
+        >
+          {rule.label}
+        </Checkbox>
+      ))}
+      {save.error && (
+        <Note tone="danger" role="alert">
+          Could not save the comment settings: {save.error.message}
+        </Note>
+      )}
+      {dirty && (
+        <div>
+          <Button size="small" disabled={save.isPending} onClick={() => save.mutate()}>
+            {save.isPending ? 'Saving…' : 'Save comment rules'}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
