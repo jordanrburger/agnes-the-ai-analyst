@@ -178,22 +178,8 @@ class TestRedirectsOn:
 
 @pytest.mark.usefixtures("_named_on")
 class TestDestinationPages:
-    def test_marketplace_heading_and_lede(self, seeded_app):
-        text = _get(seeded_app, "/marketplace").text
-        assert '<h1 class="page-title">Marketplace</h1>' in text
-        assert "Skills and plugins built by your organization" in text
-
-    def test_marketplace_has_no_knowledge_capabilities_strip_either(self, seeded_app):
-        text = _get(seeded_app, "/marketplace").text
-        # The Marketplace's `#lib-tabs` is its OWN Verified/Community strip;
-        # the shared Knowledge/Capabilities pair must not render here.
-        assert 'data-own="knowledge"' not in text
-        assert 'data-own="capabilities"' not in text
-
-    def test_marketplace_empty_state_copy(self, seeded_app):
-        text = _get(seeded_app, "/marketplace").text
-        if 'data-lib-sec="skill"' not in text and 'data-lib-sec="plugin"' not in text:
-            assert "Nothing in the marketplace yet" in text
+    def test_marketplace_serves_the_spa_shell(self, seeded_app):
+        assert 'id="agnes-spa"' in _get(seeded_app, "/marketplace").text
 
 
 def _skill_entity(*, owner: str, owner_name: str, name: str, verified: bool) -> str:
@@ -250,71 +236,19 @@ def _grant_everyone(resource_type: str, resource_id: str):
 
 
 @pytest.mark.usefixtures("_named_on")
-class TestSectionsAreActuallyNarrowed:
-    """A destination's page must hold ONLY its own kinds — not merely the
-    right heading over the same unnarrowed inventory."""
-
-    def test_marketplace_verified_and_community_tabs_split_correctly(self, seeded_app):
-        _skill_entity(owner="admin1", owner_name="admin", name="Verified Skill X", verified=True)
-        _skill_entity(owner="admin1", owner_name="admin", name="Community Skill X", verified=False)
-
-        def _row(text: str, name: str) -> str:
-            # The `<tr class="lib-row …">` that names the item.
-            for chunk in text.split('<tr class="lib-row')[1:]:
-                row = chunk.split("</tr>", 1)[0]
-                if name in row:
-                    return row
-            raise AssertionError(f"no row for {name}")
-
-        verified_text = _get(seeded_app, "/marketplace?tab=verified").text
-        # BOTH tabs' rows are in the document — that is what lets a search on
-        # one tab count its matches on the other — each tagged with its trust
-        # tab, and the other tab's rows arrive hidden so first paint shows the
-        # open tab alone.
-        v_row = _row(verified_text, "Verified Skill X")
-        c_row = _row(verified_text, "Community Skill X")
-        assert 'data-tab="verified"' in v_row and " hidden" not in v_row.split(">", 1)[0]
-        assert 'data-tab="community"' in c_row and " hidden" in c_row.split(">", 1)[0]
-
-        community_text = _get(seeded_app, "/marketplace?tab=community").text
-        assert " hidden" in _row(community_text, "Verified Skill X").split(">", 1)[0]
-        assert " hidden" not in _row(community_text, "Community Skill X").split(">", 1)[0]
-
-        # The strip IS the filter engine's segmented control (`#lib-tabs`,
-        # `data-own`) so the cross-tab notice works, and each tab is still a
-        # real URL.
-        strip = verified_text.split('id="lib-tabs"', 1)[1].split("</div>", 1)[0]
-        assert (
-            'data-url-param="tab"' in verified_text.split('id="lib-tabs"', 1)[0][-200:]
-            or 'data-url-param="tab"' in verified_text
-        )
-        assert 'href="/marketplace?tab=verified"' in strip and 'data-own="verified"' in strip
-        assert 'href="/marketplace?tab=community"' in strip and 'data-own="community"' in strip
-        assert 'id="lib-crosstab"' in verified_text
-
-
-@pytest.mark.usefixtures("_named_on")
 class TestBuilderHandOff:
     """The skill/plugin builders redirect to `/library?new=<id>`. Under the
     switch that Library holds no skills, so the arrival is routed to the
     destination that owns the item, on the tab that shows it (Devin Review
     on #2756). Off, `/library?new=` renders the Library exactly as before."""
 
-    def test_new_store_entity_redirects_to_marketplace_on_its_tab(self, seeded_app):
+    def test_new_store_entity_redirects_to_marketplace(self, seeded_app):
         eid = _skill_entity(owner="analyst1", owner_name="analyst", name="Fresh Skill", verified=False)
         r = seeded_app["client"].get(
             f"/library?new={eid}", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
         )
         assert r.status_code == 302
         assert r.headers["location"] == f"/marketplace?new={eid}"
-        page = _get(seeded_app, r.headers["location"]).text
-        # The Community tab is open (the author's own skill is not verified)…
-        strip = page.split('id="lib-tabs"', 1)[1].split("</div>", 1)[0]
-        assert 'data-own="community"' in strip.split("is-active", 1)[0] or (
-            "is-active" in strip.split('data-own="community"', 1)[0].rsplit("<a", 1)[-1]
-        )
-        # …and the new row is in the document for the reveal to find.
-        assert f'data-item-id="{eid}"' in page
 
     def test_unknown_new_id_stays_on_the_library(self, seeded_app):
         r = seeded_app["client"].get(
@@ -413,10 +347,6 @@ class TestQaWalkBackLinks:
         back = _get(seeded_app, f"/api/marketplace/flea/{eid}/viewer").json()["back"]
         assert back["href"] == "/library?section=skill"
 
-    def test_section_redirect_opens_the_band(self, seeded_app):
-        page = _get(seeded_app, "/marketplace?section=skill").text
-        assert 'const OPEN_SEC = "skill";' in page
-
 
 class TestCollapsedStripNamesEveryRow:
     """The user-collapsed 56px strip parked every `.rail-i-label` at
@@ -439,30 +369,3 @@ class TestCollapsedStripNamesEveryRow:
         rail = _rail(_get(seeded_app, "/me/activity").text)
         assert 'aria-current="page"' in _row(rail, "nav-activity")
         assert rail.count('aria-current="page"') == 1
-
-
-@pytest.mark.usefixtures("_named_on")
-class TestSectionHandOffOpensTheTabThatHoldsIt:
-    """`/library?section=skill` showed Verified and Community skills together;
-    its redirect to `/marketplace?section=skill` must not land on an empty
-    Verified band when the only skill is Community (Devin Review on #2844)."""
-
-    def _active_tab(self, page: str) -> str:
-        strip = page.split('id="lib-tabs"', 1)[1].split("</div>", 1)[0]
-        for a in re.findall(r"<a\b[^>]*>", strip):
-            if "is-active" in a:
-                return re.search(r'data-own="(\w+)"', a).group(1)
-        raise AssertionError("no active tab")
-
-    def test_community_only_band_opens_community(self, seeded_app):
-        _skill_entity(owner="admin1", owner_name="admin", name="Lonely Community Skill", verified=False)
-        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill").text) == "community"
-
-    def test_band_with_verified_rows_opens_verified(self, seeded_app):
-        _skill_entity(owner="admin1", owner_name="admin", name="Band Verified Skill", verified=True)
-        _skill_entity(owner="admin1", owner_name="admin", name="Band Community Skill", verified=False)
-        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill").text) == "verified"
-
-    def test_explicit_tab_wins(self, seeded_app):
-        _skill_entity(owner="admin1", owner_name="admin", name="Explicit Tab Skill", verified=False)
-        assert self._active_tab(_get(seeded_app, "/marketplace?section=skill&tab=verified").text) == "verified"

@@ -375,7 +375,7 @@ def test_no_read_site_restates_the_library_trust_default_as_a_literal():
         r'env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",\s*\n\s*default=([^,\n]+),',
         text,
     )
-    assert len(blocks) == 2, f"expected 2 read sites, found {len(blocks)}: {blocks}"
+    assert len(blocks) == 1, f"expected 1 read site, found {len(blocks)}: {blocks}"
     offenders = [b for b in blocks if b.strip() != "_LIBRARY_TRUST_DEFAULT"]
     assert not offenders, (
         f"these read sites restate the default as a literal instead of using _LIBRARY_TRUST_DEFAULT: {offenders}"

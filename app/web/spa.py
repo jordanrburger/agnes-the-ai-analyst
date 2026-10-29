@@ -428,7 +428,25 @@ def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
             params["source"] = selected.removeprefix("mcp_source:")
         params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
         return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
-    return "/marketplace"
+    return "/marketplace" + (f"?{request.url.query}" if request.url.query else "")
+
+
+def _marketplace_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    query = request.query_params
+    mine = query.get("tab") == "my"
+    if get_named_browse_destinations_enabled():
+        if mine:
+            return "/marketplace?stack=in_stack"
+        view = _PLUGIN_TABS.get(query.get("section") or "")
+        if view is None:
+            return None
+        params = {"view": view, **{key: value for key, value in query.items() if key not in ("section", "view")}}
+        return "/marketplace?" + urlencode(params)
+    if get_plugins_destination_enabled():
+        return "/plugins?avail=Added%2CAlways+on" if mine else "/plugins"
+    return "/library?scope=mine" if mine else "/library?scope=available"
 
 
 def _named_destination_redirect(library_band: str) -> Callable[[Request, dict[str, Any] | None], str | None]:
@@ -567,6 +585,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "chat_conversation": _chat_conversation_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
+    "marketplace_named": _marketplace_named_redirect,
     "home_dashboard": _home_dashboard_redirect,
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
     "memory_named": _named_destination_redirect("/library?section=memory_domain"),

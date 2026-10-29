@@ -43,6 +43,13 @@ import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
 import { useAgentPage } from './useAgentPage'
+import { useTopicFirstShowRun } from './useTopicFirstShowRun'
+import {
+  shownSession,
+  useHeaderShownReport,
+  useHistoryPaintedReport,
+  useSessionReport,
+} from './paneReports'
 import { useRunCards } from './useRunCards'
 import { useShowRunRequests } from './useShowRunRequests'
 import { useCitationPane } from './useCitationPane'
@@ -466,20 +473,19 @@ export const ChatPage = ({
     onMissing: openRunDetails,
     onOpenConversation: onCreated,
   })
-  const showRunHere = useCallback(
-    (runId: string) => {
-      runCards.showRun(runId)
-      if (isTopic && panelAgent && agentRef) {
-        client.agentConversations(agentRef).then(
-          (listed) => {
-            if (listed.live_session_id) onCreated(listed.live_session_id)
-          },
-          () => undefined,
-        )
-      }
-    },
-    [runCards, isTopic, panelAgent, agentRef, client, onCreated],
+  const liveSession = useCallback(
+    (ref: string) =>
+      client.agentConversations(ref).then((listed) => listed.live_session_id ?? null),
+    [client],
   )
+  const showRunHere = useTopicFirstShowRun({
+    topicAgent: isTopic && panelAgent ? agentRef : null,
+    runsReady: conversationAgent !== null,
+    showRun: runCards.showRun,
+    liveSession,
+    openSession: onCreated,
+    onMissing: openRunDetails,
+  })
   useShowRunRequests(showRunHere)
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const readOnly = session.state.readOnly || topicClosed || earlier
@@ -736,6 +742,25 @@ export const ChatPage = ({
       cancelled = true
     }
   }, [lookingForMain, embeddedAgent, client])
+
+  const paneAgentId = panelInParent
+    ? (embeddedProfile?.id ?? (agents.isPending ? null : embeddedAgent))
+    : null
+  const transcriptShown = !session.loading && !lookingForMain
+  useHeaderShownReport(transcriptShown ? paneAgentId : null)
+  useSessionReport(
+    paneAgentId,
+    shownSession({
+      chatId,
+      lookingForMain,
+      threadKnown,
+      isTopic,
+      conversationSettled: conversation.settled,
+      readOnly: conversation.readOnly,
+      liveSessionId: conversation.liveSessionId,
+    }),
+  )
+  useHistoryPaintedReport(chatId, transcriptShown)
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''

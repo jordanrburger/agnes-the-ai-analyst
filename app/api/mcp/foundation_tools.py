@@ -14789,8 +14789,10 @@ def register_foundation_tools(
         Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
         "current_activation_id",
         "changes": {"against_version", "against_activation_id", "steps": [{"name", "change"}], "other"},
-        "checks": [{"code", "status", "kind", "message", "path", "subject"}], "disclosure", "duration_ms",
-        "probed_connections"}``. ``changes`` lists the steps added, removed or changed against the active
+        "checks": [{"code", "status", "kind", "message", "path", "subject", "fix_text", "fix_link", "fix_url"}],
+        "disclosure", "duration_ms", "probed_connections"}``. When a check has a ``fix_url``, give the user that
+        address; when it is empty give the ``fix_link`` path and where to find it in the menu, never a host you
+        see from inside your sandbox. ``changes`` lists the steps added, removed or changed against the active
         version (every step is "added" on a first activation). Mirrors ``GET /api/workflows/{id}/readiness``
         and ``agnes workflow readiness``.
         """

@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { BuilderShell } from '../../patterns'
+import { BuilderShell, DetailPage } from '../../patterns'
 import type { BuilderSearch } from '../../features/agent-builder/useAgentBuilder'
 import { useAgentBuilderShell } from '../../features/agent-builder/useAgentBuilderShell'
 
@@ -19,6 +19,7 @@ function validateSearch(raw: Record<string, unknown>): BuilderSearch {
       raw.new_schedule === true || raw.new_schedule === '1' || raw.new_schedule === 1
         ? true
         : undefined,
+    tab: raw.tab === 'preview' ? 'preview' : undefined,
   }
 }
 
@@ -30,6 +31,7 @@ export const Route = createFileRoute('/agents/build')({
 function AgentBuildPage() {
   const search = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
-  const shell = useAgentBuilderShell(api, search, bootstrap.user.is_admin)
+  const { shell, about } = useAgentBuilderShell(api, search, bootstrap.user.is_admin)
+  if (about) return <DetailPage {...about} />
   return <BuilderShell {...shell} />
 }

@@ -63408,6 +63408,24 @@
         "title": "MemoryListResponse",
         "type": "object"
       },
+      "MemoryOrganizationStatement": {
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "statement"
+        ],
+        "title": "MemoryOrganizationStatement",
+        "type": "object"
+      },
       "MemoryOverviewEntry": {
         "properties": {
           "color": {
@@ -63590,6 +63608,25 @@
           }
         },
         "title": "MemoryPromotionDraft",
+        "type": "object"
+      },
+      "MemoryPromotionDraftRequest": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's edited text of a waiting note; the draft is made from it instead of the stored note.",
+            "title": "Content"
+          }
+        },
+        "title": "MemoryPromotionDraftRequest",
         "type": "object"
       },
       "MemoryProposalDecisionIn": {
@@ -65230,6 +65267,16 @@
               }
             ],
             "title": "In Budget"
+          },
+          "organization_statement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryOrganizationStatement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "origin": {
             "anyOf": [
@@ -112401,6 +112448,12 @@
             ],
             "description": "Plain text saying what to do about this check.",
             "title": "Fix Text"
+          },
+          "fix_url": {
+            "default": "",
+            "description": "fix_link as an absolute URL on this instance's public address; empty when the link is hidden from the caller or the public address is not configured.",
+            "title": "Fix Url",
+            "type": "string"
           },
           "kind": {
             "title": "Kind",
@@ -179028,7 +179081,8 @@
                 {
                   "enum": [
                     "data_packages",
-                    "memory"
+                    "memory",
+                    "marketplace"
                   ],
                   "type": "string"
                 },
@@ -204433,7 +204487,7 @@
     },
     "/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": {
       "post": {
-        "description": "Draft a generalised statement from an active note, for its owner to edit before suggesting it for everyone.\n\n`statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never\noffered in its place. Needs an interactive sign-in and the `memory_promotion` switch.",
+        "description": "Draft a generalised statement from an active or waiting note for its owner to edit and suggest for everyone.\n\n`statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never\noffered in its place. Needs an interactive sign-in and the `memory_promotion` switch.",
         "operationId": "draft_agent_memory_promotion_api_v1_agents__agent_id__memories__memory_id__promotion_draft_post",
         "parameters": [
           {
@@ -204471,6 +204525,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MemoryPromotionDraftRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -224155,56 +224226,6 @@
         "summary": "Llms Txt",
         "tags": [
           "llms-txt"
-        ]
-      }
-    },
-    "/marketplace": {
-      "get": {
-        "description": "The Marketplace \u2014 its own named destination when\n`named_browse_destinations` is on (design doc \u00a73.2), folded into the\nLibrary when it is off.\n\nOn: renders `library.html` narrowed to the `skill`/`plugin`/`agent`\nsections, with its own Verified/Community tab strip (real URLs,\n`?tab=verified|community` \u2014 see `_render_library`). `?tab=my`, the old\nMy Stack tab, 302s onto this page's own \"In stack only\" toggle\n(`?stack=in_stack`) rather than being read as a trust tab, so an old\nlink still lands on the equivalent state.\n\nOff: its two tabs were Browse and My Stack \u2014 \"everything there is\" and\n\"what I have\" \u2014 over store entities and curated plugins the Library\nalready lists in full (`store_entities_repo().list(visibility_status=\n['approved'])`, plus every granted `marketplace_plugin`). That is the\nsame list under a second roof, and the tab pair is the same question\nthe Library now asks of one list: `?tab=my` maps to `scope=mine` (the\nIn stack segment) and the default browse tab to `scope=available` (the\n\"Not in stack yet\" filter), so an old link lands where it meant to.\n\n302 and the route stays registered, per the /corporate-memory, /apps and\n/stack retirements. Every detail and sub-route is untouched \u2014\n`/marketplace/curated/{...}`, `/marketplace/flea/{id}`, the edit pages \u2014\nbecause this folds the browse SHELL, not the store.",
-        "operationId": "marketplace_listing_marketplace_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Marketplace Listing",
-        "tags": [
-          "web"
         ]
       }
     },

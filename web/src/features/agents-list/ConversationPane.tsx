@@ -199,6 +199,14 @@ export function ConversationPane({
     }
   }, [panelOpen, agentId])
 
+  const missedSession = useRef<{ sessionId: string | null; pinned: boolean } | null>(null)
+  useEffect(() => {
+    const missed = missedSession.current
+    if (!onSession || !missed) return
+    missedSession.current = null
+    onSession(missed.sessionId, missed.pinned)
+  }, [onSession])
+
   const showRef = useRef(show)
   const showRun = useCallback((target: MessageEventSource | null, id: string) => {
     const frame = (target as Window | null) ?? root.current?.querySelector('iframe')?.contentWindow
@@ -231,7 +239,8 @@ export function ConversationPane({
           const pinned = message.pinned === true
           shown.current = `${agentId}:${pinned ? (reported ?? '') : ''}`
           sendContext(source)
-          onSession?.(reported, pinned)
+          if (onSession) onSession(reported, pinned)
+          else missedSession.current = { sessionId: reported, pinned }
         }
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
         if (message.agentId === agentId) onSaveTemplate?.()
