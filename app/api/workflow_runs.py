@@ -438,12 +438,12 @@ def _add_blocked_checks(result: dict, user: Any) -> None:
     viewer = _viewer(user, run["artifact_id"])
     viewer_id = viewer.pop("viewer_id")
     owner = run["owner_user_id"]
-    pins = (workflow_activations_repo().get(run["activation_id"]) or {}).get("pins") or {}
+    activation = workflow_activations_repo().get(run["activation_id"]) or {}
     shown["blocked_checks"] = [
         check.public(
             admin=viewer["admin"], owner=viewer_id == owner, manage=viewer["manage"], settings=viewer["settings"]
         )
-        for check in readiness.pinned_connection_problems(run["artifact_id"], definition, owner, pins)
+        for check in readiness.pinned_connection_problems(run["artifact_id"], definition, owner, activation)
     ]
 
 

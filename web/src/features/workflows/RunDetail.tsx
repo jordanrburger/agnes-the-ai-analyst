@@ -524,8 +524,12 @@ export function RunDetail({
               />
             ))}
             {isOpen(run) && (
-              <AppLink href={`/workflows/${encodeURIComponent(run.artifact_id)}?tab=readiness`}>
-                Check readiness
+              <AppLink
+                href={`/workflows/${encodeURIComponent(run.artifact_id)}?tab=readiness${
+                  usedVersion != null ? `&version=${usedVersion}` : ''
+                }`}
+              >
+                {usedVersion != null ? `Check readiness of version ${usedVersion}` : 'Check readiness'}
               </AppLink>
             )}
           </div>
