@@ -675,11 +675,9 @@ def resolve_token_to_user(
             from src.agents_managed import is_managed
 
             if is_managed(agent_id):
-                from src.workflows.agent_claims import ManagedSessionRefused, assert_session_may_use_agent
+                from src.workflows.agent_claims import managed_session_refusal
 
-                try:
-                    assert_session_may_use_agent(session)
-                except ManagedSessionRefused:
+                if managed_session_refusal(session) is not None:
                     return None, "invalid_token"
                 agent = agents_repo().get_by_id(agent_id, include_managed=True)
             else:

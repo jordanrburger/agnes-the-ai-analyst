@@ -44,7 +44,7 @@ class WorkflowActivationsPgRepository:
         execution_snapshot: dict[str, Any],
         acknowledgements: list[Any],
         note: str | None = None,
-        before_insert: Callable[[], None] | None = None,
+        before_insert: Callable[[Any], None] | None = None,
     ) -> dict[str, Any]:
         activation_id = new_id("wfa")
         with self._engine.begin() as conn:
@@ -78,16 +78,7 @@ class WorkflowActivationsPgRepository:
                 ).first()
                 if still is None:
                     raise ActivationConflict("a consent this activation depends on has ended")
-            for pinned in ((pins or {}).get("borrowed_agents") or {}).values():
-                still = conn.execute(
-                    sa.text(
-                        "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
-                        "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
-                    ),
-                    {"id": pinned["consent_id"]},
-                ).first()
-                if still is None:
-                    raise ActivationConflict("the person who lent an agent withdrew the consent or it expired")
+            self._borrowed_consents_live(conn, pins)
             version = (
                 conn.execute(
                     sa.text("SELECT digest FROM workflow_versions WHERE artifact_id = :id AND version_number = :n"),
@@ -107,7 +98,8 @@ class WorkflowActivationsPgRepository:
             if expect_current != current:
                 raise ActivationConflict("the active activation changed since it was read")
             if before_insert is not None:
-                before_insert()
+                before_insert(conn)
+                self._borrowed_consents_live(conn, pins)
             conn.execute(
                 sa.text(
                     "UPDATE workflow_activations SET state = 'superseded', retired_at = CURRENT_TIMESTAMP "
@@ -142,6 +134,19 @@ class WorkflowActivationsPgRepository:
         created = self.get(activation_id)
         assert created is not None
         return created
+
+    @staticmethod
+    def _borrowed_consents_live(conn: Any, pins: dict[str, Any]) -> None:
+        for pinned in ((pins or {}).get("borrowed_agents") or {}).values():
+            still = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                ),
+                {"id": pinned["consent_id"]},
+            ).first()
+            if still is None:
+                raise ActivationConflict("the person who lent an agent withdrew the consent or it expired")
 
     def get(self, activation_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

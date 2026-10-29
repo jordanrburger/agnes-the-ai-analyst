@@ -157,6 +157,8 @@ def activate(
     if not get_agent_workflows_enabled():
         raise FeatureOff("workflows were turned off while the check ran")
     borrowed_pins = report.pins.get("borrowed_agents") or {}
+    prepared = _prepare_borrowed(borrowed_pins)
+    revisions: list[Any] = []
     stamp = (now or datetime.now(UTC)).isoformat()
     acknowledgements = [
         {
@@ -181,7 +183,7 @@ def activate(
             execution_snapshot=_json_safe(report.execution_snapshot),
             acknowledgements=_json_safe(acknowledgements),
             note=clean_note,
-            before_insert=lambda: _materialize_borrowed(borrowed_pins, user_id),
+            before_insert=lambda conn: _materialize_borrowed(prepared, user_id, conn, revisions),
         )
     except ActivationConflict as exc:
         if expected_active_activation_id is NO_PRECONDITION:
@@ -190,6 +192,10 @@ def activate(
         if (active["id"] if active else None) != expected_active_activation_id:
             raise ActiveChanged("the active version changed since you reviewed it; review the changes again") from exc
         raise
+    from src.agent_instruction_history import audit_revision
+
+    for revision in revisions:
+        audit_revision(revision)
     _tell_lenders(borrowed_pins, activation["id"], artifact_id)
     logger.info(
         "workflow activated artifact=%s version=%s activation=%s epoch=%s",
@@ -201,19 +207,33 @@ def activate(
     return activation
 
 
-def _materialize_borrowed(pins: dict[str, Any], borrower_user_id: str) -> None:
+def _prepare_borrowed(pins: dict[str, Any]) -> list[tuple[Any, dict[str, Any]]]:
     from src.repositories import agents_repo
     from src.workflows import shared_agents
 
+    prepared = []
     for pin in pins.values():
         source = agents_repo().get_by_id(pin["source_agent_id"])
         if source is None:
             raise WorkflowError("a lent agent no longer exists; check readiness again")
         try:
             spec = shared_agents.build_spec(source, pin["lender_user_id"])
-            if spec.digest != pin["spec_digest"]:
-                raise WorkflowError("a lent agent changed while the workflow was being activated; try again")
-            shared_agents.materialize(spec, borrower_user_id, pin["agent_id"])
+        except shared_agents.SpecRefused as exc:
+            raise WorkflowError(str(exc)) from exc
+        if spec.digest != pin["spec_digest"]:
+            raise WorkflowError("a lent agent changed while the workflow was being activated; try again")
+        prepared.append((spec, pin))
+    return prepared
+
+
+def _materialize_borrowed(
+    prepared: list[tuple[Any, dict[str, Any]]], borrower_user_id: str, conn: Any, revisions: list[Any]
+) -> None:
+    from src.workflows import shared_agents
+
+    for spec, pin in prepared:
+        try:
+            revisions.append(shared_agents.materialize(spec, borrower_user_id, pin["agent_id"], conn))
         except shared_agents.SpecRefused as exc:
             raise WorkflowError(str(exc)) from exc
 

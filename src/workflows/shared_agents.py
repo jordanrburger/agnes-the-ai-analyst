@@ -4,10 +4,11 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from typing import Any
 
-from src.agents_managed import MANAGED_PREFIX, MANAGED_SLUG_PREFIX, allow_writes
+from src.agents_managed import MANAGED_PREFIX, MANAGED_SLUG_PREFIX
 from src.workflows import definition_view as view
 from src.workflows import rights
 from src.workflows.approval_policy import parse_policy
@@ -211,42 +212,71 @@ def pick_copy_id(spec: AgentSpec, borrower_user_id: str, artifact_id: str) -> st
     raise SpecRefused("too many deleted copies of this agent exist")
 
 
-def materialize(spec: AgentSpec, borrower_user_id: str, clone_id: str) -> None:
-    from sqlalchemy.exc import IntegrityError
+def materialize(spec: AgentSpec, borrower_user_id: str, clone_id: str, conn: Any) -> dict[str, Any] | None:
+    import sqlalchemy as sa
 
-    from src.repositories import agent_action_policy_repo, agent_execution_profiles_repo, agents_repo, workflows_repo
+    from src.agent_instruction_history import record_revision_on
 
-    repo = agents_repo()
-    with allow_writes():
-        if repo.get_by_id(clone_id, include_managed=True) is None:
-            try:
-                repo.create(
-                    id=clone_id,
-                    owner_user_id=borrower_user_id,
-                    name=f"{spec.name} (borrowed)",
-                    slug=slug_for(clone_id),
-                    description="A copy of a lent agent, made when the workflow was activated.",
-                    system_prompt=spec.instructions or None,
-                    model=spec.model,
-                    status="ready",
+    revision = None
+    exists = conn.execute(sa.text("SELECT 1 FROM agents WHERE id = :id"), {"id": clone_id}).first()
+    if exists is None:
+        now = datetime.now(UTC)
+        inserted = conn.execute(
+            sa.text(
+                "INSERT INTO agents (id, owner_user_id, name, slug, description, system_prompt, model, "
+                "plugins_mode, connections_mode, tables_mode, memory_mode, memory_write_mode, is_default, "
+                "graph_mode, runtime, role, tone, greeting, knowledge, plugins, surfaces, status, "
+                "created_at, updated_at) VALUES (:id, :owner, :name, :slug, :description, :prompt, :model, "
+                "'all', 'all', 'all', 'all', 'propose', FALSE, 'all', 'sandbox', '', 'concise', '', '[]', "
+                "'[]', '{}', 'ready', :now, :now) ON CONFLICT DO NOTHING"
+            ),
+            {
+                "id": clone_id,
+                "owner": borrower_user_id,
+                "name": f"{spec.name} (borrowed)",
+                "slug": slug_for(clone_id),
+                "description": "A copy of a lent agent, made when the workflow was activated.",
+                "prompt": spec.instructions or None,
+                "model": spec.model,
+                "now": now,
+            },
+        )
+        if inserted.rowcount:
+            revision = record_revision_on(conn, clone_id, None, spec.instructions or None, None)
+            for tool_id, constraints in sorted(spec.policy.items()):
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO agent_action_tools (agent_id, tool_id, arg_constraints, set_by) "
+                        "VALUES (:a, :t, CAST(:c AS jsonb), :by) ON CONFLICT (agent_id, tool_id) DO UPDATE "
+                        "SET arg_constraints = EXCLUDED.arg_constraints, set_by = EXCLUDED.set_by"
+                    ),
+                    {"a": clone_id, "t": tool_id, "c": json.dumps(constraints, sort_keys=True), "by": borrower_user_id},
                 )
-            except IntegrityError:
-                pass
-            agent_action_policy_repo().replace(clone_id, spec.policy, borrower_user_id)
             if spec.profile:
-                agent_execution_profiles_repo().upsert(
-                    clone_id,
-                    sandbox_template=spec.profile["sandbox_template"],
-                    egress_allow=list(spec.profile["egress_allow"]),
-                    max_turns=spec.profile["max_turns"],
-                    tool_timeout_s=spec.profile["tool_timeout_s"],
-                    run_budget_usd=spec.profile["run_budget_usd"],
-                    updated_by=borrower_user_id,
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO agent_execution_profiles (agent_id, sandbox_template, egress_allow, "
+                        "max_turns, tool_timeout_s, run_budget_usd, updated_by, updated_at) VALUES "
+                        "(:a, :t, :e, :m, :to, :b, :u, CURRENT_TIMESTAMP) ON CONFLICT (agent_id) DO UPDATE SET "
+                        "sandbox_template = EXCLUDED.sandbox_template, egress_allow = EXCLUDED.egress_allow, "
+                        "max_turns = EXCLUDED.max_turns, tool_timeout_s = EXCLUDED.tool_timeout_s, "
+                        "run_budget_usd = EXCLUDED.run_budget_usd, updated_by = EXCLUDED.updated_by, "
+                        "updated_at = CURRENT_TIMESTAMP"
+                    ),
+                    {
+                        "a": clone_id,
+                        "t": spec.profile["sandbox_template"],
+                        "e": json.dumps(list(spec.profile["egress_allow"])),
+                        "m": spec.profile["max_turns"],
+                        "to": spec.profile["tool_timeout_s"],
+                        "b": spec.profile["run_budget_usd"],
+                        "u": borrower_user_id,
+                    },
                 )
-    with workflows_repo().engine.connect() as conn:
-        problem = copy_problem(conn, clone_id, spec.copy_digest(), borrower_user_id)
+    problem = copy_problem(conn, clone_id, spec.copy_digest(), borrower_user_id)
     if problem:
         raise SpecRefused(problem)
+    return revision
 
 
 _PROFILE_COLUMNS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
