@@ -24,6 +24,7 @@ import { IconButton } from './IconButton'
 import { identityByName, type IdentityName } from './identityColors'
 import { ListRow } from './ListRow'
 import { useMotionEnv } from './motion/motionEnv'
+import { foldText, matchesAllTerms } from './quickFilter'
 import { StateView } from './StateView'
 import './KnowledgeMap.css'
 
@@ -92,6 +93,7 @@ export interface KnowledgeMapExplorerProps extends MapData {
   query?: string
   onQueryChange?: (query: string) => void
   results?: readonly KnowledgeMapNode[]
+  resultsNote?: string
   onAsk?: (question: string) => void
 }
 
@@ -167,11 +169,13 @@ const SEARCH_RESULTS = 8
 const PANEL_WIDTH = 392
 
 function matchScore(label: string, term: string): number {
-  const name = label.toLowerCase()
-  if (name === term) return 100
-  if (name.startsWith(term)) return 80
-  if (name.split(/[\s·\-–—_/(),.]+/).some((word) => word.startsWith(term))) return 60
-  return name.includes(term) ? 30 : 0
+  const name = foldText(label)
+  const wanted = foldText(term)
+  if (name === wanted) return 100
+  if (name.startsWith(wanted)) return 80
+  if (name.split(/[\s·\-–—_/(),.]+/).some((word) => word.startsWith(wanted))) return 60
+  if (name.includes(wanted)) return 30
+  return matchesAllTerms(label, term) ? 20 : 0
 }
 
 export function rankKnowledgeMatches(
@@ -827,6 +831,7 @@ export function KnowledgeMapExplorer({
   query: controlledQuery,
   onQueryChange,
   results: providedResults,
+  resultsNote,
   onAsk,
 }: KnowledgeMapExplorerProps) {
   const legend = useHiddenGroups(groups)
@@ -939,7 +944,8 @@ export function KnowledgeMapExplorer({
                 role="listbox"
                 aria-label="Matches"
               >
-                {results.length === 0 && (
+                {resultsNote && <p className="knowledge-explorer__empty">{resultsNote}</p>}
+                {results.length === 0 && !resultsNote && (
                   <p className="knowledge-explorer__empty">
                     Nothing named “{term}” in what Agnes knows.
                   </p>

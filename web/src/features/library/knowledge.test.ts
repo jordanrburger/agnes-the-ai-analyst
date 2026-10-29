@@ -116,4 +116,30 @@ describe('knowledge panel helpers', () => {
     expect(factLabel('margin_pct')).toBe('Margin (%)')
     expect(factLabel('status')).toBe('Status')
   })
+
+  it('finds names when every separate word matches, ignoring accents', () => {
+    const nodes = [
+      { id: 'p', label: 'Pinecrest Care', group: 'client' },
+      { id: 'l', label: 'Lucie Horáková', group: 'person' },
+    ]
+    expect(rankKnowledgeMatches('pine care', nodes).map((n) => n.id)).toEqual(['p'])
+    expect(rankKnowledgeMatches('horakova', nodes).map((n) => n.id)).toEqual(['l'])
+  })
+
+  it('keeps a description that the summary does not show', () => {
+    const both: GraphSubject = {
+      ...person,
+      attrs: {
+        ...person.attrs,
+        summary: { value: 'Leads design.' },
+        description: { value: 'Joined in 2024.' },
+      },
+    }
+    expect(subjectFacts(both, { inSummary: true }).map((f) => f.label)).toContain('Description')
+  })
+
+  it('says at least when more quotes exist than were loaded', () => {
+    const groups = groupConnections('p1', neighbourhood, false)
+    expect(entitySummary(person, groups, 3, true)).toContain('at least 3')
+  })
 })

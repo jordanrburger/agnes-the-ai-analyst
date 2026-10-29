@@ -12,6 +12,9 @@ import {
   KnowledgeMapExplorer,
   knowledgeMapColor,
   ListRow,
+  ListSearch,
+  matchesAllTerms,
+  QUICK_FILTER_THRESHOLD,
   rankKnowledgeMatches,
   readableFileName,
   SidePanelSection,
@@ -181,6 +184,7 @@ interface ExplorerArgs {
 }
 
 const SEARCH_DELAY_MS = 220
+const SEARCH_RESULTS = 8
 
 interface TrailStep {
   id: string
@@ -269,7 +273,7 @@ export function KnowledgeExplorer({
   const subject = entityId
     ? (neighbourhood?.subjects.get(entityId) ?? overview?.subjects.get(entityId))
     : undefined
-  const claim = claimId ? knowledge.claims.data?.find((c) => c.id === claimId) : undefined
+  const claim = claimId ? knowledge.claims.data?.items.find((c) => c.id === claimId) : undefined
   const candidate = subject ? facetFilter(subject) : null
   const filter = candidate && canShowInLibrary(candidate.param, candidate.value) ? candidate : null
   const name = subject ? subjectName(subject) : undefined
@@ -296,15 +300,16 @@ export function KnowledgeExplorer({
   const results = useMemo(() => {
     const wanted = query.trim()
     if (!wanted) return undefined
-    const local = overview?.nodes ?? []
-    const remote = (term === wanted ? (found.data ?? []) : []).map((s) => ({
-      id: s.id,
-      label: subjectName(s),
-      group: s.type,
-      weight: s.claim_count ?? 0,
-    }))
-    return rankKnowledgeMatches(wanted, [...local, ...remote])
+    const local = rankKnowledgeMatches(wanted, overview?.nodes ?? [])
+    const seen = new Set(local.map((n) => n.id))
+    const remote = (term === wanted ? (found.data ?? []) : [])
+      .filter((s) => !seen.has(s.id))
+      .map((s) => ({ id: s.id, label: subjectName(s), group: s.type, weight: s.claim_count ?? 0 }))
+    return [...local, ...remote].slice(0, SEARCH_RESULTS)
   }, [query, term, found.data, overview])
+  const resultsNote = found.isError
+    ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
+    : undefined
 
   const panels: KnowledgeMapPanel[] = []
   if (entityId) {
@@ -375,7 +380,8 @@ export function KnowledgeExplorer({
           neighbourhood={neighbourhood}
           neighbourhoodPending={knowledge.neighbourhood.isPending}
           neighbourhoodFailed={knowledge.neighbourhood.isError}
-          claims={knowledge.claims.data}
+          claims={knowledge.claims.data?.items}
+          claimsMore={knowledge.claims.data?.more ?? false}
           claimsPending={knowledge.claims.isPending}
           claimsFailed={knowledge.claims.isError}
           openClaimId={claimId ?? null}
@@ -414,6 +420,7 @@ export function KnowledgeExplorer({
       query={query}
       onQueryChange={setQuery}
       results={results}
+      resultsNote={resultsNote}
       onAsk={(question) => askAgnes(question)}
     />
   )
@@ -426,6 +433,7 @@ function EntityBody({
   neighbourhoodPending,
   neighbourhoodFailed,
   claims,
+  claimsMore,
   claimsPending,
   claimsFailed,
   openClaimId,
@@ -440,6 +448,7 @@ function EntityBody({
   neighbourhoodPending: boolean
   neighbourhoodFailed: boolean
   claims: GraphClaim[] | undefined
+  claimsMore: boolean
   claimsPending: boolean
   claimsFailed: boolean
   openClaimId: string | null
@@ -475,7 +484,7 @@ function EntityBody({
 
   const summaryText =
     subject && !neighbourhoodPending && !claimsPending
-      ? entitySummary(subject, groups, claimsFailed ? null : sources.length)
+      ? entitySummary(subject, groups, claimsFailed ? null : sources.length, claimsMore)
       : null
 
   const facts =
@@ -535,7 +544,11 @@ function EntityBody({
       )}
       <SidePanelSection
         title="Where it comes from"
-        description="Quoted from documents you can read. Open a quote to see it in context."
+        description={
+          claimsMore
+            ? `The first ${claims?.length ?? 0} quotes from documents you can read. Open one to see it in context.`
+            : 'Quoted from documents you can read. Open a quote to see it in context.'
+        }
       >
         {claimsPending ? (
           <StateView state="loading" message="Loading sources" />
@@ -590,11 +603,19 @@ function ConnectionSection({
   onSelect: (id: string | null) => void
 }) {
   const [showAll, setShowAll] = useState(false)
+  const [filter, setFilter] = useState('')
   const dark = useMotionEnv().dark
   const count = group.connections.length
   const shared = sharedRelation(group)
   const note = relationNote(group, subjectType)
-  const shown = showAll ? group.connections : group.connections.slice(0, ROWS_SHOWN)
+  const filtering = count > QUICK_FILTER_THRESHOLD
+  const matching = filter.trim()
+    ? group.connections.filter((c) =>
+        matchesAllTerms([subjectName(c.other), c.role ?? '', ...c.relations], filter),
+      )
+    : group.connections
+  const shown = showAll || filter.trim() ? matching : matching.slice(0, ROWS_SHOWN)
+  const kind = pluralLabel(group.type, 2).toLowerCase()
   const dot = knowledgeMapColor(mapGroups, group.type, dark)
   const headingId = useId()
   return (
@@ -606,6 +627,19 @@ function ConnectionSection({
         </h3>
         {note && <p className="knowledge-group__note">{note}</p>}
       </div>
+      {filtering && (
+        <ListSearch
+          count={count}
+          noun={{ one: typeLabel(group.type).toLowerCase(), other: kind }}
+          value={filter}
+          onChange={setFilter}
+        />
+      )}
+      {filter.trim() && matching.length === 0 && (
+        <p className="knowledge-group__note">
+          No {kind} match “{filter.trim()}”.
+        </p>
+      )}
       <div>
         {shown.map((c) => (
           <ListRow
@@ -626,7 +660,7 @@ function ConnectionSection({
           />
         ))}
       </div>
-      {count > ROWS_SHOWN && (
+      {count > ROWS_SHOWN && !filter.trim() && (
         <Button
           type="button"
           variant="inline"

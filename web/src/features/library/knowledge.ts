@@ -30,6 +30,11 @@ export interface GraphClaim {
   quote: string
 }
 
+export interface KnowledgeClaims {
+  items: GraphClaim[]
+  more: boolean
+}
+
 export interface DocumentPreview {
   text: string | null
   filename: string | null
@@ -114,6 +119,14 @@ export function subjectName(subject: GraphSubject): string {
 
 const PROSE_ATTRS = ['summary', 'description']
 
+function proseKey(subject: GraphSubject): string | null {
+  for (const key of PROSE_ATTRS) {
+    const value = attrValue(subject.attrs?.[key])
+    if (typeof value === 'string' && value.trim()) return key
+  }
+  return null
+}
+
 export function subjectProse(subject: GraphSubject): string | null {
   for (const key of PROSE_ATTRS) {
     const value = attrValue(subject.attrs?.[key])
@@ -165,7 +178,7 @@ export function subjectFacts(
   const used = inSummary && subjectProse(subject) === null ? summaryAttrs(subject).keys : []
   return Object.entries(subject.attrs ?? {})
     .filter(([key]) => key !== 'name' && !used.includes(key))
-    .filter(([key]) => !(inSummary && PROSE_ATTRS.includes(key)))
+    .filter(([key]) => !(inSummary && key === proseKey(subject)))
     .map(([key, attr]) => ({ key, value: attrValue(attr) }))
     .filter(({ value }) => typeof value === 'string' || typeof value === 'number')
     .map(({ key, value }) => ({ label: factLabel(key), value: String(value) }))
@@ -274,13 +287,13 @@ export function knowledgeApi(api: ApiClient) {
           }),
         )) as { subjects?: GraphSubject[] }
       ).subjects ?? [],
-    claims: async (id: string): Promise<GraphClaim[]> => {
+    claims: async (id: string): Promise<KnowledgeClaims> => {
       const body = (await unwrap(
         api.GET('/api/graph/{subject_id}/claims', {
           params: { path: { subject_id: id }, query: { limit: 30 } },
         }),
-      )) as { claims?: GraphClaim[] }
-      return body.claims ?? []
+      )) as { claims?: GraphClaim[]; limit_applied?: boolean }
+      return { items: body.claims ?? [], more: body.limit_applied === true }
     },
     preview: async (corpusId: string, fileId: string): Promise<DocumentPreview> => {
       const body = (await unwrap(
@@ -425,6 +438,7 @@ export function entitySummary(
   subject: GraphSubject,
   groups: readonly KnowledgeConnectionGroup[],
   documentCount: number | null,
+  moreDocuments = false,
 ): string | null {
   const prose = subjectProse(subject)
   if (prose) return prose
@@ -436,7 +450,7 @@ export function entitySummary(
   if (rest > 0) sentences.push(`Plus ${rest} more ${rest === 1 ? 'connection' : 'connections'}`)
   if (documentCount !== null && documentCount > 0) {
     sentences.push(
-      `Mentioned in ${documentCount} ${documentCount === 1 ? 'document' : 'documents'} you can read`,
+      `Mentioned in ${moreDocuments ? 'at least ' : ''}${documentCount} ${documentCount === 1 && !moreDocuments ? 'document' : 'documents'} you can read`,
     )
   }
   return sentences.length > 0 ? sentences.map(sentence).join(' ') : null
