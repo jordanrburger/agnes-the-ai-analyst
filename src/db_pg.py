@@ -691,6 +691,7 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
     import logging
 
     from alembic.operations import Operations
+    from alembic.runtime.environment import EnvironmentContext
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
 
@@ -710,9 +711,10 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
         stamp_id,
     )
 
-    script = ScriptDirectory.from_config(_alembic_config())
+    config = _alembic_config()
+    script = ScriptDirectory.from_config(config)
     with engine.begin() as conn:
-        migration_ctx = MigrationContext.configure(conn)
+        migration_ctx = MigrationContext.configure(conn, environment_context=EnvironmentContext(config, script))
         for rev_id in apply_ids:
             rev = script.get_revision(rev_id)
             try:
