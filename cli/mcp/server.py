@@ -1488,18 +1488,17 @@ def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
 
     Available only after an admin turns on "Track query cost per data app" in Server
     settings; until then it answers ``query_cost_disabled``. Counts the queries the app
-    sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
-    times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+    sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
 
     Args:
         slug: The app's slug.
         period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
             ``last_90_days``.
 
-    Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
-    failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
-    bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
-    bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+    Returns ``{slug, period, since, until, data_identity, summary: {queries,
+    failed, bytes_scanned, bytes_billed, people, duration_ms}, daily: [{day, queries,
+    bytes_billed, duration_ms}], by_user: [{name, email, queries, bytes_scanned,
+    bytes_billed, duration_ms, share}]}``. An app with ``data_identity`` ``owner`` runs
     its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
     ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
     """

@@ -33018,18 +33018,13 @@
           "queries": {
             "title": "Queries",
             "type": "integer"
-          },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
           }
         },
         "required": [
           "day",
           "queries",
           "bytes_billed",
-          "duration_ms",
-          "spend_usd"
+          "duration_ms"
         ],
         "title": "DataAppQueryCostDay",
         "type": "object"
@@ -33083,10 +33078,6 @@
           "until": {
             "title": "Until",
             "type": "string"
-          },
-          "usd_per_tib": {
-            "title": "Usd Per Tib",
-            "type": "number"
           }
         },
         "required": [
@@ -33095,7 +33086,6 @@
           "since",
           "until",
           "data_identity",
-          "usd_per_tib",
           "summary",
           "daily",
           "by_user"
@@ -33140,10 +33130,6 @@
             "title": "Share",
             "type": "number"
           },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
-          },
           "user_id": {
             "title": "User Id",
             "type": "string"
@@ -33156,7 +33142,6 @@
           "bytes_scanned",
           "bytes_billed",
           "duration_ms",
-          "spend_usd",
           "share"
         ],
         "title": "DataAppQueryCostPerson",
@@ -33187,10 +33172,6 @@
           "queries": {
             "title": "Queries",
             "type": "integer"
-          },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
           }
         },
         "required": [
@@ -33199,8 +33180,7 @@
           "bytes_scanned",
           "bytes_billed",
           "duration_ms",
-          "people",
-          "spend_usd"
+          "people"
         ],
         "title": "DataAppQueryCostSummary",
         "type": "object"
@@ -162052,7 +162032,7 @@
     },
     "/api/data-apps/{slug}/query-cost": {
       "get": {
-        "description": "Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:\nbilled bytes times the configured price per TiB, and only BigQuery reports billed bytes.",
+        "description": "Queries a hosted data app sent, the data they scanned and billed, how long they ran and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Only BigQuery reports\nbilled bytes.",
         "operationId": "get_data_app_query_cost_api_data_apps__slug__query_cost_get",
         "parameters": [
           {

@@ -47,7 +47,6 @@ export interface DataAppQueryCost {
   since: string
   until: string
   data_identity: 'owner' | 'viewer'
-  usd_per_tib: number
   summary: {
     queries: number
     failed: number
@@ -55,14 +54,12 @@ export interface DataAppQueryCost {
     bytes_billed: number
     duration_ms: number
     people: number
-    spend_usd: number
   }
   daily: {
     day: string
     queries: number
     bytes_billed: number
     duration_ms: number
-    spend_usd: number
   }[]
   by_user: {
     user_id: string
@@ -72,7 +69,6 @@ export interface DataAppQueryCost {
     bytes_scanned: number
     bytes_billed: number
     duration_ms: number
-    spend_usd: number
     share: number
   }[]
 }

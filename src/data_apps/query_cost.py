@@ -6,9 +6,6 @@ from typing import Any
 
 from src.data_apps.identity import data_identity_of
 
-TIB = 1024**4
-DEFAULT_USD_PER_TIB = 6.25
-
 PERIODS: dict[str, tuple[int, int]] = {
     "today": (0, 1),
     "yesterday": (1, 0),
@@ -24,17 +21,6 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("data_app_query_cost"))
-
-
-def usd_per_tib() -> float:
-    from app.instance_config import get_value
-
-    value = get_value("features", "data_app_query_cost_usd_per_tib", default=DEFAULT_USD_PER_TIB)
-    try:
-        price = float(value)
-    except (TypeError, ValueError):
-        return DEFAULT_USD_PER_TIB
-    return price if price >= 0 else DEFAULT_USD_PER_TIB
 
 
 def _window(period: str, today: date) -> tuple[date, date]:
@@ -59,17 +45,12 @@ def _named(user_id: str | None) -> dict[str, Any]:
     }
 
 
-def _spend(bytes_billed: int, price: float) -> float:
-    return round(bytes_billed / TIB * price, 4)
-
-
 def build_report(row: Mapping[str, Any], period: str) -> dict[str, Any]:
     from src.repositories import audit_repo
 
     today = datetime.now(UTC).date()
     first, end = _window(period, today)
     entries = audit_repo().data_app_query_totals(row["slug"], _midnight(first), _midnight(end))
-    price = usd_per_tib()
 
     by_day: dict[date, dict[str, int]] = {}
     by_user: dict[str | None, dict[str, int]] = {}
@@ -97,7 +78,7 @@ def build_report(row: Mapping[str, Any], period: str) -> dict[str, Any]:
     day = first
     while day < end:
         found = by_day.get(day, {"queries": 0, "bytes_billed": 0, "duration_ms": 0})
-        daily.append({"day": day.isoformat(), **found, "spend_usd": _spend(found["bytes_billed"], price)})
+        daily.append({"day": day.isoformat(), **found})
         day += timedelta(days=1)
 
     ranked = sorted(by_user.items(), key=lambda item: (-item[1]["bytes_billed"], -item[1]["duration_ms"], -item[1]["queries"]))
@@ -109,7 +90,6 @@ def build_report(row: Mapping[str, Any], period: str) -> dict[str, Any]:
             {
                 **_named(user_id),
                 **figures,
-                "spend_usd": _spend(figures["bytes_billed"], price),
                 "share": round(share, 4),
             }
         )
@@ -120,8 +100,7 @@ def build_report(row: Mapping[str, Any], period: str) -> dict[str, Any]:
         "since": first.isoformat(),
         "until": (end - timedelta(days=1)).isoformat(),
         "data_identity": data_identity_of(row),
-        "usd_per_tib": price,
-        "summary": {**totals, "people": len(by_user), "spend_usd": _spend(totals["bytes_billed"], price)},
+        "summary": {**totals, "people": len(by_user)},
         "daily": daily,
         "by_user": people,
     }

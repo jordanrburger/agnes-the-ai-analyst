@@ -18457,11 +18457,11 @@ export interface paths {
         };
         /**
          * Get Data App Query Cost
-         * @description Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.
+         * @description Queries a hosted data app sent, the data they scanned and billed, how long they ran and who ran them.
          *
          *     Owner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the
-         *     ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:
-         *     billed bytes times the configured price per TiB, and only BigQuery reports billed bytes.
+         *     ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Only BigQuery reports
+         *     billed bytes.
          */
         get: operations["get_data_app_query_cost_api_data_apps__slug__query_cost_get"];
         put?: never;
@@ -45279,8 +45279,6 @@ export interface components {
             duration_ms: number;
             /** Queries */
             queries: number;
-            /** Spend Usd */
-            spend_usd: number;
         };
         /** DataAppQueryCostOut */
         DataAppQueryCostOut: {
@@ -45305,8 +45303,6 @@ export interface components {
             summary: components["schemas"]["DataAppQueryCostSummary"];
             /** Until */
             until: string;
-            /** Usd Per Tib */
-            usd_per_tib: number;
         };
         /** DataAppQueryCostPerson */
         DataAppQueryCostPerson: {
@@ -45324,8 +45320,6 @@ export interface components {
             queries: number;
             /** Share */
             share: number;
-            /** Spend Usd */
-            spend_usd: number;
             /** User Id */
             user_id: string;
         };
@@ -45343,8 +45337,6 @@ export interface components {
             people: number;
             /** Queries */
             queries: number;
-            /** Spend Usd */
-            spend_usd: number;
         };
         /**
          * DataAppResources

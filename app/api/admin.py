@@ -7324,14 +7324,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Rows written while it is off carry no slug and never appear in the report."
             ),
         },
-        "data_app_query_cost_usd_per_tib": {
-            "kind": "float",
-            "default": 6.25,
-            "hint": (
-                "US dollars per TiB of billed data, used to turn a data app's billed BigQuery bytes "
-                "into the estimated spend shown on its Query cost section. Read on every call."
-            ),
-        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),
