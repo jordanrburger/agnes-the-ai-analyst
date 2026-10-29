@@ -17,10 +17,13 @@
       ".st-eyebrow",
       ".st-rail",
       ".st-grid",
-      ".builder-shell__panes"
+      ".st-foot .note",
+      ".builder-shell__panes",
+      ".page-header__eyebrow",
+      ".page-header__back"
     ],
     "seed": "studio-domain",
-    "reason": "The React head is a redesign on the shared BuilderShell: the conversation and the draft sit side by side in one two-pane layout instead of the twin's hero rail, field cards and assistant card, so the content panes are masked on both sides and only the page title is compared."
+    "reason": "The React head is a redesign on the shared BuilderShell: the conversation and the draft sit side by side in one two-pane layout instead of the twin's hero rail, field cards and assistant card, so the content panes are masked on both sides and the domain title, subtitle and primary action are compared. The twin's footer review note is shown in React inside the draft pane's Review section, so it is masked with the panes. The eyebrow is uppercased by CSS on the twin and not in React, and React's header adds a back link to Studio that the twin has no counterpart for; both are header chrome."
   },
   "mirror": {
     "legacy_route": "/_legacy/admin/studio/{domain}",
