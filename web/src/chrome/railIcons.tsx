@@ -146,6 +146,30 @@ const line = { stroke: 'currentColor', strokeWidth: 1.7 } as const
 const round = { ...line, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
 
 export const Glyphs = {
+  checklist: () => (
+    <Glyph>
+      <path
+        d="m3 6.5 1.8 1.8L8 5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M11 7h10M3 12.5h5m3 0h10M3 18h5m3 0h10"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </Glyph>
+  ),
+  dots: () => (
+    <Glyph>
+      <circle cx="5.5" cy="12" r="1.8" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.8" fill="currentColor" />
+      <circle cx="18.5" cy="12" r="1.8" fill="currentColor" />
+    </Glyph>
+  ),
   panel: () => (
     <Glyph>
       <rect x="3" y="4.5" width="18" height="15" rx="2.5" {...line} />

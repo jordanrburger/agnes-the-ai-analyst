@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Nav } from '../bootstrap'
 import { AppLink } from '../patterns/AppLink'
 import { RailFooter } from './RailFooter'
+import type { RailCards } from './RailCards'
 import { Glyphs, MenuIcon, ThemeGlyphs } from './railIcons'
 import type { useRailMenu } from './useRailMenu'
 
@@ -137,11 +138,13 @@ export function RailAccount({
   path,
   adminPage,
   menus,
+  cards,
 }: {
   nav: Nav
   path: string
   adminPage: boolean
   menus: Menus
+  cards: RailCards
 }) {
   const { user, can, brand } = nav
   const account = menus.menu('account')
@@ -377,6 +380,38 @@ export function RailAccount({
             <MenuIcon name="keyboard" />
             <span>Keyboard shortcuts</span>
           </button>
+          {cards.setupPending ? (
+            cards.setupCard || path === '/admin' ? (
+              <button
+                type="button"
+                className="rail-help-item has-ico"
+                role="menuitem"
+                id="rail-show-setup"
+                aria-controls={cards.setupCard ? 'rail-setupchain-panel' : 'admin-setup'}
+                onClick={() => {
+                  help.close()
+                  cards.showSetup()
+                }}
+              >
+                <MenuIcon name="checklist" />
+                <span>Show setup steps</span>
+              </button>
+            ) : null
+          ) : cards.getStarted ? (
+            <button
+              type="button"
+              className="rail-help-item has-ico"
+              role="menuitem"
+              id="rail-restart-onboarding"
+              onClick={() => {
+                help.close()
+                cards.restartJourney(true)
+              }}
+            >
+              <MenuIcon name="checklist" />
+              <span>Restart getting started</span>
+            </button>
+          ) : null}
           {nav.can.look_next ? (
             <>
               <div className="rail-help-sep rail-help-foot-sep" role="separator" />

@@ -349,7 +349,7 @@ export function ConversationHeader({
         : topicsQuery.isPending
           ? undefined
           : null
-  const hasHistory = conversations.length > 1
+  const hasHistory = conversations.some((item) => item.id !== detail.sessionId)
   const showSwitcher = (withTopics || hasHistory) && !listShown
   const topic = detail.topic
 

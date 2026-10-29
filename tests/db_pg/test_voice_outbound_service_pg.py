@@ -22,7 +22,7 @@ pytestmark = pytest.mark.pg_only
 SID = "CA" + "a" * 32
 NUMBER = "+420000000002"
 CALLER_ID = "+420000000001"
-DISCLOSURE = "Hello, this is Scout, an AI assistant calling on behalf of Jana. A written transcript is kept."
+DISCLOSURE = "Hello, this is Scout, an AI assistant calling on behalf of Jana."
 
 
 class _Vault:

@@ -575,7 +575,7 @@ ceiling or outside an allowlist. See [`agents.md`](agents.md).
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD) | `get_agent_execution_config()` |
+| Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` / `max_run_minutes_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD / 30 minutes) | `get_agent_execution_config()` |
 
 ### Session analysis (conversation facet extraction)
 
@@ -746,6 +746,8 @@ restart; a running call keeps the settings it started with.
 | Longest call (minutes; a spoken warning two minutes before) | `voice.max_call_minutes` | `20` | `voice_config()` |
 | Minutes per agent per month / per person per day | `voice.agent_monthly_minutes`, `voice.user_daily_minutes` | `600`, `60` | `voice_config()` |
 | Voice an agent speaks with unless its owner picks one | `voice.default_voice` | `Kore` | `voice_config()` |
+| Speak a workflow call's opening lines (the phone line's own voice, before the agent connects) in the agent's voice when Twilio offers it as a Chirp 3 HD voice for the call's language (not Czech) | `voice.say_voice_follow_agent` | `false` | `twilio.chirp3_hd_voice()` |
+| Tell the speech recogniser the call language (`inputAudioTranscription.languageCodes`); unverified on `v1alpha`, so off until proven; applies to every call, inbound and outbound | `voice.transcription_language_hint` | `false` | `gemini_live._input_transcription()` |
 | Number Phone Enrolment calls come from (E.164, a number on the Twilio account) | `voice.enrolment_from_number` | empty (enrolment answers `503 voice_enrolment_not_configured`) | `voice_config()` |
 | Switchboard number: callers type an agent's four-digit extension (E.164, a number on the Twilio account) | `voice.switchboard_number` | empty (no switchboard) | `switchboard_number()` |
 | Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |

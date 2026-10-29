@@ -225,7 +225,7 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
 
 When your admin has turned on workflow phone calls, a [workflow](/documentation/workflows) can have an agent ring a
 person and ask a few questions, after someone approves the exact call. The agent opens by saying it is an AI assistant
-calling on behalf of the workflow's owner and that a written transcript is kept; it does not record the audio. The
+calling on behalf of the workflow's owner; it does not record the audio. The
 owner finds the transcript in their chat list like any other call. The agent lets the person speak first: it
 listens for a few seconds, and if nobody says anything it asks whether they can hear it, then gives its opening, which
 ends by asking whether now is a good time. It waits for the answer, and if the person declines it apologises and ends

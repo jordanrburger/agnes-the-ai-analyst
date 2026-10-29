@@ -62,6 +62,14 @@ class WorkflowReadinessOut(BaseModel):
     version_number: int | None = None
     digest: str | None = None
     ready: bool
+    readiness_state: Literal["needs_attention", "active_ok", "ready_to_activate"] = Field(
+        description=(
+            "needs_attention: a check blocks activation. active_ok: this is the active version, "
+            "its authority is current, and all performed readiness checks pass with every disclosure already "
+            "acknowledged at activation. ready_to_activate: nothing blocks activating this version (disclosures "
+            "may still need confirming, or the activation needs renewing). Use this, not ready, to summarise."
+        )
+    )
     authority_epoch: int | None = None
     current_activation_id: str | None = None
     changes: WorkflowChangesOut | None = None
@@ -314,6 +322,7 @@ def _reduced_readiness(report: dict) -> dict:
         "version_number": report["version_number"],
         "digest": None,
         "ready": report["ready"],
+        "readiness_state": report["readiness_state"],
         "authority_epoch": report["authority_epoch"],
         "current_activation_id": None,
         "changes": None,

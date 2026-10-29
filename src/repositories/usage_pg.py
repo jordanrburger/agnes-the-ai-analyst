@@ -27,6 +27,7 @@ from services.session_processors.usage_lib import (
 from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
+from src.repositories.session_taxonomy_pg import not_private_sql
 from src.repositories.usage import (
     _ACTIVE_FROM_TOKEN_GROUPS,
     _ACTIVITY_BY_DAY,
@@ -1118,6 +1119,7 @@ class UsagePgRepository:
                 if outcome in ("succeeded", "failed"):
                     terms.append("f.task_succeeded = :facet_succeeded")
                     params["facet_succeeded"] = outcome == "succeeded"
+                terms.append(not_private_sql("f"))
                 exists = "EXISTS (SELECT 1 FROM session_facets f WHERE " + " AND ".join(terms) + ")"
                 where.append(f"NOT {exists}" if outcome == "unknown" else exists)
         # A human's own reading of the session: tag, review state, thumb.
@@ -1168,7 +1170,8 @@ class UsagePgRepository:
                 flagged = (
                     "EXISTS (SELECT 1 FROM session_facets WHERE "
                     "session_facets.thread_id = usage_session_summary.session_id AND "
-                    f"session_facets.source = {corpus} AND ({any_flag_sql()}))"
+                    f"session_facets.source = {corpus} AND ({any_flag_sql()}) "
+                    f"AND {not_private_sql('session_facets')})"
                 )
                 signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
                 asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"

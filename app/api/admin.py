@@ -4983,6 +4983,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "retries it. Read on every call, so a save applies without a restart."
             ),
         },
+        "execution": {
+            "kind": "object",
+            "hint": "Bounds on what an agent's owner may set in its execution profile.",
+            "fields": {
+                "max_run_minutes_ceiling": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Most minutes an agent's execution profile may set as max_run_minutes, how long one "
+                        "agent API, schedule or trigger run may take (scout_runtime). Default 30, the instance's "
+                        "existing run wait; 60 suits Scout Runs. A lower value clamps saved profiles at their "
+                        "next run. Read on every run, so a save applies without a restart."
+                    ),
+                },
+            },
+        },
         "agent_run_cancel_teardown_deadline_seconds": {
             "kind": "int",
             "default": 20,
@@ -6274,6 +6290,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "Kore",
             "hint": "Voice an agent speaks with unless its own voice settings name another.",
         },
+        "say_voice_follow_agent": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Twilio offers it for the call's language (not Czech).",
+        },
+        "transcription_language_hint": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Tell the speech recogniser which language a phone call is in so Czech is transcribed as Czech. Applies to every phone and browser voice call. Turn off if calls fail to connect.",
+        },
         "enrolment_from_number": {
             "kind": "string",
             "default": "",
@@ -7520,6 +7546,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reads the usage tables, hidden data packages and other people's collections only as their "
                 "groups allow, and sees only the tables and plugins their groups reach, for as long as the pause "
                 "lasts. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "scout_runtime": {
+            "kind": "bool",
+            "default": _flag_default("features", "scout_runtime", False),
+            "hint": (
+                "Scout Runs in the native sandbox: a conversation or run of an agent the person owns clones and "
+                "pushes their own Personal Knowledge Repository with no credential in the sandbox, the server "
+                "holds the writer lease for the run, and an agent's max_run_minutes, up to "
+                "agents.execution.max_run_minutes_ceiling. Needs knowledge_repository and chat.provider: docker. "
+                "OFF by default. Read on every call."
             ),
         },
         "artifact_static_previews": {

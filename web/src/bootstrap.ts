@@ -43,6 +43,20 @@ export const NavSchema = z.object({
   }),
   agent_attention: z.number(),
   memory_review: z.object({ ready: z.number() }).nullable().optional(),
+  setup: z
+    .object({
+      done: z.number(),
+      remaining: z.number(),
+      steps: z.array(
+        z.object({ label: z.string(), href: z.string(), done: z.boolean(), failed: z.boolean() }),
+      ),
+    })
+    .nullable()
+    .optional(),
+  journey: z
+    .object({ steps: z.array(z.string()), done: z.number().nullable() })
+    .nullable()
+    .optional(),
   holders: z
     .array(
       z.object({
@@ -172,6 +186,7 @@ export const BootstrapSchema = z.object({
       plugins_destination: z.boolean(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
+      named_browse_destinations: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
