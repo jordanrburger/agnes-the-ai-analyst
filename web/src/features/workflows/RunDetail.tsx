@@ -517,7 +517,11 @@ export function RunDetail({
           <div className="tw:flex tw:flex-col tw:gap-2">
             <span>{run.error}</span>
             {blockedChecks.map((check) => (
-              <CheckFix key={`${check.code}:${check.subject ?? ''}`} check={check} withMessage={false} />
+              <CheckFix
+                key={`${check.code}:${check.subject ?? ''}`}
+                check={check}
+                withMessage={false}
+              />
             ))}
             {isOpen(run) && (
               <AppLink href={`/workflows/${encodeURIComponent(run.artifact_id)}?tab=readiness`}>
