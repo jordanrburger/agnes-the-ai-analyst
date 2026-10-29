@@ -90,6 +90,29 @@ corporate_memory_v2:
   only ever a reviewer's edit, and only an admin may approve one
   (`403 widening_needs_admin`); a curator approves the same proposal with the
   item's own scope. The decision's audit row records `widened_from`.
+
+  **Settling proposals the checks show no gain for** (the
+  `memory_settle_unproven` switch, `corporate_memory_v2.settle_unproven`,
+  default `false`; only under `auto`). A proposal whose checks end `no_lift`
+  normally waits for a person. With the switch on:
+  - *Already known.* A `create` whose checks pass every answer without the
+    item (baseline rate 1.0) and do no better with it is rejected by policy:
+    `decided_by` is empty, `policy_decision` is `auto`, the decision note says
+    it was closed as already known, and an audit row
+    `memory.proposal_decide` carries `reason: already_known` with the
+    evaluation and both rates. The evaluation, its runs and the proposal's
+    evidence stay. An `update`, `resolve_conflict` or `retire`, a conflict,
+    an `admin_only` proposal and a baseline below 1.0 all still wait for a
+    person.
+  - *Both arms fail.* When every answer fails with and without the change
+    (both rates 0), the evaluation closes as `checks_redrafted`, the checks
+    the runner drafted are retired and the proposal goes back to the queue;
+    its next evaluation drafts new checks. If the redrafted checks fail both
+    arms again, or the proposal has a check a person wrote, it closes as
+    `unproven` and waits for a person, shown as "checks could not show this
+    helps". A statement edit starts the history over.
+  Any action can be redrafted; only a `create` is ever closed. With the
+  switch off or under `review`, both cases end `no_lift` as before.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 
@@ -932,7 +955,7 @@ A check has a question and an expectation block with these keys:
 | `must_state` | One sentence, the claim a correct answer states. A model judge reads the question, the claim and the answer and decides whether the answer states the claim in substance, in any wording; an answer that leaves out the claim's key value, contradicts it, offers it as one possibility among others or says it does not know fails. A judge call that keeps failing makes the attempt an error, never a pass or a fail. |
 | `must_contain` | When the check has no `must_state`, its phrases, joined, are the claim the judge reads, so an answer passes when it says the same thing in other words ("don't name them" for "anonymous"). Next to a `must_state` they decide nothing. Either way, whether each phrase appears word for word (case-insensitive over NFKC-normalised text with whitespace collapsed) is recorded on the attempt as a literal match, never as the verdict. |
 | `must_not_contain` | A phrase only a wrong answer would assert. When it appears word for word, the judge decides whether the answer asserts it; only then does it fail the attempt, so "not when it is sold" passes a check that forbids "when it is sold". A phrase that does not appear costs no judge call and fails nothing. |
-| `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
+| `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). The check job drafts only tables the check runner's account can read; a table outside its reach could never be touched, so the check would fail with and without the change. |
 | `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
 | `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
 
@@ -977,7 +1000,8 @@ the change and the same number with it, then scores the result. It is
 the change. Otherwise it is `unverified`, with a reason: `no_checks`,
 `incomplete`, `error` (an attempt kept failing, or the model provider refused
 the drafting request outright; the worker log names the provider's reason),
-`regression`, `no_lift`, `budget_exhausted`, `stale`
+`regression`, `no_lift`, `checks_redrafted` and `unproven` (both arms failed
+every answer; see `approval_policy`), `budget_exhausted`, `stale`
 (the evaluation's run stopped making progress: its lease expired and nothing
 renewed it for 2 hours), `audience_not_checkable`, `domains_deleted` or `directive_flagged` (the
 proposal carries directive findings, so its text is not run as an agent turn;
@@ -1149,9 +1173,10 @@ a prioritised run for named proposals ahead of that batch.
 
 Re-queues are bounded so a proposal is not re-run on the same evidence: a
 `budget_exhausted` proposal is re-queued only while budget is left; `error`,
-`stale` and `no_checks` at most twice; `no_lift`, `regression`,
-`audience_not_checkable` only once it can be checked (see above);
-`domains_deleted`, `directive_flagged` and `verified` never. A person can always re-queue
+`stale` and `no_checks` at most twice; `checks_redrafted` once, with new
+checks (see `approval_policy`); `audience_not_checkable` only once it can be
+checked (see above); `no_lift`, `unproven`, `regression`, `domains_deleted`,
+`directive_flagged` and `verified` never. A person can always re-queue
 with `POST /api/memory/proposals/{id}/evaluations` or
 `agnes admin memory checks run --proposal ID`.
 
@@ -1481,6 +1506,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.recheck_interval_days` | — | `14` | M6 default. |
 | `corporate_memory_v2.stale_after_days` | — | `90` | M6 default; a two-week pilot never reaches it. |
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
+| `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 

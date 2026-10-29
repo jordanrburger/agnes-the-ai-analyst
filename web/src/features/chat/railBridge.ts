@@ -10,14 +10,29 @@ const isReloadable = (value: unknown): value is Reloadable =>
   'reload' in value &&
   typeof value.reload === 'function'
 
-const seam = (name: string): Reloadable | null => {
-  const value: unknown = Reflect.get(window, name)
+export const AGENT_CONVERSATIONS_UPDATED = 'agnes:agent-conversations-updated'
+
+const seam = (host: Window, name: string): Reloadable | null => {
+  const value: unknown = Reflect.get(host, name)
   return isReloadable(value) ? value : null
 }
 
+const sameOriginParent = (): Window | null => {
+  if (window.parent === window) return null
+  try {
+    return window.parent.location.origin === window.location.origin ? window.parent : null
+  } catch {
+    return null
+  }
+}
+
 export const reloadRail = () => {
-  seam('railChatHistory')?.reload()
-  seam('railAgents')?.reload()
+  seam(window, 'railChatHistory')?.reload()
+  seam(window, 'railAgents')?.reload()
+  const parent = sameOriginParent()
+  if (!parent) return
+  seam(parent, 'railChatHistory')?.reload()
+  parent.document.dispatchEvent(new CustomEvent(AGENT_CONVERSATIONS_UPDATED))
 }
 
 export const markRailActive = (chatId: string | null) => {

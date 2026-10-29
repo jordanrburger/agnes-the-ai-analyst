@@ -59,6 +59,21 @@ def _ask_url(request: Request, user: Any, pub: dict) -> str | None:
     return None
 
 
+def _fold_url(request: Request, user: Any, pub: dict, level: str) -> str | None:
+    from urllib.parse import quote
+
+    from app.api.chat import user_may_start_chat
+
+    if (
+        at_least(level, "manage")
+        and pub.get("status") not in ("final", "trashed")
+        and pub.get("share_id")
+        and user_may_start_chat(request.app, user)
+    ):
+        return f"/chat?artifact={quote(str(pub['share_id']), safe='')}"
+    return None
+
+
 def _can_edit_summary(svc: Any, pub: dict, actor: dict) -> bool:
     head = pub.get("head_version")
     if not head:
@@ -105,6 +120,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         "tags_link_to_list": bool(switch_value("artifact_web_editor")),
         "public_links": artifacts_config().get("external_access") != "deny",
         "ask_url": _ask_url(request, user, pub),
+        "fold_url": _fold_url(request, user, pub, level),
         "edit": None
         if entry is None
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},

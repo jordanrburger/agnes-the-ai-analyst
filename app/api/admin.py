@@ -6045,6 +6045,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
+        "settle_unproven": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
+                "assistant already answers right without closes as already known, and checks that fail with "
+                "and without it are drafted again once before the proposal waits for a person."
+            ),
+        },
         "proposal_merge": {
             "kind": "bool",
             "default": False,
