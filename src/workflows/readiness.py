@@ -160,11 +160,33 @@ def _resolved_pair(definition: dict[str, Any], pair: dict[str, Any]) -> dict[str
     return out
 
 
+_SOURCE_WORDS = {
+    "linear_project": "Data from the Linear project",
+    "agnes_table": "Data from the table",
+    "collection": "Data from the collection",
+    "web": "Content from the web page",
+    "email_reply": "Email replies from",
+}
+
+_DESTINATION_WORDS = {
+    "linear_issue": ("in the Linear issue", "Anyone who can see that issue could read the shared data."),
+    "slack_channel": ("in the Slack channel", "Anyone who can read that channel could see the shared data."),
+    "jira_project": ("in the Jira project", "Anyone who can see that project could read the shared data."),
+    "artifact": ("in the artifact", "Anyone who can open that artifact could read the shared data."),
+    "email": ("by email to", "That recipient would receive the shared data."),
+    "phone": ("in a phone call to", "Whoever answers that call could hear the shared data."),
+}
+
+
 def _describe_pair(pair: dict[str, Any]) -> str:
     source, destination = pair["source"], pair["destination"]
-    seen = f"{source['kind']} {source.get('value') or '(unspecified)'}"
-    target = f"{destination['kind']} {destination.get('value') or '(unspecified)'}"
-    return f"{target} may see {seen}"
+    seen_value = source.get("value") or "(unspecified)"
+    target_value = destination.get("value") or "(unspecified)"
+    lead = _SOURCE_WORDS.get(source["kind"])
+    where = _DESTINATION_WORDS.get(destination["kind"])
+    if lead is None or where is None:
+        return f"{destination['kind']} {target_value} may see {source['kind']} {seen_value}"
+    return f"{lead} {seen_value} may be shared {where[0]} {target_value}. {where[1]}"
 
 
 def _sandbox_config() -> Any | None:
@@ -1430,14 +1452,14 @@ def _disclosure_checks(
     blocked = [shaped(pair) for pair in disclosure["blocked"]]
     report.disclosure = {"acknowledgements_required": required, "blocked": blocked}
     for pair in blocked:
-        run.red("disclosure_blocked", f"{pair['text']}: this pair is not supported, so it is blocked")
+        run.red("disclosure_blocked", f"this pair is not supported, so it is blocked: {pair['text']}")
     for pair in required:
         if pair["pair_id"] in acknowledged:
-            run.ok("disclosure_acknowledged", f"the owner acknowledged that {pair['text']}", subject=pair["pair_id"])
+            run.ok("disclosure_acknowledged", f"the owner acknowledged this: {pair['text']}", subject=pair["pair_id"])
         else:
             run.red(
                 "disclosure_unacknowledged",
-                f"the owner has to acknowledge that {pair['text']}",
+                f"the owner has to acknowledge this: {pair['text']}",
                 subject=pair["pair_id"],
                 fix=fixes.Fix(text="Confirm this in the activation dialog", actor="owner"),
             )
