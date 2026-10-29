@@ -84,9 +84,6 @@ user sees there, and when to send them.
   that reach the user (title, text, revision) — read-only, no vote or
   dismiss. With corporate memory off (`corporate_memory_v2`, the default)
   every domain is empty and no memory reaches the agent.
-  The old address `/corporate-memory` forwards to `/memory` (switch on) or
-  to the Library's Memory band, and shows the Memory listing's empty state
-  when no domain has anything for the user.
 - `/agents` — the user's agents as a list; picking one opens the
   conversation with it beside the list. The *Needs you* view lists agents
   with a scheduled run that failed, asked a question or is stuck; the
@@ -237,12 +234,13 @@ user sees there, and when to send them.
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
-- `/how-it-works` — the product explainer; owns the "connect an AI client"
-  walkthrough and links the setup pages. Its **Terminal & data agent** tab
-  (`#cli`) is where a user gets their login token onto a machine: step 1
-  mints one and copies a line that writes `~/.agnes/token`, step 2 hands the
-  rest to Claude Code. Send anyone asking "how do I set up the CLI / a second
-  machine / where is my token" here — not to `/home`, which no page links to.
+- `/home` → **Set up your tools** — owns the "connect an AI client"
+  walkthrough: the **Connect your AI tool** tab (`#connect`) has the connector
+  URL and a guide per tool, and the **Terminal & data agent** tab (`#cli`) is
+  where a user gets their login token onto a machine: step 1 mints one and
+  copies a line that writes `~/.agnes/token`, step 2 hands the rest to Claude
+  Code. Send anyone asking "how do I set up the CLI / a second machine / where
+  is my token" to `/home#cli`.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
 - `/whats-new` — what changed in the build this instance runs, newest release

@@ -8,8 +8,7 @@ order: 10
 {{ brand }} is self-hosted: this instance serves your organization alone and
 runs on a server that someone operates, either your organization on its own
 infrastructure or a company that hosts it for you. This page covers what the
-product records about your work, who can see it, and what you control. For the
-short version, see [Where your data goes](/how-it-works#privacy). The public
+product records about your work, who can see it, and what you control. The public
 statement for this instance is at [/privacy](/privacy).
 
 ## You only see what you have been given
@@ -212,7 +211,8 @@ that only a **super admin** can hand out:
 - **Transcript access** to read other people's conversations and what is
   derived from them (session transcripts and their summaries, other people's
   agent runs, opening {{ brand }} as another person).
-- **Audit log access** to read the audit trail of everyone.
+- **Audit log access** to read the audit trail of everyone, except the entries
+  recording what went into a person's own memory, which only that person sees.
 
 A Content admin without them still sees how {{ brand }} is used (sessions,
 tokens, cost, tools, adoption), and everyone still reads their own audit

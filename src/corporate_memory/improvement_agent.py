@@ -29,6 +29,7 @@ from src.corporate_memory.improvement_decision import (
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.personal_capture import route_pending_personal
+from src.corporate_memory.promotion import settle_promotions_quietly
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.proposal_combine import (
     COMBINABLE_ACTION,
@@ -61,11 +62,14 @@ from src.repositories import (
     user_groups_repo,
 )
 from src.repositories.improvement_proposals_pg import (
+    EVIDENCE_KIND_PROMOTION,
+    PROMOTION_WITHDRAWN,
     REOPENS_PROPOSAL_KEY,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
     normalise_statement,
 )
+from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, ORIGIN_EXPLICIT_CAPTURE
 from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
@@ -99,14 +103,15 @@ def _entities(signal: dict) -> list[str]:
 
 
 def _evidence(signal: dict) -> dict[str, Any]:
+    promoted = signal.get("source") == PROMOTION_SOURCE
     return {
-        "evidence_kind": "signal",
+        "evidence_kind": EVIDENCE_KIND_PROMOTION if promoted else "signal",
         "source": signal["source"],
         "thread_id": signal["thread_id"],
         "user_id": signal.get("user_id"),
-        "signal_kind": signal.get("signal_kind"),
+        "signal_kind": None if promoted else signal.get("signal_kind"),
         "statement": signal.get("statement") or "",
-        "evidence_quote": signal.get("evidence_quote") or "",
+        "evidence_quote": "" if promoted else signal.get("evidence_quote") or "",
         "conversation_end": signal.get("conversation_end"),
         "confirmed_by_user": signal.get("confirmed_by_user"),
         "approved_upstream": signal.get("approved_upstream"),
@@ -652,6 +657,12 @@ class _Run:
                     return
                 try:
                     proposal_id = self.handle(signal, set())
+                except ValueError as exc:
+                    if str(exc) != PROMOTION_WITHDRAWN:
+                        logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                        failed.append(signal)
+                        continue
+                    proposal_id = None
                 except _Stop:
                     self.stats["stopped_early"] = True
                     self._release(signals_repo, claimed[index:], refund=True)
@@ -735,5 +746,6 @@ def run_improvement(
 
     stats["personal_notes_routed"] = route_pending_personal()["written"]
     stats["agent_lessons_routed"] = route_pending_agents()["written"]
+    settle_promotions_quietly()
     logger.info("memory-improvement: %s", stats)
     return stats

@@ -73,7 +73,7 @@ def test_icon_link_declares_no_type(web_client):
     for several of them. Per the HTML spec `type` is only a hint a UA MAY use to
     skip a resource it cannot render, and there is exactly one icon link per
     page, so it buys nothing and is dropped rather than derived."""
-    for path in ("/login", "/how-it-works"):
+    for path in ("/login", "/home"):
         html = web_client.get(path).text
         links = [ln for ln in html.splitlines() if 'rel="icon"' in ln]
         assert links, f"{path} renders no icon link"

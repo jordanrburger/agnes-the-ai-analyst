@@ -70,7 +70,9 @@ function Demo({
   blocked = false,
   saved = false,
   packages = PACKAGES,
+  streaming = false,
 }: {
+  streaming?: boolean
   failing?: boolean
   engine?: string
   blocked?: boolean
@@ -80,7 +82,13 @@ function Demo({
   const [draft, setDraft] = useState<Draft>({ name: '', description: '' })
   const conversation = useBuilderConversation<Draft, Partial<Draft>>({
     draft,
-    send: (request) => reply(request, failing, engine),
+    send: (request, _signal, stream) =>
+      streaming
+        ? new Promise((resolve, reject) => {
+            stream(`Naming it **${request.draft.name || request.message}**`)
+            setTimeout(() => reply(request, failing, engine).then(resolve, reject), 1500)
+          })
+        : reply(request, failing, engine),
     onPatch: (patch) => setDraft((current) => ({ ...current, ...patch })),
     suggestions: ['A model of our orders'],
   })
@@ -149,6 +157,8 @@ export const Default: Story = {}
 export const StubEngine: Story = { args: { engine: 'stub' } }
 
 export const Failing: Story = { args: { failing: true } }
+
+export const Streaming: Story = { args: { streaming: true } }
 
 export const Narrow: Story = {
   decorators: [

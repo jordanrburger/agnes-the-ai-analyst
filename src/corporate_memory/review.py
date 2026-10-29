@@ -341,6 +341,10 @@ def decide(
         annotation_review.after_decision(semantic, actor_id=actor_id, decided_as=_decided_as(actor_id, as_owner))
     if recheck is not None:
         request_item_rechecks([recheck])
+    if within is None:
+        from src.corporate_memory.promotion import settle_promotions_quietly
+
+        settle_promotions_quietly()
     return {
         "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "item": item,

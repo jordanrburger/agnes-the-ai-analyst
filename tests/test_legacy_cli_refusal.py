@@ -102,7 +102,7 @@ def test_bracketed_host_is_quoted_for_the_shell():
 def test_windows_message_points_to_the_guided_setup():
     message = upgrade_required_message("0.95.0", "windows", "https://agnes.example.com")
 
-    assert "https://agnes.example.com/how-it-works#cli" in message
+    assert "https://agnes.example.com/home#cli" in message
     assert "/cli/wheel/" not in message
     assert "install.sh" not in message
 

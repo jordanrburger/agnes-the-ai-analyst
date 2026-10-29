@@ -2893,7 +2893,7 @@ def get_mcp_source_url_strict() -> bool:
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
-    MCP tab of ``/how-it-works#connect``, and their nav / command-palette
+    MCP tab of ``/home#connect``, and their nav / command-palette
     entries.
 
     On by default — upstream behavior is unchanged. An instance opts out

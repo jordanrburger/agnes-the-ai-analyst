@@ -3095,6 +3095,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
         "to 1. The rest stays for the notes they saved themselves.",
     },
+    "memory.promotion_enabled": {
+        "label": "Suggest notes for everyone",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "A note's owner can send a general version of it to the organisation's reviewers while the note "
+        "stays theirs. Off: suggesting answers 404; a suggestion already sent can still be withdrawn.",
+        "control": "toggle",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",

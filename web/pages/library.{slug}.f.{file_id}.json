@@ -1,0 +1,56 @@
+{
+  "path": "/library/{slug}/f/{file_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Library",
+    "chrome": "app",
+    "admin": false,
+    "entity": "collection_file",
+    "detail_back": "files"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      ".detail-type",
+      ".page-header__eyebrow",
+      ".detail-side__title",
+      ".detail-page__aside .detail-page__open-head",
+      ".detail-hero__actions",
+      ".page-header__actions",
+      ".detail-side time",
+      ".detail-page__aside time"
+    ],
+    "seed": "library-file",
+    "reason": "The twin's type badge and rail section titles are uppercased by CSS; React draws the type as the header eyebrow and the rail titles as plain section titles. The twin's hero shows Preview, Download, Open in source, Publish and Ask Agnes side by side; React keeps one primary, one secondary and the rest in the \u22ef menu (D22). The rail's Added time is the shared Timestamp in React (D28) and a hydrated ISO time on the twin."
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/library/{slug}/f/{file_id}",
+    "flipped": "2026-10-29",
+    "heads": {
+      "jinja": [
+        "app/web/templates/library_file_detail.html",
+        "app/web/templates/library_file_graph_section.html",
+        "app/web/static/js/file_preview.js",
+        "app/web/static/css/file_preview.css",
+        "app/web/static/js/library_graph_section.js"
+      ],
+      "react": [
+        "web/src/routes/library/$slug/f/$file_id.tsx",
+        "web/src/features/library-file/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/web/router.py",
+        "note": "file_page_state and file_graph_state compute what both heads render; a field one head reads must stay in their result"
+      },
+      {
+        "path": "app/api/library_collection_file.py",
+        "note": "the React head's page and graph API, serialised from the same state the Jinja route renders"
+      }
+    ]
+  }
+}

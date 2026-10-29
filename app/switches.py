@@ -1631,7 +1631,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "User-facing MCP connector surface: the /me/ai-connector and /mcp-connect "
-            "install-instruction pages, the MCP tab of /how-it-works#connect, and their nav / "
+            "install-instruction pages, the MCP tab of /home#connect, and their nav / "
             "command-palette entries. On by default (current behavior unchanged). Turn off on a "
             "VPN/intranet-only instance where cloud-side MCP clients (e.g. a hosted connector "
             "resolved from outside the network) can never reach the endpoint — so users are not "
@@ -3413,6 +3413,27 @@ SWITCHES: tuple[Switch, ...] = (
             "`max_run_minutes`, up to `agents.execution.max_run_minutes_ceiling`. Needs `knowledge_repository`. "
             "Off: the route answers 404, the sandbox is not told about it, and a saved `max_run_minutes` is kept "
             "but ignored. Postgres only."
+        ),
+    ),
+    Switch(
+        name="memory_promotion",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-21",
+        config_keys=("memory", "promotion_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Suggest for everyone on an active memory note: Agnes drafts a generalised statement, the note's "
+            "owner edits and submits it, and only that statement reaches the organisation's reviewers, linked "
+            "back to the note privately. Owners see the outcome on the note and can withdraw while it waits. "
+            "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
+            "sent, and promotions already submitted keep settling. Needs corporate memory and session "
+            "analysis. Postgres only. Read on every request."
         ),
     ),
 )
