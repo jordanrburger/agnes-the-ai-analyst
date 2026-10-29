@@ -8729,6 +8729,7 @@ class ChatManager:
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
         live.prompt_free_approvals.clear()
+        live.approvals_shadowed = False
         for request_id in retired:
             await self._broadcast(
                 live,
