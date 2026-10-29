@@ -10,6 +10,7 @@ from typing import Any
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
+from app.instance_config import coerce_flag_value, get_value
 from src.voice.provider import (
     END_CALL_DESCRIPTION,
     END_CALL_TOOL,
@@ -46,6 +47,8 @@ def _language_code(language: str) -> str:
 
 
 def _input_transcription(language: str) -> dict[str, Any]:
+    if not coerce_flag_value(get_value("voice", "transcription_language_hint", default=False), False):
+        return {}
     code = _LANGUAGE_CODES.get(language.lower())
     return {"languageCodes": [code]} if code else {}
 

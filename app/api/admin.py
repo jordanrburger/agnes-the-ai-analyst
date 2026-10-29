@@ -6279,6 +6279,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Google offers it for the phone line.",
         },
+        "transcription_language_hint": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Tell the speech recogniser which language a phone call is in so Czech is transcribed as Czech. Turn off if calls fail to connect.",
+        },
         "enrolment_from_number": {
             "kind": "string",
             "default": "",

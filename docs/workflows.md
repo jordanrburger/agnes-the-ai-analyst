@@ -719,7 +719,7 @@ settlement do not read the switch, and a step whose call is in flight still obse
   `voice.say_voice_follow_agent` is `true` (default `false`, read on every call): the opening lines then use
   `Google.<locale>-Chirp3-HD-<Persona>` for the pinned voice when it is one of the 30 Chirp 3 HD personas listed in
   `src/voice/twilio.py`, without `<prosody>`, and any other voice keeps `Google.cs-CZ-Wavenet-B`. The hello `<Gather>`
-  ends on a fixed 1 second of speech silence (`speechTimeout="1"`), the answer `<Gather>` stays on `auto`. Czech and
+  ends on a fixed 1 second of speech silence (`speechTimeout="1"`), the answer `<Gather>` stays on `auto`. With `voice.transcription_language_hint` on (default `false`), Czech and
   English calls send `inputAudioTranscription.languageCodes` (`cs-CZ`, `en-US`) in the Gemini setup. After the first
   question has been asked, an agent turn that is a short goodbye with no question hangs up the call once its audio has
   played and 2.5 seconds have passed without the callee speaking (`ended` / `agent_hangup`). The owner and agent names, the

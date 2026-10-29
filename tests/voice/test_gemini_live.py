@@ -28,7 +28,7 @@ def cfg(**overrides: Any) -> ProviderSessionConfig:
 
 def test_setup_has_resumption_compression_and_transcription():
     msg = build_setup_message(cfg(resumption_handle=None))["setup"]
-    assert msg["contextWindowCompression"] and msg["inputAudioTranscription"] == {"languageCodes": ["cs-CZ"]}
+    assert msg["contextWindowCompression"] and msg["inputAudioTranscription"] == {}
     assert msg["outputAudioTranscription"] == {}
     assert msg["generationConfig"]["responseModalities"] == ["AUDIO"]
     assert "handle" not in msg["sessionResumption"]
@@ -116,11 +116,16 @@ def test_session_sends_tool_response():
     ]
 
 
+@pytest.mark.parametrize("hint", [False, True])
 @pytest.mark.parametrize(
-    ("language", "expected"),
+    ("language", "hinted"),
     [("cs", {"languageCodes": ["cs-CZ"]}), ("en", {"languageCodes": ["en-US"]}), ("de", {}), ("", {})],
 )
-def test_input_transcription_names_the_call_language_only_when_it_is_known(language, expected):
+def test_input_transcription_names_the_call_language_only_when_enabled_and_known(monkeypatch, hint, language, hinted):
+    monkeypatch.setattr(
+        "src.voice.gemini_live.get_value",
+        lambda *keys, default=None: hint if keys[-1] == "transcription_language_hint" else default,
+    )
     msg = build_setup_message(cfg(language=language))["setup"]
-    assert msg["inputAudioTranscription"] == expected
+    assert msg["inputAudioTranscription"] == (hinted if hint else {})
     assert msg["outputAudioTranscription"] == {}
