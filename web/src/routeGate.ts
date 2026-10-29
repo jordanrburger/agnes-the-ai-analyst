@@ -36,6 +36,9 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
     get: (api, p) =>
       api.GET('/api/admin/data-packages/{pkg_id}', path({ pkg_id: p.package_id ?? '' })),
   },
+  studio_domain: {
+    get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
+  },
   mcp_source: {
     get: (api, p) =>
       api.GET('/api/mcp/passthrough/sources/{source_id}', path({ source_id: p.source_id ?? '' })),

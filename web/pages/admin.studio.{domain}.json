@@ -13,8 +13,14 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "seed": "studio-domain"
+    "masks": [
+      ".st-eyebrow",
+      ".st-rail",
+      ".st-grid",
+      ".builder-shell__body"
+    ],
+    "seed": "studio-domain",
+    "reason": "The React head is a redesign on the shared BuilderShell: the conversation and the draft sit side by side in one two-pane layout instead of the twin's hero rail, field cards and assistant card, so the content panes are masked on both sides and only the page title is compared."
   },
   "mirror": {
     "legacy_route": "/_legacy/admin/studio/{domain}",
