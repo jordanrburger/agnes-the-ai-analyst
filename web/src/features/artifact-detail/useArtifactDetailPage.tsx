@@ -8,6 +8,8 @@ import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
+import { AccessSection } from './AccessSection'
+import { reachChoices, reachOf } from './access'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
@@ -286,6 +288,28 @@ export function useArtifactDetailPage(
         .map((v) => v.number)
         .sort((a, b) => b - a)
       return [
+        {
+          id: 'pd-access',
+          title: 'People & access',
+          meta: [
+            reachChoices(brand, true).find((c) => c.value === reachOf(artifact))?.title,
+            plural((context.shared_groups ?? []).length, 'group'),
+          ].join(' · '),
+          collapsible: 'closed' as const,
+          body: (
+            <AccessSection
+              api={api}
+              client={client}
+              artifact={artifact}
+              groups={context.shared_groups ?? []}
+              ownerLabel={context.owner_label}
+              brand={brand}
+              publicLinks={context.public_links}
+              canShare={can.owner && !can.trashed}
+              canEditRules={can.manage && !can.trashed}
+            />
+          ),
+        },
         {
           id: 'pd-tags',
           title: 'My labels',

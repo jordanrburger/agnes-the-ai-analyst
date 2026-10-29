@@ -40205,6 +40205,8 @@ export interface components {
              * @description Editors only: the reminder agent's slug.
              */
             remind_agent_ref?: string | null;
+            /** Shared Groups */
+            shared_groups?: components["schemas"]["ArtifactSharedGroup"][];
             /** Summary Ai Available */
             summary_ai_available: boolean;
             /** Tags Link To List */
@@ -40421,6 +40423,22 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** ArtifactSharedGroup */
+        ArtifactSharedGroup: {
+            /** Id */
+            id: string;
+            /**
+             * Is Everyone
+             * @default false
+             */
+            is_everyone: boolean;
+            /** Level */
+            level: string;
+            /** Members */
+            members?: number | null;
+            /** Name */
+            name: string;
         };
         /** ArtifactStarter */
         ArtifactStarter: {

@@ -1253,6 +1253,14 @@ class ArtifactReaderMenuItem(_Out):
     checked: bool
 
 
+class ArtifactSharedGroup(_Out):
+    id: str
+    name: str
+    level: str
+    is_everyone: bool = False
+    members: int | None = None
+
+
 class ArtifactBackingAccount(_Out):
     id: str
     label: str
@@ -1308,3 +1316,4 @@ class ArtifactPageContext(_Out):
     chat_questions_limits: ArtifactChatQuestionsLimits | None = None
     reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
     data_panel: ArtifactDataPanel | None = None
+    shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)
