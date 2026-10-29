@@ -8,8 +8,9 @@ from cli.lib.content_export import read_policy
 from cli.lib.private_list import read_all_private
 from cli.lib.session_paths import has_conversation, list_session_files
 from cli.lib.upload_log import read_failed_sessions, read_uploaded
+from src.clients import CLAUDE_CODE
 
-CLAUDE = "claude-code"
+CLAUDE = CLAUDE_CODE.id
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
 
 
@@ -20,6 +21,7 @@ class SessionPlan:
     skipped_unchanged: int = 0
     skipped_failed: int = 0
     skipped_empty: int = 0
+    client_skips: list[tuple[str, Path, str]] = field(default_factory=list)
 
     def skipped(self) -> dict[str, int]:
         return {
@@ -31,9 +33,9 @@ class SessionPlan:
 
 
 def default_clients(workspace: Path) -> list[str]:
-    from cli.clients import workspace_clients
+    from cli.clients import DEFAULT_CLIENTS, workspace_clients
 
-    return workspace_clients(workspace) or [CLAUDE]
+    return workspace_clients(workspace) or list(DEFAULT_CLIENTS)
 
 
 def other_client_candidates(
@@ -70,13 +72,7 @@ def other_client_candidates(
     return found, skips
 
 
-def plan_sessions(
-    workspace: Path,
-    clients: list[str] | None = None,
-    transcript: Path | None = None,
-    other: list[tuple[str, str, Path]] | None = None,
-) -> SessionPlan:
-    clients = clients or [CLAUDE]
+def plan_sessions(workspace: Path, clients: list[str], transcript: Path | None = None) -> SessionPlan:
     candidates: list[tuple[str, str, Path]] = []
     if CLAUDE in clients:
         if transcript is not None:
@@ -86,14 +82,13 @@ def plan_sessions(
         else:
             candidates.extend((p.stem, p.stem, p) for p in list_session_files(workspace))
     claude_paths = {p for _, _, p in candidates}
-    if other is None:
-        other, _skips = other_client_candidates(workspace, clients, transcript)
+    other, client_skips = other_client_candidates(workspace, clients, transcript)
     candidates.extend(other)
     uploaded = read_uploaded(workspace)
     private_ids = read_all_private(workspace)
     failed_ids = read_failed_sessions(workspace)
 
-    plan = SessionPlan()
+    plan = SessionPlan(client_skips=client_skips)
     for sid, private_id, p in candidates:
         if private_id and private_id in private_ids:
             plan.private_hits.append((private_id, p))

@@ -65,6 +65,7 @@ import typer
 from cli.client import api_get, api_post
 from cli.config import get_server_url, get_token, get_workspace_root
 from cli.error_render import render_error
+from cli.lib import upload_plan
 from cli.lib.audit_spool import commit_drain, drain_spool
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
@@ -90,8 +91,6 @@ from cli.lib.upload_log import (
     session_skip_logged,
     uploaded_log_path,
 )
-from cli.lib import upload_plan
-from cli.lib.upload_plan import CLAUDE, SessionPlan
 
 _SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
 
@@ -283,7 +282,7 @@ def _resolve_clients(workspace: Path, clients: list[str] | None, transcript: Pat
     if transcript is not None:
         from cli.clients._codex_sessions import read_rollout_meta
 
-        return ["codex"] if read_rollout_meta(transcript) is not None else [CLAUDE]
+        return ["codex"] if read_rollout_meta(transcript) is not None else [upload_plan.CLAUDE]
     return upload_plan.default_clients(workspace)
 
 
@@ -422,20 +421,19 @@ def push(
                     local_md_skip = {"reason": "local_md_too_large", "max_bytes": local_md_limit}
             except OSError:
                 local_md_skip = {"reason": "local_md_unreadable"}
-        sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else SessionPlan()
-        to_upload, private_hits = sessions.to_upload, sessions.private_hits
+        sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
         plan = {
             "dry_run": True,
             "content_export": {"enabled": export_on, "source": export_policy.source},
             "would_upload": {
-                "sessions": [str(p) for _sid, p, _sz in to_upload],
+                "sessions": [str(p) for _sid, p, _sz in sessions.to_upload],
                 "local_md": str(local_md) if has_local_md and local_md_skip is None else None,
             },
-            "would_skip_private": [{"session_id": sid, "path": str(p)} for sid, p in private_hits],
+            "would_skip_private": [{"session_id": sid, "path": str(p)} for sid, p in sessions.private_hits],
             "would_skip_local_md": local_md_skip,
             "summary": {
-                "sessions_count": len(to_upload),
-                "private_skipped_count": len(private_hits),
+                "sessions_count": len(sessions.to_upload),
+                "private_skipped_count": len(sessions.private_hits),
                 "skipped_unchanged": sessions.skipped_unchanged,
                 "skipped_failed": sessions.skipped_failed,
                 "local_md_present": has_local_md,
@@ -447,14 +445,14 @@ def push(
             return
         if quiet:
             return
-        typer.echo(f"Dry run - would upload {len(to_upload)} session file(s)")
+        typer.echo(f"Dry run - would upload {len(sessions.to_upload)} session file(s)")
         if not export_on:
             typer.echo(describe_policy(export_policy))
-        for _sid, p, _sz in to_upload:
+        for _sid, p, _sz in sessions.to_upload:
             typer.echo(f"  {p}")
-        if private_hits:
-            typer.echo(f"Would skip {len(private_hits)} private session(s):")
-            for sid, p in private_hits:
+        if sessions.private_hits:
+            typer.echo(f"Would skip {len(sessions.private_hits)} private session(s):")
+            for sid, p in sessions.private_hits:
                 typer.echo(f"  [{sid}] {p}")
         if local_md_skip is not None:
             if local_md_skip["reason"] == "local_md_too_large":
@@ -478,12 +476,7 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
-        session_skips: list[tuple[str, Path, str]] = []
-        sessions = SessionPlan()
-        if export_on:
-            other, session_skips = upload_plan.other_client_candidates(workspace, clients, transcript)
-            sessions = upload_plan.plan_sessions(workspace, clients, transcript, other=other)
-        to_upload, private_hits = sessions.to_upload, sessions.private_hits
+        sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
 
         results: dict = {
             "sessions": 0,
@@ -505,7 +498,7 @@ def push(
         # re-logging every push would grow the audit trail unboundedly. The
         # per-run counter still reflects all private sessions skipped this run.
         already_skipped = read_private_skipped_sessions(workspace)
-        for sid, p in private_hits:
+        for sid, p in sessions.private_hits:
             results["private_skipped"] += 1
             if sid not in already_skipped:
                 mark_private_skipped(workspace, sid, p, now)
@@ -515,10 +508,10 @@ def push(
 
         # One capability probe per run, and only when there is work — a
         # no-change push (the common SessionEnd case) makes no extra request.
-        _log_resumed_skips(workspace, session_skips, now)
-        use_gzip = bool(to_upload) and _server_accepts_gzip()
+        _log_resumed_skips(workspace, sessions.client_skips, now)
+        use_gzip = bool(sessions.to_upload) and _server_accepts_gzip()
 
-        for sid, p, size in to_upload:
+        for sid, p, size in sessions.to_upload:
             manifest = manifest_for_session(workspace, p) if sid == p.stem else None
             ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
             if ok:

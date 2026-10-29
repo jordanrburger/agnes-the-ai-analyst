@@ -168,7 +168,7 @@ def _collect_workspace() -> dict:
         out["sessions_pending_upload"] = len(pending.to_upload)
         out["sessions_skipped"] = pending.skipped()
     except Exception as e:
-        out["sessions_detail"] = f"count failed: {e}"
+        out["sessions_pending_detail"] = f"count failed: {e}"
     return out
 
 
@@ -391,8 +391,8 @@ def _render_markdown(bundle: dict) -> str:
         if "sessions_pending_upload" in ws:
             skipped = describe_skipped(ws.get("sessions_skipped") or {})
             lines.append(f"- Sessions pending upload: {ws['sessions_pending_upload']}{skipped}")
-        if ws.get("sessions_detail"):
-            lines.append(f"- Sessions pending upload: unknown ({ws['sessions_detail']})")
+        elif ws.get("sessions_pending_detail"):
+            lines.append(f"- Sessions pending upload: unknown ({ws['sessions_pending_detail']})")
 
     local = c["local_data"]
     lines.append(f"- Local data delivery: [{_status_mark(local.get('status'))}] {local.get('detail', '')}")
