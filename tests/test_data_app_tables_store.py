@@ -661,6 +661,14 @@ def _attached_reader(source_dir):
     return reader
 
 
+def _read_extract(source_dir, sql):
+    reader = _attached_reader(source_dir)
+    try:
+        return reader.execute(sql).fetchall()
+    finally:
+        reader.close()
+
+
 def test_every_extract_write_succeeds_while_a_reader_in_the_process_has_the_file_attached(tmp_path):
     source_dir = tmp_path / "extracts" / "data_app_x"
     with table_lock(source_dir, "v1"):
@@ -682,14 +690,8 @@ def test_every_extract_write_succeeds_while_a_reader_in_the_process_has_the_file
         reader.close()
     assert held == [("v1", 0)]
 
-    reader = _attached_reader(source_dir)
-    try:
-        meta = reader.execute("SELECT table_name, rows, size_bytes FROM data_app_x._meta").fetchall()
-        cols = [r[0] for r in reader.execute("DESCRIBE data_app_x.v1").fetchall()]
-    finally:
-        reader.close()
-    assert meta == [("v1", 3, 99)]
-    assert "score" in cols
+    assert _read_extract(source_dir, "SELECT table_name, rows, size_bytes FROM data_app_x._meta") == [("v1", 3, 99)]
+    assert "score" in [r[0] for r in _read_extract(source_dir, "DESCRIBE data_app_x.v1")]
     assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]
 
 
@@ -705,12 +707,7 @@ def test_a_failed_extract_write_publishes_nothing(tmp_path):
     with table_lock(source_dir, "v1"), pytest.raises(duckdb.BinderException):
         bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
 
-    reader = _attached_reader(source_dir)
-    try:
-        views = reader.execute("SELECT view_name FROM duckdb_views() WHERE database_name = 'data_app_x'").fetchall()
-    finally:
-        reader.close()
-    assert views == []
+    assert _read_extract(source_dir, "SELECT view_name FROM duckdb_views() WHERE database_name = 'data_app_x'") == []
     assert sorted(p.name for p in source_dir.iterdir()) == [".locks", "data", "extract.duckdb"]
 
 
@@ -732,24 +729,19 @@ def test_a_wal_left_by_a_crashed_writer_is_applied_once(tmp_path):
         bootstrap_table(source_dir, "v2", ANSWERS_COLUMNS)
 
     assert not (source_dir / "extract.duckdb.wal").exists()
-    reader = _attached_reader(source_dir)
-    try:
-        meta = reader.execute("SELECT table_name, rows FROM data_app_x._meta ORDER BY 1").fetchall()
-    finally:
-        reader.close()
+    meta = _read_extract(source_dir, "SELECT table_name, rows FROM data_app_x._meta ORDER BY 1")
     assert meta == [("crashed", 1), ("v1", 7), ("v2", 0)]
 
 
 def test_a_staged_copy_left_by_a_crashed_writer_is_never_published(tmp_path):
+    from src.data_apps import tables_store as ts
     from src.parquet_publish import atomic_publish_temp_path
 
     source_dir = tmp_path / "extracts" / "data_app_x"
     source_dir.mkdir(parents=True)
     conn = _open_duckdb(str(atomic_publish_temp_path(source_dir / "extract.duckdb")))
     try:
-        conn.execute(
-            "CREATE TABLE _meta (table_name VARCHAR, description VARCHAR, rows BIGINT, size_bytes BIGINT, extracted_at TIMESTAMP, query_mode VARCHAR)"
-        )
+        conn.execute(ts._META_TABLE_DDL)
         conn.execute("INSERT INTO _meta (table_name) VALUES ('ghost')")
     finally:
         conn.close()
@@ -757,9 +749,4 @@ def test_a_staged_copy_left_by_a_crashed_writer_is_never_published(tmp_path):
     with table_lock(source_dir, "v1"):
         bootstrap_table(source_dir, "v1", ANSWERS_COLUMNS)
 
-    reader = _attached_reader(source_dir)
-    try:
-        meta = reader.execute("SELECT table_name FROM data_app_x._meta").fetchall()
-    finally:
-        reader.close()
-    assert meta == [("v1",)]
+    assert _read_extract(source_dir, "SELECT table_name FROM data_app_x._meta") == [("v1",)]

@@ -1206,9 +1206,10 @@ all hold it attached or open while they run. A reader keeps the file it
 attached, and the next attach sees the whole new file, never a view without
 its `_meta` row. A direct read-only open made while another connection in the
 process still has the old file open gets DuckDB's cached instance of the old
-file; the rebuild the write owes runs later and reads the new one. The copy holds only `_meta` and the inner views, and writes to one
-app's file take turns on `.locks/extract.duckdb.lock`, including the `_meta`
-stats refresh after every append.
+file; the rebuild the write owes runs later and reads the new one. The copy
+holds only `_meta` and the inner views, and writes to one app's file take turns
+on `.locks/extract.duckdb.lock`, including the `_meta` stats refresh after every
+append.
 
 A declare writes the schema part and the `extract.duckdb` `_meta` row/inner
 view, the registry row and the declaration under the per-app lock, and answers

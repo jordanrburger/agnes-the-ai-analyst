@@ -254,7 +254,7 @@ def _write_schema_parquet(dest: Path, columns: list[dict]) -> int:
 @contextmanager
 def _extract_writer(source_dir: Path) -> Iterator[duckdb.DuckDBPyConnection]:
     ext_db = source_dir / _EXTRACT_DB_NAME
-    wal = ext_db.with_name(f"{_EXTRACT_DB_NAME}.wal")
+    wal = ext_db.with_name(f"{ext_db.name}.wal")
     with table_lock(source_dir, _EXTRACT_DB_NAME), atomic_publish(ext_db) as staged:
         staged_wal = staged.with_name(f"{staged.name}.wal")
         staged.unlink(missing_ok=True)
