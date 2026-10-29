@@ -20,6 +20,8 @@ RAW_READERS: dict[tuple[str, str], str] = {
     ("src/semantic/annotation_review.py", "volatile_counts_for"): "re-derives the volatile-count check decide_locked ran on the stored document",
     ("src/semantic/cache_render.py", "render_semantic_cache"): "receives rows its callers made effective",
     ("src/semantic/coverage.py", "_metrics_missing_relationships"): "health check over the document's structure, not its text",
+    ("src/semantic/importer.py", "allocate_model_slugs"): "matches stored rows to incoming documents by the source's own upstream id",
+    ("src/semantic/importer.py", "release_repurposed_access"): "compares the stored row's own upstream id with the incoming document's",
     ("src/semantic/metric_owner_routes.py", "metric_id_for_address"): "metric ids only; annotations never change names",
     ("src/semantic/projection.py", "_sibling_column_claims"): "prune scoping over stored documents",
     ("src/semantic/projection.py", "_stored_model_candidates"): "maps projected models back to their stored row ids by model key",

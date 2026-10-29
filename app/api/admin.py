@@ -6293,7 +6293,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "say_voice_follow_agent": {
             "kind": "bool",
             "default": False,
-            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Google offers it for the phone line.",
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Twilio offers it for the call's language (not Czech).",
         },
         "transcription_language_hint": {
             "kind": "bool",
@@ -7600,14 +7600,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "as a data_app job label on BigQuery, and show a Query cost section on the app's "
                 "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
                 "Rows written while it is off carry no slug and never appear in the report."
-            ),
-        },
-        "data_app_query_cost_usd_per_tib": {
-            "kind": "float",
-            "default": 6.25,
-            "hint": (
-                "US dollars per TiB of billed data, used to turn a data app's billed BigQuery bytes "
-                "into the estimated spend shown on its Query cost section. Read on every call."
             ),
         },
         "chat_data_overview": {
