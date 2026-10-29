@@ -6,24 +6,11 @@ Endpoints:
   GET    /api/collections                         auth (RBAC-filtered list)
   GET    /api/collections/{collection_id}         require_collection_access("{collection_id}")
   DELETE /api/collections/{collection_id}         owner or admin
-  POST   /api/collections/{collection_id}/files   require_collection_edit("{collection_id}")
   GET    /api/collections/{collection_id}/files   require_collection_access("{collection_id}")
-  DELETE /api/collections/{collection_id}/files/{file_id}
-                                                  require_collection_edit("{collection_id}")
-  POST   /api/collections/{collection_id}/files/{file_id}/reingest
-                                                  require_collection_edit("{collection_id}")
   GET    /api/collections/{collection_id}/files/{file_id}/preview
                                                   collection access OR corpus_file grant
   GET    /api/collections/{collection_id}/files/{file_id}/raw
                                                   collection access OR corpus_file grant
-
-RBAC model: **create** = any authenticated user (the corpus is owned by its
-creator and private to them); **delete** = owner or admin; file
-**list** and collection **read** = admin, owner (``created_by``), or any user
-whose groups hold an explicit ``resource_grants`` row for
-``(collection, <collection_id>)`` (see ``can_access_collection``); file
-**upload/move/delete/reingest** = admin, owner, or a grant at
-``access_level='edit'`` (see ``can_edit_collection``).
 
 Fail-closed: the GET list returns only collections the caller can access
 (granted + owned); unknown collections on entity-scoped endpoints return 404

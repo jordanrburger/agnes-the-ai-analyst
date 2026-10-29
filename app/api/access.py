@@ -1981,11 +1981,16 @@ async def update_grant_requirement(
     guard_right_grant(existing["resource_type"], user, conn)
     _refuse_purchased_grant(existing, user, "grant_update")
     access_level = _parsed_access_level(existing["resource_type"], payload.access_level)
+    if access_level == EDIT_LEVEL and existing.get("scope") is not None:
+        raise HTTPException(
+            status_code=422, detail={"error": "invalid_access_level", "access_level": payload.access_level}
+        )
+    if payload.requirement == "required":
+        _reject_required_on_user_published(
+            _validate_resource_type(existing["resource_type"]),
+            existing["resource_id"],
+        )
     if access_level is not None:
-        if access_level == EDIT_LEVEL and existing.get("scope") is not None:
-            raise HTTPException(
-                status_code=422, detail={"error": "invalid_access_level", "access_level": payload.access_level}
-            )
         prior_level = grants.update_access_level(grant_id, access_level)
         log_safe(
             user_id=user["id"],
@@ -2004,11 +2009,6 @@ async def update_grant_requirement(
         if not fresh:
             raise HTTPException(status_code=500, detail="Grant updated but lookup failed")
         return _grant_to_response(fresh)
-    if payload.requirement == "required":
-        _reject_required_on_user_published(
-            _validate_resource_type(existing["resource_type"]),
-            existing["resource_id"],
-        )
 
     prior = grants.update_requirement(grant_id, payload.requirement)
     if payload.requirement == "required":

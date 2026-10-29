@@ -24,17 +24,6 @@ the app's SLUG — grants on that type are slug-keyed, see
 Skills are excluded on purpose — an approved store entity is already visible
 to every authenticated user, so a grant row on one would be read by nothing.
 
-``artifact`` has a second, finer-grained axis on top of
-the ordinary read grant: ``levels`` (group_id -> ``contribute``|``manage``
-— the Commenter and Editor roles; the role names are accepted as aliases —
-spec §7, ``app/artifacts/access.py::LEVEL_ORDER``). It rides the same
-PUT/GET pair, and so does ``collection``'s ``read``|``edit``
-(``resource_grants.access_level``); every other type ignores it. Applying it
-for an artifact writes ``artifact_grants`` (``artifacts_repo().set_grant`` /
-``.remove_grant``), a fully independent table from ``resource_grants``, and
-is audited as ``artifact.share.update`` instead of the generic
-``sharing.state_update`` the fallback middleware would otherwise write.
-
 Track C6 — agent-sharing approval queue: when a non-admin actor shares an
 ``agent`` with a NEW group, the grant is not written immediately. It is
 queued in ``share_requests`` for an admin to approve/reject

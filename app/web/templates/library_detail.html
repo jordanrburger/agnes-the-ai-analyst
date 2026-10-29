@@ -491,7 +491,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
           </a>
         {% endif %}
-        {% if is_admin and f.processing_status in ("rejected", "needs_review", "indexed") %}
+        {% if can_edit and f.processing_status in ("rejected", "needs_review", "indexed") %}
           {{ ds.button("Re-ingest", variant="ghost", size="sm", attrs='data-reingest="' ~ f.id ~ '"') }}
         {% endif %}
         {% if can_edit and not source_managed_by %}
