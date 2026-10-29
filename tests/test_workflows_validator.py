@@ -427,7 +427,17 @@ def test_control_step_outputs_are_objects():
     looped["do"][2]["post"]["input"]["body"] = "$each.output.iterations"
     assert _refused(looped)
     forked = _comment_workflow("$parallel.output")
-    forked["do"].insert(1, {"parallel": {"fork": {"left": {"call": "agnes.query", "input": {"sql": "SELECT 1"}}}}})
+    forked["do"].insert(
+        1,
+        {
+            "parallel": {
+                "fork": {
+                    "left": {"call": "agnes.query", "input": {"sql": "SELECT 1"}},
+                    "right": {"call": "agnes.query", "input": {"sql": "SELECT 2"}},
+                }
+            }
+        },
+    )
     assert _refused(forked)
 
 
