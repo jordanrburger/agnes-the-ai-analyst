@@ -53,8 +53,11 @@ export function workflowState(row: {
   return { kind: 'draft', tone: 'draft', label: 'Draft' }
 }
 
+const PRODUCT_NAMES: Record<string, string> = { linear: 'Linear', slack: 'Slack', jira: 'Jira' }
+
 export function humanize(name: string): string {
-  return sentenceWord(name.replace(/[-_]+/g, ' '))
+  const words = name.replace(/[-_]+/g, ' ').split(' ')
+  return sentenceWord(words.map((word) => PRODUCT_NAMES[word.toLowerCase()] ?? word).join(' '))
 }
 
 export function triggerText(definition: Definition | null | undefined): string {
@@ -73,6 +76,7 @@ export function triggerText(definition: Definition | null | undefined): string {
       : `Runs ${schedule}`
   }
   if (trigger.webhook === true) return 'Starts when its webhook is called'
+  if (isObj(trigger.form)) return 'Starts when someone fills in its form'
   if (isObj(trigger.event) && typeof trigger.event.project === 'string')
     return `Starts when a Jira issue is created in ${trigger.event.project}`
   return 'Starts when someone runs it'

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
 import {
   canResume,
   consentRequestsFor,
@@ -6,6 +7,7 @@ import {
   fieldOriginFacts,
   originText,
   summarizeSteps,
+  triggerText,
   workflowState,
 } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
@@ -307,5 +309,52 @@ describe('originText', () => {
         { field: 'description', sent: false, truncated: false, sources: [{ kind: 'fixed' }] },
       ]),
     ).toEqual([{ label: 'Description', value: 'Not sent: it was left empty' }])
+  })
+})
+
+describe.each([
+  [{ form: { fields: [] } }, 'Starts when someone fills in its form'],
+  [{ webhook: true }, 'Starts when its webhook is called'],
+  [{ manual: true }, 'Starts when someone runs it'],
+])('triggerText %j', (trigger, expected) => {
+  it('names how the workflow starts', () => {
+    expect(triggerText({ trigger } as never)).toBe(expected)
+  })
+})
+
+describe.each([
+  [{ name: 'post_to_linear', change: 'added' }, 'New step: Post to Linear'],
+  [{ name: 'notify-slack', change: 'removed' }, 'Removed step: Notify Slack'],
+  [{ name: 'file_jira_ticket', change: 'changed' }, 'Changed step: File Jira ticket'],
+  [{ name: 'x', change: 'moved' }, 'X: moved'],
+])('stepChangeText %j', (item, expected) => {
+  it('says what happened to the step in plain words', () => {
+    expect(stepChangeText(item)).toBe(expected)
+  })
+})
+
+describe('otherChangesText', () => {
+  it('humanizes the setting names', () => {
+    expect(otherChangesText(['trigger', 'max_budget'])).toBe(
+      'Other settings changed: trigger, max budget',
+    )
+  })
+})
+
+describe.each([
+  [null, { schedule: 'every 3h' }, ['Future scheduled runs will use this version.']],
+  [null, { webhook: true }, ['If its webhook is enabled, calls to it will start this version.']],
+  [null, { form: {} }, []],
+  [
+    2,
+    { webhook: true },
+    [
+      'Runs still going on version 2 stop; what they already did stays.',
+      'If its webhook is enabled, calls to it will start this version.',
+    ],
+  ],
+])('activationConsequences active=%s trigger=%j', (active, trigger, expected) => {
+  it('lists only what applies', () => {
+    expect(activationConsequences(active, { trigger })).toEqual(expected)
   })
 })

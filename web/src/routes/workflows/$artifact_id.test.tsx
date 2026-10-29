@@ -128,11 +128,32 @@ describe('Workflow detail', () => {
     const confirm = within(dialog).getByRole('button', { name: 'Activate version 2' })
     await within(dialog).findByText('Support Desk comments reach #support-alerts')
     expect(confirm).toBeDisabled()
-    expect(within(dialog).getByText('Compared with active version 1')).toBeInTheDocument()
-    expect(within(dialog).getByText('notify: changed')).toBeInTheDocument()
-    fireEvent.click(within(dialog).getByRole('checkbox'))
-    expect(confirm).toBeDisabled()
+    expect(
+      within(dialog).getByText('What changes compared with the active version 1'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('Changed step: Notify')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Runs still going on version 1 stop; what they already did stays.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('Future scheduled runs will use this version.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).queryByText(/webhook/)).not.toBeInTheDocument()
+    expect(within(dialog).getByText('Where data goes')).toBeInTheDocument()
+    expect(within(dialog).getByText('Why are you activating it? (required)')).toBeInTheDocument()
+    expect(
+      within(dialog).queryByText('Confirm each item under Where data goes to activate.'),
+    ).not.toBeInTheDocument()
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Ship it  ' } })
+    expect(
+      await within(dialog).findByText('Confirm each item under Where data goes to activate.'),
+    ).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('checkbox'))
+    expect(
+      within(dialog).queryByText('Confirm each item under Where data goes to activate.'),
+    ).not.toBeInTheDocument()
     await waitFor(() => expect(confirm).toBeEnabled())
     const asked = requestsTo('GET', `/api/workflows/${WF_ID}/readiness`).map((r) => new URL(r.url))
     expect(asked.some((url) => url.searchParams.get('version') === '2')).toBe(true)

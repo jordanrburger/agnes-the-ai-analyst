@@ -264,7 +264,7 @@ On the workflow page the Activate button sits beside its reason: when checks blo
 
 ### Return to an earlier version
 
-Open the Definition tab, choose the version's menu and pick "Activate this version". Newer versions stay saved. Runs still in progress on the current activation stop, and what already happened is not undone. An armed webhook keeps calling and now starts the restored version, and a schedule restarts from now. If the older version needs a new "email in a person's name" consent, save that definition again as a new version and ask the person to consent to it.
+Open the Definition tab, choose the version's menu and pick "Activate this version". Newer versions stay saved. The dialog lists only what applies: runs still going on the active version stop and what they already did stays; if the restored version's webhook is enabled, calls to it start this version; future scheduled runs use it. Write a note saying why (required), and tick each item under "Where data goes"; Activate stays disabled, with a hint, until you do. If the older version needs a new "email in a person's name" consent, save that definition again as a new version and ask the person to consent to it.
 
 ## Consents
 
