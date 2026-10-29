@@ -566,7 +566,7 @@ class TestDeleteCollection:
         )
         assert get_resp.status_code == 404
 
-    def test_non_admin_delete_returns_403(self, seeded_app):
+    def test_non_reader_delete_returns_404(self, seeded_app):
         c = seeded_app["client"]
         cr = c.post(
             "/api/collections",
@@ -578,7 +578,7 @@ class TestDeleteCollection:
             f"/api/collections/{corpus_id}",
             headers=_auth(seeded_app["analyst_token"]),
         )
-        assert resp.status_code == 403
+        assert resp.status_code == 404
 
 
 class TestFileUpload:
@@ -587,7 +587,7 @@ class TestFileUpload:
         cr = c.post(
             "/api/collections",
             json={"name": name},
-            headers=_auth(seeded_app["admin_token"]),
+            headers=_auth(seeded_app["analyst_token"]),
         )
         corpus_id = cr.json()["id"]
         _seed_collection_grant(corpus_id, "analyst1")
@@ -711,7 +711,7 @@ class TestListFiles:
         c.post(
             f"/api/collections/{corpus_id}/files",
             files={"files": ("data.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
-            headers=_auth(seeded_app["analyst_token"]),
+            headers=_auth(seeded_app["admin_token"]),
         )
 
         resp = c.get(
@@ -738,8 +738,68 @@ class TestListFiles:
         assert resp.status_code == 403
 
 
+def _admin_stack_pat() -> str:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    jwt_token = create_access_token(user_id="admin1", email="admin@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id="admin1",
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return jwt_token
+
+
+class TestNarrowedAdminCredential:
+    def test_stack_surface_admin_cannot_read_another_persons_private_upload(self, seeded_app):
+        c = seeded_app["client"]
+        analyst = _auth(seeded_app["analyst_token"])
+        cid = c.post("/api/collections", json={"name": "Analyst Private"}, headers=analyst).json()["id"]
+        up = c.post(
+            f"/api/collections/{cid}/files",
+            files={"files": ("private.csv", io.BytesIO(b"id,secret\n1,analyst-private-value\n"), "text/csv")},
+            headers=analyst,
+        )
+        assert up.status_code == 201, up.text
+        fid = up.json()[0]["file_id"]
+
+        stack = _auth(_admin_stack_pat())
+        listed = c.get("/api/collections", headers=stack)
+        assert listed.status_code == 200
+        assert cid not in {x["id"] for x in listed.json()["items"]}
+        assert c.get(f"/api/collections/{cid}", headers=stack).status_code == 403
+        assert c.get(f"/api/collections/{cid}/files", headers=stack).status_code == 403
+        preview = c.get(f"/api/collections/{cid}/files/{fid}/preview", headers=stack)
+        assert preview.status_code == 404
+        raw = c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=stack)
+        assert raw.status_code == 404
+        assert b"analyst-private-value" not in raw.content
+
+        assert c.patch(f"/api/collections/{cid}", json={"name": "Renamed"}, headers=stack).status_code == 404
+        assert c.delete(f"/api/collections/{cid}", headers=stack).status_code == 404
+
+        full = _auth(seeded_app["admin_token"])
+        assert cid in {x["id"] for x in c.get("/api/collections", headers=full).json()["items"]}
+        assert c.get(f"/api/collections/{cid}/files/{fid}/raw", headers=full).status_code == 200
+
+    def test_stack_surface_admin_keeps_own_upload(self, seeded_app):
+        c = seeded_app["client"]
+        stack = _auth(_admin_stack_pat())
+        cid = c.post("/api/collections", json={"name": "Admin Own Upload"}, headers=stack).json()["id"]
+        assert cid in {x["id"] for x in c.get("/api/collections", headers=stack).json()["items"]}
+        assert c.get(f"/api/collections/{cid}", headers=stack).status_code == 200
+
+
 class TestDeleteFile:
-    def test_member_deletes_file(self, seeded_app):
+    def test_reader_member_cannot_change_files(self, seeded_app):
         c = seeded_app["client"]
         cr = c.post(
             "/api/collections",
@@ -748,17 +808,31 @@ class TestDeleteFile:
         )
         corpus_id = cr.json()["id"]
         _seed_collection_grant(corpus_id, "analyst1")
-
         upload_resp = c.post(
             f"/api/collections/{corpus_id}/files",
             files={"files": ("to_del.txt", io.BytesIO(b"bye"), "text/plain")},
-            headers=_auth(seeded_app["analyst_token"]),
+            headers=_auth(seeded_app["admin_token"]),
         )
         file_id = upload_resp.json()[0]["file_id"]
+        reader = _auth(seeded_app["analyst_token"])
+
+        assert c.get(f"/api/collections/{corpus_id}/files", headers=reader).status_code == 200
+        refused = [
+            c.post(
+                f"/api/collections/{corpus_id}/files",
+                files={"files": ("to_del.txt", io.BytesIO(b"replaced"), "text/plain")},
+                headers=reader,
+            ),
+            c.delete(f"/api/collections/{corpus_id}/files/{file_id}", headers=reader),
+            c.post(f"/api/collections/{corpus_id}/files/{file_id}/reingest", json={}, headers=reader),
+        ]
+        for resp in refused:
+            assert resp.status_code == 403, resp.text
+            assert resp.json()["detail"]["reason"] == "collection_edit_required"
 
         del_resp = c.delete(
             f"/api/collections/{corpus_id}/files/{file_id}",
-            headers=_auth(seeded_app["analyst_token"]),
+            headers=_auth(seeded_app["admin_token"]),
         )
         assert del_resp.status_code == 204
 
@@ -1316,6 +1390,23 @@ def test_create_collection_non_alphanumeric_name_gets_fallback_slug(seeded_app):
     assert r.json()["slug"]  # non-empty (falls back to "collection")
 
 
+def test_collection_description_is_capped_at_2000_characters(seeded_app):
+    c = seeded_app["client"]
+    h = _auth(seeded_app["admin_token"])
+    too_long = "d" * 2001
+
+    r = c.post("/api/collections", json={"name": "Desc Cap", "description": too_long}, headers=h)
+    assert r.status_code == 422, r.text
+
+    cr = c.post("/api/collections", json={"name": "Desc Cap", "description": "d" * 2000}, headers=h)
+    assert cr.status_code == 201, cr.text
+    cid = cr.json()["id"]
+
+    r = c.patch(f"/api/collections/{cid}", json={"description": too_long}, headers=h)
+    assert r.status_code == 422, r.text
+    assert c.get(f"/api/collections/{cid}", headers=h).json()["description"] == "d" * 2000
+
+
 def test_delete_tabular_file_purges_table_registry_row(seeded_app):
     """Deleting a tabular file must remove its derived table_registry row so
     it no longer appears in agnes catalog."""
@@ -1327,7 +1418,7 @@ def test_delete_tabular_file_purges_table_registry_row(seeded_app):
     cr = c.post(
         "/api/collections",
         json={"name": "Tabular Purge"},
-        headers=_auth(seeded_app["admin_token"]),
+        headers=_auth(seeded_app["analyst_token"]),
     )
     corpus_id = cr.json()["id"]
     _seed_collection_grant(corpus_id, "analyst1")
@@ -1368,7 +1459,7 @@ def test_delete_collection_purges_all_derived_table_registry_rows(seeded_app):
     cr = c.post(
         "/api/collections",
         json={"name": "Collection Cascade Purge"},
-        headers=_auth(seeded_app["admin_token"]),
+        headers=_auth(seeded_app["analyst_token"]),
     )
     corpus_id = cr.json()["id"]
     _seed_collection_grant(corpus_id, "analyst1")
@@ -1546,7 +1637,7 @@ class TestBundleUpload:
         cr = c.post(
             "/api/collections",
             json={"name": name},
-            headers=_auth(seeded_app["admin_token"]),
+            headers=_auth(seeded_app["analyst_token"]),
         )
         corpus_id = cr.json()["id"]
         _seed_collection_grant(corpus_id, "analyst1")
@@ -1605,7 +1696,7 @@ class TestFileUpsert:
         cr = c.post(
             "/api/collections",
             json={"name": name},
-            headers=_auth(seeded_app["admin_token"]),
+            headers=_auth(seeded_app["analyst_token"]),
         )
         corpus_id = cr.json()["id"]
         _seed_collection_grant(corpus_id, "analyst1")
@@ -1959,7 +2050,7 @@ class TestSourceAnchoredUpsert:
         cr = c.post(
             "/api/collections",
             json={"name": name},
-            headers=_auth(seeded_app["admin_token"]),
+            headers=_auth(seeded_app["analyst_token"]),
         )
         corpus_id = cr.json()["id"]
         _seed_collection_grant(corpus_id, "analyst1")
@@ -3033,13 +3124,6 @@ class TestSourceManagedCollections:
         assert detail["error"] == "collection_source_managed"
         assert detail["connection"] == "Corp SharePoint"
 
-    def test_granted_member_upload_is_also_409(self, seeded_app):
-        corpus_id = self._seed_managed(seeded_app, corpus_name="Managed Member", connection_id="conn-sm-2")
-        _seed_collection_grant(corpus_id, "analyst1")
-        resp = self._upload(seeded_app, corpus_id, seeded_app["analyst_token"])
-        assert resp.status_code == 409, resp.text
-        assert resp.json()["detail"]["error"] == "collection_source_managed"
-
     def test_admin_edit_of_a_source_managed_collection_is_409(self, seeded_app):
         """Same integrity rule as the upload above, one step further: the name
         and description are derived from the source scope, so an edit here
@@ -3540,7 +3624,7 @@ def test_reingest_refused_while_derived_row_carries_an_access_policy(seeded_app)
     corpus_id = c.post(
         "/api/collections",
         json={"name": "Policied Derived Reingest"},
-        headers=_auth(seeded_app["admin_token"]),
+        headers=_auth(seeded_app["analyst_token"]),
     ).json()["id"]
     _seed_collection_grant(corpus_id, "analyst1")
 
@@ -3575,7 +3659,7 @@ def test_reingest_of_an_unpolicied_derived_row_still_works(seeded_app):
     corpus_id = c.post(
         "/api/collections",
         json={"name": "Plain Derived Reingest"},
-        headers=_auth(seeded_app["admin_token"]),
+        headers=_auth(seeded_app["analyst_token"]),
     ).json()["id"]
     _seed_collection_grant(corpus_id, "analyst1")
 
@@ -3602,7 +3686,7 @@ def test_reupload_over_a_policied_derived_row_is_refused(seeded_app):
     corpus_id = c.post(
         "/api/collections",
         json={"name": "Policied Derived Reupload"},
-        headers=_auth(seeded_app["admin_token"]),
+        headers=_auth(seeded_app["analyst_token"]),
     ).json()["id"]
     _seed_collection_grant(corpus_id, "analyst1")
 
@@ -3626,7 +3710,7 @@ def test_reupload_of_unchanged_content_over_a_policied_row_is_allowed(seeded_app
     corpus_id = c.post(
         "/api/collections",
         json={"name": "Policied Derived Resync"},
-        headers=_auth(seeded_app["admin_token"]),
+        headers=_auth(seeded_app["analyst_token"]),
     ).json()["id"]
     _seed_collection_grant(corpus_id, "analyst1")
 

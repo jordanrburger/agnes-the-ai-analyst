@@ -95,7 +95,7 @@ const QUESTIONS: [RegExp, string[]][] = [
 
 export function answers(query: string): string[] {
   const q = query.trim()
-  if (q.split(/\s+/).length < 2 && !/\?$/.test(q)) return []
+  if (q.split(/\s+/).length < 2 && !q.endsWith('?')) return []
   return QUESTIONS.find(([pattern]) => pattern.test(q))?.[1] ?? []
 }
 
@@ -230,6 +230,10 @@ export function inUse(key: string, view: SettingsView): string | undefined {
       return text(view('ai.provider')) === 'openai_compat'
         ? `The analysis model (${text(view('session_analysis.model')) || text(view('ai.model')) || BUILT_IN_MODEL})`
         : 'claude-haiku-5-5, or the analysis model if the provider lacks it'
+    case 'issue_triage.model':
+      return text(view('ai.provider')) === 'openai_compat'
+        ? `The default AI model (${text(view('ai.model')) || BUILT_IN_MODEL})`
+        : 'claude-sonnet-5-5, or the default AI model if the provider lacks it'
     case 'auth.allowed_domain':
       return 'Any domain'
     case 'instance.name':

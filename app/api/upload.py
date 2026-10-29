@@ -22,6 +22,7 @@ from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
 from services.session_pipeline.runner import process_single_session
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.filenames import fit_filename
 from src.repositories import (
     audit_repo,
     client_sessions_repo,
@@ -414,6 +415,7 @@ async def upload_artifact(
     filename = Path(raw_name).name  # Strips directory traversal components
     if not filename or filename.startswith("."):
         filename = f"upload_{uuid.uuid4().hex[:8]}"
+    filename = fit_filename(filename)
     target = artifacts_dir / filename
 
     tmp, size = await _stream_to_temp(file)

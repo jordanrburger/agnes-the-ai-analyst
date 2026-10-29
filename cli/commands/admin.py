@@ -6,19 +6,20 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
+from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
-from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_artifacts import admin_artifacts_app
-from cli.commands.admin_ask import app as admin_ask_app
+from cli.commands.admin_ask import ask as admin_ask
 from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
 from cli.commands.admin_connection import admin_connection_app
 from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_app_files import admin_data_app_files_secret_app
+from cli.commands.admin_data_apps import admin_data_apps_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
-from cli.commands.channel import admin_channel_app
+from cli.commands.admin_directory import admin_directory_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_group_source import admin_group_source_app
@@ -27,31 +28,36 @@ from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
+from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
+from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
+from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_product_events import admin_product_events_app
+from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_semantic import admin_semantic_app
-from cli.commands.admin_session_analysis import session_analysis_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
+from cli.commands.admin_session_analysis import session_analysis_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
 from cli.commands.admin_sharepoint import admin_sharepoint_app
 from cli.commands.admin_skills import admin_skills_app
 from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
+from cli.commands.admin_super_admin import super_admin_app as admin_super_admin_app
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
-from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_user_memory import admin_user_app
-from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
+from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
+from cli.lib.user_input import read_user_text, read_user_text_or_stdin
 
 
 def column_metadata_repo():
@@ -92,12 +98,11 @@ admin_app.add_typer(
     help="Show the activity timeline, health pulse and sync history.",
     rich_help_panel=_SECTION_MONITORING,
 )
-admin_app.add_typer(
-    admin_ask_app,
-    name="ask",
+admin_app.command(
+    "ask",
     help="Ask a natural-language question about telemetry.",
     rich_help_panel=_SECTION_MONITORING,
-)
+)(admin_ask)
 admin_app.add_typer(admin_metrics_app, name="metrics", rich_help_panel=_SECTION_DATA)
 admin_app.add_typer(
     admin_sessions_app,
@@ -114,6 +119,7 @@ admin_app.add_typer(
 admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(admin_news_app, name="news", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(memory_admin_app, name="memory", rich_help_panel=_SECTION_KNOWLEDGE)
+admin_app.add_typer(admin_data_request_app, name="data-request", rich_help_panel=_SECTION_KNOWLEDGE)
 # The module is still called `admin_usage`; the group is `telemetry`.
 admin_app.add_typer(
     admin_usage_app,
@@ -150,6 +156,12 @@ admin_app.add_typer(
     name="artifacts",
     help="Manage artifacts across the instance: usage, ownership and cleanup.",
     rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_ops_export_app,
+    name="ops-export",
+    help="Configure and monitor the ops export to Keboola Storage.",
+    rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(
     admin_product_events_app,
@@ -201,6 +213,12 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
+    admin_directory_app,
+    name="directory",
+    help="Import where people sit in the company and who they report to.",
+    rich_help_panel=_SECTION_USERS,
+)
+admin_app.add_typer(
     admin_jira_secret_app,
     name="jira-secret",
     help="Set the Jira connector's API token and webhook secret.\n\nWrite-only; the values are kept in the server's vault.",
@@ -225,6 +243,12 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
+    admin_data_apps_app,
+    name="apps",
+    help="See every app, hand one to another owner, remove unused ones.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
     admin_data_app_files_secret_app,
     name="data-app-files-secret",
     help="Set the object-store credentials for hosted app files.\n\nWrite-only; the values are kept in the server's vault.",
@@ -246,6 +270,12 @@ admin_app.add_typer(
     admin_service_account_app,
     name="service-account",
     help="Manage service accounts: sign-in-free identities with their own grants.",
+    rich_help_panel=_SECTION_USERS,
+)
+admin_app.add_typer(
+    admin_super_admin_app,
+    name="super-admin",
+    help="Manage super admins, who decide who is a Content admin.",
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
@@ -358,7 +388,10 @@ def add_user(
     invite: bool = typer.Option(
         False,
         "--invite",
-        help="Also issue a setup link and email it (needs SMTP_HOST). The link is printed either way.",
+        help=(
+            "Also issue a setup link and email it (needs SMTP_HOST). The link is printed too, unless the server "
+            "sends it only by email."
+        ),
     ),
 ):
     """Add a new user, optionally inviting them.
@@ -375,8 +408,7 @@ def add_user(
         json={"email": email, "name": name or email.split("@")[0], "send_invite": invite},
     )
     if resp.status_code != 201:
-        typer.echo(f"Failed: {error_detail(resp)}", err=True)
-        raise typer.Exit(1)
+        _fail_account(resp)
 
     data = resp.json()
     typer.echo(f"Created user: {data['email']} (id: {data['id']})")
@@ -392,6 +424,9 @@ def add_user(
     # An invite the server never issued must not read as one that went out —
     # the person would sit waiting for mail that is not coming.
     setup_url = data.get("invite_url")
+    if not setup_url and data.get("invite_email_sent"):
+        typer.echo(f"  Invitation emailed to {data['email']}.")
+        return
     if not setup_url:
         typer.echo(
             "  Invitation requested but the server returned no setup link.\n"
@@ -599,7 +634,7 @@ def register_table(
             if not sql_path.exists():
                 typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
                 raise typer.Exit(2)
-            source_query = sql_path.read_text(encoding="utf-8").strip()
+            source_query = read_user_text(sql_path).strip()
         else:
             source_query = query.strip()
 
@@ -694,7 +729,7 @@ def register_table(
             if not wf_path.exists():
                 typer.echo(f"Error: where_filters file not found: {wf_path}", err=True)
                 raise typer.Exit(2)
-            wf_text = wf_path.read_text(encoding="utf-8")
+            wf_text = read_user_text(wf_path)
         else:
             wf_text = where_filters_json
         try:
@@ -1140,6 +1175,25 @@ def update_table(
             "connection's service identity) or passthrough (read as each user's own Google credential)."
         ),
     ),
+    retire: bool | None = typer.Option(
+        None,
+        "--retire/--unretire",
+        help=(
+            "Mark the table retired: every read of it answers that it was retired, naming --replaced-by to "
+            "anyone who can read that table, plus --retired-note. --unretire clears the mark. Needs the "
+            "table_retirement switch."
+        ),
+    ),
+    replaced_by: str = typer.Option(
+        None,
+        "--replaced-by",
+        help="Id of the registered table that replaces a retired one. `--replaced-by=` (empty value) clears it.",
+    ),
+    retired_note: str = typer.Option(
+        None,
+        "--retired-note",
+        help="Short note shown with the retired refusal to everyone who reads the table (at most 500 characters).",
+    ),
     confirm_widen: bool = typer.Option(
         False,
         "--confirm-widen",
@@ -1159,6 +1213,9 @@ def update_table(
     `--policy` / `--policy-note` / `--policy-mapping` attach, replace, or
     clear the table's access policy (design doc §13.2); inspect the result
     with `agnes admin table-policy show|preview`.
+
+    `--retire --replaced-by <id> --retired-note "..."` retires a table that
+    another one replaces; `--unretire` restores it.
     """
     from pathlib import Path
 
@@ -1185,7 +1242,7 @@ def update_table(
             if not sql_path.exists():
                 typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
                 raise typer.Exit(2)
-            payload["source_query"] = sql_path.read_text(encoding="utf-8").strip()
+            payload["source_query"] = read_user_text(sql_path).strip()
         else:
             payload["source_query"] = query.strip()
     if policy is not None:
@@ -1196,7 +1253,7 @@ def update_table(
             if not policy_path.exists():
                 typer.echo(f"Error: policy SQL file not found: {policy_path}", err=True)
                 raise typer.Exit(2)
-            payload["access_policy_sql"] = policy_path.read_text(encoding="utf-8").strip()
+            payload["access_policy_sql"] = read_user_text(policy_path).strip()
         else:
             typer.echo(
                 "Error: --policy requires `@path/to.sql` (inline SQL is not "
@@ -1213,13 +1270,20 @@ def update_table(
         payload["connection_id"] = connection_id
     if enforcement_mode is not None:
         payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
+    if retire is not None:
+        payload["retired"] = retire
+    if replaced_by is not None:
+        payload["replaced_by"] = replaced_by or None
+    if retired_note is not None:
+        payload["retired_note"] = retired_note or None
 
     if not payload:
         typer.echo(
             "No fields supplied. Pass at least one of --name, --bucket, "
             "--source-table, --query-mode, --query, --description, "
             "--sync-schedule, --source-type, --server-only, --policy, "
-            "--policy-note, --policy-mapping, --connection-id, --enforcement-mode.",
+            "--policy-note, --policy-mapping, --connection-id, --enforcement-mode, "
+            "--retire/--unretire, --replaced-by, --retired-note.",
             err=True,
         )
         raise typer.Exit(2)
@@ -1244,10 +1308,17 @@ def update_table(
         if data.get("data_app_share_check") == "failed":
             typer.echo("Warning: could not check which shared data apps this policy affects", err=True)
         return
+    detail = _response_detail(resp)
+    if resp.status_code == 404 and detail == "table_retirement_disabled":
+        typer.echo(
+            "Failed: retiring tables is off on this server. An admin turns on the `table_retirement` switch "
+            "in /admin/server-config first.",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    detail = _response_detail(resp)
     _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     # design doc §3.1 — a policy write rejected because the table is
@@ -1419,7 +1490,7 @@ def table_policy_preview(
         if not sql_path.exists():
             typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
             raise typer.Exit(2)
-        payload["sql"] = sql_path.read_text(encoding="utf-8").strip()
+        payload["sql"] = read_user_text(sql_path).strip()
 
     if matrix:
         payload["personas"] = personas
@@ -1453,6 +1524,10 @@ def table_policy_preview(
     rows_visible = body.get("rows_visible", 0)
     rows_total = body.get("rows_total", 0)
     typer.echo(f"Preview for {table_id}: {rows_visible} of {rows_total} row(s) visible")
+    verdict = _POLICY_ROW_VERDICTS.get(body.get("row_verdict") or "")
+    if verdict:
+        typer.echo(f"  verdict: this persona {verdict}")
+    _echo_policy_preview_native_execution(body)
 
     columns = body.get("columns") or []
     if columns:
@@ -1486,6 +1561,54 @@ def table_policy_preview(
         )
 
 
+_POLICY_ROW_VERDICTS = {
+    "all_rows": "sees every row (the policy decides by identity only)",
+    "no_rows": "sees no rows (the policy decides by identity only)",
+    "some_rows": "sees some rows although the policy decides by identity only; the table changed between counts",
+}
+
+_POLICY_SAMPLE_SKIPPED = {
+    "identity_only_policy": "the policy decides by identity only, so each persona sees all rows or none",
+    "sampling_unsupported": "this object cannot be sampled and has no DATE, DATETIME or TIMESTAMP column to window by",
+    "no_partitioned_window": "no date column prunes partitions, or no day with data was found",
+    "window_too_expensive": "a sample window does not fit access_policies.native_preview_max_bytes after the counts",
+    "window_price_unknown": "dry runs cannot price reads of this object, so no sample is read",
+    "window_failed": "the sample window job failed on the warehouse",
+}
+
+
+def _echo_policy_preview_native_execution(body: dict) -> None:
+    native = body.get("native_execution")
+    if not native:
+        return
+    jobs = native.get("job_ids") or []
+    method = native.get("sample_method")
+    sample = f", sample: {method}" if method else ""
+    if method == "tablesample" and native.get("sample_percent") is not None:
+        sample += f" {native['sample_percent']:g}%"
+    if method == "partition_days":
+        sample += f" of {native.get('sample_column')} ({', '.join(native.get('sample_days') or [])})"
+    estimated = native.get("estimated_bytes")
+    if estimated is None:
+        price = "price not visible to dry runs (the cap is split across the jobs)"
+    else:
+        price = f"~{estimated:,} bytes estimated"
+    typer.echo(
+        f"  ran on {native.get('dialect')}: {price}, "
+        f"{native.get('bytes_billed', 0):,} bytes billed, {len(jobs)} job(s){sample}"
+    )
+    if native.get("count_filter_column"):
+        typer.echo(
+            f"  counts exclude rows where {native['count_filter_column']} is null "
+            "(the table requires a partition filter)"
+        )
+    skipped = native.get("sample_skipped_reason")
+    if skipped:
+        typer.echo(f"  no sample rows: {_POLICY_SAMPLE_SKIPPED.get(skipped, skipped)}")
+    if jobs:
+        typer.echo(f"  jobs: {', '.join(jobs)}")
+
+
 def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
     """Human-readable render for `POST .../policy/preview-matrix` (design
     doc §13.1, issue #2147) — a compact table of persona -> rows visible /
@@ -1500,6 +1623,7 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
     personas = body.get("personas") or []
     rows_total = body.get("rows_total", 0)
     typer.echo(f"Persona matrix for {table_id} ({len(personas)} persona(s), {rows_total} row(s) total):")
+    _echo_policy_preview_native_execution(body)
     for persona in personas:
         hidden = persona.get("hidden_columns") or []
         masked = persona.get("masked_columns") or []
@@ -1507,6 +1631,9 @@ def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
             f"  {persona['label']:<24s} {persona['rows_visible']:>6} / {persona['rows_total']:<6} row(s) visible"
             f"  (hidden: {len(hidden)}, masked: {len(masked)})"
         )
+        verdict = _POLICY_ROW_VERDICTS.get(persona.get("row_verdict") or "")
+        if verdict:
+            typer.echo(f"    verdict: {verdict}")
 
     if body.get("truncated"):
         typer.echo("  Note: group-set enumeration was truncated at the configured cap — not every persona is shown.")
@@ -1721,13 +1848,22 @@ def reset_password(user_ref: str = typer.Argument(..., help="User id or email"))
     """Generate a reset token (emailed if SMTP/SendGrid configured)."""
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/reset-password")
-    if resp.status_code == 200:
-        data = resp.json()
+    if resp.status_code != 200:
+        _fail_account(resp)
+    data = resp.json()
+    if data.get("reset_url"):
         typer.echo(f"Reset URL: {data['reset_url']}")
-        typer.echo(f"Email sent: {data['email_sent']}")
+    elif data.get("email_sent"):
+        typer.echo(f"Reset link emailed to {data.get('email') or user_ref}.")
+        return
     else:
-        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        typer.echo(
+            f"The reset link could not be emailed to {data.get('email') or user_ref}; "
+            "it is shown only to a super admin.",
+            err=True,
+        )
         raise typer.Exit(1)
+    typer.echo(f"Email sent: {data['email_sent']}")
 
 
 @admin_app.command("set-password", rich_help_panel=_SECTION_USERS)
@@ -1747,8 +1883,7 @@ def set_password(
     if resp.status_code == 204:
         typer.echo(f"Password set for {user_ref}")
     else:
-        typer.echo(f"Failed: {error_detail(resp)}", err=True)
-        raise typer.Exit(1)
+        _fail_account(resp)
 
 
 # ---- Access management (v12 — user_groups + members + resource_grants) ----
@@ -1765,6 +1900,39 @@ admin_app.add_typer(grant_app, name="grant", rich_help_panel=_SECTION_USERS)
 def _fail(resp, prefix: str = "Failed") -> None:
     typer.echo(f"{prefix}: {error_detail(resp)}", err=True)
     raise typer.Exit(1)
+
+
+def _fail_membership(resp) -> None:
+    if resp.status_code == 403 and error_detail_object(resp) == "super_admin_required":
+        typer.echo(
+            "Refused: only a super admin changes the members of Content admin, Super admin and the groups that "
+            "hold transcript access or audit log access.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+_ACCOUNT_REFUSALS = {
+    (403, "super_admin_required"): (
+        "Refused: only a super admin changes a super admin's account or the account of someone who holds "
+        "transcript access or audit log access, sets another person's password, or prepares an account for an "
+        "address listed in access.super_admins."
+    ),
+    (409, "link_needs_super_admin"): (
+        "Refused: email is not configured on this server, so the link could only be shown here, and only a super "
+        "admin may see it. Ask a super admin, or configure email (SMTP_HOST)."
+    ),
+}
+
+
+def _fail_account(resp) -> None:
+    detail = error_detail_object(resp)
+    message = _ACCOUNT_REFUSALS.get((resp.status_code, detail)) if isinstance(detail, str) else None
+    if message:
+        typer.echo(message, err=True)
+        raise typer.Exit(1)
+    _fail(resp)
 
 
 def _print_rows(rows: list, columns: list[tuple[str, str, int]]) -> None:
@@ -1889,11 +2057,14 @@ def group_add_member(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     email: str = typer.Argument(..., help="User email"),
 ):
-    """Add a user to a group (source='admin' — survives Google sync)."""
+    """Add a user to a group (source='admin' — survives Google sync).
+
+    With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
+    admin and any group that holds transcript access or audit log access."""
     gid = _resolve_group_id(group_ref)
     resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email})
     if resp.status_code != 201:
-        _fail(resp)
+        _fail_membership(resp)
     typer.echo(f"Added {email} to {group_ref}")
 
 
@@ -1902,14 +2073,17 @@ def group_remove_member(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     email: str = typer.Argument(..., help="User email"),
 ):
-    """Remove a user from a group (only admin-source rows can be removed this way)."""
+    """Remove a user from a group (only admin-source rows can be removed this way).
+
+    With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
+    admin and any group that holds transcript access or audit log access."""
     gid = _resolve_group_id(group_ref)
     user_id = _resolve_user_id(email)
     resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}")
     if resp.status_code in (200, 204):
         typer.echo(f"Removed {email} from {group_ref}")
         return
-    _fail(resp)
+    _fail_membership(resp)
 
 
 @grant_app.command("list")
@@ -1950,6 +2124,7 @@ def grant_list(
             ("resource_type", "RESOURCE TYPE", 22),
             ("resource_id", "RESOURCE ID", 40),
             ("requirement", "REQUIREMENT", 12),
+            ("access_level", "LEVEL", 6),
             ("assigned_by", "ASSIGNED BY", 24),
         ],
     )
@@ -1958,7 +2133,9 @@ def grant_list(
 @grant_app.command("everyone")
 def grant_everyone(
     resource_type: str = typer.Argument(..., help="Resource type (e.g. marketplace_plugin)"),
-    resource_id: str = typer.Argument(..., help="Resource path (e.g. foundry-ai/metrics-plugin)"),
+    resource_id: str = typer.Argument(
+        ..., help="Resource id (e.g. foundry-ai/metrics-plugin, or a data package's id such as pkg_1a2b3c4d5e6f)"
+    ),
     requirement: str = typer.Option(
         "available",
         "--requirement",
@@ -2101,11 +2278,20 @@ def grant_reconcile_everyone(
 def grant_create(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     resource_type: str = typer.Argument(..., help="Resource type (e.g. marketplace_plugin)"),
-    resource_id: str = typer.Argument(..., help="Resource path (e.g. foundry-ai/metrics-plugin)"),
-    requirement: str = typer.Option(
-        "available",
+    resource_id: str = typer.Argument(
+        ..., help="Resource id (e.g. foundry-ai/metrics-plugin, or a data package's id such as pkg_1a2b3c4d5e6f)"
+    ),
+    requirement: str | None = typer.Option(
+        None,
         "--requirement",
-        help="'available' (user opts in via stack) or 'required' (auto-in-stack for all group members)",
+        help="'available' (user opts in via stack; the default for a new grant) or 'required' "
+        "(auto-in-stack for all group members). Left out, an existing grant keeps its tier.",
+    ),
+    level: str | None = typer.Option(
+        None,
+        "--level",
+        help="Collections only: 'read' (list, open, search, download; the default) or 'edit' "
+        "(also upload, replace, move, delete and re-ingest files). Sets the level of an existing grant too.",
     ),
 ):
     """Grant a group access to a specific resource.
@@ -2121,7 +2307,8 @@ def grant_create(
     \b
         agnes admin grant create analysts table order_economics
         agnes admin grant create analysts marketplace_plugin foundry-ai/metrics
-        agnes admin grant create critical-ops data_package weekly-revenue --requirement required
+        agnes admin grant create critical-ops data_package pkg_1a2b3c4d5e6f --requirement required
+        agnes admin grant create finance collection col_1a2b3c4d --level edit
 
     v49: the optional ``--requirement`` flag controls whether the grant
     is opt-in (``available``, default) or always-in-stack (``required``).
@@ -2133,21 +2320,23 @@ def grant_create(
     PUT to flip the requirement (idempotent if it's already at the
     desired level).
     """
-    if requirement not in ("available", "required"):
+    if requirement is not None and requirement not in ("available", "required"):
         typer.echo(
             f"--requirement must be 'available' or 'required', got {requirement!r}",
             err=True,
         )
         raise typer.Exit(2)
+    if level is not None:
+        normalized = {"read": "read", "reader": "read", "edit": "edit", "editor": "edit"}.get(level.strip().lower())
+        if normalized is None:
+            typer.echo(f"--level must be 'read' or 'edit', got {level!r}", err=True)
+            raise typer.Exit(2)
+        level = normalized
     gid = _resolve_group_id(group_ref)
-    resp = api_post(
-        "/api/admin/grants",
-        json={
-            "group_id": gid,
-            "resource_type": resource_type,
-            "resource_id": resource_id,
-        },
-    )
+    body = {"group_id": gid, "resource_type": resource_type, "resource_id": resource_id}
+    if level is not None:
+        body["access_level"] = level
+    resp = api_post("/api/admin/grants", json=body)
     if resp.status_code == 409:
         # Existing grant — find its id so we can PUT a requirement update.
         # Re-list with both filters to scope the lookup tightly.
@@ -2168,19 +2357,22 @@ def grant_create(
             )
             raise typer.Exit(1)
         grant_id = existing["id"]
-        current = existing.get("requirement") or "available"
-        if current == requirement:
+        changes: dict[str, str] = {}
+        if requirement is not None and (existing.get("requirement") or "available") != requirement:
+            changes["requirement"] = requirement
+        if level is not None and existing.get("access_level") != level:
+            changes["access_level"] = level
+        if not changes:
             typer.echo(
-                f"Grant {group_ref}: {resource_type}/{resource_id} already exists with requirement={requirement}"
+                f"Grant {group_ref}: {resource_type}/{resource_id} already exists with "
+                f"requirement={existing.get('requirement') or 'available'}"
             )
             return
-        upd = api_put(
-            f"/api/admin/grants/{grant_id}",
-            json={"requirement": requirement},
-        )
+        upd = api_put(f"/api/admin/grants/{grant_id}", json=changes)
         if upd.status_code != 200:
             _fail(upd)
-        typer.echo(f"Updated existing grant {group_ref}: {resource_type}/{resource_id} requirement={requirement}")
+        updated = " ".join(f"{k}={v}" for k, v in upd.json().items() if k in changes)
+        typer.echo(f"Updated existing grant {group_ref}: {resource_type}/{resource_id} {updated}")
         return
     if resp.status_code != 201:
         _fail(resp)
@@ -2229,14 +2421,14 @@ def grant_batch(
 
     \b
         [
-          {"op": "create", "group_id": "<id>", "resource_type": "data_package", "resource_id": "weekly-revenue"},
+          {"op": "create", "group_id": "<id>", "resource_type": "data_package", "resource_id": "pkg_1a2b3c4d5e6f"},
           {"op": "delete", "grant_id": "<grant id>"}
         ]
 
     A create item also takes ``requirement`` and ``scope``. When any item is
     refused nothing changes, and every refused item is listed with its error.
     """
-    raw = typer.get_text_stream("stdin").read() if path == "-" else open(path, encoding="utf-8").read()
+    raw = read_user_text_or_stdin(path)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -2384,11 +2576,8 @@ def break_glass_grant_admin(
     The DuckDB file must not be locked by a running app process — stop the
     app or use a separate replica before running this.
     """
-    import uuid as _uuid
-
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories import use_pg
-    from src.user_identity import normalize_email
 
     if not yes:
         confirm = typer.confirm(
@@ -2416,22 +2605,7 @@ def break_glass_grant_admin(
             )
             raise typer.Exit(2)
 
-        # Normalize BEFORE the read: get_by_email_ci folds case in SQL but does
-        # NOT trim, so a padded argument would miss the existing row and then
-        # fail the UNIQUE(email) constraint on insert — the last-resort admin
-        # recovery dying on a stray space.
-        normalized = normalize_email(email)
-        existing = users.get_by_email_ci(normalized)
-        if existing is None:
-            user_id = _uuid.uuid4().hex
-            users.create(
-                id=user_id,
-                email=normalized,
-                name=normalized.split("@", 1)[0],
-            )
-            typer.echo(f"Created user {email} (id={user_id[:8]}…)")
-        else:
-            user_id = existing["id"]
+        user_id = _break_glass_account(users, email)
 
         if members.has_membership(user_id, admin_group["id"]):
             typer.echo(f"{email} is already a member of '{SYSTEM_ADMIN_GROUP}'.")
@@ -2450,6 +2624,60 @@ def break_glass_grant_admin(
                 conn.close()
             except Exception:
                 pass
+
+
+def _break_glass_account(users, email: str) -> str:
+    import uuid as _uuid
+
+    from src.user_identity import normalize_email
+
+    normalized = normalize_email(email)
+    existing = users.get_by_email_ci(normalized)
+    if existing is not None:
+        return existing["id"]
+    user_id = _uuid.uuid4().hex
+    users.create(id=user_id, email=normalized, name=normalized.split("@", 1)[0])
+    typer.echo(f"Created user {email} (id={user_id[:8]}…)")
+    return user_id
+
+
+@breakglass_app.command("grant-super-admin")
+def break_glass_grant_super_admin(
+    email: str = typer.Argument(..., help="Email of the user to make a super admin"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
+) -> None:
+    """Make a user a super admin without going through the API.
+
+    Shell access on the server is the operator, the same trust as editing access.super_admins in
+    instance.yaml. The membership is recorded with source='cli_break_glass' and takes effect while super
+    admin mode is on (access.super_admin_enabled with at least one address in access.super_admins).
+    """
+    from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member
+    from src.db import SYSTEM_SUPER_ADMIN_GROUP, get_system_db
+    from src.repositories import use_pg
+
+    if not yes and not typer.confirm(f"Make {email!r} a super admin (break-glass)?", default=False):
+        typer.echo("Aborted.")
+        raise typer.Exit(1)
+    conn = None if use_pg() else get_system_db()
+    try:
+        user_id = _break_glass_account(users_repo(), email)
+        try:
+            added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
+        except SuperAdminGroupUnavailable:
+            typer.echo(
+                f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
+                "Rename it, then retry.",
+                err=True,
+            )
+            raise typer.Exit(2)
+        if not added:
+            typer.echo(f"{email} is already a super admin.")
+            return
+        typer.echo(f"Made {email} a super admin. Audit source='cli_break_glass'.")
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @admin_app.command("duplicate-accounts", rich_help_panel=_SECTION_USERS)

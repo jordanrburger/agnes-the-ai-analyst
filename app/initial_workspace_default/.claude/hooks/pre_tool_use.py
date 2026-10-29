@@ -36,6 +36,7 @@ ALLOWED_HOSTS = {
     "localhost",
     "api.anthropic.com",
     "api.github.com",
+    "www.w3.org",
 }
 
 
@@ -145,6 +146,74 @@ DATA_APP_PROMPT_PREFIXES = (
     "agnes app link",
     "agnes app set-description",
     "agnes app stop",
+    "agnes app collaborators add",
+    "agnes app collaborators rm",
+    "agnes app set-identity",
+    "agnes app set-data-packages",
+)
+
+DATA_APP_FLAG_GATED_PREFIXES = (("agnes app share", ("--group", "--everyone", "--private")),)
+
+COLLECTION_WRITE_PROMPT_PREFIXES = (
+    "agnes collections create",
+    "agnes collections edit",
+    "agnes collections upload",
+    "agnes collections rm",
+    "agnes collections rm-file",
+    "agnes collections reingest",
+    "agnes collections reindex-folder",
+)
+
+ARTIFACT_WRITE_PROMPT_PREFIXES = (
+    "agnes artifact create",
+    "agnes artifact update",
+    "agnes artifact delete-version",
+    "agnes artifact head",
+    "agnes artifact channel test",
+    "agnes artifact tag",
+    "agnes artifact comment",
+    "agnes artifact comment-status",
+    "agnes artifact share",
+    "agnes artifact link add",
+    "agnes artifact link remove",
+    "agnes artifact cover set",
+    "agnes artifact cover clear",
+    "agnes artifact visibility",
+    "agnes artifact password",
+    "agnes artifact rotate-link",
+    "agnes artifact trash",
+    "agnes artifact restore",
+    "agnes artifact purge",
+    "agnes artifact webhook add",
+    "agnes artifact webhook remove",
+    "agnes artifact webhook test",
+    "agnes artifact channel add",
+    "agnes artifact channel update",
+    "agnes artifact channel remove",
+    "agnes artifact watch add",
+    "agnes artifact watch remove",
+    "agnes artifact follow add",
+    "agnes artifact follow remove",
+    "agnes artifact decision add",
+    "agnes artifact decision update",
+    "agnes artifact decision delete",
+    "agnes artifact decision suggest",
+    "agnes artifact access-requests approve",
+    "agnes artifact access-requests decline",
+)
+
+ARTIFACT_FLAG_GATED_PREFIXES = (
+    ("agnes artifact data", ("--refresh",)),
+    ("agnes artifact code-review", ("--rerun",)),
+)
+
+ARTIFACT_READ_ONLY_OPTIONS = ("--json", "--scope", "--version", "--suggest")
+
+ARTIFACT_SETTINGS_PREFIXES = (
+    "agnes artifact settings",
+    "agnes artifact summary",
+    "agnes artifact data-settings",
+    "agnes artifact follow settings",
 )
 
 # Semantic-layer mutations. Same rationale as DATA_APP_PROMPT_PREFIXES above —
@@ -381,6 +450,45 @@ _OPERATOR_CHARS = frozenset(";&|\n")
 
 def _is_operator(tok: str) -> bool:
     return bool(tok) and all(c in _OPERATOR_CHARS for c in tok)
+
+
+def _strip_agnes_profile(toks: list[str]) -> list[str]:
+    if not toks or toks[0] != "agnes":
+        return toks
+    out = [toks[0]]
+    i = 1
+    while i < len(toks):
+        tok = toks[i]
+        if tok == "--":
+            out.extend(toks[i:])
+            break
+        if tok == "--profile":
+            i += 2
+            continue
+        if tok.startswith("--profile="):
+            i += 1
+            continue
+        out.append(tok)
+        i += 1
+    return out
+
+
+def _artifact_write_requested(text: str, toks: list[str]) -> bool:
+    if any(_matches_prefix_word(text, p) for p in ARTIFACT_WRITE_PROMPT_PREFIXES):
+        return True
+    options = [t.lower().split("=", 1)[0] for t in toks if t.startswith("--")]
+    for prefix, flags in ARTIFACT_FLAG_GATED_PREFIXES:
+        if _matches_prefix_word(text, prefix) and any(o in flags for o in options):
+            return True
+    for prefix in ARTIFACT_SETTINGS_PREFIXES:
+        if _matches_prefix_word(text, prefix) and any(o not in ARTIFACT_READ_ONLY_OPTIONS for o in options):
+            return True
+    return False
+
+
+def _flag_gated(text: str, toks: list[str], gated: tuple[tuple[str, tuple[str, ...]], ...]) -> bool:
+    options = [t.lower().split("=", 1)[0] for t in toks if t.startswith("--")]
+    return any(_matches_prefix_word(text, prefix) and any(o in flags for o in options) for prefix, flags in gated)
 
 
 def _matches_prefix_word(text: str, prefix: str) -> bool:
@@ -1068,7 +1176,7 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
     workdir = _workdir()
     resolved_so_far: list[str] = []
     for seg in _split_segments(cmd):
-        toks = _unwrap(_tokens(seg))
+        toks = _strip_agnes_profile(_unwrap(_tokens(seg)))
         unwrapped_lower = " ".join(toks).lower()
 
         # Env reconnaissance — seen through wrappers (``env``/``printenv``
@@ -1141,6 +1249,30 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
                 (
                     "ask",
                     "This command creates, changes or tears down a hosted data app; confirm before running.",
+                )
+            )
+
+        if _flag_gated(unwrapped_lower, toks, DATA_APP_FLAG_GATED_PREFIXES):
+            verdicts.append(
+                (
+                    "ask",
+                    "This command changes who a hosted data app is shared with; confirm before running.",
+                )
+            )
+
+        if any(_matches_prefix_word(unwrapped_lower, p) for p in COLLECTION_WRITE_PROMPT_PREFIXES):
+            verdicts.append(
+                (
+                    "ask",
+                    "This command adds, changes or removes documents or collections other people can read; confirm before running.",
+                )
+            )
+
+        if _artifact_write_requested(unwrapped_lower, toks):
+            verdicts.append(
+                (
+                    "ask",
+                    "This command writes to an artifact (a comment, a version, sharing or settings); confirm before running.",
                 )
             )
 

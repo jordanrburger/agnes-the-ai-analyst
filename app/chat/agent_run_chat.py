@@ -249,7 +249,7 @@ def open_chat_run(
         # every single message.
         return None
     try:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         owner_user_id = str((agent or {}).get("owner_user_id") or "")
         if not owner_user_id:
             # No owner means no row we could write honestly: the column is
@@ -362,7 +362,16 @@ def record_turn_end_frame(session_id: str, run_id: str | None, frame: dict[str, 
     final = frame.get("type") == "run_end"
     raw_facts = frame.get("facts")
     facts: dict[str, Any] = raw_facts if final and isinstance(raw_facts, dict) else {}
-    detail = coerce_end_detail({**facts, "engine": frame.get("engine"), "turn_id": turn_id, "seq": seq, "final": final})
+    detail = coerce_end_detail(
+        {
+            **facts,
+            "engine": frame.get("engine"),
+            "turn_id": turn_id,
+            "seq": seq,
+            "final": final,
+            "sandbox_restarts": frame.get("sandbox_restarts"),
+        }
+    )
     count = frame.get("compactions")
     compactions = max(0, min(100_000, count)) if isinstance(count, int) and not isinstance(count, bool) else None
     try:

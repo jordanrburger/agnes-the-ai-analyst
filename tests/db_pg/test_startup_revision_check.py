@@ -522,6 +522,34 @@ def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair
     assert sa.inspect(pg_under_app).has_table("memory_open_questions")
 
 
+def test_ensure_repair_runs_a_revision_that_reads_its_alembic_config(pg_under_app):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+
+    stranded = "0435_usage_session_started_idx"
+    assert list(RENUMBERED_REVISION_REPAIRS[stranded]["apply"]) == ["0435_ops_memory_cost_columns"]
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0434_agent_max_run_minutes")
+    rev = ScriptDirectory.from_config(cfg).get_revision("0436_usage_session_started_idx")
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            rev.module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        stamped = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
+    assert stamped == head
+    assert "ops_memory_checks_daily" in sa.inspect(pg_under_app).get_view_names()
+
+
 def test_assert_pg_at_head_raises_stranded_not_ahead_on_the_legacy_state(pg_under_app):
     """The un-repaired legacy state must raise the Part-2 STRANDED message,
     never the AHEAD one — and ``assert_pg_at_head()`` is the check-only
@@ -606,3 +634,40 @@ def test_ensure_refuses_an_unknown_row_written_while_it_waited_for_the_lock(pg_u
     with pg_under_app.connect() as conn:
         rows = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
     assert rows == {prev, "0999_from_the_future"}
+
+
+@pytest.mark.parametrize(
+    ("stranded", "base"),
+    [("0383_home_layout", "0379_agnes_ops_views"), ("0382_home_pins", "0379_agnes_ops_views")],
+)
+def test_ensure_repairs_a_home_stack_database_with_every_skipped_revision(pg_under_app, stranded, base):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+
+    stamp = RENUMBERED_REVISION_REPAIRS[stranded]["stamp"]
+    branch_revisions = ["0384_agent_avatars", "0385_agent_avatar_shape", "0386_home_pins", "0387_home_layout"]
+    branch_revisions = branch_revisions[: branch_revisions.index(stamp) + 1]
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            for rev_id in branch_revisions:
+                script.get_revision(rev_id).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    ensure_pg_at_head()
+
+    inspector = sa.inspect(pg_under_app)
+    assert inspector.has_table("artifact_working_copies")
+    assert "publish_token" in {c["name"] for c in inspector.get_columns("artifact_versions")}
+    assert "idx_usage_events_session_file" in {i["name"] for i in inspector.get_indexes("usage_events")}
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head

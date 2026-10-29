@@ -8,41 +8,14 @@
     "title": "Extraction",
     "chrome": "admin",
     "admin": true,
-    "section_tabs": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/extraction",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_extraction.html",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/js/admin/admin_extraction.js",
-        "app/web/static/js/admin/data_sources_extraction_observability.js",
-        "app/web/static/js/admin/extraction_breakdown.js"
-      ],
-      "react": [
-        "web/src/routes/admin/extraction.tsx",
-        "web/src/features/admin-extraction/"
-      ]
-    },
-    "shared": []
+    "section_tabs": true,
+    "legacy": false,
+    "guard": "sharepoint"
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".fbar",
-      "nav.tab-strip[aria-label=\"Views\"]",
-      "thead",
-      ".apg-sechead__title",
-      "#extbd-heading",
-      ".extbd-sub",
-      ".extbd-toolbar",
-      ".apg-sechead__end",
-      ".extbd-empty",
-      ".state-panel"
-    ],
-    "waitFor": "body:has(section.index-section):not(:has(.fbar__count--pending, tr.index-row-skeleton)), table:has(> #ext-tbody:not(:has(.ext-blank))), #ext-tbody td.ext-blank:not(:has-text(\"Loading\"))",
-    "reason": "The twin's scope is a two-link segmented control in a toolbar with a 'Refresh failed'/'Updated' readout; React puts Active runs / All connections in view tabs, a connection search in the Fleet toolbar and a load failure in the section's failed state. React sections carry an h2 head ('Fleet', 'Extraction breakdown') where the twin has only the breakdown heading and a page-copy sub line. The breakdown's Connection select and Since/Until/Apply become a Connection select and a DateRangeFilter in the section head that apply on change. Column headers are renamed and the empty-state copy is the StateView's."
+    "masks": [],
+    "skip": "Redirects home unless sharepoint.enabled is on; the gate server runs with SharePoint off.",
+    "waitFor": "body:has(section.index-section):not(:has(.fbar__count--pending, tr.index-row-skeleton)), table:has(> #ext-tbody:not(:has(.ext-blank))), #ext-tbody td.ext-blank:not(:has-text(\"Loading\"))"
   }
 }

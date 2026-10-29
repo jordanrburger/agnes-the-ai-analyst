@@ -13,39 +13,53 @@ class DataAppUsagePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def record_open(self, app_id: str, user_id: str, *, window_s: int = OPEN_WINDOW_SECONDS) -> None:
+    def record_open(
+        self, app_id: str, user_id: str, *, named: bool = True, window_s: int = OPEN_WINDOW_SECONDS
+    ) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO data_app_usage_days (app_id, day, user_id, opens, last_opened_at)
-                    VALUES (:app_id, (now() AT TIME ZONE 'UTC')::date, :user_id, 1, now())
+                    INSERT INTO data_app_usage_days
+                      (app_id, day, user_id, opens, named_opens, last_opened_at, named_last_opened_at)
+                    VALUES (:app_id, (now() AT TIME ZONE 'UTC')::date, :user_id, 1, CAST(:named AS INTEGER), now(),
+                            CASE WHEN CAST(:named AS INTEGER) = 1 THEN now() END)
                     ON CONFLICT (app_id, day, user_id) DO UPDATE SET
                       opens = data_app_usage_days.opens
                         + CASE WHEN data_app_usage_days.last_opened_at
                                     <= now() - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
                                THEN 1 ELSE 0 END,
+                      named_opens = data_app_usage_days.named_opens
+                        + CASE WHEN data_app_usage_days.last_opened_at
+                                    <= now() - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
+                               THEN CAST(:named AS INTEGER) ELSE 0 END,
+                      named_last_opened_at = CASE WHEN data_app_usage_days.last_opened_at
+                                                       <= now() - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
+                                                   AND CAST(:named AS INTEGER) = 1
+                                                  THEN now() ELSE data_app_usage_days.named_last_opened_at END,
                       last_opened_at = CASE WHEN data_app_usage_days.last_opened_at
                                                  <= now() - make_interval(secs => CAST(:win AS DOUBLE PRECISION))
                                             THEN now() ELSE data_app_usage_days.last_opened_at END
                     """
                 ),
-                {"app_id": app_id, "user_id": user_id, "win": window_s},
+                {"app_id": app_id, "user_id": user_id, "named": 1 if named else 0, "win": window_s},
             )
 
-    def summary(self, app_id: str, *, since: date) -> dict[str, Any]:
+    def summary(self, app_id: str, *, since: date, every_open: bool = True) -> dict[str, Any]:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         """
-                        SELECT COALESCE(SUM(opens) FILTER (WHERE day >= :since), 0) AS opens,
-                               COUNT(DISTINCT user_id) FILTER (WHERE day >= :since) AS viewers,
-                               MAX(last_opened_at) AS last_opened_at
+                        SELECT COALESCE(SUM(CASE WHEN :every THEN opens ELSE named_opens END)
+                                          FILTER (WHERE day >= :since), 0) AS opens,
+                               COUNT(DISTINCT user_id)
+                                 FILTER (WHERE day >= :since AND (:every OR named_opens > 0)) AS viewers,
+                               MAX(CASE WHEN :every THEN last_opened_at ELSE named_last_opened_at END) AS last_opened_at
                           FROM data_app_usage_days WHERE app_id = :app_id
                         """
                     ),
-                    {"app_id": app_id, "since": since},
+                    {"app_id": app_id, "since": since, "every": bool(every_open)},
                 )
                 .mappings()
                 .one()
@@ -56,19 +70,20 @@ class DataAppUsagePgRepository:
             "last_opened_at": row["last_opened_at"],
         }
 
-    def daily(self, app_id: str, *, since: date) -> list[dict[str, Any]]:
+    def daily(self, app_id: str, *, since: date, every_open: bool = True) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         """
-                        SELECT day, SUM(opens) AS opens, COUNT(DISTINCT user_id) AS viewers
+                        SELECT day, SUM(CASE WHEN :every THEN opens ELSE named_opens END) AS opens,
+                               COUNT(DISTINCT user_id) FILTER (WHERE :every OR named_opens > 0) AS viewers
                           FROM data_app_usage_days
                          WHERE app_id = :app_id AND day >= :since
                          GROUP BY day ORDER BY day
                         """
                     ),
-                    {"app_id": app_id, "since": since},
+                    {"app_id": app_id, "since": since, "every": bool(every_open)},
                 )
                 .mappings()
                 .all()
@@ -81,10 +96,10 @@ class DataAppUsagePgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT user_id, SUM(opens) AS opens, MAX(last_opened_at) AS last_opened_at
+                        SELECT user_id, SUM(named_opens) AS opens, MAX(named_last_opened_at) AS last_opened_at
                           FROM data_app_usage_days
-                         WHERE app_id = :app_id AND day >= :since
-                         GROUP BY user_id ORDER BY MAX(last_opened_at) DESC LIMIT :lim
+                         WHERE app_id = :app_id AND day >= :since AND named_opens > 0
+                         GROUP BY user_id ORDER BY MAX(named_last_opened_at) DESC LIMIT :lim
                         """
                     ),
                     {"app_id": app_id, "since": since, "lim": max(1, int(limit))},
@@ -96,7 +111,7 @@ class DataAppUsagePgRepository:
             {"user_id": r["user_id"], "opens": int(r["opens"]), "last_opened_at": r["last_opened_at"]} for r in rows
         ]
 
-    def totals(self, app_ids: list[str]) -> dict[str, dict[str, int]]:
+    def totals(self, app_ids: list[str], *, every_open: bool = True) -> dict[str, dict[str, int]]:
         if not app_ids:
             return {}
         with self._engine.connect() as conn:
@@ -104,11 +119,12 @@ class DataAppUsagePgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT app_id, SUM(opens) AS opens, COUNT(DISTINCT user_id) AS viewers
+                        SELECT app_id, SUM(CASE WHEN :every THEN opens ELSE named_opens END) AS opens,
+                               COUNT(DISTINCT user_id) FILTER (WHERE :every OR named_opens > 0) AS viewers
                           FROM data_app_usage_days WHERE app_id = ANY(:ids) GROUP BY app_id
                         """
                     ),
-                    {"ids": list(app_ids)},
+                    {"ids": list(app_ids), "every": bool(every_open)},
                 )
                 .mappings()
                 .all()

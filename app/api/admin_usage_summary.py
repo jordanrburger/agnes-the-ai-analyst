@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.api.activity import _should_audit
+from app.api.activity import _should_audit, audit_filtered_read
 from app.services import usage_stats
 
 from src.repositories import (
@@ -27,6 +27,9 @@ from src.repositories import (
 )
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
+
+MAX_QUERY_OFFSET = 50000
+
 logger = logging.getLogger(__name__)
 
 _GROUP_BY_COLUMNS = {
@@ -184,7 +187,7 @@ def usage_kpis(
     event_type: Optional[str] = None,
     only_errors: bool = False,
     q: Optional[str] = None,
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
 ):
     """Four headline numbers, scoped to the same filters as /query — plus what
     the window cost.
@@ -218,6 +221,20 @@ def usage_kpis(
     )
     total = k["events_total"]
     error_rate = (k["errors"] / total) if total else 0.0
+    if username:
+        audit_filtered_read(
+            user,
+            "usage.kpis",
+            {
+                "username": username,
+                "window_minutes": since_minutes,
+                "tool_name": tool_name,
+                "source": source,
+                "event_type": event_type,
+                "only_errors": only_errors,
+            },
+            text_filter=q,
+        )
     return {
         "window_minutes": since_minutes,
         "events_total": total,
@@ -266,8 +283,14 @@ def usage_query(
     group_by: Optional[str] = Query(default=None),
     sort: str = Query(default="invocations:desc"),
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0, le=50000),
-    _user: dict = Depends(require_admin),
+    offset: int = Query(
+        default=0,
+        ge=0,
+        le=MAX_QUERY_OFFSET,
+        description=f"Rows to skip. Capped at {MAX_QUERY_OFFSET}: past it `next_offset` is null. "
+        "For every raw event in a window, use `GET /api/admin/telemetry/export`.",
+    ),
+    user: dict = Depends(require_admin),
 ):
     """Filtered + optionally grouped read against usage_events.
 
@@ -286,7 +309,25 @@ def usage_query(
     sort_col, _, sort_dir = sort.partition(":")
     sort_dir = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
 
-    return usage_repo().usage_query(
+    audit_filtered_read(
+        user,
+        "usage.events_query",
+        {
+            "username": username,
+            "group_by": group_by,
+            "window_minutes": since_minutes,
+            "tool_name": tool_name,
+            "source": source,
+            "event_type": event_type,
+            "only_errors": only_errors,
+            "sort": sort,
+            "limit": limit,
+            "offset": offset,
+        },
+        text_filter=q,
+    )
+
+    result = usage_repo().usage_query(
         {
             "since": since,
             "username": username,
@@ -302,3 +343,6 @@ def usage_query(
         limit=limit,
         offset=offset,
     )
+    if (result.get("next_offset") or 0) > MAX_QUERY_OFFSET:
+        result["next_offset"] = None
+    return result

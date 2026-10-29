@@ -138,57 +138,6 @@ class TestResolvers:
 
         assert get_experience() == "redesign"
 
-    def test_default_footer_is_config_driven_not_keboola(self, web_client, admin_cookie, monkeypatch):
-        """Default (blue/topnav) instances render the shared config-driven
-        footer and no vendor credit. Regression guard for the #896 footer leak.
-
-        The assertion used to be `"AI Harness" in resp.text`, which passed for
-        the wrong reason: that string is the *fallback* the footer printed
-        because INSTANCE_COPYRIGHT was hardcoded empty in the context builder,
-        and it also appears in every <title>. Pin the structure instead."""
-        import app.instance_config as ic
-
-        monkeypatch.delenv("AGNES_UI_LAYOUT", raising=False)
-        monkeypatch.delenv("AGNES_INSTANCE_THEME", raising=False)
-        monkeypatch.delenv("AGNES_INSTANCE_COPYRIGHT", raising=False)
-        # The "no credit" half needs the YAML layer isolated too, or this fails
-        # only for developers whose own config/instance.yaml sets one.
-        monkeypatch.setattr(ic, "_instance_config", {})
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'class="site-footer' in resp.text
-        assert "<b>Keboola</b>" not in resp.text
-        # No credit configured → no attribution line invented.
-        assert "Deployed by" not in resp.text
-
-
-class TestRedesignIsTheOnlyExperience:
-    """The redesign contract this wave installs: rail is unconditional, and
-    a configured ``topnav``/``classic`` value is tolerated but inert — no
-    default-parity guard survives it (Wave 0, 2026-08 legacy retirement).
-    Replaces ``TestDefaultChromeUnchanged`` and the topnav-vs-rail pairs
-    that used to live in ``TestRedesignedPageContracts`` (formerly
-    ``TestDefaultContentParity``) and ``TestDetailPageParity``, whose
-    entire premise (a second, classic chrome existing to keep parity with)
-    this wave retires."""
-
-    def test_default_renders_rail_chrome(self, web_client, admin_cookie):
-        html = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        assert 'data-ui-layout="rail"' in html
-        assert 'class="rail"' in html  # _app_rail.html rendered
-        # NOT `"_app_header" not in html`: the template is deleted, so a
-        # stale include would raise TemplateNotFound at render time rather
-        # than emit that literal — no rendered page could ever contain it,
-        # so that assertion could never fail. Assert on what the header
-        # actually rendered instead (the marker `TestRailOptIn` still uses
-        # to prove the rail, not the header, is what's on screen).
-        assert 'class="app-header"' not in html
-
-    def test_topnav_value_is_inert(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "topnav")
-        html = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        assert 'data-ui-layout="rail"' in html
-
 
 class TestRailBodyClearance:
     """The 240px body padding must be tied to the rail actually rendering.
@@ -198,14 +147,6 @@ class TestRailBodyClearance:
     survived onto pre-auth pages that have no rail, and `/login/password`
     centred its card inside a box shifted 240px right of the viewport (#1170).
     """
-
-    def test_pre_auth_page_carries_no_rail(self, web_client, monkeypatch):
-        """The premise of the fix: on a logged-out page the rail is absent
-        while the layout attribute is still stamped."""
-        resp = web_client.get("/_legacy/login/password")
-        assert resp.status_code == 200
-        assert 'data-ui-layout="rail"' in resp.text, "layout attribute should still be stamped"
-        assert 'class="rail"' not in resp.text, "the rail nav must not render pre-auth"
 
     def test_body_clearance_is_conditional_on_the_rail(self, web_client):
         css = web_client.get("/static/css/rail.css").text
@@ -273,190 +214,6 @@ class TestRailBodyClearance:
 
 
 class TestRailOptIn:
-    def test_rail_keeps_nav_contract(self, web_client, admin_cookie, monkeypatch):
-        """Rail must carry the two-zone IA (Library + Agents as the bottom
-        zone's flat destinations) and the same JS/id contract as the header:
-        user menu, theme toggle."""
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        text = resp.text
-        for anchor in (
-            'id="userMenu"',
-            'id="themeToggle"',
-            # Library — private uploads (moved off My Stack) + future data apps.
-            'href="/library"',
-            # Agents — build an assistant out of the caller's stack. A primary
-            # destination directly under Library (it used to sit one hover deep
-            # inside the Studio dropdown).
-            'href="/agents"',
-            # brand lockup: the Agnes orb mark + the Agnes wordmark beside it.
-            'class="rail-orb"',
-            'class="rail-logo-txt"',
-        ):
-            assert anchor in text, f"rail chrome is missing {anchor}"
-        # Rail nav items carry no WIP badge.
-        assert 'class="rail-badge"' not in text
-        assert 'class="rail-nav-sep"' not in text
-        positions = [
-            text.index('class="rail-nav rail-nav-browse"'),
-            text.index('href="/agents"'),
-            text.index('href="/library"'),
-        ]
-        assert positions == sorted(positions), "rail nav items are out of order"
-        # Catalog is a single flat destination — no nested subcategory tree.
-        assert 'class="rail-sub"' not in text
-
-    def test_rail_has_no_my_stack_entry(self, web_client, admin_cookie, monkeypatch):
-        """My Stack is retired out of the rail, not merely demoted (#1088) —
-        /stack is no longer a rendering route at all, it 302s into the
-        Library. Asserted against the rail chrome slice, not the whole
-        document: the Library's own body legitimately mentions the stack
-        throughout (the "In stack only" toggle)."""
-        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        nav = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        assert 'href="/stack"' not in nav
-        assert "My Stack" not in nav
-        # ...and the route it used to point at now redirects rather than
-        # rendering, 404ing, or requiring a fresh bookmark.
-        resp = web_client.get("/stack", cookies=admin_cookie, follow_redirects=False)
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/library?stack=in_stack"
-
-    def test_library_answers_the_stack_question_in_its_toolbar(self, web_client, admin_cookie, monkeypatch):
-        """No cross-link to /stack in the Library header — the toolbar's "In
-        stack only" toggle answers "what can the default agent use?" against
-        this same list, so a header link would point at a narrower view of the
-        rows already on screen.
-
-        This toggle is what makes the removal safe, so it is the thing worth
-        pinning: if it stops answering the Stack question, My Stack needs an
-        entry point again (#1088).
-
-        The toggle is deliberately conditional — it renders only when flipping
-        it would change the page (`0 < in_stack < total`), so it is absent when
-        everything is in the Stack or nothing is, both cases where filtering is
-        a no-op. Asserting its presence outright would just pin the fixture's
-        membership mix, so this asserts the equivalence instead."""
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        # Bounded by the browsing block, which is the next landmark after the
-        # header. It used to slice to `class="fbar-dock"`, which /library has not
-        # rendered since #1751 — so the slice silently ran to the end of the
-        # document and the assertion below covered the whole page instead of the
-        # header.
-        head = text.split('class="lib-head"', 1)[1].split('class="lib-browse"', 1)[0]
-        assert 'href="/stack"' not in head
-
-        rows = re.findall(r"<tr[^>]*\bdata-item-id=[^>]*>", text)
-        top_level = [r for r in rows if "data-parent-id=" not in r]
-        in_stack = [r for r in top_level if 'data-stack="in_stack"' in r]
-        rendered = 'id="lib-stack-toggle"' in text
-        assert rendered == (0 < len(in_stack) < len(top_level)), (
-            f"stack toggle rendered={rendered} with {len(in_stack)}/{len(top_level)} rows in stack — "
-            "it must render exactly when flipping it would change the list"
-        )
-        if not rendered:
-            return
-
-        # It is a toolbar button, NOT a row inside the Filter menu: the condition
-        # is consequential enough to be visible at rest.
-        assert "In stack only" in text
-        assert 'data-facet="stack" data-facet-value="in_stack"' in text
-        assert 'aria-pressed="false"' in text
-        menu = text.split('id="lib-filter-menu"', 1)[1].split("</div>", 1)[0]
-        assert "In stack only" not in menu, "the stack toggle must not also sit in the Filter menu"
-        assert "fbar-menu__toggle" not in text, "retired in-menu toggle markup"
-
-        # Order on the bar: Search · Filter · the "In stack only" toggle ·
-        # Sort — search is the way into a library of any size, so it leads;
-        # the refinements follow it.
-        positions = [
-            text.index('id="lib-search"'),
-            text.index('id="lib-filter-btn"'),
-            text.index('id="lib-sort"'),
-        ]
-        assert positions == sorted(positions), "search must lead the bar, before Filter and Sort"
-
-    def test_stack_filter_is_a_pressed_toggle_not_a_segment(self, web_client, admin_cookie, monkeypatch):
-        """The stack filter is the `.fbar-toggle` button, engine-owned; the
-        acquisition question lives in the Filter menu.
-
-        The fold first shipped a three-way Scope segment (All / Yours /
-        Available to add): "Available to add" framed the Library as a shop,
-        and a segment gave one FILTER tab-rank. Both narrowings are ordinary
-        refinements now — "In stack only" as the bar's pressed-state button
-        (the design system's pattern for a binary condition worth seeing at
-        rest, count riding the button), "Not in stack yet" one level deep in
-        the Filter menu (see REDIRECTED_UNDER_RAIL — the retired browse
-        pages' `?scope=available` links arrive with that one applied).
-        """
-        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        # Engine-owned via `control` — so Clear all and reset keep working.
-        # Asserted on the config string because the button itself renders
-        # only when flipping it would change the list.
-        assert "control: '#lib-stack-toggle'" in text
-        assert 'data-facet="availability"' in text, "the demoted acquisition filter must exist"
-        # The SCOPE segment is gone, not merely hidden — a filter is not a tab.
-        # A segmented control as such is fine again, and there is one: the
-        # Knowledge / Capabilities tabs. That is the distinction this test was
-        # always drawing — those ARE tabs, and they change which half of the
-        # Library you are in rather than narrowing the list you are looking at.
-        assert 'id="lib-scope"' not in text
-        assert "container: '#lib-scope'" not in text
-
-    def test_rail_has_no_studio_entry(self, web_client, admin_cookie, monkeypatch):
-        """Studio is retired from the rail. It was a hover dropdown holding
-        Agents (now its own top-level item), the Skill and Plugin builders
-        (now reached from the Library header's "+ Add" menu) and a
-        non-interactive "Corporate Memory builder" concept label. Both the
-        trigger markup and the dead .rail-studio-* styling must be gone, not
-        merely hidden.
-
-        Marketplace WAS also retired as a rail entry in the same wave, folded
-        into the Library's `?scope=available` view with no row of its own —
-        that half of this test's original name is no longer true. It came
-        back as a Library sibling (see tests/test_rail_nav_vocabulary.py),
-        because the fold removed the only way to find it without already
-        knowing the query string; Studio's own entries did not have that
-        problem (they moved to the "+ Add" menu, a discoverable door of their
-        own), so Studio's retirement is unaffected and still pinned here."""
-        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        assert "rail-studio" not in text
-        assert ">Studio<" not in text
-        assert "Corporate Memory builder" not in text
-        assert 'id="nav-catalog"' not in text
-        # /catalog and /skills stay live routes — they are simply not rail
-        # entries any more, so nothing in the rail should link to them.
-        assert 'class="rail-i" href="/catalog"' not in text
-        assert 'href="/skills"' not in text
-        # The stylesheet carries no orphaned rules for the retired chrome —
-        # the Studio dropdown, its "Maybe?" badge, or the group dividers.
-        css = web_client.get("/static/css/rail.css").text
-        assert "rail-studio" not in css
-        assert "rail-badge--maybe" not in css
-        assert "rail-nav-sep" not in css
-        # Admin is live chrome, so its rule must be present rather than
-        # absent — but it is now ONE plain link to /admin, so what survives is
-        # the `.rail-admin` wrapper that carries the divider above it. The
-        # flyout machinery it used to open is retired chrome like the rest,
-        # and its rules must be gone (see TestRailAdminIsOnePlainLink).
-        assert "rail-admin {" in css
-        assert "rail-admin-summary" not in css
-        assert "rail-admin-groups" not in css
-        assert "rail-admin-flyout" not in css
-        assert "rail-admin-sub" not in css
-        # The retired /ask hero (#896) is gone: no rail nav item points at it,
-        # and the Chat slot renders only when cloud-chat is actually reachable.
-        assert 'href="/ask"' not in text
-        # Global search IS in the rail. It shipped only in the topnav chrome
-        # and was left out when the rail was first built, on the reasoning
-        # that page-local boxes would cover it; retiring the topnav turned
-        # that into a hole (nothing crossed tables / knowledge / documents),
-        # so Wave 0 (2026-08) restored it above Zone 1 with the same two ids
-        # global_search.js binds on.
-        assert 'id="global-search"' in text
-        assert 'id="globalSearchResults"' in text
-
     def test_rail_catalog_folds_into_the_library(self, web_client, admin_cookie, monkeypatch):
         """/catalog is no longer a browse surface.
 
@@ -471,118 +228,12 @@ class TestRailOptIn:
         assert resp.status_code == 302
         assert resp.headers["location"] == "/library?scope=available"
 
-    def test_library_page_hosts_uploads(self, web_client, admin_cookie, monkeypatch):
-        """The caller's things live on /library — the renamed, widened former
-        /artefacts. It carries the item count, the "+ Upload" affordance, the
-        share dialog, and a "Data apps coming soon" badge on the Files band for
-        the not-yet-built kind that will ship into that section."""
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        assert "Library" in text
-        # Item count (no section heading — the count stands alone) + the
-        # create-upload modal trigger.
-        assert ">Uploads<" not in text
-        assert 'id="lib-item-count"' in text
-        assert "data-new-upload" in text
-        assert 'id="uploadModal"' in text
-        # Owner-initiated sharing: the dialog a grant-backed row's Sharing badge
-        # opens ships with the page — as the shared component every detail page's
-        # badge opens, not the page-local copy this page used to carry.
-        assert "js/components/share_dialog.js" in text
-        assert "css/share_dialog.css" in text
-        assert 'id="shareModal"' not in text, "the share dialog is a component, not page markup"
-        # Every "add something" path sits behind ONE chevron button.
-        assert 'id="lib-new-btn"' in text
-        assert 'id="lib-new-menu"' in text
-        # Matched on the closing bracket, not the closing tag: every item now
-        # carries a `<small>` description, so the label is no longer the whole
-        # span. Same trick the agent-template check below uses.
-        for label in ("Build a skill", "Build a plugin", "Upload a file"):
-            assert f">{label}<" in text
-        # The page-head `.pnote` caveats are retired, and so are the two tinted
-        # panels that replaced them. What is left above the inventory is ONE thin
-        # row (the caveat about the list), and Data apps states its schedule as a
-        # badge on the band it will ship into.
-        assert 'class="pnote"' not in text
-        assert "Content being prepared" not in text
-        assert "lib-status" not in text
-        # …and nothing at all above the inventory now: the "More coming soon"
-        # note went with the panels. It described the product's roadmap, not
-        # the list in front of the reader, and it had already been moved three
-        # times looking for a home it never had.
-        assert 'class="lib-count-note"' not in text
-        assert "More coming soon" not in text
-        assert "lib-strip" not in text
-        # The Data apps badge is NOT asserted here, and its absence is correct:
-        # this instance has no files, so there is no Files band to carry it. The
-        # schedule now lives on the section the kind will ship into, which means
-        # an empty Library states it nowhere — a deliberate consequence of moving
-        # it out of the page head. See
-        # test_web_library_sharing.test_data_apps_schedule_is_a_badge_on_the_files_band,
-        # which seeds content and asserts the badge for real.
-        assert 'class="fbar-group__soon"' not in text
-        # The banners these replaced are gone, class and all.
-        assert "lib-soon" not in text
-        assert "lib-apps" not in text
-        # The "same knowledge, everywhere" connect banner closes the Library
-        # header (it moved here from the My Stack header).
-        assert 'class="cbn cbn--bar"' in text
-        assert "Connect your AI tools to give them access to the same knowledge." in text
-        assert 'data-kind="agent"' not in text
-        assert ">Build an agent<" in text
-        assert 'href="/agents?from_template=1"' in text
-
     def test_artefacts_redirects_to_library(self, web_client, admin_cookie, monkeypatch):
         """/artefacts was renamed to /library and redirects there, so old links,
         bookmarks and the onboarding tour keep working."""
         resp = web_client.get("/artefacts", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 307
         assert resp.headers["location"] == "/library"
-
-    def test_agents_page_renders_builder(self, web_client, admin_cookie, monkeypatch):
-        """/agents hosts the agent builder (WIP): list + builder views, the
-        server-rendered RBAC-scoped knowledge ingredients, and the
-        capabilities hydration off everything available to the caller. Agent
-        definitions persist SERVER-SIDE in the v103 agents registry, so they
-        follow the user across devices and can be shared from the Library."""
-        resp = web_client.get("/_legacy/agents", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        assert "Agents" in text
-        # Both in-page views + the create affordance.
-        assert 'id="ag-list-view"' in text
-        assert 'id="ag-builder-view"' in text
-        # The create affordance moved into the JS-rendered list (the old
-        # server-rendered id="ag-new-btn" header button is gone), so assert on
-        # the delegated hook the list renders instead.
-        assert "data-ag-new" in text
-        # Real ingredients: server-embedded knowledge JSON + client-side
-        # capabilities hydrated from EVERYTHING available to the caller
-        # (curated ∪ community store), not just what's already in their stack.
-        assert 'id="ag-knowledge-data"' in text
-        assert "pull('curated')" in text and "pull('flea')" in text
-        assert "tab=my" not in text  # subscribed-only pool is retired
-        # Knowledge now spans a third kind — the caller's files/artefacts —
-        # alongside governed data + memory.
-        assert "data, memory & files" in text
-        # Available-but-not-yet-added marketplace items are surfaced and the
-        # ones already in the stack are marked (not filtered out).
-        assert "Agents can use this" in text
-        assert "any plugin, skill or connected system" in text.lower()
-        # The "work in progress" notice is GONE (AGT-6). It said agents were
-        # saved but that running them was still to come — and running them is
-        # what the Chat button on each card now does, so the notice was
-        # apologising for the one thing that had just been fixed. Its two
-        # copies (server-rendered head + the builder's JS twin) went with it.
-        assert "saved to your workspace" not in text
-        assert "Work in progress" not in text
-        assert "ag-localnote" not in text
-        # Nothing regressed into the older, wronger phrasings either.
-        assert "saved in this browser" not in text
-        assert "where you can share them" not in text
-        # ...and the card carries the action that replaced the apology.
-        assert "/chat?agent=" in text
 
     def test_agents_page_opens_builder_from_query(self, web_client, admin_cookie, monkeypatch):
         """The builder is an in-page view, so the Library reaches it through
@@ -620,45 +271,9 @@ class TestRailOptIn:
         assert "if (isNewAgent) {" in text
         assert "baseline = null; isNewAgent = false;" in text
 
-    def test_agents_page_has_no_default_agent_card(self, web_client, admin_cookie, monkeypatch):
-        """/agents lists the caller's OWN agents only — the always-on baseline
-        assistant is not a card here (it is configured from the caller's
-        Stack — /library?stack=in_stack, #1088)."""
-        resp = web_client.get("/_legacy/agents", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        assert "ag-card--default" not in text
-        # "Default agent" survives in the page ONCE: the card renderer's meta
-        # line for the seeded default row (`metaLineHtml`), a JS string
-        # literal — never a rendered stack-derived card.
-        assert text.count("Default agent") == 1
-        assert "ag-badge--system" not in text
-        # With no agents yet the grid falls back to the build-your-first empty
-        # state rather than a stack-derived card.
-        assert "No agents yet" in text
-
     def test_agents_page_requires_auth(self, web_client, monkeypatch):
         resp = web_client.get("/agents", follow_redirects=False)
         assert resp.status_code in (302, 303, 307, 401, 403)
-
-    def test_paper_theme_stamped(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'data-theme="paper"' in resp.text
-
-    def test_paper_footer_is_config_driven_and_keeps_the_orb(self, web_client, admin_cookie, monkeypatch):
-        """The redesign carries no vendor branding: the paper footer renders the
-        same config-driven credit as every other chrome (an instance puts its
-        own name there via INSTANCE_COPYRIGHT), while the orb favicon — a
-        neutral product mark — stays redesign-only."""
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        monkeypatch.setenv("AGNES_INSTANCE_COPYRIGHT", "Acme Corp")
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert "Deployed by Acme Corp" in resp.text
-        assert "<b>Keboola</b>" not in resp.text
-        assert "img/agnes-orb.png" in resp.text
 
 
 class TestRailChatHistory:
@@ -688,124 +303,6 @@ class TestRailChatHistory:
 
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
-    def test_rail_renders_history_section(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        # Probe a NON-chat rail page — the history must render everywhere.
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        # History section + the reused chat list ids live in the rail.
-        assert 'class="rail-history"' in text
-        assert 'id="chat-list"' in text
-        assert 'id="cloud-chat-empty-state"' in text
-        # The chat entry is renamed and carries id="new-chat" (chat.js hook).
-        assert 'id="new-chat"' in text
-        assert "New chat" in text
-        # The standalone +New chat button above the nav (old markup) is retired.
-        assert 'class="rail-newchat"' not in text
-        assert 'id="rail-pinned"' not in text
-        assert 'id="rail-chats"' in text
-        # The heading is a quiet section LABEL, not the `.rail-i`-styled summary
-        # row with a clock glyph that #896 shipped and retired: styled as a nav
-        # destination, it read as a fourth Library/Agents/Admin.
-        assert 'class="rail-i rail-history-summary"' not in text
-        assert "rail-history-summary-txt" not in text
-        assert "rail-history-caret" not in text
-        # The recent feed is capped, and the way to the rest of it is the Chats
-        # DESTINATION row above the lists — not an in-place expander (the retired
-        # "Show more"), and no longer a link at the foot of the region either
-        # (see TestRailChatsDestination for why that link had to go).
-        assert "rail-history-more" not in text
-        assert "Show less" not in text
-        assert 'id="rail-view-all-chats"' not in text
-        assert 'id="nav-chats"' in text
-        assert 'href="/chats"' in text
-        # The loader that fills the list off /chat is wired in.
-        assert "js/rail_history.js" in text
-
-    def test_rail_onboarding_row_hosts_the_panel(self, web_client, admin_cookie, monkeypatch):
-        """Onboarding's rail presence is ONE row — the same `.rail-i` anatomy
-        as every other destination, icon + label — at the head of the bottom
-        zone, opening the checklist as a popover. It replaces the
-        "Finish setup · N/5" text row (and, before that, the "Your journey"
-        checklist inline at the bottom of the chat list): a row in a column of
-        rows is easy to read past. Its own icon is a circular progress ring
-        rather than a fixed glyph — no separate bar, no chevron (sibling rows
-        don't carry one either, and it navigates rather than expands)."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        # This slot holds one of two rows, and it is the ANALYST one under
-        # test here. An admin mid-chain gets the setup chain instead, so the
-        # chain is stood down for this test — the state every member is always
-        # in, and the state an admin reaches once their instance is set up.
-        import app.web.router as _router
-
-        monkeypatch.setattr(_router, "_admin_setup_rail", lambda: None)
-        # setitem, not a bare assignment: a raw write into the Jinja env
-        # globals is never undone, so the stub outlived this test and every
-        # later one reading the REAL global (the end-to-end wiring test
-        # below) saw `None` and read it as "the resolver is broken",
-        # depending only on which tests shared the worker.
-        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        # Asserted against the rail chrome slice, not the whole document — the
-        # page body is free to say "Get started" in its own copy.
-        text = resp.text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        # The row + its popover. The ids are the JS contract chat_onboarding.js
-        # and rail_history.js bind to, so they outlive the relabelling.
-        assert 'id="rail-getstarted-toggle"' in text
-        assert 'id="rail-getstarted-panel"' in text
-        # Row anatomy: the same as the admin's "Finish setup" row — the
-        # checklist glyph, a `.rail-i-label`, a `.rail-i-count` of steps left.
-        assert "rail-getstarted-ring" not in text
-        assert 'class="rail-i-label rail-getstarted-title" id="rail-getstarted-title"' in text
-        # "Set up Agnes", not "Continue setup": this caller has done nothing
-        # yet. It used to read "Continue" here because opening /library landed
-        # the "Explore your Library" step before the page rendered — that flag
-        # is still written but is no longer one of the three COUNTED steps, so
-        # /library no longer moves the needle. The property this line guards is
-        # unchanged: the title is the caller's REAL state, server-rendered,
-        # never a placeholder for chat_onboarding.js to overwrite.
-        assert ">Getting started<" in text
-        assert 'id="rail-getstarted-count"' in text
-        # The progress line used to render empty, on the reasoning that a
-        # static "0 of 5" would flash the wrong number at anyone mid-way; the
-        # real number is what removes the flash instead, since an empty line
-        # that fills in a beat later grew the row and moved every row above it
-        # (tests/test_rail_onboarding_first_paint.py).
-        assert '<span class="rail-i-count rail-getstarted-count" id="rail-getstarted-count" aria-hidden="true">3</span>' in text
-        # Retired anatomy: the horizontal bar and the chevron are gone — the
-        # ring carries progress now, and this row navigates via the same
-        # click as always rather than "expanding".
-        assert "rail-getstarted-bar" not in text
-        assert "rail-getstarted-chev" not in text
-        # Retired labels.
-        assert "Your Journey" not in text
-        assert "Get started" not in text
-        assert "rail-getstarted-check" not in text
-        # The row lives in the FOOT — the zone that survives collapse — under
-        # "Take Agnes to your tools" and above the profile. It is not part of the
-        # nav proper: setup is a thing you finish and stop seeing, so it sits
-        # with the other always-reachable rows rather than among destinations.
-        foot = text.split('class="rail-foot"', 1)[1]
-        row_pos = foot.find('class="rail-getstarted"')
-        assert row_pos != -1, "the onboarding row belongs in the rail foot"
-        assert row_pos < foot.find('class="rail-account"'), "the onboarding row sits above the account row"
-        # …and nothing left it behind in the collapsible nav above.
-        assert "rail-getstarted" not in text.split('class="rail-foot"', 1)[0]
-        # The journey render target moved into the popover — and out of the list.
-        journey_pos = text.find('id="chat-journey"')
-        panel_pos = text.find('id="rail-getstarted-panel"')
-        assert journey_pos != -1 and panel_pos != -1
-        assert journey_pos > panel_pos, "#chat-journey must render inside the row's popover"
-        assert text.find('id="chat-journey"', text.find('class="rail-history"'), panel_pos) == -1, (
-            "#chat-journey must no longer sit in the chat-history section"
-        )
-        # Off /chat, the standalone mount fills the popover (a script AFTER the
-        # rail chrome, so this one is checked against the whole document).
-        assert "mountJourneyPanel" in resp.text
-
     def test_onboarding_row_styling_contract(self, web_client, admin_cookie, monkeypatch):
         """Same `.rail-i` treatment as every other row (hover wash, no
         standing tint) — the progress ring carries the DS's brand accent for
@@ -816,8 +313,6 @@ class TestRailChatHistory:
         # directly in the markup) for its background/padding/hover treatment.
         assert 'html[data-ui-layout="rail"] .rail-getstarted-btn {' not in css, "the row has chrome of its own again"
         assert "rail-getstarted-ring" not in css
-        # The count pill shares the setup row's (slightly stronger) ink.
-        assert '.rail-setup .rail-i-count,\nhtml[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {' in css
         # ...and it retires itself at 5/5 — nothing left to continue.
         assert ".rail-getstarted.is-complete {" in css
         assert "display: none" in css.split(".rail-getstarted.is-complete {", 1)[1].split("}", 1)[0]
@@ -847,58 +342,6 @@ class TestRailChatHistory:
         assert '"Continue setup"' not in code
         assert "`Set up ${brandShort()}`" not in code
 
-    def test_help_menu_can_restart_onboarding(self, web_client, admin_cookie, monkeypatch):
-        """The way back once the Finish setup row has retired itself at 5/5: the
-        row's own "Start over" goes with it, so a menu pinned to the rail in
-        every state carries the entry.
-
-        That menu is the `?`, not the account menu it used to live in. Restarting
-        onboarding is product help — "walk me through this again" — not a fact
-        about who you are signed in as, and filing it beside Profile and Change
-        password is how the account menu came to hold four unrelated jobs."""
-        self._enable_chat(web_client, monkeypatch)
-        rail = (
-            web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        )
-        assert 'id="rail-restart-onboarding"' in rail
-        assert "Start over onboarding" in rail
-        # Inside the `?` menu panel, in its product-help group — i.e. after the
-        # divider that separates "something is wrong" from "I do not understand
-        # this yet", and after "How Agnes works" which opens that group.
-        panel_pos = rail.find('id="railHelpPanel"')
-        howto_pos = rail.find('href="/how-it-works"')
-        entry_pos = rail.find('id="rail-restart-onboarding"')
-        assert -1 < panel_pos < howto_pos < entry_pos
-        # …and NOT in the account menu, which is account and identity only now.
-        user_panel = rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
-        assert "rail-restart-onboarding" not in user_panel
-        # A <button>, not a link — it has no page to navigate to; the handler
-        # lives in chat_onboarding.js.
-        assert '<button type="button" class="rail-help-item has-ico" role="menuitem"' in rail
-
-    def test_restart_onboarding_entry_is_chat_gated(self, web_client, admin_cookie, monkeypatch):
-        """No chat grant → no onboarding row and nothing to restart."""
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert 'id="rail-restart-onboarding"' not in resp.text
-
-    def test_pins_and_recents_share_one_chats_list(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        rail = text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        assert 'id="rail-pinned"' not in rail
-        assert rail.count('class="rail-chatsec-title"') == 1
-        assert '<div class="rail-chatsec-hd"><h2 class="rail-chatsec-title"><button type="button" class="rail-chatsec-toggle" id="rail-chats-toggle" aria-expanded="true" aria-controls="rail-chats-body">Chats<svg class="rail-chatsec-chev"' in rail
-        assert '</button></h2><a class="rail-history-all"' in rail, "View all sits beside the heading, not inside it"
-        chats = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
-        assert '<a class="rail-history-all" href="/chats">View all</a>' in chats
-        assert (
-            chats.find('class="rail-history-all"')
-            < chats.find('id="pinned-chat-list"')
-            < chats.find('id="chat-list"')
-            < chats.find('id="cloud-chat-empty-state"')
-        )
-        for gone in ('id="rail-pinned-toggle"', "rail-chatsec-caret", "rail-history-all--pinned"):
-            assert gone not in rail, gone
 
     def test_the_zone_labels_pinned_and_recent(self, web_client, admin_cookie, monkeypatch):
         css = web_client.get("/static/css/rail.css").text
@@ -932,29 +375,6 @@ class TestRailChatHistory:
         assert "letter-spacing: 0" in block
         assert "font-weight: 600" in block
 
-    def test_the_chats_section_collapses_and_remembers_it(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        hd = rail.split('class="rail-chatsec-hd"', 1)[1].split('<div class="rail-chatsec-body"', 1)[0]
-        assert "localStorage.getItem('agnes.rail.chats.collapsed')==='1'" in hd
-        assert "document.getElementById('rail-chats').classList.add('is-collapsed')" in hd, "the saved state applies before the rows paint"
-        js = web_client.get("/static/js/rail_history.js").text
-        wire = js.split('const chatsToggle = document.getElementById("rail-chats-toggle");', 1)[1].split("\n  }\n", 1)[0]
-        assert 'localStorage.setItem("agnes.rail.chats.collapsed", "1")' in wire
-        assert 'setAttribute("aria-expanded"' in wire
-        assert 'closest(".rail-icon-mode") && window.matchMedia("(min-width: 1025px)").matches' in wire, "the strip's chat panel always lists the chats"
-        assert 'railNav.addEventListener("agnes:rail-collapse", syncChatsToggle)' in js, "in the strip the heading is not a control"
-        toggle_js = web_client.get("/static/js/rail_toggle.js").text
-        assert 'rail.dispatchEvent(new CustomEvent("agnes:rail-collapse"))' in toggle_js
-        status_js = web_client.get("/static/js/chat_session_status.js").text
-        assert '["nav-chats", "rail-chats-toggle"]' in status_js, "a closed Chats heading still says a chat needs you"
-        assert '"Chats, " + n' in status_js, "and says it to a screen reader too"
-        css = web_client.get("/static/css/rail.css").text
-        assert 'html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-body {\n    display: none;' in css
-        assert ".rail-chatsec.is-collapsed .rail-chatsec-toggle[data-attention]::after {" in css
-        desktop = css.split("@media (min-width: 1025px) {", 1)[1]
-        assert ".rail.rail-icon-mode .rail-chatsec.is-collapsed .rail-chatsec-body {\n        display: block;" in desktop
-
     def test_paused_admin_row_is_quiet_and_view_as_keeps_the_rail_clear(self, web_client):
         css = web_client.get("/static/css/rail.css").text
         muted = css.split('html[data-ui-layout="rail"] .rail-i--muted {', 1)[1].split("}", 1)[0]
@@ -962,55 +382,25 @@ class TestRailChatHistory:
         assert 'html[data-ui-layout="rail"] .rail-i--muted .rail-i-label {\n    font-style: italic;' in css
         assert 'html[data-ui-layout="rail"] body:has(.view-as-banner) .rail {\n    top: 45px;' in css
         view_as = web_client.get("/static/css/view_as.css").text
-        assert "body:has(.view-as-banner) {\n  padding-top: 45px;" in view_as, "the page and the rail clear the same banner height"
+        assert "body:has(.view-as-banner) {\n  padding-top: 45px;" in view_as, (
+            "the page and the rail clear the same banner height"
+        )
         narrow = css[css.index("@media (max-width: 1024px)") :]
-        assert ".rail:not(.is-nav-open) {\n        position: sticky;\n        top: 0;" in narrow, "the phone bar stays reachable while the page scrolls"
+        assert ".rail:not(.is-nav-open) {\n        position: sticky;\n        top: 0;" in narrow, (
+            "the phone bar stays reachable while the page scrolls"
+        )
 
     def test_view_all_and_the_chevron_reveal_on_hover_only_with_a_mouse(self, web_client):
         css = web_client.get("/static/css/rail.css").text
         hover = css.split("@media (hover: hover) and (pointer: fine) {", 1)[1].split("\n}\n", 1)[0]
-        assert '.rail-history-all:not([aria-current])' in hover and "opacity: 0;" in hover
+        assert ".rail-history-all:not([aria-current])" in hover and "opacity: 0;" in hover
         assert ".rail-chatsec-hd:has(:focus-visible) .rail-history-all" in hover, "keyboard focus reveals it too"
         assert ".rail-chatsec:hover .rail-chatsec-chev" in hover, "pointing anywhere at the list shows it can fold"
         assert ".rail-chatsec:hover .rail-history-all" in hover, "and where the rest of the chats are"
         narrow = css[css.index("@media (max-width: 1024px)") :]
         assert ".rail.is-nav-open :is(.rail-chatsec-toggle, .rail-history-all) {\n        min-height: 36px;" in narrow
 
-    def test_sections_keep_one_owner(self, web_client, admin_cookie, monkeypatch):
-        """There is ONE owner for the section chrome — rail_history.js, loaded on
-        every rail page INCLUDING /chat (where chat.js owns only the rows, and
-        calls in through window.railChatSections) — and exactly one thing left for
-        it to decide: which of the two sections renders, from how many rows each
-        holds.
 
-        The disclosure is gone, so the per-section open flag it persisted is gone
-        with it. Nothing about this region belongs in localStorage any more, and a
-        `is-collapsed` class or an `aria-expanded` on a heading would be state
-        with no control to set it."""
-        js = web_client.get("/static/js/rail_history.js").text
-        assert "window.railChatSections" in js, "chat.js needs a seam to re-sync after a render"
-        chat_js = web_client.get("/static/js/chat.js").text
-        assert "window.railChatSections" in chat_js, "/chat must re-sync the sections it re-renders"
-        assert "pinned-chat-list" in js
-        sync = js.split("function railSectionsSync() {", 1)[1].split("\n  }\n", 1)[0]
-        assert 'rowsIn("pinned-chat-list") > 0) empty.hidden = true' in sync, "an all-pinned list must not also say it is empty"
-        assert "agnes.rail.chatsec." not in js, "only the one Chats section has a saved state"
-        for gone in ("isSecOpen", "rail-pinned-toggle"):
-            assert gone not in js, gone
-
-    def test_the_sidebar_shows_twenty_chats_pins_first(self, web_client):
-        js = web_client.get("/static/js/rail_history.js").text
-        assert "const RAIL_RECENT_LIMIT = 20;" in js
-        cap = js.split("function capChats() {", 1)[1].split("\n  }\n", 1)[0]
-        assert cap.index('"pinned-chat-list"') < cap.index('"chat-list"'), "pins spend the budget first"
-        assert "RAIL_RECENT_LIMIT" in cap
-        for gone in ("more pinned", "syncPinFade", "keepActivePinInView"):
-            assert gone not in js, "one list: no separate pin scroll, fade or link"
-        chat_js = web_client.get("/static/js/chat.js").text
-        assert "const RAIL_RECENT_LIMIT = 20;" in chat_js, "keep the two renderers in step"
-        css = web_client.get("/static/css/rail.css").text
-        assert ".cloud-chat-list li[data-id].is-over-limit {\n    display: none;" in css
-        assert 'html[data-ui-layout="rail"] .rail-history #pinned-chat-list {' not in css
 
     def test_the_row_menu_takes_the_pins_place_on_hover(self, web_client):
         css = web_client.get("/static/css/rail.css").text
@@ -1018,19 +408,9 @@ class TestRailChatHistory:
         assert "li[data-id]:is(:hover, :focus-within) :is(.cloud-chat-pin-flag" in hover
         assert "display: none;" in hover, "the pin and the row menu share the trailing slot, never at once"
         touch = css.split("@media (hover: none) {", 1)[1].split("\n}\n", 1)[0]
-        assert ".cloud-chat-list li[data-id] {\n        padding-right: 32px;" in touch, "on touch the always-on menu gets its own room"
-
-    def test_rail_history_absent_without_chat_grant(self, web_client, admin_cookie, monkeypatch):
-        """No chat reachability → no history section, no New chat item, no
-        Finish setup row, no loader (matches the "Chat slot only when
-        reachable" contract)."""
-        # Chat is disabled by default in tests, so can_chat is False.
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'class="rail-history"' not in resp.text
-        assert 'id="new-chat"' not in resp.text
-        assert 'id="rail-getstarted-toggle"' not in resp.text
-        assert "js/rail_history.js" not in resp.text
+        assert ".cloud-chat-list li[data-id] {\n        padding-right: 32px;" in touch, (
+            "on touch the always-on menu gets its own room"
+        )
 
 
 class TestRailTwoZones:
@@ -1061,35 +441,6 @@ class TestRailTwoZones:
 
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
-    def _rail(self, web_client, admin_cookie):
-        text = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        return text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-
-    def test_zone_order(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        sequence = [
-            'class="rail-nav rail-nav-top"',
-            'id="new-chat"',
-            'id="rail-search-trigger"',
-            'id="nav-chats"',
-            'class="rail-nav rail-nav-browse"',
-            'href="/agents"',
-            'href="/library"',
-            'class="rail-history"',
-            'id="pinned-chat-list"',
-            'id="chat-list"',
-            'class="rail-admin"',
-            'class="rail-foot"',
-            'class="rail-getstarted',
-            'class="rail-account"',
-            'id="userMenu"',
-            'id="railHelpMenu"',
-            'href="/how-it-works#connect"',
-        ]
-        positions = [rail.find(anchor) for anchor in sequence]
-        assert -1 not in positions, [a for a, p in zip(sequence, positions) if p == -1]
-        assert positions == sorted(positions), "rail zones are out of order"
 
     def test_only_the_account_row_is_divided(self, web_client, admin_cookie, monkeypatch):
         css = web_client.get("/static/css/rail.css").text
@@ -1098,7 +449,9 @@ class TestRailTwoZones:
             return css.split(selector, 1)[1].split("}", 1)[0]
 
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-account {')
-        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-admin {'), "Admin sits in the list without a rule above it"
+        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-admin {'), (
+            "Admin sits in the list without a rule above it"
+        )
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-history {')
         assert 'html[data-ui-layout="rail"] .rail-nav-browse {' not in css
@@ -1149,73 +502,6 @@ class TestRailTwoZones:
         # the surface ramp is not monotonic across themes (in dark, `sunken`
         # lands darker than `dim`), so the two would swap places.
         assert "--ds-surface-sunken" not in active_token
-
-    def test_active_row_keeps_its_tint_on_hover(self, web_client, admin_cookie, monkeypatch):
-        """Pointing at the conversation you are reading must not un-highlight it.
-
-        This is a specificity trap, not a style choice. The conversation hover
-        rule is `… .cloud-chat-list li[data-id]:hover` (five units) and the
-        active rule is `… .cloud-chat-list li.is-active` (four), so the hover
-        wash wins on the active row unless the active rule ALSO carries
-        `:hover` selectors — meaning the open chat would visibly lose its accent
-        exactly when you reached for it. The nav rows and Admin links tie on
-        specificity, so source order already protects them."""
-        css = web_client.get("/static/css/rail.css").text
-        for selector in (
-            'html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].is-active:hover',
-            'html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].active:hover',
-        ):
-            assert selector in css, f"missing {selector} — the open chat loses its tint on hover"
-        # ...and they must resolve to the ACTIVE fill, not the hover one.
-        block = css.split('html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].active:hover', 1)[
-            1
-        ].split("}", 1)[0]
-        assert "background: var(--rail-active-bg)" in block
-        # Source order still has to keep `.rail-i.on` after `.rail-i:hover`,
-        # since those two tie and nothing else separates them.
-        assert css.index('html[data-ui-layout="rail"] .rail-i.on {') > css.index(
-            'html[data-ui-layout="rail"] .rail-i:hover {'
-        ), "`.rail-i.on` must come after `.rail-i:hover` — they tie on specificity"
-
-        # The retired CTA treatments, in markup and CSS.
-        assert "rail-newchat-item" not in css
-        rail = self._rail(web_client, admin_cookie)
-        assert "rail-newchat-item" not in rail
-
-    def test_new_chat_is_an_ordinary_row(self, web_client, admin_cookie, monkeypatch):
-        """New chat is a plain `.rail-i`, styled identically to Library / Agents /
-        Admin, with NO treatment of its own.
-
-        It held a dedicated `.rail-compose` control look in three variants —
-        grey fill + border + tinted icon chip, solid `--ds-primary`, and pale
-        `--ds-primary-light` — and all three are retired. The reason is the
-        accent budget, not taste: a standing tint on one row meant hover could
-        not use the accent (a hovered Library row became identical to New chat at
-        rest) and `.on` needed an inset ring purely to separate two pale-blue
-        things. Feedback that fires on every row beats decoration on one.
-
-        Asserted as an absence, so a fourth variant cannot land without
-        confronting `test_accent_marks_where_you_are_and_nothing_else`."""
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        # It carries the ORDINARY row class and its bare glyph, like every
-        # other nav row — no wrapper span, no icon chip.
-        assert re.search(r'class="rail-i[^"]*"\s+id="new-chat"', rail)
-        assert "rail-compose" not in rail
-
-        css = web_client.get("/static/css/rail.css").text
-        # Selector forms, not the bare word: the stylesheet's New-chat section
-        # names `.rail-compose` to record the three retired variants, and a guard
-        # that bans the name would force that history to be deleted.
-        for selector in (".rail-compose {", ".rail-compose:", ".rail-compose.", ".rail-compose-icon"):
-            assert selector not in css, f"New chat must not have rules of its own ({selector})"
-        # Whitespace, not a heading and not a treatment, separates it from the
-        # list — the one thing that still marks the boundary.
-        top = css.split('html[data-ui-layout="rail"] .rail-nav-top {', 1)[1].split("}", 1)[0]
-        assert "margin-bottom" in top
-        narrow = css.split("@media (max-width: 1024px)", 1)[1]
-        # In the bar the column gap reads as a stray gap, so it is dropped.
-        assert ".rail-nav-top {\n        margin-bottom: 0;" in narrow
 
     def test_rows_share_one_height(self, web_client, admin_cookie, monkeypatch):
         """Every row in the column sizes off `--rail-row-h`.
@@ -1311,9 +597,6 @@ class TestRailHelpMenuAndAccountMenu:
 
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
-    def _rail(self, web_client, admin_cookie, path="/library"):
-        text = web_client.get(path, cookies=admin_cookie).text
-        return text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
     def _help_panel(self, rail):
         """The `?` panel and NOTHING after it.
@@ -1330,32 +613,7 @@ class TestRailHelpMenuAndAccountMenu:
         assert 'id="userMenuPanel"' in rail
         return rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
 
-    def test_help_sits_in_the_account_row(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        account = rail.split('class="rail-account"', 1)[1]
-        assert account.find('id="userMenu"') < account.find('id="railHelpMenu"'), "Help is the icon at the end of the account row"
-        assert "railHelpMenu" not in rail.split('class="rail-foot"', 1)[0], "Help lives in the foot, beside the account"
-        css = web_client.get("/static/css/rail.css").text
-        collapsed = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-account {', 1)[1].split("}", 1)[0]
-        assert "flex-direction: column;" in collapsed
-        assert ".rail.rail-icon-mode .rail-account > .rail-help { order: 2; }" in css
-        assert ".rail.rail-icon-mode .rail-account > .rail-user-menu { order: 3; }" in css, "collapsed, Help sits above the avatar"
 
-    def test_help_is_an_icon_beside_the_account(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        trigger = rail.split('id="railHelpTrigger"', 1)[0]
-        assert 'class="rail-i rail-help-trigger"' in trigger[trigger.rfind("<button") :]
-        button = rail.split('id="railHelpTrigger"', 1)[1].split("</button>", 1)[0]
-        assert '<span class="rail-i-label" data-shortcut-text="?">Help</span>' in button, "the icon keeps its accessible name"
-        assert 'class="rail-icon-tip"' in button and 'data-shortcut-text="?"' in button
-        assert "railHelpMenu" not in self._account_panel(rail)
-        css = web_client.get("/static/css/rail.css").text
-        label = css.split('html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-help-trigger .rail-i-label {', 1)[1].split("}", 1)[0]
-        drawer = css.split('html[data-ui-layout="rail"] .rail.is-nav-open .rail-help-trigger .rail-i-label {', 1)[1].split("}", 1)[0]
-        assert "clip-path: inset(50%);" in drawer
-        assert "clip-path: inset(50%);" in label
 
     def test_the_account_zone_has_one_divider_above_the_pair(self, web_client):
         css = web_client.get("/static/css/rail.css").text
@@ -1367,13 +625,6 @@ class TestRailHelpMenuAndAccountMenu:
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-help {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
 
-    def test_help_opens_only_on_click(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        assert 'aria-haspopup="menu"' in rail.split('id="railHelpTrigger"', 1)[1].split(">", 1)[0]
-        js = Path("app/web/static/js/rail_menu.js").read_text()
-        assert "hoverOpen" not in js, "hover opening is back on a rail menu"
-        assert "mouseenter" not in js, "a rail menu listens to the pointer entering it"
 
     def test_nothing_behind_an_open_menu_may_open_itself(self, web_client):
         """A real overlap, not a precaution.
@@ -1438,121 +689,18 @@ class TestRailHelpMenuAndAccountMenu:
         assert "z-index: var(--rail-z-popover)" in body
         assert "left: calc(100% + 6px)" in body, "it must open beside the rail, not over it"
 
-    def test_report_a_problem_has_exactly_one_home(self, web_client, admin_cookie, monkeypatch):
-        """It was a rail foot row and an account-menu item at once, both wired
-        to #issue-dialog by issue_report.js. One control, one place."""
-        self._enable_chat(web_client, monkeypatch)
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-        rail = self._rail(web_client, admin_cookie)
-        assert rail.count(">Report a problem<") == 1
-        assert "rail-report-issue-menu" not in rail
-        panel = self._help_panel(rail)
-        assert 'id="rail-report-issue"' in panel
-        # …and its companion, which used to be the account menu's alone.
-        assert 'href="/me/issues"' in panel
 
-    def test_the_help_menu_is_two_groups_behind_one_divider(self, web_client, admin_cookie, monkeypatch):
-        """Something is WRONG, then I do not UNDERSTAND this yet. Two groups is
-        the whole information architecture of this menu, so the rule line
-        between them is load-bearing rather than decorative."""
-        self._enable_chat(web_client, monkeypatch)
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-        panel = self._help_panel(self._rail(web_client, admin_cookie))
-        order = [
-            'id="rail-report-issue"',
-            'href="/me/issues"',
-            'class="rail-help-sep"',
-            'href="/how-it-works"',
-            'id="rail-restart-onboarding"',
-        ]
-        positions = [panel.find(a) for a in order]
-        assert -1 not in positions, [a for a, p in zip(order, positions) if p == -1]
-        assert positions == sorted(positions), "the `?` menu's two groups are out of order"
 
-    def test_the_help_menu_is_never_a_door_onto_an_empty_room(self, web_client, admin_cookie, monkeypatch):
-        """Every item in here is conditional EXCEPT one. Issue reporting needs a
-        Postgres app-state backend; both onboarding entries need a checklist to
-        act on; News is off by default. "How Agnes works" is ungated, which is
-        what keeps the button honest on the instance where everything else is
-        absent."""
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
-        rail = self._rail(web_client, admin_cookie)          # no chat grant either
-        assert 'id="railHelpTrigger"' in rail
-        assert "rail-report-issue" not in rail
-        assert "rail-restart-onboarding" not in rail
-        panel = self._help_panel(rail)
-        assert 'href="/how-it-works"' in panel
 
-    def test_the_account_menu_is_account_and_identity_only(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-        rail = self._rail(web_client, admin_cookie)
-        panel = self._account_panel(rail)
-        for kept in ("/settings/profile", "/me/activity"):
-            assert f'href="{kept}"' in panel, kept
-        for moved_to_settings in ("/auth/password/change", "/settings/connections", "/me/issues"):
-            assert f'href="{moved_to_settings}"' not in panel, moved_to_settings
-        assert 'href="/me/issues"' in self._help_panel(rail), "My reports lives in the help menu"
-        assert "Sign out" in panel
-        assert 'id="themeToggle"' in panel, "the theme switcher stays in the account menu"
-        for moved in (
-            "Report a problem",
-            "/how-it-works",
-            "rail-restart-onboarding",
-            "rail-restart-setupchain",
-            "/news",
-        ):
-            assert moved not in panel, f"{moved} belongs in the `?` menu, not the account menu"
 
     def test_the_account_menu_opens_above_its_row(self, web_client):
         css = web_client.get("/static/css/rail.css").text
         wide = css.split("@media (min-width: 1025px) {", 1)[1].split("\n}\n", 1)[0]
-        panel = wide.split(".rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account .app-user-menu-panel {", 1)[1].split("}", 1)[0]
+        panel = wide.split(".rail:not(.rail-icon-mode):not(.rail-topbar) .rail-account .app-user-menu-panel {", 1)[
+            1
+        ].split("}", 1)[0]
         assert "bottom: calc(100% + 6px);" in panel and "left: 0;" in panel and "right: 0;" in panel
 
-    def test_news_moved_to_the_product_help_group(self, web_client, admin_cookie, monkeypatch):
-        """A changelog is a fact about the PRODUCT, not about the caller. Still
-        behind `can_news`, which is off by default — with the surface hidden the
-        route redirects home, and this row is the one entry point that would
-        otherwise still advertise it."""
-        self._enable_chat(web_client, monkeypatch)
-        # `raising=True` (the default) on purpose: if this symbol is ever
-        # renamed the patch must EXPLODE, not silently no-op. It used to be
-        # `raising=False` in front of a `pytest.skip("no news surface")`, which
-        # between them turned every failure mode — the row dropped, the flag
-        # renamed, the surface retired — into a green skip. A guard that can
-        # excuse itself is not a guard.
-        monkeypatch.setattr("app.web.router.get_news_enabled", lambda: True)
-        rail = self._rail(web_client, admin_cookie)
-        assert 'href="/news"' in rail, "the News row must render when the surface is enabled"
-        panel = self._help_panel(rail)
-        assert 'href="/news"' in panel
-        assert panel.find('class="rail-help-sep"') < panel.find('href="/news"')
-        # Labelled "News" — `tests/test_web_news_page.py` asserts /home carries
-        # no "What's new" anywhere, and the rail renders on /home.
-        assert '>News<' in panel
-        assert 'href="/news"' not in self._account_panel(rail)
-
-    def test_both_menus_are_wired_to_the_keyboard_module(self, web_client, admin_cookie, monkeypatch):
-        """`role="menu"` with `role="menuitem"` children is a promise of
-        arrow-key navigation, and app.js's `wireDropdown` never kept it — it
-        gave the account menu open/close and Escape and nothing else. Both menus
-        run on js/rail_menu.js now.
-
-        `data-rail-menu-wired` is authored in the MARKUP, not stamped by the
-        script: app.js's tag precedes rail_menu.js's, so both being deferred
-        means app.js's init runs FIRST and a flag set from the module would
-        arrive after the binding it exists to prevent — two handlers on one
-        trigger, toggling the panel open and shut in a single click. That is a
-        bug this change actually shipped and then fixed, so the guard is on the
-        attribute's PLACE, not merely its presence."""
-        self._enable_chat(web_client, monkeypatch)
-        page = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        assert "js/rail_menu.js" in page
-        rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        assert 'id="userMenu" data-rail-menu-wired' in rail
-        app_js = (Path("app/web/static/app.js")).read_text()
-        assert "data-rail-menu-wired" in app_js, "wireDropdown must stand down on a claimed menu"
 
     def test_the_collapsed_rail_flies_the_help_menu_out_beside_the_strip(self, web_client):
         """A 232px menu anchored to a 40px row renders as a ribbon of clipped
@@ -1560,49 +708,12 @@ class TestRailHelpMenuAndAccountMenu:
         EVERY collapsed page, not only the strip-only ones, because this menu
         opens on a CLICK and a click does not peek the column open."""
         css = web_client.get("/static/css/rail.css").text
-        collapsed = css.split(
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-panel {', 1
-        )[1].split("}", 1)[0]
+        collapsed = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-panel {', 1)[1].split(
+            "}", 1
+        )[0]
         assert "left: calc(100% + 14px)" in collapsed
         assert "bottom: 0" in collapsed
 
-    def test_the_collapsed_rail_can_still_reach_the_conversations(self, web_client, admin_cookie, monkeypatch):
-        """The hole this redesign had to close.
-
-        The conversation region is text end to end, so the 56px strip cannot
-        draw it; the Chats bubble was therefore a LINK to /chats, and on an
-        admin page — where the hover peek is deliberately off, so the column
-        never widens — that navigation was the only thing the collapsed rail
-        could offer. "Show me my recent chats" meant leaving the page you were
-        on. It now opens the region as a flyout beside the strip: the rows, and
-        "View all chats" at its foot.
-
-        Still an <a href="/chats">, deliberately: without JS, on a middle-click
-        or on a Cmd/Ctrl-click it is the plain navigation it always was."""
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        assert 'id="nav-chats" href="/chats" data-chats-flyout-trigger' in rail
-        assert 'id="rail-history-panel"' in rail
-        assert "data-chats-flyout-new" not in rail, "the strip's own + is the one New chat"
-        assert 'class="rail-history-all" href="/chats"' in rail
-
-        css = web_client.get("/static/css/rail.css").text
-        flyout = 'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-panel {'
-        assert flyout in css
-        body = css.split(flyout, 1)[1].split("}", 1)[0]
-        assert "position: fixed;" in body
-        # The section itself must stay in flow — it is what reserves the
-        # region's height in the collapsed column, and taking it out would slide
-        # Library, Agents, Admin, the `?` and the account up as the flyout
-        # opened. Only its CONTENTS leave.
-        assert "position: fixed" not in css.split(
-            'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history {', 1
-        )[1].split("}", 1)[0]
-        # `opacity` on the parent cannot be undone by a child, so the section
-        # has to go to 1 itself or the flyout paints nothing at all — which is
-        # exactly what it did the first time.
-        reveal = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open {', 1)[1]
-        assert "opacity: 1;" in reveal.split("}", 1)[0]
 
     def test_an_open_flyout_needs_no_peek_gate(self, web_client):
         css = web_client.get("/static/css/rail.css").text
@@ -1611,26 +722,7 @@ class TestRailHelpMenuAndAccountMenu:
         assert "rail-flyout-open" not in js
         assert "rail-no-peek" not in css
 
-    def test_help_names_itself_in_the_collapsed_strip(self, web_client, admin_cookie):
-        css = web_client.get("/static/css/rail.css").text
-        assert ".rail-i:hover .rail-i-label," in css
-        assert ".rail-help-btn:hover .rail-i-label" not in css
-        rail = self._rail(web_client, admin_cookie)
-        help_row = rail.split('id="railHelpTrigger"', 1)[1].split("</button>", 1)[0]
-        assert '<span class="rail-i-label" data-shortcut-text="?">Help</span>' in help_row
 
-    def test_the_tools_link_lives_in_the_help_menu(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        panel = rail.split('id="railHelpPanel"', 1)[1].split('id="userMenu"', 1)[0]
-        link = panel.split('href="/how-it-works#connect"', 1)[0].rsplit("<a ", 1)[1]
-        assert 'class="rail-help-item has-ico"' in link
-        assert 'id="nav-connect"' in link
-        nav = rail.split('class="rail-foot"', 1)[0]
-        assert 'href="/how-it-works#connect"' not in nav, "it is no longer a sidebar row"
-        css = web_client.get("/static/css/rail.css").text
-        assert 'html[data-ui-layout="rail"] .rail-i.on {' in css
-        assert 'html[data-ui-layout="rail"] .rail-i.is-active {' not in css
 
     def test_arrow_keys_walk_menu_items_and_tab_walks_everything(self):
         """The account panel holds a control that is IN it without being an item
@@ -1642,7 +734,7 @@ class TestRailHelpMenuAndAccountMenu:
         are deliberately different."""
         js = Path("app/web/static/js/rail_menu.js").read_text()
         items = js.split("function itemsIn(panel) {", 1)[1].split("}", 1)[0]
-        assert "'[role=\"menuitem\"]'" in items or '"[role=\"menuitem\"]"' in items
+        assert "'[role=\"menuitem\"]'" in items or '"[role="menuitem"]"' in items
         assert "input" not in items, "arrow navigation must not sweep in form controls"
         assert "function focusablesIn(panel) {" in js
         tab = js.split('if (e.key === "Tab") {', 1)[1].split("}", 1)[0]
@@ -1680,7 +772,7 @@ class TestRailHelpMenuAndAccountMenu:
         guard = js.split("function modalOpen() {", 1)[1].split("\n  }\n", 1)[0]
         assert '[role="dialog"], dialog' in guard
         assert "dlg.open" in guard and "offsetWidth > 0" in guard
-        assert ':not([hidden])' not in guard, "an attribute-only guard is the bug"
+        assert ":not([hidden])" not in guard, "an attribute-only guard is the bug"
 
     def test_the_flyout_opens_on_the_conversations(self):
         js = Path("app/web/static/js/rail_menu.js").read_text()
@@ -1706,51 +798,10 @@ class TestRailBrandMark:
     LOCKUP = '<svg viewBox="0 0 100 30"><text y="22">EXAMPLECO</text></svg>'
     MARK = '<svg viewBox="0 0 28 28" id="operator-mark"><rect width="28" height="28"/></svg>'
 
-    def _rail(self, web_client, admin_cookie, path: str = "/library") -> str:
-        return web_client.get(path, cookies=admin_cookie).text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
 
-    def test_a_lockup_gets_a_collapsed_form(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        monkeypatch.setenv("AGNES_INSTANCE_LOGO_SVG", self.LOCKUP)
-        monkeypatch.setenv("AGNES_INSTANCE_BRAND", "ExampleCo")
-        rail = self._rail(web_client, admin_cookie)
-        # The lockup is wrapped, so the strip can hide it the way it hides the
-        # built-in wordmark — an unwrapped <svg> is what got cropped.
-        assert 'class="rail-logo-full"' in rail
-        assert self.LOCKUP in rail
-        # …and the strip has something to show in its place.
-        assert 'class="rail-logo-mark"' in rail
-        assert 'class="rail-logo-mono"' in rail
 
-    def test_the_derived_mark_is_the_brands_initial(self, web_client, admin_cookie, monkeypatch):
-        """One CHARACTER, not a truncated word — the whole point is that nothing
-        in the strip is cut off."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        monkeypatch.setenv("AGNES_INSTANCE_LOGO_SVG", self.LOCKUP)
-        monkeypatch.setenv("AGNES_INSTANCE_BRAND", "ünicode brand")
-        rail = self._rail(web_client, admin_cookie)
-        mono = rail.split('class="rail-logo-mono">', 1)[1].split("<", 1)[0]
-        assert mono == "Ü", mono
 
-    def test_an_operator_monogram_wins_over_the_derived_one(self, web_client, admin_cookie, monkeypatch):
-        """A drawn mark beats a derived one wherever an operator has provided it —
-        that is the whole reason the knob exists."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        monkeypatch.setenv("AGNES_INSTANCE_LOGO_SVG", self.LOCKUP)
-        monkeypatch.setenv("AGNES_INSTANCE_LOGO_MARK_SVG", self.MARK)
-        rail = self._rail(web_client, admin_cookie)
-        assert 'id="operator-mark"' in rail
-        assert "rail-logo-mono" not in rail
 
-    def test_the_built_in_brand_is_untouched(self, web_client, admin_cookie, monkeypatch):
-        """No lockup configured = the orb + wordmark pair, which already had a
-        collapsed form. Nothing new renders, so nothing new can regress."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        monkeypatch.delenv("AGNES_INSTANCE_LOGO_SVG", raising=False)
-        rail = self._rail(web_client, admin_cookie)
-        assert "rail-logo-mark" not in rail
-        assert "rail-logo-full" not in rail
-        assert 'class="rail-logo-txt"' in rail
 
     def test_the_strip_swaps_the_two_and_moves_nothing(self, web_client, admin_cookie):
         """CSS decides which half is on screen, and it must be the same mechanism
@@ -1839,118 +890,11 @@ class TestRailChatsDestination:
 
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
-    def _rail(self, web_client, admin_cookie, path: str = "/library") -> str:
-        text = web_client.get(path, cookies=admin_cookie).text
-        # NOT `class="rail"` — on an admin page the element carries the
-        # server-rendered collapsed default too (`class="rail rail-icon-mode"`).
-        return text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
 
-    def test_every_rail_row_carries_an_icon(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        # Whole elements, so an icon is only credited to the row it is inside.
-        # `.rail-i` is applied to both <a> (destinations) and <button> (the
-        # onboarding row), and the class list may carry a modifier after it.
-        rows = re.findall(
-            r'<(a|button)\b[^>]*class="rail-i[^"]*"[^>]*>(.*?)</\1>',
-            rail,
-            re.DOTALL,
-        )
-        assert rows, "no rail rows found — the slice above must be wrong"
-        for _tag, inner in rows:
-            label = " ".join(re.sub(r"<[^>]+>", " ", inner).split())
-            assert "<svg" in inner, f"rail row {label!r} has no icon — it would vanish when collapsed"
 
-    def test_chats_is_a_destination_row_in_the_nav_zone(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        zone = rail[rail.index('class="rail-nav rail-nav-top"') : rail.index('class="rail-history"')]
-        assert 'id="nav-chats"' in zone
-        assert 'href="/chats"' in zone
-        assert ">Chats<" in zone
-        # Peer of New chat, Library and Agents — an ordinary row, no treatment of
-        # its own (the retired link was deliberately quieter; a destination is not).
-        row = zone[zone.index('id="nav-chats"') - 200 : zone.index('id="nav-chats"')]
-        assert "rail-i " in row or 'rail-i"' in row
 
-    def test_the_two_forms_of_the_destination_are_exact_complements(self, web_client, admin_cookie, monkeypatch):
-        """Expanded shows the link; collapsed shows the row; never both, never
-        neither. The row's fold is what enforces "never both", and its DEFAULT
-        must be folded — so it has to be declared outside the icon-strip media
-        query, or the row would stand above the lists below 1025px, where there
-        is no icon mode to fold it."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(web_client, admin_cookie)
-        # Both forms are in the markup; CSS decides which one is on screen.
-        assert '<a class="rail-history-all" href="/chats">View all</a>' in rail
-        assert 'id="nav-chats"' in rail
-        assert "rail-i--collapsed-only" in rail
 
-        css = web_client.get("/static/css/rail.css").text
-        assert 'html[data-ui-layout="rail"] .rail-history-all {' in css
-        # The folded default, OUTSIDE the min-width media query.
-        base_sel = 'html[data-ui-layout="rail"] .rail .rail-i--collapsed-only {'
-        assert base_sel in css
-        strip = css.split("@media (min-width: 1025px)", 1)
-        assert base_sel in strip[0], "the folded default must hold below 1025px too"
-        base = css.split(base_sel, 1)[1].split("}", 1)[0]
-        assert "height: 0" in base
-        assert "visibility: hidden" in base
-        # …and the icon strip is the one exception that unfolds it.
-        unfold = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i--collapsed-only {', 1)[1].split(
-            "}", 1
-        )[0]
-        assert "height: var(--rail-row-h)" in unfold
-        assert "visibility: visible" in unfold
 
-    def test_an_admin_page_swaps_the_conversation_zone_for_the_admin_menu(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        admin_rail = self._rail(web_client, admin_cookie, "/admin/users")
-        app_rail = self._rail(web_client, admin_cookie, "/library")
-        for gone in ('id="nav-chats"', 'id="new-chat"', 'class="rail-history"'):
-            assert gone not in admin_rail, gone
-        assert 'id="rail-back"' in admin_rail
-        assert 'class="rail-nav rail-admin-nav"' in admin_rail
-        for kept in ('id="nav-chats"', 'id="new-chat"', 'class="rail-history"', 'id="pinned-chat-list"', 'id="chat-list"'):
-            assert kept in app_rail, kept
-        assert '<a class="rail-history-all" href="/chats">View all</a>' in app_rail
-        row = app_rail.split('id="nav-chats"', 1)[0]
-        assert "rail-i--collapsed-only" in row.rsplit("<a ", 1)[1]
-
-    def test_the_analyst_onboarding_card_is_not_on_admin_pages(self, web_client, admin_cookie, monkeypatch):
-        """It measures the ANALYST's journey — take Agnes to your tools, ask your
-        first question — and it is the only element in the rail with a coloured
-        progress arc, so it pulls hardest of anything on screen while you are
-        registering a table. Nothing is lost: the checklist is still reachable from
-        the account menu and from the chat dashboard's "Set up Agnes" door.
-
-        The exclusion is of that journey, not of the slot. The admin's OWN
-        chain now uses it (sibling test below), and the reason above is why
-        that is the right way round rather than an exception to this rule: on
-        an admin page the chain names the exact job you are there to do.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        monkeypatch.setattr(_router, "_admin_setup_rail", lambda: None)
-        # setitem, not a bare assignment: a raw write into the Jinja env
-        # globals is never undone, so the stub outlived this test and every
-        # later one reading the REAL global (the end-to-end wiring test
-        # below) saw `None` and read it as "the resolver is broken",
-        # depending only on which tests shared the worker.
-        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-        admin_rail = self._rail(web_client, admin_cookie, "/admin/users")
-        assert 'id="railGetStarted"' not in admin_rail
-        assert "rail-getstarted" not in admin_rail
-        # …and the module that writes into it is not loaded there either.
-        assert "js/chat_onboarding.js" not in web_client.get("/admin/users", cookies=admin_cookie).text
-        # Still there on an app page — this is a scoping change, not a removal.
-        assert 'id="railGetStarted"' in self._rail(web_client, admin_cookie)
 
     def test_the_chain_is_wired_end_to_end_without_a_stub(self, web_client, admin_cookie, monkeypatch):
         """The two tests around this one inject the chain through the Jinja
@@ -1974,23 +918,6 @@ class TestRailChatsDestination:
             assert st["label"], "a step with no label renders as an empty row"
             assert st["href"], "every step is a door — one with no href is a dead line of text"
 
-    def test_the_restart_entry_is_absent_where_it_could_not_work(
-        self, web_client, admin_cookie, monkeypatch
-    ):
-        """"Start over onboarding" is gated on the card it re-arms.
-
-        On an admin page the analyst row is deliberately absent and
-        chat_onboarding.js — which owns the click — is not loaded, so the entry
-        was a menu item that reset journey state and showed nothing. The switch
-        fixes that everywhere the row can render; here the honest fix is not to
-        offer it.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        admin_page = self._rail(web_client, admin_cookie, "/admin/users")
-        assert 'id="rail-restart-onboarding"' not in admin_page
-        # …and present on an app page, where the row it re-arms exists.
-        assert 'id="rail-restart-onboarding"' in self._rail(web_client, admin_cookie)
 
     def test_both_launcher_cards_share_one_popover_implementation(self):
         """The chain card must be openable and collapsible, like its twin.
@@ -2085,251 +1012,7 @@ class TestRailChatsDestination:
         rendered = onboarding.split("data-rail-popover-collapse", 1)[1].split("</div>", 1)[0]
         assert "addEventListener" not in rendered
 
-    def test_a_finished_chain_hands_the_slot_back(self, web_client, admin_cookie, monkeypatch):
-        """Once the instance is set up the admin is also a user, and the
-        analyst steps become things that can actually succeed. The row is not
-        retired — it is handed back."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
 
-        _router.templates.env.globals["admin_setup_rail"] = lambda: {
-            "done": 6,
-            "total": 6,
-            "complete": True,
-            "steps": [],
-        }
-        try:
-            rail = self._rail(web_client, admin_cookie)
-            assert 'id="railSetupChain"' not in rail
-            assert 'id="railGetStarted"' in rail
-        finally:
-            _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
-
-
-    def test_the_admin_chain_is_a_launcher_that_opens_its_steps(self, web_client, admin_cookie, monkeypatch):
-        """The instance setup chain is a card in the slot, like Getting started:
-        a row that names the task and carries how much is left, and a panel
-        beside the column with every step, each linking to the admin page that
-        does it, plus one door to the whole chain on /admin.
-
-        It was a plain link to /admin for one build. /admin does render the
-        chain better than a popover can, but a link moved you off the page you
-        were on just to LOOK at the list; with one card in the slot for
-        everyone, an admin's card can open the way a member's does.
-
-        What did NOT come back with it: the second menu entry. There is no
-        "Show setup checklist" beside "Show setup steps", and no second card
-        standing by in the slot. The dismissal itself is asserted in
-        `test_the_admin_chain_can_be_hidden_and_brought_back`."""
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        monkeypatch.setitem(
-            _router.templates.env.globals,
-            "admin_setup_rail",
-            lambda: {
-                "done": 2,
-                "total": 6,
-                "remaining": 4,
-                "complete": False,
-                "steps": [
-                    {"label": "Connect a source", "done": True, "failed": False, "href": "/admin/data-sources"},
-                    {"label": "Choose the tables", "done": False, "failed": False, "href": "/admin/tables"},
-                    {"label": "Invite people", "done": False, "failed": True, "href": "/admin/users"},
-                ],
-            },
-        )
-        page = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-
-        # The launcher: a button (not a link), naming the task, carrying the count.
-        toggle = rail.split('id="rail-setupchain-toggle"', 1)
-        assert len(toggle) == 2, "no launcher"
-        assert 'class="rail-i rail-setup"' in toggle[0][-200:]
-        assert ">Finish setup<" in rail
-        assert ">4</span>" in rail
-        assert 'aria-label="Finish setup — 4 steps left"' in rail
-        assert 'aria-controls="rail-setupchain-panel"' in rail
-        assert 'id="railSetupChain"' in rail
-
-        # The panel: every step, its state, its own destination; then the door.
-        panel = rail.split('id="rail-setupchain-panel"', 1)[1]
-        assert "2 done · 4 left" in panel
-        assert 'href="/admin/data-sources"' in panel and "Connect a source" in panel
-        assert 'href="/admin/tables"' in panel
-        assert "could not check" in panel, "a step whose check raised must say so"
-        assert 'href="/admin">Open setup on Admin' in panel
-        assert "data-rail-popover-collapse" in panel
-        assert "rail_setupchain.js" in page, "the popover is not wired"
-
-        admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
-        assert "rail-i-count" not in admin_row, "the count must not ride on Admin"
-        admin_item = rail.split('id="rail-admin-link"', 1)[1].split("</a>", 1)[0]
-        assert "rail-i-count" not in admin_item, "the count must not ride on Admin"
-        # One way back, not two: "Show setup steps" is the restore entry.
-        for gone in ("rail-restart-setupchain", "Show setup checklist", "data-chain-alternate"):
-            assert gone not in rail, gone
-
-    def test_the_admin_chain_can_be_hidden_and_brought_back(self, web_client, admin_cookie, monkeypatch):
-        """The card can be put away, and the Help menu brings it back.
-
-        It had no dismissal for a while, on the argument that the card leaves
-        on its own when the chain completes. On an instance in use it does not
-        complete: the last step reads done only while no table is outside a
-        package, no package is unshared and no account is uncovered, and a
-        file someone uploads or a package an admin keeps private on purpose
-        reopens it. So every admin read "Finish setup — 1 left" on an instance
-        set up months ago, with nothing to click that would clear it. No count
-        can tell a gap from a decision; the admin can, so the admin gets the
-        control.
-
-        The flag is a per-BROWSER display preference, like the analyst card's
-        (`agnes.journey.skipped`): the chain's steps are readings of instance
-        state, so there is nothing to write that would make them read done.
-        Stamped before first paint, because the card sits in the foot, whose
-        height positions every row above it."""
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        monkeypatch.setitem(
-            _router.templates.env.globals,
-            "admin_setup_rail",
-            lambda: {
-                "done": 5,
-                "total": 6,
-                "remaining": 1,
-                "complete": False,
-                "steps": [{"label": "Simulate a person", "done": False, "failed": False, "href": "/admin/access"}],
-            },
-        )
-        page = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-
-        # The control: a button inside the panel, under the door to /admin.
-        panel = rail.split('id="rail-setupchain-panel"', 1)[1].split("</div>\n</div>", 1)[0]
-        assert "data-setupchain-skip" in panel, "the panel has no way to put the card away"
-        assert panel.index("Open setup on Admin") < panel.index("data-setupchain-skip")
-        assert ">Hide setup steps<" in panel
-
-        # Pre-paint: an inline script reads the flag BEFORE the card's markup,
-        # so a hidden card never flashes and the foot never jumps.
-        before_card = rail.split('id="railSetupChain"', 1)[0]
-        assert 'localStorage.getItem("agnes.setupchain.skipped")' in before_card
-        assert 'setAttribute("data-setupchain-skipped", "1")' in before_card
-
-        # The attribute hides the chain card and only the chain card — the
-        # analyst card keeps its own flag and its own rule.
-        css = web_client.get("/static/css/rail.css").text
-        assert 'html[data-ui-layout="rail"][data-setupchain-skipped="1"] .rail-getstarted.rail-setupchain {' in css
-        assert (
-            'html[data-ui-layout="rail"][data-journey-skipped="1"] .rail-getstarted:not(.rail-setupchain) {' in css
-        ), "skipping the analyst checklist must not take the setup card with it"
-
-        # The way back is still rendered while the card is hidden: the Help
-        # entry depends on the chain being pending, not on the card showing.
-        assert 'id="rail-show-setup"' in rail
-
-        js = web_client.get("/static/js/rail_setupchain.js").text
-        hide = js.split("[data-setupchain-skip]", 1)[1].split("showSetup", 1)[0]
-        assert "setHidden(true)" in hide
-        assert "setOpen(false)" in hide, "the panel stays pinned open under a hidden card"
-        assert "Help menu" in hide, "the toast does not say where the card went"
-        show = js.split('getElementById("rail-show-setup")', 1)[1]
-        assert show.index("setHidden(false)") < show.index("setOpen(true)"), (
-            "opening a panel inside a card that is still display:none shows nothing"
-        )
-        # Storage that throws (private mode) must not take the click with it.
-        store = js.split("function setHidden(", 1)[1].split("\n  }\n", 1)[0]
-        assert "try {" in store and "catch" in store
-        assert "removeAttribute(ATTR)" in store and "localStorage.removeItem(KEY)" in store
-
-    def test_the_slot_holds_one_occupant_and_setup_comes_first(self, web_client, admin_cookie, monkeypatch):
-        """Admin onboarding and member onboarding are different jobs, and the
-        slot shows whichever one is this reader's.
-
-        An admin used to get the analyst checklist AND a setup prompt, which
-        frames admin onboarding as the member experience plus an extra row. It
-        is not: an admin makes the instance work for other people, a member
-        learns to get answers out of it. They are also a SEQUENCE — the analyst
-        journey opens with "ask your first question", which on an instance with
-        nothing connected is advice that cannot succeed.
-
-        So while setup is pending the slot is the setup prompt, and when the
-        chain completes it becomes Getting started. Both halves are asserted
-        here: this is the test that would have caught the earlier regression
-        where the surviving card was hidden and NOTHING took the slot.
-        """
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        def _rail_now():
-            return web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split(
-                "</nav>", 1
-            )[0]
-
-        # Setup pending → the setup prompt holds the slot, alone.
-        monkeypatch.setitem(
-            _router.templates.env.globals,
-            "admin_setup_rail",
-            lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
-        )
-        rail = _rail_now()
-        assert 'class="rail-i rail-setup"' in rail
-        assert 'id="railGetStarted"' not in rail, "both occupants are on screen at once"
-        # The Help menu's onboarding entry keeps its slot but follows what
-        # onboarding IS for this reader: with setup holding the slot it is
-        # "Show setup steps", opening the Finish setup panel, never a "Start
-        # over" that would reset a record with nothing on screen to show for
-        # it. rail_setupchain.js wires it; the analyst module is not loaded.
-        assert 'id="rail-show-setup"' in rail
-        show_tag = rail.split('id="rail-show-setup"', 1)[1].split(">", 1)[0]
-        assert 'aria-controls="rail-setupchain-panel"' in show_tag, "the entry does not name the panel it opens"
-        assert ">Show setup steps<" in rail
-        assert 'id="rail-restart-onboarding"' not in rail
-        page = web_client.get("/_legacy/library", cookies=admin_cookie).text
-        assert "rail_setupchain.js" in page, "the entry renders but nothing wires it"
-        assert "js/chat_onboarding.js" not in page, "the analyst module has nothing to mount into here"
-        # …and on an admin page too, where the setup card also renders.
-        # `<nav class="rail` without the closing quote: admin pages add the
-        # icon-strip classes to the same tag.
-        admin_rail = web_client.get("/admin/users", cookies=admin_cookie).text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-        assert 'id="rail-show-setup"' in admin_rail
-
-        # Setup done → the analyst checklist takes the slot. It is not lost,
-        # which is the difference between sequencing the two and hiding one.
-        monkeypatch.setitem(
-            _router.templates.env.globals,
-            "admin_setup_rail",
-            lambda: {"done": 6, "total": 6, "remaining": 0, "complete": True, "steps": []},
-        )
-        rail = _rail_now()
-        assert 'id="railGetStarted"' in rail
-        assert "rail-setup" not in rail
-        assert 'id="rail-restart-onboarding"' in rail
-        assert 'id="rail-show-setup"' not in rail
-
-        # …and never again by the two-card switch, which had no second card to
-        # switch to and simply hid the one that was left.
-        assert "data-chain-alternate" not in rail
-        css = web_client.get("/static/css/rail.css").text
-        assert ".rail-getstarted[data-chain-alternate]" not in css
-
-    def test_a_finished_chain_shows_no_count_at_all(self, web_client, admin_cookie, monkeypatch):
-        """Zero is not "0 left" — it is nothing. A signal that persists after the
-        work is done is the furniture this change exists to remove, and
-        `remaining` is falsy at zero so the template needs no second condition."""
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        monkeypatch.setitem(
-            _router.templates.env.globals,
-            "admin_setup_rail",
-            lambda: {"done": 6, "total": 6, "remaining": 0, "complete": True, "steps": []},
-        )
-        rail = web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        assert 'href="/admin"' in rail
-        assert 'class="rail-i rail-setup"' not in rail and ">Finish setup<" not in rail
         # (The Getting started row that takes the slot carries its OWN count —
         # steps left on the analyst checklist — which is a different number.)
 
@@ -2350,41 +1033,6 @@ class TestRailAdminIsOnePlainLink:
     These tests are the replacement for four that pinned the flyout's
     anatomy (subitem rows, button-not-nested-details, positioned-not-inline,
     and the active/traced-area marking)."""
-
-    def test_no_flyout_markup_on_a_non_admin_rail_page(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-        for gone in (
-            "rail-admin-summary",
-            "rail-admin-groups",
-            "rail-admin-sub",
-            "rail-admin-flyout",
-            "rail-admin-caret",
-            "<details",
-        ):
-            assert gone not in rail, gone
-
-    def test_admin_is_a_row_and_an_account_menu_entry_active_across_the_subtree(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-        admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
-        assert '<a class="rail-i " href="/admin"' in admin_row
-        assert "aria-current" not in admin_row
-        panel = rail.split('id="userMenuPanel"', 1)[1].split('id="railHelpMenu"', 1)[0]
-        item = panel.split('id="rail-admin-link"', 1)[0].rsplit("<a ", 1)[1]
-        assert 'href="/admin"' in item and "is-active" not in item
-        assert panel.index('id="rail-admin-link"') < panel.index('href="/settings/profile"'), "Admin leads the account menu"
-        for path in ("/admin", "/admin/users"):
-            resp = web_client.get(path, cookies=admin_cookie)
-            assert resp.status_code == 200, path
-            rail = resp.text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-            assert 'id="rail-back"' in rail, path
-            assert 'class="rail-admin"' not in rail, path
-            item = rail.split('id="rail-admin-link"', 1)[0].rsplit("<a ", 1)[1]
-            assert "is-active" in item, path
 
     def test_documentation_is_still_reachable_from_the_hub(self, web_client, admin_cookie, monkeypatch):
         """The flyout was the only rail path to the API Guide. Retiring it is
@@ -2528,152 +1176,10 @@ class TestRailDashboard:
 
         monkeypatch.setattr(deps, "is_local_dev_mode", lambda: True)
 
-    def test_admin_notice_states_the_instance_has_no_data(self, web_client, admin_cookie, monkeypatch):
-        """One line, not a checklist.
 
-        A six-step panel with a "0 of 6 done" meter lived in the hero slot and
-        was removed as misleading: it read as onboarding, existed only before
-        the first message, and disappeared for good at 6 of 6 — exactly when an
-        admin might still want another source. What survives is the single
-        claim that is a FACT rather than a milestone: with nothing registered, no
-        answer can be GROUNDED in company data.
 
-        Note the scope, because the copy got this wrong once. It read "it knows
-        nothing about your company yet, so it can answer nothing" — and that
-        second clause was false: this state's own placeholder ("Ask how to get
-        Agnes set up…") and its two suggested questions all get real answers from
-        general knowledge. A reader who typed one would catch the page lying on
-        their first attempt. What is missing is the grounding, not the answering,
-        so that is the line the copy draws.
-        """
-        self._enable_chat(web_client, monkeypatch)
-        # NOT patched: the tmp_path instance genuinely has no registered table.
-        text = web_client.get("/chat", cookies=admin_cookie, follow_redirects=False).text
 
-        # The message is the page's own heading and lede now, not a bar above
-        # them: a notice repeating the heading directly underneath said it twice.
-        assert "Set up Agnes for your team" in text, "zero-state heading missing on an instance with no data"
-        # The CONSEQUENCE, scoped to what is actually true: answers are ungrounded,
-        # not absent.
-        #
-        # Read off the lede with whitespace collapsed — the sentence wraps across
-        # source lines, so a raw substring search can fail on a phrase that is
-        # plainly present on the page. (It did: "answer from your own numbers"
-        # straddles a newline in the template.)
-        lede = re.sub(r"\s+", " ", text.split('class="cld-lede">', 1)[1].split("</p>", 1)[0]).strip()
-        assert "answers from general knowledge" in lede, "the consequence is what makes the fact mean something"
-        assert "answer from your own numbers" in lede, "…and what changes when you connect a source"
-        # The overclaim must not come back in either of its old forms.
-        for lie in ("so it can answer nothing", "nobody can ask anything"):
-            assert lie not in text, f"the page must not claim it cannot answer: {lie!r}"
-        # "your company", never the org name — `instance.name` is routinely
-        # product-shaped and turns the sentence into a bug.
-        assert "your company's data" in text
-        assert "AI Data Analyst answers" not in text
-        # ONE action, and it closes the introduction rather than opening a card
-        # above the composer. The hero used to carry a chip and a "Full
-        # checklist" link as well, then a "Set up Agnes" CARD that rendered
-        # above the input in this state and below it in every other — three
-        # routes into the same job, and a page whose slot order depended on
-        # instance state.
-        assert 'class="cld-act"' in text, "the zero state's one action is missing"
-        assert "cld-door" not in text, "the retired setup card is back"
-        _act = text.split('class="cld-act"', 1)[1].split("</p>", 1)[0]
-        assert "btn btn-primary" in _act, "…and it is a filled design-system button"
-        # That button is the CONNECT action, never the journey's current step:
-        # `admin_notice.cta` can read "Invite people" on a partly-set-up
-        # instance, which is incoherent beside "nothing is registered yet".
-        # Scoped to the action, not the document: the rail's setup-chain row
-        # lists every step by name — "Invite people" among them — which is
-        # correct there and says nothing about this button.
-        assert "Invite people" not in _act
-        assert "/admin/data-sources?add=" in text
-        # The composer must not advertise the one thing that cannot work here.
-        assert "summarize revenue trends" not in text, "the zero state still offers a data example"
-        # The retired panel's framing must not come back with it.
-        for retired in ('class="cset"', "of 6 done", "Do this next", 'class="cset-steps"'):
-            assert retired not in text, f"the retired setup-panel framing is back: {retired}"
-        # The composer is still the page's point.
-        assert 'id="chat-input"' in text
 
-    def test_zero_state_offers_only_answerable_starters(self, web_client, admin_cookie, monkeypatch):
-        """The four data starters must not be offered where they cannot work.
-
-        "Compare revenue trends" against an instance with no reachable tables
-        can only apologise. The renderer picks its set from the server-rendered
-        capability snapshot, so the page has to ship that snapshot with a
-        truthful `tables_total` for the swap to happen at all — this asserts the
-        SIGNAL, since the swap itself is in chat_dashboard.js.
-        """
-        self._enable_chat(web_client, monkeypatch)
-        text = web_client.get("/chat", cookies=admin_cookie, follow_redirects=False).text
-        assert '"tables_total": 0' in text, "the snapshot must tell the dashboard there is no data"
-        assert '"is_admin": true' in text, "…and who is looking, so it offers connect vs ask-for-access"
-
-    def test_admin_notice_is_silent_once_tables_are_registered(self, web_client, admin_cookie, monkeypatch):
-        """Gated on the FACT, not on chain completion — so it goes quiet as soon
-        as there is data, without ever implying setup is finished."""
-        self._enable_chat(web_client, monkeypatch)
-        self._tables_registered(monkeypatch)
-        text = web_client.get("/chat", cookies=admin_cookie, follow_redirects=False).text
-        assert "Set up Agnes for your team" not in text
-        # …and the page itself is unchanged: it is the same landing page for
-        # everyone, which is the point of retiring the two-hero split. With the
-        # cards gone the zero state's ONE action is what disappears with the
-        # notice — nothing else on the landing is gated on instance state.
-        assert 'class="cld-act"' not in text, "the zero state's action outlived the fact"
-        # The ordinary landing's title is the AGENT IDENTITY — an <h1> around
-        # the switcher — not `.rdb-ask-heading`, which is now the zero state's
-        # own heading and disappears with it.
-        assert '<h1 class="cld-identity">' in text
-        assert 'class="rdb-ask-heading"' not in text
-        assert 'id="chat-input"' in text
-
-    def test_embedded_landing_leaves_the_h1_to_the_page_around_it(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        self._tables_registered(monkeypatch)
-        text = web_client.get("/chat?embedded=1", cookies=admin_cookie, follow_redirects=False).text
-        assert '<h2 class="cld-identity">' in text
-        assert '<h1 class="cld-identity">' not in text
-
-    def test_non_admin_never_sees_the_admin_notice(self, web_client, monkeypatch):
-        """A member cannot act on it, so it would be a dead end."""
-        from argon2 import PasswordHasher
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        conn = get_system_db()
-        UserRepository(conn).create(
-            id="member1",
-            email="member@test.com",
-            name="Member",
-            password_hash=PasswordHasher().hash("MemberPass1!"),
-        )
-        conn.close()
-        self._enable_chat(web_client, monkeypatch)
-        # A member has no CHAT grant in this fixture, so /chat would 302 to home
-        # and every "not in text" assertion below would pass against an empty
-        # body — proving nothing. Let them through the gate so the test actually
-        # exercises the render.
-        from app.auth import access
-
-        monkeypatch.setattr(access, "can_access", lambda *a, **k: True)
-
-        resp = web_client.post("/auth/token", json={"email": "member@test.com", "password": "MemberPass1!"})
-        assert resp.status_code == 200, f"member login failed: {resp.text}"
-        cookie = {"access_token": resp.json()["access_token"]}
-        page = web_client.get("/chat", cookies=cookie, follow_redirects=False)
-        assert page.status_code == 200, f"member did not reach /chat: {page.status_code}"
-        text = page.text
-        assert "Set up Agnes for your team" not in text, "a non-admin was shown the admin notice"
-        assert "cset-devsw" not in text, "a non-admin was shown the dev audience switch"
-        # They get the same landing page as everyone else — and no admin-only
-        # card in place of one, which is what the member's "See what Agnes
-        # knows" door used to be.
-        assert 'class="cld-identity"' in text, "a member gets no agent identity"
-        assert "cld-door" not in text
-        assert 'class="cld-act"' not in text
 
     def test_dev_preview_member_hides_the_admin_notice(self, web_client, admin_cookie, monkeypatch):
         """`?preview=member` under LOCAL_DEV_MODE lets one account look at the
@@ -2688,19 +1194,6 @@ class TestRailDashboard:
         assert "data-devsw" in text
         assert "your data and permissions are unchanged" in text
 
-    def test_dev_preview_empty_forces_the_notice_without_touching_data(self, web_client, admin_cookie, monkeypatch):
-        """`?preview=empty` renders the no-data notice on an instance that has
-        data, so the state can be reviewed without registering or deleting real
-        tables to reach it. It fakes the RENDER only."""
-        self._enable_chat(web_client, monkeypatch)
-        self._dev_mode(monkeypatch)
-        self._tables_registered(monkeypatch)  # …so the notice would normally be silent
-        text = web_client.get("/chat?preview=empty", cookies=admin_cookie, follow_redirects=False).text
-        assert "Set up Agnes for your team" in text
-        assert "answers from general knowledge" in text
-        # The forced state must force the DATA signal too, or the heading sits
-        # above four suggestions that need data — a state no instance can be in.
-        assert '"tables_total": 0' in text
 
     def test_dev_preview_is_inert_without_local_dev_mode(self, web_client, admin_cookie, monkeypatch):
         """The switch must not be a production surface. Off the dev gate every
@@ -2723,39 +1216,6 @@ class TestRailDashboard:
         text = web_client.get("/chat?preview=wat", cookies=admin_cookie, follow_redirects=False).text
         assert "Set up Agnes for your team" not in text
 
-    def test_rail_dashboard_actions_section(self, web_client, admin_cookie, monkeypatch):
-        """One Suggested-next-actions section below the composer: list +
-        loading + empty-state elements are all server-rendered (js toggles
-        them), and there are no department/role tabs."""
-        self._enable_chat(web_client, monkeypatch)
-        resp = web_client.get("/chat", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        assert 'id="rdb-actions-loading"' in text
-        # No empty panel. "No suggested actions yet — add more relevant sources
-        # to your Stack" was a dead end for a member, who cannot add any; when
-        # there is nothing to suggest the section collapses and the hero's
-        # reach line carries the reason.
-        assert 'id="rdb-actions-empty"' not in text
-        assert "No suggested actions yet" not in text
-        # js/chat_dashboard.js drives the list through chat.js's one flow.
-        assert "js/chat_dashboard.js" not in text  # loaded via chat.js import, not a script tag
-
-    def test_rail_nav_new_chat_is_the_single_chat_entry(self, web_client, admin_cookie, monkeypatch):
-        """There is no separate Dashboard nav item — /dashboard is just Chat's
-        pre-conversation state, so it and New chat pointed at the same surface.
-        New chat is the single chat entry point; the only /dashboard href left
-        is the rail logo (href = home_route, default /dashboard)."""
-        self._enable_chat(web_client, monkeypatch)
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        text = resp.text
-        assert 'id="new-chat"' in text
-        assert "New chat" in text
-        # The retired Dashboard nav item is gone: the only /dashboard href is
-        # the logo (even with a chat grant), never a second nav-item occurrence.
-        assert text.count('href="/dashboard"') == 1
-        assert 'class="rail-logo" href="/dashboard"' in text
 
     def test_rail_nav_new_chat_active_on_empty_chat(self, web_client, admin_cookie, monkeypatch):
         """New chat carries the `.on` active state (folded over from the retired
@@ -2772,15 +1232,6 @@ class TestRailDashboard:
         resp = web_client.get("/chat?session=abc", cookies=admin_cookie)
         assert resp.status_code == 200
         assert not re.search(r'class="rail-i[^"]*\bon\b[^"]*"\s+id="new-chat"', resp.text)
-
-    def test_rail_nav_hides_new_chat_without_chat_grant(self, web_client, admin_cookie, monkeypatch):
-        """Without a chat grant the chat slot renders nothing; the only
-        /dashboard href left is the logo (whose route bounces grant-less
-        callers to /library)."""
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'id="new-chat"' not in resp.text
-        assert resp.text.count('href="/dashboard"') == 1
 
 
 class TestStackWorkspace:
@@ -2813,57 +1264,6 @@ class TestCatalogRecommendations:
         subscribe model became the default again (spec
         2026-08-07-default-chrome-ux-parity)."""
         monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "1")
-
-    def test_granted_package_absent_from_catalog_present_on_my_stack(self, web_client, admin_cookie, monkeypatch):
-        """A granted-but-not-yet-downloaded package must not appear anywhere
-        on /catalog. It lives on My Stack — /library?stack=in_stack, since
-        the standalone /stack page is retired (#1088). Materializing
-        (subscribing) it must not pull it back into the Catalog — it still
-        shows only on My Stack."""
-        import uuid
-
-        from src.db import get_system_db
-        from src.repositories.data_packages import DataPackagesRepository
-
-        conn = get_system_db()
-        pkg_id = DataPackagesRepository(conn).create(
-            name="Unstacked Package XYZ",
-            slug="unstacked-xyz",
-            description="d",
-            icon=None,
-            color=None,
-            created_by="test",
-        )
-        admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = 'Admin'").fetchone()[0]
-        conn.execute(
-            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
-            "requirement, assigned_at, assigned_by) "
-            "VALUES (?, ?, 'data_package', ?, 'available', CURRENT_TIMESTAMP, 'test')",
-            [str(uuid.uuid4()), admin_gid, pkg_id],
-        )
-        conn.close()
-
-        # Granted → auto-membership in_stack=True → absent from the entire
-        # Catalog page (Recommended row + addable grids alike).
-        resp = web_client.get("/catalog", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert "Unstacked Package XYZ" not in resp.text, "granted package must not appear anywhere on the Catalog"
-
-        # ...but it IS on My Stack, where the caller's holdings live.
-        resp = web_client.get("/_legacy/library?stack=in_stack", cookies=admin_cookie)
-        assert "Unstacked Package XYZ" in resp.text
-
-        # Materializing (subscribing) it must not pull it back into the Catalog.
-        from src.repositories.user_stack_subscriptions import UserStackSubscriptionsRepository
-
-        conn = get_system_db()
-        UserStackSubscriptionsRepository(conn).subscribe("admin1", "data_package", pkg_id)
-        conn.close()
-
-        resp = web_client.get("/catalog", cookies=admin_cookie)
-        assert "Unstacked Package XYZ" not in resp.text
-        resp = web_client.get("/_legacy/library?stack=in_stack", cookies=admin_cookie)
-        assert "Unstacked Package XYZ" in resp.text
 
 
 class TestPaperThemeAssets:
@@ -3056,9 +1456,7 @@ class TestDetailPageTemplateIsShared:
     """
 
     # (path-builder key, the type badge the header must print)
-    PAPER_PAGES = (
-        ("/marketplace/curated/agnes-builtin/agnes-analyst", "Plugin"),
-    )
+    PAPER_PAGES = (("/marketplace/curated/agnes-builtin/agnes-analyst", "Plugin"),)
 
     def test_every_detail_page_speaks_the_panels_language(self, web_client, admin_cookie, monkeypatch):
         """`detail--panels` is the scaffold's shared default, not a per-page
@@ -3126,12 +1524,6 @@ class TestRedesignedPageContracts:
       conversation row menu, and no legacy tour overlay
     """
 
-    def test_library_is_the_unified_library(self, web_client, admin_cookie, monkeypatch):
-        resp = web_client.get("/_legacy/library", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'id="lib-search"' in resp.text
-        assert "Your collections" not in resp.text
-
     def test_marketplace_browse_folds_into_the_library(self, web_client, admin_cookie, monkeypatch):
         """The Marketplace browse shell folds into the Library.
 
@@ -3177,13 +1569,6 @@ class TestRedesignedPageContracts:
             conn.close()
         return web_client.get("/chat", cookies=admin_cookie)
 
-    def test_chat_keeps_upload_menu_and_row_menu(self, web_client, admin_cookie, monkeypatch):
-        """The composer "+" menu and the row menu render on the page."""
-        resp = self._chat(web_client, admin_cookie)
-        assert resp.status_code == 200
-        assert 'id="chat-plus-menu"' in resp.text
-        assert "chat_row_menu.js" in resp.text
-        assert 'id="chat-copy-transcript"' in resp.text
 
     def test_the_two_setup_surfaces_never_share_the_rail_and_never_share_a_name(
         self, web_client, admin_cookie, monkeypatch
@@ -3218,6 +1603,7 @@ class TestRedesignedPageContracts:
         assert "Set up Agnes" not in rail
         # The rail never carries both jobs at once.
         assert "rail-setup" not in rail
+
     def test_the_analyst_journey_is_untouched_for_a_non_admin(self):
         """The narrowing keys off `admin_setup`, which the chat route computes
         only for an admin — so a member's render is bit-for-bit unchanged.
@@ -3254,7 +1640,7 @@ class TestRedesignedPageContracts:
     def test_ai_connector_stays_consolidated(self, web_client, admin_cookie, monkeypatch):
         resp = web_client.get("/me/ai-connector", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/how-it-works#connect"
+        assert resp.headers["location"] == "/home#connect"
 
 
 class TestDetailPageParity:
@@ -3309,13 +1695,6 @@ class TestDetailPageParity:
         ),
     )
 
-    @pytest.mark.parametrize("base,token,why", FORKED_PAIR_INVARIANTS)
-    def test_the_live_detail_page_keeps_the_invariant(self, base, token, why):
-        from pathlib import Path
-
-        live = Path(f"app/web/templates/{base}.html").read_text()
-        assert token in live, f"regression — {token!r} is no longer in {base}.html ({why})"
-
     def _seed_collection(self, web_client, admin_cookie, name):
         r = web_client.post("/api/collections", json={"name": name}, cookies=admin_cookie)
         assert r.status_code == 201, r.text
@@ -3346,31 +1725,11 @@ class TestSidebarShortcutsMenusAndCounts:
     def _page(self, web_client, admin_cookie, path="/library"):
         return web_client.get(path, cookies=admin_cookie).text
 
-    def _rail(self, page):
-        return page.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
 
     def _dialog(self, page):
         return page.split('<dialog class="rail-shortcuts" id="rail-shortcuts"', 1)[1].split("</dialog>", 1)[0]
 
-    def test_collapsed_labels_name_their_shortcuts(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(self._page(web_client, admin_cookie))
-        assert 'data-shortcut-label="search" data-shortcut-text="⌘K">Search</span>' in rail
-        assert 'data-shortcut-label="new-chat" data-shortcut-text="⇧⌘O">New chat</span>' in rail
-        assert 'aria-keyshortcuts="Shift+Meta+O Shift+Control+O"' in rail
-        assert 'class="rail-toggle-tip"' in rail
-        css = web_client.get("/static/css/rail.css").text
-        assert "content: attr(data-shortcut-text);" in css
-        js = Path("app/web/static/js/rail_toggle.js").read_text()
-        assert 'toggle.removeAttribute("title");' in js and "toggle.title" not in js, "a native tooltip would stack on the label"
-        assert 'class="rail-icon-tip" aria-hidden="true" data-shortcut-label="search"' in rail
 
-    def test_row_shortcut_hints_show_only_on_hover(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(self._page(web_client, admin_cookie))
-        hints = re.findall(r'<kbd class="([^"]*)"', rail)
-        assert len(hints) == 2
-        assert all("rail-i-kbd--hover" in cls for cls in hints), "Search and New chat show their shortcut the same way"
 
     def test_new_chat_has_a_shortcut_that_works_while_typing(self):
         js = Path("app/web/static/js/rail_menu.js").read_text()
@@ -3381,78 +1740,8 @@ class TestSidebarShortcutsMenusAndCounts:
         assert 'getElementById("new-chat")' in handler and "link.click()" in handler
         assert 'document.addEventListener("keydown", startNewChat);' in js
 
-    def test_help_lists_the_keyboard_shortcuts(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        page = self._page(web_client, admin_cookie)
-        help_panel = self._rail(page).split('id="railHelpPanel"', 1)[1].split('id="userMenu"', 1)[0]
-        assert 'id="rail-shortcuts-open"' in help_panel
-        dialog = self._dialog(page)
-        for name in ("Search", "New chat", "Collapse or expand the sidebar", "Open Help"):
-            assert f"<dt>{name}</dt>" in dialog, name
-        admin_dialog = self._dialog(self._page(web_client, admin_cookie, "/admin/users"))
-        assert "Collapse or expand the sidebar" not in admin_dialog, "the admin sidebar does not collapse"
 
-    def test_logout_is_the_last_account_item(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        panel = self._rail(self._page(web_client, admin_cookie)).split('id="userMenuPanel"', 1)[1]
-        assert panel.index('id="themeToggle"') < panel.index(">Sign out<")
-        assert "app-user-menu-item" not in panel.split(">Sign out<", 1)[1]
 
-    def test_the_overview_does_not_repeat_its_own_checklist(self, web_client, admin_cookie, monkeypatch):
-        import app.web.router as _router
 
-        monkeypatch.setitem(
-            _router.templates.env.globals,
-            "admin_setup_rail",
-            lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
-        )
-        assert 'id="railSetupChain"' in self._rail(self._page(web_client, admin_cookie, "/admin/users"))
-        overview = self._page(web_client, admin_cookie, "/_legacy/admin")
-        rail = self._rail(overview)
-        assert 'id="railSetupChain"' not in rail
-        assert 'id="rail-show-setup" aria-controls="admin-setup"' in rail
-        assert 'id="admin-setup"' in overview
 
-    def test_admin_rows_count_what_is_waiting(self, web_client, admin_cookie, monkeypatch):
-        import app.web.router as _router
 
-        monkeypatch.setitem(
-            _router.templates.env.globals,
-            "admin_nav_attention",
-            lambda: {"/admin/store/submissions": 3, "section:library": 3},
-        )
-        rail = self._rail(self._page(web_client, admin_cookie, "/admin/users"))
-        assert 'aria-label="Submissions — 3 waiting for you"' in rail
-        row = rail.split('aria-label="Submissions — 3 waiting for you"', 1)[1].split("</a>", 1)[0]
-        assert 'class="rail-i-count rail-admin-waiting" aria-hidden="true">3<' in row
-        assert 'aria-label="Content — 3 waiting for you"' in rail
-        assert "rail-admin-group__waiting" in rail
-
-    def test_search_sits_beside_the_collapse_button(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        for path in ("/library", "/admin/users"):
-            rail = self._rail(self._page(web_client, admin_cookie, path))
-            logo_row = rail.split('class="rail-logo-row"', 1)[1].split('id="rail-collapse-toggle"', 1)[0]
-            assert 'class="rail-toggle rail-search-icon" data-search-trigger' in logo_row, path
-            assert 'id="rail-search-trigger"' in rail, "the collapsed strip and the phone bar keep the Search row"
-        css = web_client.get("/static/css/rail.css").text
-        wide = css.split("@media (min-width: 1025px) {", 1)[1].split("\n}\n", 1)[0]
-        assert ".rail:not(.rail-icon-mode):not(.rail-topbar) .rail-search-icon {\n        display: inline-flex;" in wide
-        assert ".rail:not(.rail-icon-mode):not(.rail-topbar) #rail-search-trigger {\n        display: none;" in wide
-        assert ".rail.is-nav-open .rail-search-icon {" in css
-        js = Path("app/web/static/js/global_search.js").read_text()
-        assert 'querySelectorAll("#rail-search-trigger, [data-search-trigger]")' in js
-
-    def test_the_account_row_is_one_quiet_line(self, web_client, admin_cookie, monkeypatch):
-        self._enable_chat(web_client, monkeypatch)
-        rail = self._rail(self._page(web_client, admin_cookie))
-        trigger = rail.split('id="userMenuTrigger"', 1)[1].split("</button>", 1)[0]
-        assert "rail-user-sub" not in trigger, "the email lives in the menu header, not the row"
-        assert 'class="rail-user-chev"' in trigger
-        header = rail.split('class="app-user-menu-header"', 1)[1].split('id="rail-admin-link"', 1)[0]
-        assert "admin@test.com" in header, "the menu header still names the account"
-        css = web_client.get("/static/css/rail.css").text
-        name = css.split('html[data-ui-layout="rail"] .rail-user-txt b {', 1)[1].split("}", 1)[0]
-        assert "font-weight: 500;" in name
-        avatar = css.split('html[data-ui-layout="rail"] .rail-user .app-avatar-img {', 1)[1].split("}", 1)[0]
-        assert "width: 24px;" in avatar

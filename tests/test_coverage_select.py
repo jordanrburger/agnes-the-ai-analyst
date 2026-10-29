@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci.coverage_select import Repo, Selection, Selector, main
+from scripts.ci.selection_rules import load_rules, rule_tests
 
 SOURCE = """LIMIT = 5
 
@@ -78,6 +79,25 @@ def test_a_function_change_selects_only_the_tests_covering_that_function(repo):
     selection = _select(repo_dir, base, head)
     assert selection.tests == {"tests/test_total.py::test_total"}
     assert not selection.full
+
+
+def test_a_data_file_only_a_test_helper_reads_selects_the_tests_importing_that_helper(repo):
+    repo_dir, _ = repo
+    base = _commit(
+        repo_dir,
+        {
+            "config/prompt_template.txt": "Hello {{ name }}\n",
+            "tests/e2e/eval_harness.py": 'TEMPLATE = "config" + "/prompt_template.txt"\n',
+            "tests/test_eval.py": "from tests.e2e.eval_harness import TEMPLATE\n\ndef test_eval(): pass\n",
+        },
+    )
+    head = _commit(repo_dir, {"config/prompt_template.txt": "Hello {{ name }} {{ extra }}\n"})
+    assert "tests/test_eval.py" in _select(repo_dir, base, head, None).files
+
+    _git(repo_dir, "mv", "config/prompt_template.txt", "config/renamed_prompt.txt")
+    _git(repo_dir, "commit", "-q", "-m", "rename")
+    renamed = _git(repo_dir, "rev-parse", "HEAD")
+    assert "tests/test_eval.py" in _select(repo_dir, head, renamed, None).files
 
 
 def test_a_module_level_binding_change_selects_the_tests_of_the_functions_using_it(repo):
@@ -194,6 +214,13 @@ def test_a_path_rule_selects_the_whole_surface_tests_without_a_map(tmp_path):
     assert {"tests/test_openapi_snapshot.py", "tests/test_widget_calls.py"} <= selection.files
     assert "tests/test_unrelated.py" not in selection.files
     assert not selection.full
+
+
+def test_a_desktop_cli_producer_change_selects_the_desktop_contract_test():
+    contract = "tests/db_pg/test_desktop_cli_goldens.py"
+    for producer in ("cli/commands/library.py", "app/api/notifications_inbox.py", "tests/fixtures/desktop_cli/a.json"):
+        assert contract in rule_tests([contract], [producer])["desktop CLI contract"]
+    assert "desktop CLI contract" not in rule_tests([contract], ["cli/commands/query.py"])
 
 
 def test_pytest_args_run_whole_files_only_where_a_rule_selects_the_file():
@@ -379,3 +406,50 @@ def test_a_data_file_in_a_test_subdirectory_still_selects_its_directory(repo):
     selection = _select(repo_dir, base, head, None)
     assert "tests/fixtures/test_sample.py" in selection.files
     assert "tests/test_total.py" not in selection.files
+
+
+def test_a_hot_scope_runs_its_close_tests_and_one_sampled_test_per_area_only_in_the_pull_request_lane(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setitem(load_rules()["hot_scopes"], "close_footprint", 1)
+    repo_dir = tmp_path / "hot"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    source = "def hub(value):\n    return value\n\n\ndef leaf(value):\n    return hub(value)\n"
+    far = [f"tests/test_{area}.py::test_{area}_{n}" for area in ("alpha", "beta") for n in range(10)]
+    tests = ["tests/test_hub.py::test_direct", "tests/test_gamma.py::test_unit", *far]
+    base = _commit(
+        repo_dir,
+        {
+            "src/hub.py": source,
+            "tests/test_hub.py": "from src.hub import hub\n\n\ndef test_direct():\n    assert hub(1) == 1\n",
+            "tests/test_gamma.py": "def test_unit(): pass\n",
+            "tests/test_alpha.py": "".join(f"def test_alpha_{n}(): pass\n" for n in range(10)),
+            "tests/test_beta.py": "".join(f"def test_beta_{n}(): pass\n" for n in range(10)),
+        },
+    )
+    coverage_map = {
+        **MAP,
+        "tests": tests,
+        "files": {"src/hub.py": {"<module>": [], "hub": list(range(len(tests))), "leaf": [0, *range(2, len(tests))]}},
+    }
+    head = _commit(repo_dir, {"src/hub.py": source.replace("return value", "return value + 0")})
+
+    whole = Selector(Repo(repo_dir, base, head), coverage_map).run()
+    sampled = Selector(Repo(repo_dir, base, head), coverage_map, sample_hot_scopes=True).run()
+
+    assert whole.tests == set(tests)
+    assert {"tests/test_hub.py::test_direct", "tests/test_gamma.py::test_unit"} <= sampled.tests
+    assert sorted(t.split("::", 1)[0] for t in sampled.tests & set(far)) == [
+        "tests/test_alpha.py",
+        "tests/test_beta.py",
+    ]
+    assert sampled.hot == {"src/hub.py::hub": {"covering": len(tests), "close": 2}}
+    again = Selector(Repo(repo_dir, base, head), coverage_map, sample_hot_scopes=True).run()
+    assert again.tests == sampled.tests
+    _git(repo_dir, "rm", "-q", "src/hub.py")
+    _git(repo_dir, "commit", "-q", "-m", "delete")
+    deleted = Selector(Repo(repo_dir, base, _git(repo_dir, "rev-parse", "HEAD")), coverage_map, True).run()
+    assert deleted.tests == set(tests)

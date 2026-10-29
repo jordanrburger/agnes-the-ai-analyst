@@ -9,7 +9,8 @@
     "title": "Open knowledge questions",
     "chrome": "admin",
     "guard": "corporate_memory_v2",
-    "admin": true,
+    "admin": false,
+    "access": "memory_question_reader",
     "section_tabs": true
   },
   "gate": {

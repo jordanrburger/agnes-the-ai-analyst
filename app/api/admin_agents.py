@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
+from app.auth.super_admin import guard_protected_account, require_super_admin
 from app.resource_types import ResourceType
 from app.services.agent_share_preview import SharePreview, build_share_preview
 from app.services.admin_agents_inventory import (
@@ -323,7 +324,7 @@ def _notify_new_owner(agent: dict[str, Any], new_owner_id: str, admin_id: str) -
 
 @router.post("/{agent_id}/transfer-ownership", response_model=AdminAgentTransferred)
 def admin_transfer_agent(
-    agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_admin)
+    agent_id: str, body: AdminAgentTransferRequest, user: dict = Depends(require_super_admin)
 ) -> dict[str, Any]:
     """Hand an agent to another active person.
 
@@ -338,7 +339,7 @@ def admin_transfer_agent(
     Refuses the seeded default agent, platform agents, an unknown or
     deactivated person, and the current owner.
     """
-    from app.api.agents_builder_shared import _unique_slug
+    from app.api.agents_builder_shared import _DEFAULT_AGENT_SLUG, _looks_like_agent_id, _unique_slug
 
     row = _load_live_agent(agent_id)
     if row.get("is_default"):
@@ -351,6 +352,7 @@ def admin_transfer_agent(
         raise _transfer_refusal(
             400, "system_agent_untransferable", "this agent is part of the platform, not a person's"
         )
+    guard_protected_account(old_owner_id, user)
     new_owner = users.get_by_id(body.new_owner_user_id)
     if new_owner is None:
         raise _transfer_refusal(404, "user_not_found", "no such user")
@@ -365,7 +367,13 @@ def admin_transfer_agent(
     import duckdb
     from sqlalchemy import exc as sa_exc
 
-    slug = _unique_slug(str(row.get("slug") or "agent"), new_owner_id)
+    slug = str(row.get("slug") or "agent")
+    if (
+        slug == _DEFAULT_AGENT_SLUG
+        or _looks_like_agent_id(slug)
+        or agents_repo().get_by_slug(new_owner_id, slug, include_deleted=True) is not None
+    ):
+        slug = _unique_slug(slug, new_owner_id)
     try:
         moved = agents_repo().transfer_owner(agent_id, from_user_id=old_owner_id, to_user_id=new_owner_id, slug=slug)
     except (duckdb.ConstraintException, sa_exc.IntegrityError):

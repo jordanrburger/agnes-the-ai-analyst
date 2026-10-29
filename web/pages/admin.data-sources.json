@@ -1,41 +1,18 @@
 {
   "path": "/admin/data-sources",
   "status": {
-    "state": "staged",
-    "pr": 5095
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Data",
     "chrome": "admin",
     "admin": true,
-    "section_tabs": true
+    "section_tabs": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
-  },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_data_sources.html",
-        "app/web/templates/_add_data_wizard.html",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/ds_page.css",
-        "app/web/static/js/admin/data_sources_anon_preview.js",
-        "app/web/static/js/admin/data_sources_extraction_observability.js",
-        "app/web/static/js/admin/data_sources_page.js",
-        "app/web/static/js/admin/data_sources_sharepoint_wizard.js",
-        "app/web/static/js/components/ds_dropdown.js",
-        "app/web/static/js/components/group_drawer.js",
-        "app/web/static/js/ds_helpers.js"
-      ],
-      "react": [
-        "web/src/routes/admin/data-sources.tsx",
-        "web/src/features/admin-data-sources/"
-      ]
-    },
-    "shared": []
   }
 }

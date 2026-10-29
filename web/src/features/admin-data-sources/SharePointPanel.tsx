@@ -1,4 +1,13 @@
-import { Button, FileUpload, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
+import {
+  Button,
+  Checkbox,
+  FileUpload,
+  FormGroup,
+  Label,
+  Select,
+  TextInput,
+  Textarea,
+} from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type ReactNode } from 'react'
 import {
@@ -12,6 +21,7 @@ import {
   StateView,
   type PanelStep,
 } from '../../patterns'
+import { toast } from '../../patterns/toast'
 import { TreePicker, type TreeNode, type TreePick } from '../../patterns/TreePicker'
 import { GroupPicker } from '../linked-apps/GroupPicker'
 import type { AdminDataSourcesClient } from './api'
@@ -24,6 +34,7 @@ import {
   crawlFilterText,
   loadSpLevel,
   manualSitesOf,
+  PEM_ACCEPT,
   pemCheck,
   anonymizationText,
   scopeBody,
@@ -45,11 +56,6 @@ export interface SharePointPanelProps {
   onOpenChange: (open: boolean) => void
   client: AdminDataSourcesClient
   entry: SharePointEntry
-}
-
-const PEM_ACCEPT = {
-  'application/x-pem-file': ['.pem', '.crt', '.cer', '.key'],
-  'text/plain': ['.txt', '.pem', '.crt', '.cer', '.key'],
 }
 
 const NEW_CONNECTION = '__new__'
@@ -80,7 +86,6 @@ function ConnectBody({
           <Label htmlFor="sp-existing">Continue an existing connection</Label>
           <Select
             id="sp-existing"
-            sizing="medium"
             items={[
               { value: NEW_CONNECTION, label: 'Connect a new tenant' },
               ...existing.map((c) => ({ value: c.id, label: c.name })),
@@ -131,7 +136,6 @@ function ConnectBody({
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
               id="sp-credential"
-              sizing="medium"
               items={SP_CREDENTIALS.map((c) => ({ value: c.value, label: c.label }))}
               value={form.credential}
               onValueChange={(value) =>
@@ -278,6 +282,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
   const [treeVersion, setTreeVersion] = useState(0)
   const [chosenGroups, setChosenGroups] = useState<Record<string, Set<string>>>({})
   const [dates, setDates] = useState<Record<string, string>>({})
+  const [relist, setRelist] = useState(false)
   const [shared, setShared] = useState<number | null>(null)
   const [uniqueSeen, setUniqueSeen] = useState<ReadonlySet<string>>(new Set())
 
@@ -518,6 +523,18 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
     if (failed > 0)
       return `${failed} ${failed === 1 ? 'scope' : 'scopes'} could not be shared. The rest were applied — try again for the rest.`
+    if (relist && widened.length > 0) {
+      const relistError = await client
+        .spExtract(connectionId, { resync: true })
+        .then(() => {
+          toast.success('Listing every folder again — queued.')
+          setRelist(false)
+          return null
+        })
+        .catch((e: unknown) => detailOf(e))
+      if (relistError)
+        return `The scopes were saved, but listing the folders again could not be queued: ${relistError}. Untick the option to finish, or use Run now → List every folder again.`
+    }
     setShared(scopeList.length)
     return null
   }
@@ -648,6 +665,16 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     submitLabel: 'Continue to share',
   }
 
+  const widened = scopeList
+    .filter((scope) => {
+      const id = scope.source_scope_id ?? ''
+      if (!(id in dates)) return false
+      const before = (scope.min_modified?.value ?? scope.min_modified?.own_value ?? '').slice(0, 10)
+      const after = dates[id] ?? ''
+      return before !== '' && (after === '' || after < before)
+    })
+    .map((scope) => scope.display_path ?? scope.source_scope_id ?? '')
+
   const shareStep: PanelStep = {
     label: 'Share',
     body:
@@ -671,6 +698,15 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
             <Note tone="warn">
               {`${unique.length} of your scopes had unique permissions. People only see the documents SharePoint lets them open.`}
             </Note>
+          )}
+          {widened.length > 0 && (
+            <Checkbox
+              id="sp-relist"
+              checked={relist}
+              onCheckedChange={(on) => setRelist(on === true)}
+            >
+              {`List ${widened.length === 1 ? 'this folder' : 'these folders'} again now so older documents are picked up (${widened.join(', ')})`}
+            </Checkbox>
           )}
           {scopeList.map((scope) => {
             const id = scope.source_scope_id ?? ''

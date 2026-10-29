@@ -23,7 +23,8 @@ export interface ShareState {
   locked_groups?: { group_id: string; name: string }[] | null
   levels?: Record<string, string> | null
   users?:
-    { user_id: string; email?: string | null; name?: string | null; level?: string | null }[] | null
+    | { user_id: string; email?: string | null; name?: string | null; level?: string | null }[]
+    | null
   audience?: string | null
   visibility?: string
 }
@@ -43,6 +44,7 @@ export interface Model {
   agent: boolean
   approval: boolean
   artifact: boolean
+  levelOptions: readonly (readonly [string, string])[]
   groups: ShareGroup[]
   granted: string[]
   pending: string[]
@@ -63,6 +65,16 @@ export const LEVELS: [ShareLevel, string][] = [
   ['contribute', 'Commenter'],
   ['manage', 'Editor'],
 ]
+export const COLLECTION_LEVELS: [string, string][] = [
+  ['read', 'Reader'],
+  ['edit', 'Editor'],
+]
+
+export function levelOptionsFor(resourceType: string): readonly (readonly [string, string])[] {
+  if (resourceType === 'artifact') return LEVELS
+  if (resourceType === 'collection') return COLLECTION_LEVELS
+  return []
+}
 
 export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareState): Model {
   const shareable = new Set(groups.map((g) => g.id))
@@ -76,6 +88,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     agent,
     approval: !!opts.approvalRequired,
     artifact,
+    levelOptions: levelOptionsFor(opts.resourceType),
     groups,
     granted: onlyShareable([
       ...new Set([...(state.group_ids ?? []), ...Object.keys(state.levels ?? {})]),
@@ -83,7 +96,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     pending: onlyShareable(state.pending_group_ids),
     declined: agent ? [...(state.declined ?? [])] : [],
     locked,
-    levelsAtOpen: { ...(state.levels ?? {}) },
+    levelsAtOpen: { ...state.levels },
     people: (state.users ?? []).map((u) => ({
       id: u.user_id,
       name: u.name || u.email || u.user_id,
@@ -93,7 +106,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     removed: {},
     cleared: {},
     added: [],
-    levels: { ...(state.levels ?? {}) },
+    levels: { ...state.levels },
   }
 }
 
@@ -148,7 +161,7 @@ export function buildRows(m: Model, describeTime: (iso: string) => string = (iso
           : everyone
             ? 'Every account, including people who join later'
             : 'Gets access when you save',
-        level: m.artifact && !everyone ? m.levels[id] || 'read' : null,
+        level: m.levelOptions.length > 0 && !everyone ? m.levels[id] || 'read' : null,
         quote: again?.note ? again.note.trim() : '',
         actions: [{ act: 'undo-add', label: again ? 'Undo' : 'Remove' }],
       }),
@@ -224,7 +237,7 @@ export function buildRows(m: Model, describeTime: (iso: string) => string = (iso
           : everyone
             ? 'Every account, including people who join later'
             : '',
-        level: m.artifact && !everyone && !gone ? m.levels[id] || 'read' : null,
+        level: m.levelOptions.length > 0 && !everyone && !gone ? m.levels[id] || 'read' : null,
         actions: [
           gone
             ? { act: 'undo-remove', label: 'Undo' }
@@ -287,11 +300,12 @@ export interface Changes {
 export function changes(m: Model): Changes {
   const removedGranted = m.granted.filter((g) => m.removed[g])
   const withdrawn = m.pending.filter((g) => m.removed[g])
-  const levelChanges = m.artifact
-    ? m.granted.filter(
-        (g) => !m.removed[g] && (m.levels[g] || 'read') !== (m.levelsAtOpen[g] || 'read'),
-      )
-    : []
+  const levelChanges =
+    m.levelOptions.length > 0
+      ? m.granted.filter(
+          (g) => !m.removed[g] && (m.levels[g] || 'read') !== (m.levelsAtOpen[g] || 'read'),
+        )
+      : []
   return {
     asks: m.approval ? m.added.length : 0,
     gives: m.approval ? 0 : m.added.length,

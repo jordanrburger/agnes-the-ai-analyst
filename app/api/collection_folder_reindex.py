@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
-from app.auth.access import PRINCIPAL_TYPES, can_access_collection, can_access_session, require_collection_access
+from app.auth.access import PRINCIPAL_TYPES, can_access_session, can_user_access_collection, require_collection_access
 from app.auth.read_scope import get_read_scope
 from app.auth.session_principal import AgentPrincipal
 from app.resource_types import ResourceType
@@ -235,7 +235,7 @@ def _requester(user: Any) -> Requester:
         agent_id=None,
         caller_user_id=None,
         notify_user_id=user["id"],
-        can_access=lambda collection_id: can_access_collection(user["id"], collection_id),
+        can_access=lambda collection_id: can_user_access_collection(user, collection_id),
     )
 
 

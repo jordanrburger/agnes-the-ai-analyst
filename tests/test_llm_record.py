@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.llm_pricing import DEFAULT_PRICE, cost_usd
+from src.llm_pricing import DEFAULT_PRICE, call_cost_usd
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import (
     build_record,
@@ -43,7 +43,7 @@ def test_batch_pricing_halves_every_term():
         batch=True,
     )
     assert rec.priced_as["batch_multiplier"] == 0.5
-    assert rec.cost_usd == round(cost_usd(model="claude-haiku-4-5", batch=True, **_USAGE), 6)
+    assert rec.cost_usd == round(call_cost_usd(model="claude-haiku-4-5", batch=True, **_USAGE), 6)
 
 
 def test_usage_from_anthropic_reads_the_cache_fields():

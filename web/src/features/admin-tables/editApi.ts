@@ -15,6 +15,7 @@ export interface WidenRefusal {
 export interface EditContext {
   packages: TablePackage[]
   connectedSources: string[]
+  retirementEnabled: boolean
 }
 
 export interface ConnectionTest {
@@ -45,13 +46,14 @@ const REFUSAL_TEXT: Record<string, string> = {
 export function updateErrorText(error: unknown): string {
   if (error instanceof ApiError) {
     const detail = error.detail as
-      { reason?: unknown; tables?: unknown; hint?: unknown } | undefined
+      | { reason?: unknown; tables?: unknown; hint?: unknown }
+      | undefined
     const text = typeof detail?.reason === 'string' ? REFUSAL_TEXT[detail.reason] : undefined
     if (text) {
-      const tables = Array.isArray(detail?.tables) && detail.tables.length > 0
+      const tables: unknown[] = Array.isArray(detail?.tables) ? detail.tables : []
       return [
         text,
-        tables ? `Tables: ${(detail?.tables as unknown[]).join(', ')}.` : '',
+        tables.length > 0 ? `Tables: ${tables.join(', ')}.` : '',
         typeof detail?.hint === 'string' ? detail.hint : '',
       ]
         .filter(Boolean)
@@ -90,6 +92,7 @@ export function editApi(api: ApiClient) {
           name: p.name || p.id,
         })),
         connectedSources: overview.connected_sources,
+        retirementEnabled: overview.table_retirement_enabled === true,
       }
     },
     removeFromPackage: (pkg_id: string, table_id: string) =>

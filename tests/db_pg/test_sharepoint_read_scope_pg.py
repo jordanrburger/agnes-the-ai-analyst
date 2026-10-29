@@ -384,6 +384,47 @@ def test_document_mode_preview_gate_and_file_grants(world, reader):
     assert preview(f.up_in) == 200
 
 
+@pytest.mark.parametrize("reader", ("collection_reader", "stack_admin"))
+def test_document_mode_file_actions_refuse_an_unreadable_file(world, reader):
+    _set_read_model(world.tmp_path, "document")
+    unreadable = f"/api/collections/{world.col_sp}/files/{world.files.sp1}"
+    from src.repositories import resource_grants_repo
+
+    refusals = [
+        _call(world, reader, "DELETE", f"/api/collections/{world.col_sp}/files/{file_id}")
+        for file_id in (world.files.sp1, world.files.up_in, "cf_does_not_exist")
+    ]
+    assert all(refusal == refusals[0] for refusal in refusals)
+    assert refusals[0][0] == 403
+    assert refusals[0][1]["detail"]["reason"] == "collection_edit_required"
+
+    grants = resource_grants_repo()
+    for grant in grants.list_all(resource_type="collection"):
+        if grant["resource_id"] in (world.col_sp, world.col_other):
+            grants.update_access_level(grant["id"], "edit")
+
+    assert _call(world, reader, "POST", f"{unreadable}/reingest")[0] == 404
+    assert _call(world, reader, "POST", f"{unreadable}/move", {"target_collection_id": world.col_other})[0] == 404
+    assert _call(world, reader, "DELETE", unreadable)[0] == 404
+    assert _collection_summary(world, "session_admin")[0] == 5
+
+    from src.repositories import corpus_files_repo
+
+    corpus_files_repo().update_path(world.files.sp1, path="Docs/spcanary-report.md", filename="spcanary-report.md")
+    sha_before = corpus_files_repo().get(world.files.sp1)["sha256"]
+    upload = world.client.post(
+        f"/api/collections/{world.col_sp}/files",
+        files=[("files", ("spcanary-report.md", b"overwritten", "text/markdown"))],
+        data={"paths": ["Docs/spcanary-report.md"]},
+        headers={"Authorization": f"Bearer {world.tokens[reader]}"},
+    )
+    assert upload.status_code == 404
+    assert corpus_files_repo().get(world.files.sp1)["sha256"] == sha_before
+
+    readable = f"/api/collections/{world.col_sp}/files/{world.files.up_in}"
+    assert _call(world, reader, "DELETE", readable)[0] == 204
+
+
 def test_document_mode_file_grantee_reaches_only_the_upload(world):
     _set_read_model(world.tmp_path, "document")
     observed = _observe(world, "file_grantee")

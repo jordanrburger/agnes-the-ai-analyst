@@ -1,6 +1,6 @@
 """Activity Center read API.
 
-Three endpoints under /api/admin/activity, all gated by require_admin:
+Three endpoints under /api/admin/activity, all gated by require_audit_log_access:
 
     GET /api/admin/activity            unified timeline — audit_log +
                                         sync_history + llm_usage +
@@ -28,7 +28,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
+from app.auth.super_admin import audit_viewer_id, require_audit_log_access
+from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
     sync_state_repo,
@@ -62,6 +63,13 @@ def _should_audit(actor_id: str, filter_payload: dict) -> bool:
         return False
     _RECENT_AUDITS[key] = now
     return True
+
+
+def audit_filtered_read(user: dict, action: str, filters: dict, *, text_filter: str | None = None) -> None:
+    actor_id = (user or {}).get("id") or "anonymous"
+    if not _should_audit(actor_id, {"endpoint": action, "text_filter": text_filter, **filters}):
+        return
+    log_safe(user_id=actor_id, action=action, params={**filters, "text_filter": bool(text_filter)})
 
 
 def _audit_read(user: dict, endpoint: str, filter_payload: dict) -> None:
@@ -141,7 +149,7 @@ def activity_timeline(
         "forward on the next page.",
     ),
     limit: int = Query(default=50, ge=1, le=200),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_audit_log_access),
 ):
     if (cursor_ts is None) != (cursor_id is None):
         missing = "cursor_id" if cursor_ts is not None else "cursor_ts"
@@ -208,6 +216,7 @@ def activity_timeline(
             q=q,
             source=source,
             include_self_reads=include_self_reads,
+            viewer_id=audit_viewer_id(user),
             cursor=cursor,
             limit=limit,
         )
@@ -267,7 +276,7 @@ def activity_timeline(
 
 @router.get("/health", response_model=ActivityHealthResponse)
 def activity_health(
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_audit_log_access),
 ):
     now = datetime.now(UTC)
     if _HEALTH_CACHE["data"] is not None and _HEALTH_CACHE["expires_at"] > now:
@@ -283,7 +292,7 @@ def activity_health(
 def activity_sync(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     limit: int = Query(default=100, ge=1, le=500),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_audit_log_access),
 ):
     since = datetime.now(UTC) - timedelta(minutes=since_minutes)
     rows = sync_state_repo().list_recent(since=since, limit=limit)

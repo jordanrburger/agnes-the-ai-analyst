@@ -6,21 +6,35 @@ import { toast } from '../../patterns/toast'
 import {
   BulkBar,
   ConfirmAction,
+  ConversationList,
   IndexPage,
   matchesAllTerms,
   ViewTabs,
+  type DisplayLayout,
   type FacetSelection,
 } from '../../patterns'
+import type { IndexAsk } from '../../patterns/AskSearch'
+import { useLookNext } from '../../patterns/look'
 import { chatsApi } from '../../features/chats/api'
 import {
+  chatAskSearch,
+  chatAskVocabulary,
   chatFacets,
+  classicChatFacets,
+  CLASSIC_VIEWS,
+  chatGroups,
   chatSearchText,
   inView,
   ORDERINGS,
   viewCounts,
   VIEWS,
 } from '../../features/chats/filter'
-import { chatColumns, rowMenuItems, SearchAllButton } from '../../features/chats/parts'
+import {
+  chatColumns,
+  chatListContent,
+  rowMenuItems,
+  SearchAllButton,
+} from '../../features/chats/parts'
 import { RenameField } from '../../features/chats/RenameField'
 import type { ChatRow, ChatView } from '../../features/chats/types'
 
@@ -30,6 +44,7 @@ type ChatsSearch = {
   sort?: string
   agent?: string
   source?: string
+  active?: string
 }
 
 function text(value: unknown): string | undefined {
@@ -46,6 +61,7 @@ function validateSearch(raw: Record<string, unknown>): ChatsSearch {
       : undefined,
     agent: text(raw.agent),
     source: text(raw.source),
+    active: text(raw.active),
   }
 }
 
@@ -58,8 +74,29 @@ export const Route = createFileRoute('/chats/')({
 
 const QUERY_KEY = ['chats', 'overview'] as const
 
-const SUBJECT =
+const SUBJECT = 'Every conversation with your agents.'
+
+const CLASSIC_SUBJECT =
   'Every conversation you have had with your agents. Search it, pin what you keep coming back to, archive what you are done with.'
+
+const LAYOUT_KEY = 'agnes.chats.layout'
+const LAYOUTS: readonly DisplayLayout[] = ['list', 'table']
+
+function readLayout(): DisplayLayout {
+  try {
+    return window.localStorage.getItem(LAYOUT_KEY) === 'table' ? 'table' : 'list'
+  } catch {
+    return 'list'
+  }
+}
+
+function writeLayout(layout: DisplayLayout) {
+  try {
+    window.localStorage.setItem(LAYOUT_KEY, layout)
+  } catch {
+    return
+  }
+}
 
 function noun(count: number): string {
   return count === 1 ? 'conversation' : 'conversations'
@@ -77,6 +114,9 @@ function ChatsRoute() {
   const [renameValue, setRenameValue] = useState('')
   const [deleting, setDeleting] = useState<ChatRow[]>([])
   const [busy, setBusy] = useState(false)
+  const [storedLayout, setLayout] = useState<DisplayLayout>(readLayout)
+  const lookNext = useLookNext()
+  const layout: DisplayLayout = lookNext ? storedLayout : 'table'
 
   const overview = useQuery({ queryKey: QUERY_KEY, queryFn: client.overview })
 
@@ -97,15 +137,23 @@ function ChatsRoute() {
   const all = useMemo(() => list?.rows ?? [], [list])
   const counts = useMemo(() => viewCounts(all), [all])
   const rows = useMemo(() => all.filter((r) => inView(r, view)), [all, view])
-  const facets = useMemo(() => chatFacets(list), [list])
   const facetSelection: FacetSelection = {
     ...(search.agent ? { agent: splitValues(search.agent) } : {}),
     ...(search.source ? { surface: splitValues(search.source) } : {}),
+    ...(search.active ? { active: splitValues(search.active) } : {}),
   }
   const now = useMemo(
     () => new Date(overview.dataUpdatedAt || Date.now()),
     [overview.dataUpdatedAt],
   )
+  const facets = lookNext ? chatFacets(list, now, facetSelection) : classicChatFacets(list)
+  const ask: IndexAsk = {
+    vocabulary: chatAskVocabulary(list),
+    apply: (intent) => {
+      setSelected(new Set())
+      setSearch(chatAskSearch(intent))
+    },
+  }
   const found = (source: ChatRow[]) =>
     applyFacets(source, facets, facetSelection).filter((r) =>
       matchesAllTerms(chatSearchText(r), term),
@@ -113,11 +161,15 @@ function ChatsRoute() {
   const chosen = found(rows).filter((r) => selected.has(r.id))
   const elsewhere =
     view === 'all' || term.trim() === '' ? 0 : found(all).length - found(rows).length
-  const shownViews = VIEWS.filter(
+  const shownViews = (lookNext ? VIEWS : CLASSIC_VIEWS).filter(
     (v) => (v.id !== 'pinned' && v.id !== 'shared') || counts[v.id] > 0 || v.id === view,
   )
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
+    ])
 
   const run = async (
     targets: ChatRow[],
@@ -193,6 +245,39 @@ function ChatsRoute() {
     setDeleting([])
   }
 
+  const ordering = search.sort ?? 'recent'
+  const manyAgents = (list?.agent_options.length ?? 0) > 1
+  const showAgent = !lookNext || manyAgents
+  const selection = {
+    selected,
+    onChange: setSelected,
+    label: (r: ChatRow) => `Select ${r.title}`,
+    selectable: (r: ChatRow) => r.owned,
+  }
+  const menu = (r: ChatRow) => (r.owned ? rowMenuItems(r, handlers) : [])
+  const menuLabel = (r: ChatRow) => `Actions for ${r.title}`
+  const messages = {
+    loading: 'Loading…',
+    empty:
+      all.length === 0
+        ? {
+            title: 'No conversations yet',
+            message:
+              'Start one and it lands here, with the agent that ran it, when you last touched it, and everything you said in it, searchable.',
+          }
+        : (VIEWS.find((v) => v.id === view)?.empty ?? ''),
+    nothingFoundExtra:
+      elsewhere > 0 ? (
+        <SearchAllButton
+          count={elsewhere}
+          quiet={lookNext}
+          onClick={() => setSearch({ view: 'all' })}
+        />
+      ) : undefined,
+    failed: overview.error ? 'Failed to load: ' + overview.error.message : undefined,
+  }
+  const emptyAction = all.length === 0 ? {} : { emptyAction: null }
+
   const pinnable = chosen.filter((r) => !r.pinned && !r.archived)
   const unpinnable = chosen.filter((r) => r.pinned)
   const archivable = chosen.filter((r) => !r.archived)
@@ -200,7 +285,7 @@ function ChatsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Chats', subtitle: SUBJECT }}
+      header={{ title: 'Chats', subtitle: lookNext ? SUBJECT : CLASSIC_SUBJECT }}
       views={
         <ViewTabs
           views={shownViews.map((v) => ({
@@ -216,9 +301,12 @@ function ChatsRoute() {
           }}
         />
       }
+      ask={lookNext ? ask : undefined}
       search={{
         label: 'Search chats',
-        placeholder: 'Search chats',
+        placeholder: lookNext
+          ? 'Ask or search, e.g. pinned chats with the catalog guide this week'
+          : 'Search chats',
         value: term,
         onChange: (q) => setSearch({ q }),
         searchText: chatSearchText,
@@ -233,17 +321,26 @@ function ChatsRoute() {
                 setSearch({
                   agent: next.agent?.join(',') || undefined,
                   source: next.surface?.join(',') || undefined,
+                  active: next.active?.join(',') || undefined,
                 }),
               counts: true,
             }
           : undefined
       }
       display={{
+        layout: lookNext
+          ? {
+              value: layout,
+              options: LAYOUTS,
+              onChange: (next) => {
+                setLayout(next)
+                writeLayout(next)
+              },
+            }
+          : undefined,
         ordering: {
-          items: facets.some((f) => f.key === 'agent')
-            ? ORDERINGS
-            : ORDERINGS.filter((o) => o.id !== 'agent'),
-          value: search.sort ?? 'recent',
+          items: manyAgents ? ORDERINGS : ORDERINGS.filter((o) => o.id !== 'agent'),
+          value: ordering,
           onChange: (sort) => setSearch({ sort }),
         },
       }}
@@ -255,45 +352,33 @@ function ChatsRoute() {
         isError: overview.isError,
         error: overview.error,
       }}
-      body={{
-        columns: chatColumns(now, view),
-        rowKey: (r: ChatRow) => r.id,
-        onRowActivate: (r: ChatRow) => window.location.assign(r.href),
-        rowActions: {
-          menu: (r: ChatRow) => (r.owned ? rowMenuItems(r, handlers) : []),
-          label: (r: ChatRow) => `Actions for ${r.title}`,
-        },
-        selection: {
-          selected,
-          onChange: setSelected,
-          label: (r: ChatRow) => `Select ${r.title}`,
-          selectable: (r: ChatRow) => r.owned,
-        },
-        emptyAction: null,
-        messages: {
-          loading: 'Loading…',
-          empty:
-            all.length === 0 ? (
-              <>
-                <p>No conversations yet</p>
-                <p>
-                  Start one and it lands here — with the agent that ran it, when you last touched
-                  it, and everything you said in it, searchable.
-                </p>
-                <p>
-                  <a href="/chat">Start a chat</a>
-                </p>
-              </>
-            ) : (
-              (VIEWS.find((v) => v.id === view)?.empty ?? '')
-            ),
-          nothingFoundExtra:
-            elsewhere > 0 ? (
-              <SearchAllButton count={elsewhere} onClick={() => setSearch({ view: 'all' })} />
-            ) : undefined,
-          failed: overview.error ? 'Failed to load: ' + overview.error.message : undefined,
-        },
-      }}
+      body={
+        layout === 'list'
+          ? {
+              results: (shown: ChatRow[]) => (
+                <ConversationList
+                  label="Conversations"
+                  groups={chatGroups(shown, ordering, view, now)}
+                  rowKey={(r) => r.id}
+                  content={(r, group) => chatListContent(r, group, view, now)}
+                  selection={selection}
+                  menu={menu}
+                  menuLabel={menuLabel}
+                />
+              ),
+              ...emptyAction,
+              messages,
+            }
+          : {
+              columns: chatColumns(now, view, showAgent),
+              rowKey: (r: ChatRow) => r.id,
+              onRowActivate: (r: ChatRow) => window.location.assign(r.href),
+              rowActions: { menu, label: menuLabel },
+              selection,
+              ...emptyAction,
+              messages,
+            }
+      }
     >
       {chosen.length > 0 ? (
         <BulkBar

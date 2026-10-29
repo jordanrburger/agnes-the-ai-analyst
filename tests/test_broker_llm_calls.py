@@ -57,7 +57,7 @@ def _json_body():
 
 def test_buffered_completion_writes_a_priced_row_matching_the_span(otel_broker, otel_exporter, ledger):  # noqa: F811
     from app.api.broker_agent_policy import usage_accumulator
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import call_cost_usd
 
     _FakeUpstream.body = _json_body()
     tok = ticket_repo().mint("chat_ledger_json", "main", ttl_seconds=60)
@@ -74,7 +74,7 @@ def test_buffered_completion_writes_a_priced_row_matching_the_span(otel_broker, 
     attrs = dict(span.attributes)
     (row,) = ledger
     expected = round(
-        cost_usd(
+        call_cost_usd(
             model="claude-sonnet-5-20260101",
             input_tokens=1000,
             output_tokens=100,

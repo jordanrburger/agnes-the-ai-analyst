@@ -35,12 +35,13 @@ def _handle_error(resp) -> None:
                 "docs/observability.md.",
                 err=True,
             )
-        else:
+            raise typer.Exit(1)
+        if resp.status_code == 401:
             typer.echo(
                 "[err] authentication required — run `agnes auth login` or import a PAT",
                 err=True,
             )
-        raise typer.Exit(1)
+            raise typer.Exit(1)
     if resp.status_code == 501:
         typer.echo(
             "[err] conversation export needs the Postgres app-state backend "
@@ -89,7 +90,7 @@ def export_conversations(
     cursor: str | None = None
     try:
         if out and not as_json:
-            sink = out.open("w")
+            sink = out.open("w", encoding="utf-8")
         while True:
             page_params = dict(params)
             if cursor:
@@ -133,7 +134,7 @@ def export_conversations(
     if as_json:
         payload = json.dumps(collected, indent=2, default=str)
         if out:
-            out.write_text(payload)
+            out.write_text(payload, encoding="utf-8")
         else:
             typer.echo(payload)
 

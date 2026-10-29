@@ -226,32 +226,24 @@
   // builds itself. Handles the future too (next refresh), which the global
   // datetime.js `formatRelative` does not.
   function parseTime(iso) {
-    if (!iso) return null;
-    if (window.AgnesTime && window.AgnesTime.parse) return window.AgnesTime.parse(String(iso));
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? null : d;
+    return iso ? window.AgnesWhen.parse(String(iso)) : null;
   }
   function relText(iso) {
     const d = parseTime(iso);
     if (!d) return "";
-    const diff = Math.round((d.getTime() - Date.now()) / 1000);
-    const future = diff > 0;
-    const sec = Math.abs(diff);
-    let span;
-    if (sec < 45) return future ? "in a moment" : "just now";
-    if (sec < 3600) span = Math.round(sec / 60) + " min";
-    else if (sec < 86400) span = Math.round(sec / 3600) + " h";
-    else if (sec < 86400 * 30) {
+    const sec = Math.round((d.getTime() - Date.now()) / 1000);
+    if (sec <= 0) return window.AgnesWhen.text(iso);
+    if (sec < 45) return "in a moment";
+    if (sec < 3600) return "in " + Math.round(sec / 60) + " min";
+    if (sec < 86400) return "in " + Math.round(sec / 3600) + " h";
+    if (sec < 86400 * 30) {
       const days = Math.round(sec / 86400);
-      span = days + (days === 1 ? " day" : " days");
-    } else {
-      return d.toLocaleDateString();
+      return "in " + days + (days === 1 ? " day" : " days");
     }
-    return future ? "in " + span : span + " ago";
+    return window.AgnesWhen.text(iso);
   }
   function fullTime(iso) {
-    const d = parseTime(iso);
-    return d ? d.toLocaleString() : "";
+    return window.AgnesWhen.exact(iso);
   }
   /** A `<time>` element reading "5 min ago", tooltip = local date + time. */
   function timeEl(iso) {
@@ -677,7 +669,7 @@
       } else if (action === "pin") {
         btn.addEventListener("click", function () {
           withConfirmedAction(
-            { title: "Pin v" + number + " as head?", message: "Readers see this version until you change it again.", confirmText: "Pin", danger: false, successMsg: "Head pinned to v" + number },
+            { title: "Make v" + number + " the current version?", message: "Readers see this version until you change it again.", confirmText: "Make current", danger: false, successMsg: "v" + number + " is now the current version" },
             function () { return putJSON(base + "/head", { mode: "pinned", number: Number(number) }); }
           );
         });
@@ -708,6 +700,36 @@
       if (suffix !== -1) document.title = title + document.title.slice(suffix);
       toast("success", "Renamed");
     });
+
+    const editBtn = $("pd-edit");
+    async function openEditor() {
+      if (editBtn.disabled) return;
+      setBusy(editBtn, true, "Opening…");
+      try {
+        const res = await postJSON("/api/artifacts/working-copies", { artifact_id: pubId });
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not open the editor")); return; }
+        const copy = await res.json();
+        window.location.assign("/artifacts/edit/" + encodeURIComponent(copy.id));
+      } catch (err) {
+        await window.alertModal("Could not open the editor. Check your connection and try again.");
+      } finally {
+        setBusy(editBtn, false, "Edit");
+      }
+    }
+    if (editBtn && editBtn.tagName === "BUTTON") editBtn.addEventListener("click", openEditor);
+    const editParams = new URLSearchParams(window.location.search);
+    if (editParams.get("edit") === "1") {
+      editParams.delete("edit");
+      const rest = editParams.toString();
+      window.history.replaceState(null, "", window.location.pathname + (rest ? "?" + rest : "") + window.location.hash);
+      if (editBtn && editBtn.tagName === "BUTTON") {
+        openEditor();
+      } else if (editBtn && editBtn.getAttribute("href")) {
+        window.location.assign(editBtn.getAttribute("href"));
+      } else {
+        toast("error", "This page cannot be edited from here right now. It may be final, or editing may not be available to you.");
+      }
+    }
 
     const tagsList = $("pd-tags-list");
     const tagsInput = $("pd-tags-input");
@@ -1563,7 +1585,12 @@
           if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not generate a summary")); return; }
           const s = await res.json();
           $("pd-summary-input").value = s.summary || "";
-          $("pd-keywords-input").value = (s.keywords || []).join(", ");
+          const tagsInput = $("pd-public-tags-input");
+          if (tagsInput && s.keywords && s.keywords.length) {
+            tagsInput.value = s.keywords.join(", ");
+            $("pd-public-tags-form").hidden = false;
+            $("pd-public-tags-edit").hidden = true;
+          }
           suggestionToken = s.suggestion_token || null;
           toast("success", "Suggestion ready — review it, then save");
           $("pd-summary-input").focus();
@@ -1576,13 +1603,16 @@
       });
       const saveSummaryBtn = $("pd-summary-save");
       saveSummaryBtn.addEventListener("click", async function () {
-        const keywords = $("pd-keywords-input").value.split(",")
-          .map(function (k) { return k.trim(); })
-          .filter(function (k) { return k; });
         setBusy(saveSummaryBtn, true, "Saving…");
         try {
-          const body = { summary: $("pd-summary-input").value.trim() || null, keywords: keywords };
+          const body = { summary: $("pd-summary-input").value.trim() || null };
           if (suggestionToken) body.suggestion_token = suggestionToken;
+          const tagsField = $("pd-public-tags-input");
+          if (tagsField && !$("pd-public-tags-form").hidden) {
+            body.keywords = tagsField.value.split(",")
+              .map(function (k) { return k.trim(); })
+              .filter(function (k) { return k; });
+          }
           const res = await patchJSON(
             base + "/versions/" + encodeURIComponent(summaryEditBtn.dataset.version) + "/summary",
             body
@@ -1592,6 +1622,38 @@
           await reload();
         } finally {
           setBusy(saveSummaryBtn, false, "Save summary");
+        }
+      });
+    }
+
+    const tagsEditBtn = $("pd-public-tags-edit");
+    const tagsForm = $("pd-public-tags-form");
+    if (tagsEditBtn && tagsForm) {
+      tagsEditBtn.addEventListener("click", function () {
+        tagsForm.hidden = false;
+        tagsEditBtn.hidden = true;
+        $("pd-public-tags-input").focus();
+      });
+      $("pd-public-tags-cancel").addEventListener("click", function () {
+        tagsForm.hidden = true;
+        tagsEditBtn.hidden = false;
+      });
+      const saveTagsBtn = $("pd-public-tags-save");
+      saveTagsBtn.addEventListener("click", async function () {
+        const keywords = $("pd-public-tags-input").value.split(",")
+          .map(function (k) { return k.trim(); })
+          .filter(function (k) { return k; });
+        setBusy(saveTagsBtn, true, "Saving…");
+        try {
+          const res = await patchJSON(
+            base + "/versions/" + encodeURIComponent(tagsEditBtn.dataset.version) + "/summary",
+            { keywords: keywords }
+          );
+          if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the tags")); return; }
+          toast("success", "Tags saved");
+          await reload();
+        } finally {
+          setBusy(saveTagsBtn, false, "Save tags");
         }
       });
     }
@@ -1701,7 +1763,11 @@
       }
 
       function renderStatus(body) {
-        if (body.mode === "none") { setStatus("Live data is off for this artifact.", ""); return; }
+        if (body.mode === "none") {
+          setStatus("Live data is off for this artifact.", "");
+          sectionStatus("pd-data", "No live data");
+          return;
+        }
         if (body.mode === "viewer") {
           setStatus("Each reader's numbers are fetched when they open the artifact.", "");
           return;
@@ -1893,6 +1959,7 @@
 
         function render(body) {
           box.hidden = !body.applies;
+          if (!body.applies) return;
           const state = body.state;
           const author = body.author || {};
           // The headline reflects the COMBINED gate: even a passed code
@@ -2082,10 +2149,10 @@
 
       function statusBadge(row) {
         if (row.status === "addressed") {
-          return el("span", "badge badge--success", "addressed in v" + row.addressed_in_version);
+          return el("span", "badge badge--success", "Addressed in v" + row.addressed_in_version);
         }
-        if (row.status === "dismissed") return el("span", "badge", "dismissed");
-        return el("span", "badge badge--info", "open");
+        if (row.status === "dismissed") return el("span", "badge", "Dismissed");
+        return el("span", "badge badge--info", "Open");
       }
 
       function renderMarkdown(target, text) {
@@ -2285,7 +2352,7 @@
         } catch (e) {
           showErr(errEl, "Request failed: " + (e && e.message ? e.message : e));
         } finally {
-          setBusy(submitBtn, false, "Post comment");
+          setBusy(submitBtn, false, "Post");
         }
       });
 

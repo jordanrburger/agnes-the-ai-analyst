@@ -187,7 +187,7 @@ class _FakeMetadataClient:
     def get_pyarrow_schema(self, table_id):
         return None
 
-    def get_pandas_dtypes(self, table_id):
+    def get_pandas_dtypes(self, table_id, **kw):
         return {}
 
     def get_date_columns(self, table_id):

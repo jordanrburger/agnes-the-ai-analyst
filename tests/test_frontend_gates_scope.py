@@ -52,6 +52,7 @@ def repo(tmp_path: Path) -> Repo:
             "import { fmt } from '@/features/shared/format'\n"
             "export const load = () => api.GET('/api/admin/users')\n"
             "export const old = () => api.GET('/api/admin/legacy-groups')\n"
+            "export const me = () => api.GET('/api/session/me')\n"
         ),
         "web/src/features/shared/format.ts": "export const fmt = 1\n",
         "web/src/features/users/fixtures.ts": "export const rows = []\n",
@@ -60,7 +61,10 @@ def repo(tmp_path: Path) -> Repo:
         "web/src/features/groups/Page.tsx": "import { IndexPage } from '../../patterns'\nexport const load = () => api.GET('/api/admin/groups')\n",
         "web/src/patterns/index.ts": "export const IndexPage = 1\n",
         "web/src/routes/objects/$slug.$.tsx": "export const Route = createFileRoute('/objects/$slug/$')({})\n",
-        "web/src/routes/ungated.tsx": "export const Route = createFileRoute('/ungated')({})\n",
+        "web/src/routes/ungated.tsx": (
+            "export const load = () => api.GET('/api/ungated/data')\n"
+            "export const Route = createFileRoute('/ungated')({})\n"
+        ),
         "web/src/islands/rail.tsx": "export const Rail = 1\n",
         "app/api/groups.py": 'router = APIRouter(prefix="/api/admin")\n\n@router.get("/groups")\ndef groups():\n    return []\n',
         "app/web/templates/home.html": "<p>home</p>\n",
@@ -92,6 +96,17 @@ def repo(tmp_path: Path) -> Repo:
             "def shared(request):\n"
             '    return templates.TemplateResponse(request, "shared.html")\n'
         ),
+        "app/api/ungated_data.py": 'router = APIRouter(prefix="/api/ungated")\n\n@router.get("/data")\ndef data():\n    return []\n',
+        "app/auth/session.py": 'router = APIRouter(prefix="/api/session")\n\n@router.get("/me")\ndef me():\n    return {}\n',
+        "app/branding.py": 'def favicon():\n    return "agnes-orb" + ".png"\n',
+        "app/web/static/img/agnes-orb.png": "png\n",
+        "app/api/git_routes.py": (
+            'router = APIRouter(prefix="/api/git")\n\n\ndef pull():\n    return []\n\n\n'
+            'router.add_api_route("/pull", pull, methods=["GET"])\n'
+        ),
+        "src/engine.py": "def run():\n    return 1\n",
+        "app/api/models.py": "class Group(BaseModel):\n    name: str\n",
+        "app/services/mailer.py": 'def body():\n    return render("digest.html")\n',
         OPENAPI: _openapi("after"),
     }
     for rel, text in sources.items():
@@ -142,7 +157,23 @@ def repo(tmp_path: Path) -> Repo:
         pytest.param(["web/src/routes/ungated.tsx"], "all", set(), id="route-without-a-gate-record-runs-everything"),
         pytest.param(["web/src/patterns/index.ts"], "all", set(), id="shared-pattern-runs-everything"),
         pytest.param(["web/src/islands/rail.tsx"], "all", set(), id="module-no-route-reaches-runs-everything"),
-        pytest.param(["src/engine.py"], "all", set(), id="unmapped-input-runs-everything"),
+        pytest.param(["src/engine.py"], "none", set(), id="backend-python-runs-nothing"),
+        pytest.param(["app/api/models.py"], "none", set(), id="api-module-without-routes-runs-nothing"),
+        pytest.param(
+            ["src/engine.py", "app/api/groups.py"],
+            "selected",
+            {"/admin/groups", "/admin/groups/{id}", "/admin/users"},
+            id="backend-python-beside-a-called-router-selects-its-callers",
+        ),
+        pytest.param(
+            ["app/auth/session.py"], "selected", {"/admin/users"}, id="auth-router-selects-the-callers-of-its-routes"
+        ),
+        pytest.param(["app/api/ungated_data.py"], "none", set(), id="router-only-ungated-pages-call-runs-nothing"),
+        pytest.param(["app/web/helpers.py"], "all", set(), id="app-web-python-runs-everything"),
+        pytest.param(["app/branding.py"], "all", set(), id="python-naming-a-static-image-runs-everything"),
+        pytest.param(["app/api/git_routes.py"], "all", set(), id="router-registering-routes-by-call-runs-everything"),
+        pytest.param(["app/services/mailer.py"], "all", set(), id="python-naming-a-template-runs-everything"),
+        pytest.param(["src/schema.sql"], "all", set(), id="unmapped-input-runs-everything"),
         pytest.param(
             ["app/web/templates/admin_users.html"],
             "selected",
@@ -173,7 +204,7 @@ def repo(tmp_path: Path) -> Repo:
         pytest.param(
             ["app/web/templates/_connect/claude.html"], "all", set(), id="template-with-a-computed-name-runs-everything"
         ),
-        pytest.param(["app/api/orphan.py"], "all", set(), id="route-no-literal-caller-runs-everything"),
+        pytest.param(["app/api/orphan.py"], "none", set(), id="router-no-page-calls-runs-nothing"),
         pytest.param(
             ["web/src/features/users/index.test.tsx", "docs/x.md"], "none", set(), id="tests-and-docs-run-nothing"
         ),
@@ -189,6 +220,7 @@ def test_pull_request_runs_only_the_pages_its_diff_reaches(repo: Repo, changed, 
     [
         pytest.param("merge_group", ["web/src/features/users/index.tsx"], "all", id="queue-runs-every-gate"),
         pytest.param("merge_group", ["README.md"], "none", id="queue-skips-a-diff-with-no-gate-input"),
+        pytest.param("merge_group", ["src/engine.py"], "all", id="queue-runs-every-gate-for-backend-python"),
         pytest.param("push", [], "all", id="push-runs-every-gate"),
     ],
 )
@@ -219,6 +251,24 @@ def test_selection_grep_matches_the_selected_page_and_not_its_neighbour() -> Non
 def test_an_import_the_graph_cannot_follow_runs_everything(repo: Repo, extra, source) -> None:
     (repo.root / extra).write_text(source)
     assert select("pull_request", ["web/src/features/groups/Page.tsx"], repo).mode == "all"
+
+
+def test_a_literal_path_behind_vite_ignore_still_runs_everything(repo: Repo) -> None:
+    (repo.root / "web/src/features/users/loader.ts").write_text("const m = import(/* @vite-ignore */ './heavy/Page')\n")
+    assert select("pull_request", ["web/src/features/groups/Page.tsx"], repo).mode == "all"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "const m = import(/* @vite-ignore */ url)\n",
+        "const m = import( /* @vite-ignore */ url)\n",
+        "const m = import(\n  /* @vite-ignore */ url)\n",
+    ],
+)
+def test_a_vite_ignored_runtime_import_does_not_run_everything(repo: Repo, source: str) -> None:
+    (repo.root / "web/src/features/users/loader.ts").write_text(source)
+    assert select("pull_request", ["web/src/features/groups/Page.tsx"], repo).mode != "all"
 
 
 def test_a_page_the_listing_does_not_cover_is_reported() -> None:

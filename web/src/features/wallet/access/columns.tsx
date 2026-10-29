@@ -1,8 +1,8 @@
 import { Badge } from '@keboola/design'
-import type { ComponentProps } from 'react'
 import type { Column } from '../../../patterns'
 import type { FinanceAccess } from '../api/access'
 import { SpaLink } from '../purchases/SpaLink'
+import { WalletStatus } from '../shell/StatusBadge'
 import { AgentName, AsOf, PersonName, money, utcText } from '../ui'
 import {
   OUTCOME_TEXT,
@@ -15,28 +15,16 @@ import {
   managerDiffersFromPayer,
   managingPerson,
   sharingText,
-  type AccessStatus,
 } from './model'
 
 const MUTED = 'tw:text-muted-foreground'
 const STACK = 'tw:flex tw:flex-col tw:gap-1'
 
-type BadgeColor = ComponentProps<typeof Badge>['color']
-
-const STATUS_COLOR: Record<AccessStatus, BadgeColor> = {
-  provisioning: 'amber-inverse',
-  active: 'green-inverse',
-  provisioning_failed: 'red',
-  failed: 'red',
-  expired: 'gray-inverse',
-  revoked: 'red',
-}
-
 function Status({ a }: { a: FinanceAccess }) {
   return (
     <div className={STACK}>
       <span>
-        <Badge color={STATUS_COLOR[a.status]}>{STATUS_LABEL[a.status]}</Badge>
+        <WalletStatus value={a.status} label={STATUS_LABEL[a.status]} />
       </span>
       <span className={MUTED}>{STATUS_TEXT[a.status]}</span>
       {a.revoked_at && <span className={MUTED}>Revoked {utcText(a.revoked_at)}</span>}

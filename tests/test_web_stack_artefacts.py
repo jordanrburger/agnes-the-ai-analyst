@@ -77,25 +77,13 @@ class TestArtefactStackApi:
         col = _create(seeded_app, "Admin Private", seeded_app["admin_token"])
         c = seeded_app["client"]
         r = c.post(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
+        assert r.status_code == 404
 
     def test_add_nonexistent_404(self, seeded_app):
         c = seeded_app["client"]
         r = c.post("/api/stack/artefacts/col_doesnotexist", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 404
 
-    def test_remove_does_not_delete_the_artefact(self, seeded_app):
-        col = _create(seeded_app, "Keep Me", seeded_app["analyst_token"])
-        c = seeded_app["client"]
-        c.post(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        r = c.delete(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 204
-
-        # Still owned, still reachable on /artefacts — only Stack access dropped.
-        get_r = c.get(f"/api/collections/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        assert get_r.status_code == 200
-        artefacts_text = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
-        assert "Keep Me" in artefacts_text
 
     def test_candidates_excludes_inaccessible_and_already_in_stack(self, seeded_app):
         mine = _create(seeded_app, "Mine Candidate", seeded_app["analyst_token"])

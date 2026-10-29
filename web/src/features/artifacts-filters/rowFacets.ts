@@ -1,7 +1,17 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
+import { APP, APP_STATES, HOSTING, PAGE, appStateWord, hostingOf, kindOf } from './appRows'
 import { accessShort, ownerName } from './columns'
-import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } from './state'
+import {
+  DRAFT,
+  FINAL,
+  LIVE_DATA,
+  REPORT,
+  STATIC_DATA,
+  YOU,
+  type FacetKey,
+  type Place,
+} from './state'
 
 const DAY_MS = 86_400_000
 
@@ -29,6 +39,20 @@ const COMMENTS = ['Has open comments', 'No open comments'] as const
 
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
 
+export const PAGE_ONLY_FACETS: ReadonlySet<FacetKey> = new Set([
+  'tags',
+  'data',
+  'topic',
+  'comments',
+])
+
+export const APP_ONLY_FACETS: ReadonlySet<FacetKey> = new Set(['hosting'])
+
+function appStatusValues(app: NonNullable<ArtifactRowData['app']>): string[] {
+  const label = appStateWord(app)
+  return label ? [label] : []
+}
+
 export interface TagMatch {
   match: FacetMatch
   onMatchChange: (match: FacetMatch) => void
@@ -41,11 +65,26 @@ export function rowFacets(
   place: Place,
   tagMatch?: TagMatch,
   now = new Date(),
+  readable = false,
 ): RowFacet[] {
   const facets: RowFacet[] = [
     {
+      key: 'kind',
+      label: 'Kind',
+      values: (row) =>
+        !row.app && (row.verifiable_numbers ?? 0) > 0 ? [kindOf(row), REPORT] : [kindOf(row)],
+      order: [PAGE, REPORT, APP],
+      options: [PAGE, REPORT, APP],
+    },
+    {
+      key: 'hosting',
+      label: 'Hosting',
+      values: (row) => (row.app ? [hostingOf(row.app)] : []),
+      order: HOSTING,
+    },
+    {
       key: 'tags',
-      label: 'Tags',
+      label: 'My labels',
       values: (row) => row.my_tags ?? [],
       multi: true,
       match: tagMatch?.match ?? 'all',
@@ -55,21 +94,29 @@ export function rowFacets(
     {
       key: 'state',
       label: 'Status',
-      values: (row) => (row.status === 'final' ? [FINAL] : row.status === 'draft' ? [DRAFT] : []),
-      order: [DRAFT, FINAL],
+      values: (row) =>
+        row.app
+          ? appStatusValues(row.app)
+          : row.status === 'final'
+            ? [FINAL]
+            : row.status === 'draft'
+              ? [DRAFT]
+              : [],
+      order: [DRAFT, FINAL, ...APP_STATES],
       options: [DRAFT, FINAL],
     },
     {
       key: 'data',
       label: 'Data',
-      values: (row) => [row.data_mode && row.data_mode !== 'none' ? LIVE_DATA : STATIC_DATA],
+      values: (row) =>
+        row.app ? [] : [row.data_mode && row.data_mode !== 'none' ? LIVE_DATA : STATIC_DATA],
       order: [LIVE_DATA, STATIC_DATA],
       options: [LIVE_DATA, STATIC_DATA],
     },
     {
       key: 'owner',
       label: 'Owner',
-      values: (row) => [ownerName(row, me)],
+      values: (row) => [ownerName(row, me, readable)],
       order: [YOU],
     },
     {
@@ -79,7 +126,7 @@ export function rowFacets(
     },
     {
       key: 'topic',
-      label: 'Topic',
+      label: 'Tags',
       values: (row) => row.all_topics ?? [],
       multi: true,
       match: tagMatch?.topicMatch ?? 'any',
@@ -107,7 +154,8 @@ export function rowFacets(
     {
       key: 'comments',
       label: 'Comments',
-      values: (row) => [(row.open_comments ?? 0) > 0 ? 'Has open comments' : 'No open comments'],
+      values: (row) =>
+        row.app ? [] : [(row.open_comments ?? 0) > 0 ? 'Has open comments' : 'No open comments'],
       order: COMMENTS,
       options: COMMENTS,
     },

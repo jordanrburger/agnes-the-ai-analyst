@@ -25,7 +25,7 @@ from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora
 
 logger = logging.getLogger(__name__)
 
-TABULAR_EXTS = {"csv", "tsv", "parquet", "json", "jsonl", "xlsx", "xls"}
+TABULAR_EXTS = {"csv", "tsv", "parquet", "json", "jsonl", "xlsx", "xlsm", "xls"}
 # Only formats the vision API (src/ingest/vision._EXT_MEDIA) can actually read.
 # tif/tiff/bmp would route to vision but always return None → stuck 'pending'
 # with a misleading reason, so they fall through to the text path and get an
@@ -111,7 +111,7 @@ def _tabular_note(table_ids: Sequence[str], skipped: Sequence[str]) -> str:
         loaded = "Loaded as a table."
     parts = [
         loaded,
-        "Its contents are not in collection text search, which finds this file by name only; query the table instead.",
+        "Its contents are not in collection text search; query the table instead.",
     ]
     parts.extend(skipped)
     return " ".join(parts)

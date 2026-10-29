@@ -54,8 +54,10 @@ _SCOPE_FOR_PREFIX = {
     # for sessions whose agent holds a git credential. Transparent and
     # streamed both ways (`_forward_git`) — a clone or push is a pack stream.
     "/git": "git",
+    "/knowledge-repository": "main",
     "/agnes-foundation": "foundation_mcp",
 }
+_GIT_LEG_PREFIXES = frozenset({"/git", "/knowledge-repository"})
 
 _FOUNDATION_PREFIX = "/agnes-foundation"
 _STREAMING_TRANSPARENT_PREFIXES = frozenset({"/anthropic", _FOUNDATION_PREFIX})
@@ -379,7 +381,7 @@ class Relay:
             headers[name.strip().lower()] = value.strip()
 
         prefix = "/" + path.lstrip("/").split("/", 1)[0]
-        if prefix == "/git" and self._client is not None:
+        if prefix in _GIT_LEG_PREFIXES and self._client is not None:
             await self._forward_git(reader, writer, method, path, headers)
             return
 
@@ -435,6 +437,9 @@ class Relay:
         ctype = resp.headers.get("content-type")
         if ctype:
             writer.write(f"Content-Type: {ctype}\r\n".encode())
+        should_retry = resp.headers.get("x-should-retry")
+        if should_retry:
+            writer.write(f"x-should-retry: {should_retry}\r\n".encode())
         writer.write(f"Content-Length: {len(content)}\r\n\r\n".encode())
         writer.write(content)
         await writer.drain()

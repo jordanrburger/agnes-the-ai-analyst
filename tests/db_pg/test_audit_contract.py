@@ -170,6 +170,36 @@ def test_log_outside_view_as_is_untouched(audit_repo):
     assert _as_dict(rows[0]["params"]) in (None, {})
 
 
+def test_data_app_query_totals_counts_stamped_queries_per_person(audit_repo):
+    repo, _, _ = audit_repo
+
+    def log(user_id, action, slug="sales", result="success", billed=None):
+        params = {"data_app_slug": slug, "duration_ms": 250}
+        if billed is not None:
+            params.update({"bytes_scanned": billed, "bytes_billed": billed})
+        repo.log(user_id=user_id, action=action, params=params, result=result)
+
+    log("u1", "query.remote", billed=100)
+    log("u1", "query.local")
+    log("u1", "query.remote", result="error.400")
+    log("u2", "query.internal")
+    log("u2", "query.remote", slug="other", billed=999)
+    log("u2", "data_app.usage_read")
+
+    now = datetime.now(timezone.utc)
+    rows = repo.data_app_query_totals("sales", now - timedelta(days=2), now + timedelta(days=2))
+
+    by_user = {r["user_id"]: r for r in rows}
+    assert {
+        u: (r["calls"], r["failed"], r["bytes_scanned"], r["bytes_billed"], r["duration_ms"])
+        for u, r in by_user.items()
+    } == {
+        "u1": (2, 1, 100, 100, 750),
+        "u2": (1, 0, 0, 0, 250),
+    }
+    assert repo.data_app_query_totals("sales", now + timedelta(days=1), now + timedelta(days=2)) == []
+
+
 def test_query_time_range(audit_repo):
     repo, _, _ = audit_repo
     repo.log(action="a.1")
@@ -1205,3 +1235,29 @@ def test_facets_rejects_unknown_trail(audit_repo):
     repo, _, _ = audit_repo
     with pytest.raises(ValueError):
         repo.facets(since=datetime(2000, 1, 1, tzinfo=timezone.utc), trail="not-a-real-trail")
+
+
+def test_owner_only_actions_are_left_out_for_another_viewer(audit_repo):
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    repo.log(user_id="owner", action="memory.personal_capture", params={"note_id": "n1"})
+    repo.log(user_id="owner", action="standing_instruction.capture", params={"mode": "command"})
+    repo.log(user_id="owner", action="token.create")
+    repo.log(user_id="capturer", action="memory.personal_capture", params={"note_id": "n2"})
+
+    admin_rows, _ = repo.query(since=since, viewer_id="admin")
+    assert sorted((r["user_id"], r["action"]) for r in admin_rows) == [("owner", "token.create")]
+    own_rows, _ = repo.query(since=since, viewer_id="owner")
+    assert sorted(r["action"] for r in own_rows) == [
+        "memory.personal_capture",
+        "standing_instruction.capture",
+        "token.create",
+    ]
+    unified, _ = repo.query_unified(since=since, trail="audit", viewer_id="admin")
+    assert [r["action"] for r in unified] == ["token.create"]
+    assert repo.count_for_user("owner", viewer_id="admin") == 1
+    assert repo.count_for_user("owner", viewer_id="owner") == 3
+    assert repo.count_for_user("owner") == 3
+    assert repo.kpis(since=since, trail="audit", viewer_id="admin")["events_total"] == 1
+    assert [b["value"] for b in repo.facets(since=since, trail="audit", viewer_id="admin")["actions"]] == ["token.create"]
+    assert repo.active_users_since(since) == 1

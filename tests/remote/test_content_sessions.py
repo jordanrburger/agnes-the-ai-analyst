@@ -26,6 +26,7 @@ GZIPPED = SESSIONS[2]
 GZ_SUFFIX = ".gz"
 PROCESSED_FIELDS = ("tool_calls", "tool_errors", "mcp_calls", "subagent_dispatches", "primary_model")
 SESSION_ANALYSIS_FLAG = "session_analysis"
+URI_COMPONENT_SAFE = "!*'()"
 
 
 def _ids(items) -> list[str]:
@@ -97,6 +98,17 @@ def _download(admin, user_id: str, name: str):
     return admin.get(f"/api/admin/users/{user_id}/sessions/{name}/download")
 
 
+def _uri_component(value: str) -> str:
+    return quote(value, safe=URI_COMPONENT_SAFE)
+
+
+def _page_download_href(user_id: str, session_file: str) -> str:
+    folder, slash, name = session_file.rpartition("/")
+    if not slash:
+        return f"/api/admin/users/{_uri_component(user_id)}/sessions/{_uri_component(session_file)}/download"
+    return f"/api/admin/sessions/{_uri_component(folder)}/{_uri_component(name)}/download"
+
+
 @pytest.mark.parametrize("entry", SESSIONS, ids=_ids(SESSIONS))
 def test_session_upload_is_accepted(uploaded_sessions, entry):
     result = uploaded_sessions[entry["filename"]]
@@ -136,9 +148,9 @@ def test_listed_session_file_downloads_as_listed(uploaded_sessions, admin, uploa
     result = uploaded_sessions[entry["filename"]]
     assert result["status"] == 200, f"setup: the transcript upload must be accepted; {result['brief']}"
     row = _processed_row(admin, uploader_id, result["name"], remote_config)
-    response = _download(admin, uploader_id, quote(str(row["session_file"]), safe=""))
+    response = admin.get(_page_download_href(uploader_id, str(row["session_file"])))
     assert response.status_code == 200, (
-        f"the session_file the admin list returns must be downloadable as-is (the user page links it); "
+        f"the session_file the admin list returns must download through the link the user page builds from it; "
         f"processed={row.get('processed')} {brief(response)}"
     )
     assert sha256(response.content) == entry["sha256"], "the download must equal the uploaded transcript"

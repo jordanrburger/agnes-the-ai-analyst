@@ -42,7 +42,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ ! -x .venv/bin/uvicorn ]; then
-    echo "error: .venv/bin/uvicorn missing — run: uv pip install '.[dev,server]'" >&2
+    echo "error: .venv/bin/uvicorn missing — run: uv sync --frozen --extra dev --extra server" >&2
     exit 1
 fi
 

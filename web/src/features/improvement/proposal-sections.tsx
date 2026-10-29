@@ -18,19 +18,25 @@ import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
 import { canEditStatement } from './edit-statement'
 import { nextStepNoteActions } from './next-step-action'
+import { cosignableDomain, cosignText } from './cosign'
 import {
+  domainLabel,
   evidenceCountsText,
   label,
   proposalChange,
   SIGNAL_LABELS,
   STATUS_LABELS,
-  statusColor,
+  statusTone,
   WAITING_STATUSES,
   whyText,
 } from './format'
 import { StatementBody } from './StatementBody'
-import { FINDINGS_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
+import { FINDINGS_PATH, itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
+import { proposalTitle } from './proposal-columns'
 import { ReachCell } from './ReachCell'
+import { RetiredItems } from './RetiredItems'
+import { movedToMemory } from './effects'
+import { SemanticEditChange } from './SemanticEditChange'
 import type { Domain, Item, Proposal, ProposalTopicFinding, SkillProposal } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
 
@@ -38,6 +44,9 @@ const REEVALUABLE = ['unverified', 'verified']
 
 export interface ProposalHandlers {
   isAdmin: boolean
+  curatedDomainIds?: readonly string[]
+  cosign?: (domainId: string) => void
+  readable?: boolean
   approveLabel?: string
   approve: () => void
   reject: () => void
@@ -45,6 +54,7 @@ export interface ProposalHandlers {
   edit: () => void
   retarget: () => void
   promote: () => void
+  merge: () => void
 }
 
 export function isOpen(proposal: Proposal): boolean {
@@ -60,12 +70,25 @@ function rejectButton(proposal: Proposal, handlers: ProposalHandlers) {
   )
 }
 
-function primaryButton(proposal: Proposal, handlers: ProposalHandlers) {
+function cosignButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
+  const domainId = cosignableDomain(proposal, handlers.curatedDomainIds ?? [])
+  const cosign = handlers.cosign
+  if (!domainId || !cosign) return undefined
+  return (
+    <Button onClick={() => cosign(domainId)}>
+      Looks right for {domainLabel(domains, domainId)}
+    </Button>
+  )
+}
+
+function primaryButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
   if (proposal.target_kind === 'skill') return undefined
   if (proposal.target_kind !== 'source_gap')
     return proposal.can_decide ? (
       <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
-    ) : undefined
+    ) : (
+      cosignButton(proposal, handlers, domains)
+    )
   return proposal.gap_kind === 'fix' ? undefined : (
     <Button onClick={handlers.promote}>Promote</Button>
   )
@@ -103,23 +126,26 @@ export function proposalHeader(
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
+  if (proposal.can_merge) menu.push({ label: 'Merge into…', onSelect: handlers.merge })
   return {
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
-    title: proposal.semantic?.address || proposal.title,
+    title: proposalTitle(proposal, handlers.readable),
     subtitle: proposalChange(proposal, true),
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
-    status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
+    status: movedToMemory(proposal)
+      ? { label: 'Moved to memory', tone: 'stopped' }
+      : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
-      ...(proposal.target_kind === 'memory'
+      ...(proposal.target_kind === 'memory' && !(proposal.effects && proposal.action === 'retire')
         ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
         : []),
-      { label: 'Why', value: whyText(proposal) },
+      { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
       ...(proposal.decided_at
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
         : []),
     ],
-    primaryAction: open ? primaryButton(proposal, handlers) : undefined,
+    primaryAction: open ? primaryButton(proposal, handlers, domains) : undefined,
     secondaryAction: open && proposal.can_decide ? rejectButton(proposal, handlers) : undefined,
     menu: menu.length ? menu : undefined,
   }
@@ -176,7 +202,22 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
           conversations about data a domain's curators cannot read.
         </Note>
       )}
-      {proposal.decision_note && (
+      {proposal.status === 'merged' && proposal.merged_into && (
+        <Note tone="neutral" heading="Merged into another proposal">
+          Its knowledge and evidence now wait in one proposal, so this one is never approved or
+          delivered. <AppLink href={proposalPath(proposal.merged_into)}>Open that proposal</AppLink>
+        </Note>
+      )}
+      {movedToMemory(proposal) && (
+        <Note tone="neutral" heading="Moved to corporate memory">
+          {proposal.decided_by_name ?? 'An admin'} moved this to corporate memory; an admin decides
+          it there.{' '}
+          {proposal.effects?.moved_to && (
+            <AppLink href={proposalPath(proposal.effects.moved_to)}>Open that proposal</AppLink>
+          )}
+        </Note>
+      )}
+      {proposal.decision_note && proposal.status !== 'merged' && !movedToMemory(proposal) && (
         <Note tone="neutral" heading="Decision note">
           {proposal.decision_note}
         </Note>
@@ -196,7 +237,27 @@ function originalFact(proposal: Proposal) {
     : []
 }
 
+function retireSection(proposal: Proposal, current: Item | null): DetailSection {
+  return {
+    id: 'statement',
+    title: 'Statement',
+    body: (
+      <FactList
+        layout="columns"
+        facts={[
+          {
+            label: 'Removed from corporate memory',
+            value: <StatementBody statement={current?.statement ?? proposal.statement} />,
+          },
+        ]}
+      />
+    ),
+    footer: current ? <AppLink href={itemPath(current.id)}>Open the item</AppLink> : undefined,
+  }
+}
+
 function statementSection(proposal: Proposal, current: Item | null): DetailSection {
+  if (proposal.effects && proposal.action === 'retire') return retireSection(proposal, current)
   const original = proposal.original_statement
   return {
     id: 'statement',
@@ -232,9 +293,15 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
   }
 }
 
-function semanticSection(proposal: Proposal): DetailSection | null {
+function semanticSection(proposal: Proposal, readable: boolean): DetailSection | null {
   const edit = proposal.semantic
   if (!edit) return null
+  if (readable)
+    return {
+      id: 'semantic',
+      title: 'Semantic layer edit',
+      body: <SemanticEditChange action={proposal.action} edit={edit} />,
+    }
   return {
     id: 'semantic',
     title: 'Semantic layer edit',
@@ -258,6 +325,7 @@ function semanticSection(proposal: Proposal): DetailSection | null {
 
 function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
   if (proposal.target_kind !== 'memory') return null
+  if (proposal.effects && proposal.action === 'retire') return null
   const evaluation = proposal.verification
   return {
     id: 'checks',
@@ -285,12 +353,12 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
 
 export function proposalSections(
   proposal: Proposal,
-  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean },
+  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean; readable?: boolean },
 ): DetailSection[] {
   if (proposal.skill) return skillSections(proposal.skill)
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
-    semanticSection(proposal),
+    semanticSection(proposal, ctx.readable ?? false),
     teachingSection(proposal),
     evidenceSection(proposal, ctx.isAdmin),
     checksSection(proposal, ctx.client),
@@ -418,6 +486,38 @@ function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
   }
 }
 
+function effectFacts(proposal: Proposal) {
+  const effects = proposal.effects
+  if (!effects) return []
+  const retires =
+    proposal.status === 'applied'
+      ? effects.retires.filter((i) => i.retired_by_this)
+      : effects.retires.filter((i) => i.active)
+  const result = effects.result
+  return [
+    ...(retires.length > 0
+      ? [
+          {
+            label: proposal.status === 'applied' ? 'Retired' : 'Retires',
+            value: <RetiredItems items={retires} />,
+          },
+        ]
+      : []),
+    ...(result
+      ? [
+          {
+            label: 'Result',
+            value: (
+              <AppLink href={itemPath(result.item_id)}>
+                {result.revision ? `Item, revision ${result.revision}` : 'The retired item'}
+              </AppLink>
+            ),
+          },
+        ]
+      : []),
+  ]
+}
+
 export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {
   return [
     {
@@ -445,6 +545,7 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
                     ),
                   },
                 ]),
+            ...effectFacts(proposal),
             ...(proposal.topic
               ? [
                   {
@@ -460,6 +561,9 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
                     value: decidedByText(proposal.who_decides, domains),
                   },
                 ]
+              : []),
+            ...(cosignText(proposal, domains)
+              ? [{ label: 'Co-signed', value: cosignText(proposal, domains) }]
               : []),
             ...(proposal.decided_by
               ? [

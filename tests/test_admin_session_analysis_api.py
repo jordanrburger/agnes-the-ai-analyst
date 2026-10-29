@@ -9,7 +9,7 @@ NOTE on the backfill/estimate shape: the task-10 brief's original design
 (``pending``/``_pending_conversation_count``) assumed a ``chat_sessions_repo()``
 factory and count method that do not exist. Per the corrected design, the
 estimate route reports only what is knowable without new repository
-plumbing: ``model``, ``per_conversation_usd`` (from ``src.llm_pricing.cost_usd``),
+plumbing: ``model``, ``per_conversation_usd`` (from ``src.llm_pricing``),
 ``analyzed_count`` (``session_facets_repo().count_rows(None)``), an optional
 ``estimated_usd`` computed from a caller-supplied ``conversations`` query
 parameter (``None`` when omitted — never a fabricated total), and ``enabled``.

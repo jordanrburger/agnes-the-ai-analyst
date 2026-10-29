@@ -330,11 +330,20 @@ def test_preflight_inventory_includes_archived_profiles_and_current_engine_alias
             assert conn is None
 
         def list_runtime_migration_sessions(self):
-            return [SimpleNamespace(id=_session().id, sandbox_id=None)]
+            return [SimpleNamespace(id=_session().id, sandbox_id="kai-engine:stale-source")]
 
     monkeypatch.setattr(persistence, "ChatRepository", Repo)
     assert _cli().main(["--inventory"]) == 0
     assert json.loads(capsys.readouterr().out) == [{"chat_id": _session().id, "engine_chat_id": current}]
+
+    (state / "instance.yaml").write_text("chat:\n  provider: docker\n")
+    assert _cli().main(["--background", "--inventory"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"chat_id": _session().id, "engine_chat_id": current, "prepared": False}
+    ]
+    runtime_handoff.note_native_runtime_entry(_session().id)
+    assert _cli().main(["--background", "--inventory"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
 
 
 def test_archive_restores_empty_directories_modes_and_root_git(tmp_path, monkeypatch):
@@ -470,3 +479,67 @@ def test_direct_snapshot_without_history_cursor_keeps_strict_revision_check(tmp_
     messages.append(SimpleNamespace(id="queued", role="user", content="Please continue"))
     with pytest.raises(WorkspaceTransferError, match="changed after export"):
         transfer.prepared_revision(repo, _session())
+
+
+def test_background_import_stages_once_without_touching_live_workspaces(tmp_path, monkeypatch):
+    from app.chat import runtime_handoff
+    from app.chat import runtime_workspace as transfer
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from tests._system_db import migrated_system_db
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    conn = migrated_system_db()
+    try:
+        repo = ChatRepository(conn)
+        session = repo.create_session(user_email="person@example.com", surface=Surface.WEB)
+        repo.set_sandbox_ref(session.id, sandbox_id="kai-engine:source", runner_pid=1)
+        session = repo.get_session(session.id)
+        repo.append_message(session_id=session.id, role="assistant", content="Original answer")
+        workspace = transfer.workspace_dir(session)
+        workspace.mkdir(parents=True)
+        (workspace / "untouched.txt").write_text("host files")
+        archive = _archive(tmp_path / "input.tar", {".hidden": b"hidden", "outputs/report.csv": b"report"})
+        before = transfer.revision(repo, session)
+        assert transfer.import_workspace_archive(session, repo, archive, background=True) == 2
+        assert (workspace / "untouched.txt").read_text() == "host files"
+        assert not (workspace / "outputs/report.csv").exists()
+        assert transfer.revision(repo, session) == before
+        with pytest.raises(WorkspaceTransferError, match="already prepared"):
+            transfer.import_workspace_archive(session, repo, archive, background=True)
+        repo.append_message(session_id=session.id, role="user", content="Continue")
+        transfer.restore_workspace(session.id, workspace, revision=transfer.prepared_revision(repo, session))
+        runtime_handoff.note_native_runtime_entry(session.id)
+        (workspace / "outputs/report.csv").write_bytes(b"native answer")
+        with pytest.raises(WorkspaceTransferError, match="native"):
+            transfer.import_workspace_archive(session, repo, archive, background=True)
+        assert (workspace / "outputs/report.csv").read_bytes() == b"native answer"
+        fresh = repo.create_session(user_email="other@example.com", surface=Surface.WEB)
+        with pytest.raises(WorkspaceTransferError, match="Kai"):
+            transfer.import_workspace_archive(fresh, repo, archive, background=True)
+    finally:
+        conn.close()
+
+
+def test_background_snapshot_publication_has_one_winner(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.chat.runtime_workspace import load_workspace
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    barrier = Barrier(2)
+
+    def publish(value):
+        barrier.wait(timeout=5)
+        try:
+            save_workspace(_session().id, {"result": value}, revision="r", replace_existing=False)
+            return value
+        except WorkspaceTransferError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(publish, [b"first", b"second"]))
+    winner = [value for value in results if value is not None]
+    assert len(winner) == 1
+    assert load_workspace(_session().id, revision="r") == {"result": winner[0]}

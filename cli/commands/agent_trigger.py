@@ -26,6 +26,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
 from cli.error_render import render_error
+from cli.lib.user_input import read_user_text
 
 trigger_app = typer.Typer(help="Manage the webhooks that start an agent run.")
 
@@ -99,7 +100,7 @@ def _print_secret_once(secret: str) -> None:
 
 
 _WHEN_HELP = (
-    "Run only when the payload satisfies '<path> <op> [value]' (repeatable, all must hold). "
+    "Run only when the payload satisfies '<path> <op> \\[value]' (repeatable, all must hold). "
     "Ops: eq, ne, in, contains, not_contains, exists, missing. "
     "Example: --when 'data.labels[].name contains bot'"
 )
@@ -173,7 +174,7 @@ def trigger_create(
     if (prompt_template is None) == (prompt_file is None):
         typer.echo("Provide exactly one of --prompt-template or --prompt-file.", err=True)
         raise typer.Exit(1)
-    template = prompt_template if prompt_template is not None else prompt_file.read_text()  # type: ignore[union-attr]
+    template = prompt_template if prompt_template is not None else read_user_text(prompt_file)  # type: ignore[arg-type]
     payload: dict = {"name": name, "verifier": verifier, "prompt_template": template, "enabled": not disabled}
     if event:
         payload["event_filter"] = event

@@ -16,7 +16,6 @@ from app.middleware.frame_embedding import (
     pane_patterns,
 )
 from app.middleware.security_headers import SecurityHeadersMiddleware
-from app.web.page_registry import routes_document
 
 REPO = Path(__file__).resolve().parent.parent
 REVIEW_DOC = REPO / "docs" / "embedded-pages.md"
@@ -62,14 +61,6 @@ def test_review_keys_are_unique():
     assert len(routes) == len(set(routes))
 
 
-@pytest.mark.parametrize("page", EMBEDDABLE_PAGES, ids=lambda p: p.route)
-def test_embeddable_page_is_still_a_jinja_page(page):
-    routes = routes_document()["routes"]
-    flipped = {r["path"] for r in routes if r.get("spa")}
-    assert page.route not in flipped, (
-        f"{page.route} now renders in React, so the Inbox pane shows it natively. "
-        "Remove it from EMBEDDABLE_PAGES and its section from docs/embedded-pages.md."
-    )
 
 
 @pytest.mark.parametrize("page", EMBEDDABLE_PAGES, ids=lambda p: p.route)
@@ -134,24 +125,6 @@ def test_pane_patterns_stay_within_a_section():
     assert not any(p.match("/admin/users") for p in patterns)
     artifact = page_for_path("/artifacts/abc")
     assert [re.compile(p).match("/artifacts/other") is not None for p in pane_patterns(artifact)] == [True]
-
-
-def _submission_column_labels() -> list[str]:
-    template = (REPO / "app" / "web" / "templates" / "admin_store_submissions.html").read_text(encoding="utf-8")
-    thead = template.split("<thead>", 1)[1].split("</thead>", 1)[0]
-    labels = []
-    for cell in re.findall(r"<th[^>]*>(.*?)</th>", thead, flags=re.DOTALL):
-        sortable = re.search(r'sort_link\("[^"]+", "([^"]+)"\)', cell)
-        labels.append(sortable.group(1) if sortable else re.sub(r"<[^>]+>|\{\{.*?\}\}", "", cell).strip())
-    return labels
-
-
-def test_hidden_submission_columns_are_the_reviewed_ones():
-    pane = (REPO / "app" / "web" / "templates" / "_embedded_pane.html").read_text(encoding="utf-8")
-    rule = next(line for line in pane.splitlines() if ".subs-table" in line and "display: none" in line)
-    hidden = [int(n) for n in re.findall(r"nth-child\((\d+)\)", rule)]
-    labels = _submission_column_labels()
-    assert [labels[n - 1] for n in hidden] == ["Hash", "Size", "Findings", "Model"]
 
 
 def _probe_app() -> FastAPI:

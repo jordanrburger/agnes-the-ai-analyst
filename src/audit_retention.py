@@ -155,6 +155,19 @@ def _prune_telemetry_batches(days: int, repo: Any | None = None) -> int:
     return repo.drop_batches_before((datetime.now(UTC) - timedelta(days=days)).date()) if repo is not None else 0
 
 
+def _prune_otlp_inbox(days: int, repo: Any | None = None) -> int:
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import RequiresPostgresBackend, otlp_inbox_repo
+
+    if repo is None:
+        try:
+            repo = otlp_inbox_repo()
+        except RequiresPostgresBackend:
+            return 0
+    return repo.expire_failed(datetime.now(UTC) - timedelta(days=days))
+
+
 NOTIFICATION_RETENTION_DAYS = 90
 
 
@@ -193,6 +206,7 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "web_journeys": _prune_web_journeys,
     "session_transcripts": _prune_session_transcripts,
     "telemetry_batches": _prune_telemetry_batches,
+    "otlp_inbox": _prune_otlp_inbox,
     "client_sessions": _prune_client_sessions,
     "notifications": _prune_notifications,
 }

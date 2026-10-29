@@ -98,7 +98,10 @@ def test_good_bundle_normalises_and_warns_on_preserved_types(limits):
     assert bundle["charts"] == {"library": "chart.js", "notes": "Bars first."}
     assert bundle["diagrams"] == {"library": "mermaid", "notes": ""}
     assert bundle["components"][0]["name"] == "kpi-card"
-    assert warnings == [{"path": "/tokens/grad", "message": "type 'gradient' is preserved but not emitted as CSS"}]
+    token_warnings = [w for w in warnings if w["path"].startswith("/tokens")]
+    assert token_warnings == [
+        {"path": "/tokens/grad", "message": "type 'gradient' is preserved but not emitted as CSS"}
+    ]
 
 
 def test_required_fields(limits):
@@ -204,6 +207,28 @@ def test_bundled_fonts_stylesheet_bypasses_the_font_hosts_allowlist(limits):
     raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}]
     out, _warnings = validate_bundle(raw, limits=limits)
     assert out["fonts"] == [{"href": "/_static/fonts/fonts.css"}]
+
+
+def test_an_external_font_href_validates_but_warns_and_is_never_emitted(limits):
+    import copy
+
+    from src.artifacts.designkit import _font_links
+
+    v1 = "https://fonts.googleapis.com/css?family=Inter|Comic+Neue"
+    bare = "https://fonts.googleapis.com/css2"
+    raw = good()
+    raw["tokens"] = copy.deepcopy(TOKENS)
+    raw["tokens"]["font"]["display"] = {"$value": ["Comic Neue", "cursive"]}
+    raw["roles"]["font_heading"] = "{font.display}"
+    raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": v1}, {"href": bare}]
+    out, warnings = validate_bundle(raw, limits=limits)
+    assert out["fonts"] == raw["fonts"]
+    for index in (1, 2):
+        message = next(w["message"] for w in warnings if w["path"] == f"/bundle/fonts/{index}/href")
+        assert "the heading font Comic Neue is not bundled" in message
+        assert "the body font Inter is bundled" in message
+        assert "Markdown pages fall back to Inter" in message
+    assert _font_links(out) == '<link rel="stylesheet" href="/_static/fonts/fonts.css">'
 
 
 def test_whole_bundle_size_limit(limits):

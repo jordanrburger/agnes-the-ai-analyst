@@ -8,7 +8,7 @@ requires: chat_user_memory
 
 {{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
 
-A note can also be about the people you work with, as they relate to you — who your manager is, or a client's standing requirement, never a one-off request for the task at hand — and it names them, so it still makes sense later. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
+A note can also be about the people you work with, as they relate to you — who your manager is, or a client's standing requirement, never a one-off request for the task at hand — and it names them, so it still makes sense later. A note saved without asking can also hold a lasting fact about you, such as where you live or moved from, your family plans or something you are learning, and an event in your life with the date it happened. It never holds anything about your health, beliefs, ethnic origin, sexual orientation or gender identity, politics, union membership, criminal record, romantic life, money or a plan to leave your job, nothing about the life of the person you are talking to or about, and no password or other secret. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
 
 ## Notes are saved automatically
 
@@ -101,13 +101,13 @@ The **Memory** page in Settings lists every note in one place. Open it from **Se
 
 - **Waiting for you** holds proposals the chat made that you have not decided on yet. Press **Save** to keep one or **Dismiss** to drop it.
 - **Active** holds the notes in use. Press **Edit** to change the wording of a note or **Remove** to take it out of use.
-- **Removed** holds notes you took out of use. Press **Restore** to bring one back.
+- **Removed** holds notes you took out of use. Press **Restore** to bring one back. When an admin screens notes saved automatically for sensitive topics, the ones that look sensitive land here too, and you get one notice saying so; restore any you want to keep.
 
 To write a note yourself, type it into the **Add a note** field and press **Add**. A note you add or edit applies from your next conversation, like any other.
 
 The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes, does not search your earlier conversations and does not propose new ones, and your notes stay on the page until you choose one of the other two again. You can still suggest a fact for everyone from the line under an answer; only **Save for me** is refused.
 
-Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted. That holds while an admin views {{ brand }} as you, too: your notes, the Memory page and the notes above the chat box are not shown to them.
+Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted. An admin can also screen the notes saved automatically for sensitive topics: a model may read a note's text for that, but the admin sees only how many notes were flagged, by topic and by person. That holds while an admin views {{ brand }} as you, too: your notes, the Memory page and the notes above the chat box are not shown to them.
 
 ## From Claude Code or Codex
 

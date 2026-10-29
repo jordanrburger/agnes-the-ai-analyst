@@ -5,15 +5,19 @@ import {
   succeeded,
   type DecisionOutcome,
 } from './decide'
+import { approvedText } from './effects'
 import type { DecisionBody } from './types'
 
 export type Verdict = DecisionBody['decision']
+
+const WIDENING_NEEDS_ADMIN = 'widening_needs_admin'
 
 const FAILURE_REASONS: Record<string, string> = {
   proposal_not_open: 'already decided by someone else',
   target_not_active: 'its item no longer exists',
   statement_changed: 'its statement was edited meanwhile',
   not_a_curator: 'outside your domains',
+  widening_needs_admin: 'only an admin can widen an item beyond its group',
 }
 
 const PAST: Record<Verdict, string> = { approve: 'approved', reject: 'rejected' }
@@ -40,13 +44,21 @@ export interface DecisionMessage {
   text: string
 }
 
-function singleMessage(verdict: Verdict, outcome: DecisionOutcome): DecisionMessage {
+function singleMessage(body: DecisionBody, outcome: DecisionOutcome): DecisionMessage {
   if (outcome.error === null)
-    return { tone: 'success', text: verdict === 'approve' ? 'Approved and applied.' : 'Rejected.' }
+    return {
+      tone: 'success',
+      text: body.decision === 'approve' ? approvedText(outcome.proposal, body) : 'Rejected.',
+    }
   if (outcome.error === PROPOSAL_NOT_OPEN)
     return {
       tone: 'error',
       text: 'Someone decided this proposal already. Showing its current state.',
+    }
+  if (outcome.error === WIDENING_NEEDS_ADMIN)
+    return {
+      tone: 'error',
+      text: 'Only an admin can widen this item beyond its group. Keep its scope to approve it.',
     }
   if (outcome.error === STATEMENT_CHANGED)
     return {
@@ -57,11 +69,12 @@ function singleMessage(verdict: Verdict, outcome: DecisionOutcome): DecisionMess
 }
 
 export function decisionMessage(
-  verdict: Verdict,
+  body: DecisionBody,
   outcomes: readonly DecisionOutcome[],
 ): DecisionMessage {
+  const verdict = body.decision
   const [only] = outcomes
-  if (outcomes.length === 1 && only) return singleMessage(verdict, only)
+  if (outcomes.length === 1 && only) return singleMessage(body, only)
   const total = outcomes.length
   const done = succeeded(outcomes).length
   if (done === total)

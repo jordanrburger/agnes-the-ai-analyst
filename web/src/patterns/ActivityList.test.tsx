@@ -59,7 +59,14 @@ const RUNS: Run[] = [
   { id: 'e', tone: 'found', at: at(30, 8) },
 ]
 
-function feed(props: { items?: Run[]; selectedId?: string | null; onActivate?: () => void } = {}) {
+function feed(
+  props: {
+    items?: Run[]
+    selectedId?: string | null
+    selectedPanel?: React.ReactNode
+    onActivate?: () => void
+  } = {},
+) {
   return (
     <ActivityList
       layout="feed"
@@ -73,6 +80,7 @@ function feed(props: { items?: Run[]; selectedId?: string | null; onActivate?: (
       sub={(run) => (run.fold ? 'reason' : undefined)}
       foldKey={(run) => run.fold}
       selectedId={props.selectedId ?? null}
+      selectedPanel={props.selectedPanel}
       onActivate={props.onActivate ?? (() => {})}
     />
   )
@@ -94,6 +102,15 @@ describe('ActivityList feed', () => {
     }
     await userEvent.click(screen.getByRole('button', { expanded: true }))
     expect(screen.getAllByRole('option')).toHaveLength(2)
+  })
+
+  it('opens the selected row with its panel underneath', () => {
+    render(feed({ selectedId: 'a', selectedPanel: <p>Took 1 min</p> }))
+    const row = screen.getByRole('option', { name: /run a/ })
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      within(row.closest<HTMLElement>('[role="group"]')!).getByText('Took 1 min'),
+    ).toBeVisible()
   })
 
   it('opens a fold that holds the selected item and activates a row on click', async () => {

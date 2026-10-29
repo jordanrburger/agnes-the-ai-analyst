@@ -384,7 +384,7 @@ def store_stub(monkeypatch):
             return list(state["installs"])
 
     class _Agents:
-        def get_by_id(self, agent_id):
+        def get_by_id(self, agent_id, include_managed=False):
             return state["agent"] if state["agent"] and state["agent"]["id"] == agent_id else None
 
         def get_scope(self, agent_id):

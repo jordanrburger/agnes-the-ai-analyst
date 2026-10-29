@@ -39,6 +39,14 @@ CURRENT_SIGNAL_SQL = (
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 
+def not_private_sql(alias: str) -> str:
+    return (
+        f"NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE {alias}.source = 'chat' AND cs.id = {alias}.thread_id "
+        "AND cs.private_since IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM private_client_sessions pc "
+        f"WHERE {alias}.source = 'analyst' AND pc.client_session_id = {alias}.thread_id)"
+    )
+
+
 _WINDOW_CONVERSATIONS = (
     "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
     "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
@@ -46,7 +54,8 @@ _WINDOW_CONVERSATIONS = (
     "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
     "AS attributed FROM session_conversation_paths p "
     "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until"
+    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until "
+    f"AND {not_private_sql('f')}"
 )
 _CONVERSATION_OUTCOMES = sa.text(
     "SELECT c.source, c.thread_id, c.task_succeeded, c.attributed, c.cluster_id, "
@@ -57,10 +66,10 @@ _CONVERSATION_OUTCOMES = sa.text(
 )
 
 
-def _health_sql(path_column: str) -> sa.TextClause:
-    return sa.text(
+def _health_ctes(node_column: str, scope: str) -> str:
+    return (
         "WITH conv AS (SELECT source, thread_id, user_id, task_succeeded, is_technical_failure, failure_type, "
-        f"{path_column} AS node_id, attributed FROM ({_WINDOW_CONVERSATIONS}) w WHERE {path_column} IS NOT NULL), "
+        f"{node_column} AS node_id, attributed FROM ({_WINDOW_CONVERSATIONS}) w WHERE {scope}), "
         "health AS (SELECT node_id, count(*) AS conversations, count(DISTINCT user_id) AS users, "
         "count(*) FILTER (WHERE task_succeeded) AS succeeded, "
         "count(*) FILTER (WHERE NOT task_succeeded) AS failures, "
@@ -73,15 +82,36 @@ def _health_sql(path_column: str) -> sa.TextClause:
         "ms.signal_kind, count(*) AS n FROM conv c JOIN memory_signals ms ON ms.source = c.source "
         f"AND ms.thread_id = c.thread_id WHERE {CURRENT_SIGNAL_SQL} "
         "AND ms.signal_kind = ANY(:kinds) GROUP BY c.node_id, ms.signal_kind) x GROUP BY node_id) "
-        "SELECT n.id AS node_id, n.name, n.parent_id, n.status, coalesce(h.conversations, 0) AS conversations, "
-        "coalesce(h.users, 0) AS users, coalesce(h.succeeded, 0) AS succeeded, coalesce(h.failures, 0) AS failures, "
-        "coalesce(h.behavioral_failures, 0) AS behavioral_failures, coalesce(h.attributed, 0) AS attributed, "
-        "coalesce(fm.mix, '{}'::jsonb) AS failure_types, coalesce(sm.mix, '{}'::jsonb) AS signals "
-        "FROM session_taxonomy_nodes n LEFT JOIN health h ON h.node_id = n.id "
+    )
+
+
+_HEALTH_COLUMNS = (
+    "coalesce(h.conversations, 0) AS conversations, "
+    "coalesce(h.users, 0) AS users, coalesce(h.succeeded, 0) AS succeeded, coalesce(h.failures, 0) AS failures, "
+    "coalesce(h.behavioral_failures, 0) AS behavioral_failures, coalesce(h.attributed, 0) AS attributed, "
+    "coalesce(fm.mix, '{}'::jsonb) AS failure_types, coalesce(sm.mix, '{}'::jsonb) AS signals "
+)
+
+
+def _health_sql(path_column: str) -> sa.TextClause:
+    return sa.text(
+        _health_ctes(path_column, f"{path_column} IS NOT NULL")
+        + "SELECT n.id AS node_id, n.name, n.parent_id, n.status, "
+        + _HEALTH_COLUMNS
+        + "FROM session_taxonomy_nodes n LEFT JOIN health h ON h.node_id = n.id "
         "LEFT JOIN failure_mix fm ON fm.node_id = n.id LEFT JOIN signal_mix sm ON sm.node_id = n.id "
         "WHERE n.level = :level AND n.status IN ('active', 'dormant') "
         "ORDER BY coalesce(h.conversations, 0) DESC, n.created_at, n.id"
     )
+
+
+_UNPLACED_HEALTH = sa.text(
+    _health_ctes("CAST(NULL AS TEXT)", "topic_id IS NOT NULL AND category_id IS NULL")
+    + "SELECT "
+    + _HEALTH_COLUMNS
+    + "FROM (SELECT 1) one LEFT JOIN health h ON TRUE LEFT JOIN failure_mix fm ON TRUE "
+    "LEFT JOIN signal_mix sm ON TRUE"
+)
 
 
 def _ratio(part: int, whole: int) -> float | None:
@@ -89,14 +119,20 @@ def _ratio(part: int, whole: int) -> float | None:
 
 
 def _node_health(row: dict[str, Any]) -> dict[str, Any]:
-    conversations = int(row["conversations"])
-    failures = int(row["failures"])
-    signals = {kind: int(row["signals"].get(kind, 0)) for kind in _HEALTH_SIGNAL_KINDS}
     return {
         "node_id": row["node_id"],
         "name": row["name"],
         "parent_id": row["parent_id"],
         "status": row["status"],
+        **_health_metrics(row),
+    }
+
+
+def _health_metrics(row: dict[str, Any]) -> dict[str, Any]:
+    conversations = int(row["conversations"])
+    failures = int(row["failures"])
+    signals = {kind: int(row["signals"].get(kind, 0)) for kind in _HEALTH_SIGNAL_KINDS}
+    return {
         "conversations": conversations,
         "users": int(row["users"]),
         "succeeded": int(row["succeeded"]),
@@ -273,7 +309,7 @@ class SessionTaxonomyPgRepository:
                 sa.text(
                     "SELECT CASE WHEN placement = 'probe' THEN 'probe' "
                     "WHEN category_id IS NOT NULL THEN 'placed' ELSE 'unplaced' END AS bucket, count(*) AS n "
-                    "FROM session_conversation_paths GROUP BY 1"
+                    f"FROM session_conversation_paths p WHERE {not_private_sql('p')} GROUP BY 1"
                 )
             ).all()
         counts: dict[str, int] = dict.fromkeys(PLACEMENTS, 0)
@@ -314,6 +350,7 @@ class SessionTaxonomyPgRepository:
             if level not in column:
                 return [], 0
             where = f"p.{column[level]} = :node_id"
+            where = f"{where} AND {not_private_sql('p')}"
             total = conn.execute(
                 sa.text(f"SELECT count(*) FROM session_conversation_paths p WHERE {where}"), {"node_id": node_id}
             ).scalar()
@@ -439,7 +476,10 @@ class SessionTaxonomyPgRepository:
     def placement_counts(self) -> dict[str, int]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT placement, count(*) AS n FROM session_conversation_paths GROUP BY placement")
+                sa.text(
+                    "SELECT placement, count(*) AS n FROM session_conversation_paths p "
+                    f"WHERE {not_private_sql('p')} GROUP BY placement"
+                )
             ).all()
         counts: dict[str, int] = dict.fromkeys(PLACEMENTS, 0)
         counts.update({row.placement: int(row.n) for row in rows})
@@ -451,6 +491,12 @@ class SessionTaxonomyPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(_health_sql(path_column), params).mappings().all()
         return [_node_health(dict(row)) for row in rows]
+
+    def unplaced_health(self, *, since: datetime, until: datetime) -> dict[str, Any]:
+        params = {"since": since, "until": until, "kinds": list(_HEALTH_SIGNAL_KINDS)}
+        with self._engine.connect() as conn:
+            row = conn.execute(_UNPLACED_HEALTH, params).mappings().one()
+        return _health_metrics(dict(row))
 
     def conversation_outcomes(self, *, since: datetime, until: datetime) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -670,8 +716,8 @@ def _public_node(conn: Connection, node_id: str) -> dict[str, Any] | None:
 def _conversation_counts(conn: Connection) -> dict[str, int]:
     rows = conn.execute(
         sa.text(
-            "SELECT topic_id, category_id, theme_id, count(*) AS n FROM session_conversation_paths "
-            "WHERE placement = 'placed' GROUP BY topic_id, category_id, theme_id"
+            "SELECT topic_id, category_id, theme_id, count(*) AS n FROM session_conversation_paths p "
+            f"WHERE placement = 'placed' AND {not_private_sql('p')} GROUP BY topic_id, category_id, theme_id"
         )
     ).all()
     counts: dict[str, int] = {}

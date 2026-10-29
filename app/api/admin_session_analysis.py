@@ -41,6 +41,8 @@ from pydantic import BaseModel
 
 from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
+from app.auth.super_admin import require_audit_log_access, require_transcript_access
+from app.cursor import MAX_OFFSET
 from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
@@ -48,7 +50,7 @@ from app.instance_config import (
 )
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.ingest.embeddings import embedding_capability, embedding_model_name
-from src.llm_pricing import cost_usd
+from src.llm_pricing import call_cost_usd
 from src.repositories import (
     RequiresPostgresBackend,
     jobs_repo,
@@ -365,6 +367,7 @@ class TopicConversation(BaseModel):
     thread_id: str
     distance: float | None = None
     assigned_by: str | None = None
+    is_medoid: bool = False
     task_label: str | None = None
     task_summary: str | None = None
     task_succeeded: bool | None = None
@@ -403,9 +406,14 @@ _EST_INPUT_TOKENS = 3000
 _EST_OUTPUT_TOKENS = 2000
 _EST_SIGNALS_INPUT_TOKENS = 3500
 _EST_SIGNALS_OUTPUT_TOKENS = 2000
+_EST_PERSONAL_SIGNALS_INPUT_TOKENS = 6500
 
 
 def _estimate_token_shape() -> tuple[int, int]:
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    if get_memory_config() is not None and personal_capture_on():
+        return _EST_PERSONAL_SIGNALS_INPUT_TOKENS, _EST_SIGNALS_OUTPUT_TOKENS
     if get_memory_config() is not None:
         return _EST_SIGNALS_INPUT_TOKENS, _EST_SIGNALS_OUTPUT_TOKENS
     return _EST_INPUT_TOKENS, _EST_OUTPUT_TOKENS
@@ -594,7 +602,7 @@ def _taxonomy(repo: Any) -> dict:
 def summary(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Aggregates for the admin page.
 
@@ -670,8 +678,8 @@ def facets(
         description="Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
     ),
     limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    _user: dict = Depends(require_admin),
+    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """One page of analysed conversations, newest first.
 
@@ -710,7 +718,7 @@ def facets(
 def audit(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
 ) -> dict:
     """Stage-1 quality checks: can these numbers be trusted?
 
@@ -738,14 +746,14 @@ def tools(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
     limit: int = Query(default=12, ge=1, le=50),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Most-used tools across analysed conversations."""
     return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
 @router.get("/status", response_model=SessionAnalysisStatus)
-def status(_user: dict = Depends(require_admin)) -> dict:
+def status(_user: dict = Depends(require_transcript_access)) -> dict:
     """What an operator needs to manage the feature, in one call.
 
     Deliberately separate from ``/summary``: that answers "what are the
@@ -796,6 +804,7 @@ def run_now(
         description="Which corpus to process now.",
     ),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Process a batch now, without waiting for (or restarting) the scheduler.
 
@@ -908,6 +917,7 @@ def backfill_estimate(
         "Omit to get the per-conversation rate without a fabricated total.",
     ),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Report what a backfill would cost per conversation. Spends nothing.
 
@@ -921,7 +931,7 @@ def backfill_estimate(
     repo = _repo()
     analyzed_count = repo.count_rows(None)
     input_tokens, output_tokens = _estimate_token_shape()
-    per_conversation = cost_usd(
+    per_conversation = call_cost_usd(
         model=model,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
@@ -937,7 +947,7 @@ def backfill_estimate(
 
 
 @router.get("/prompt-disclosure", response_model=PromptDisclosure)
-def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
+def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
     """What actually produced these numbers: the live system prompt and the
     four closed vocabularies the model chooses from (design TEAG-37).
 
@@ -1122,7 +1132,7 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
 def extraction(
     source: str,
     thread_id: str,
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """The per-conversation "what actually produced this" reconstruction
     (design TEAG-37).
@@ -1155,12 +1165,13 @@ def extraction(
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
-    current_version = facets_prompt_version(
-        knowledge_signals=knowledge_signals, personal_signals=_personal_signals(source, knowledge_signals)
-    )
+    personal_signals = _personal_signals(source, knowledge_signals)
+    current_version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
-    transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
+    transcript, _truncated = transcript_for_extraction(
+        record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
+    )
     return {
         "state": "faithful",
         "row": row,
@@ -1180,6 +1191,7 @@ def reextract(
     source: str,
     thread_id: str,
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Re-run extraction for one conversation now, synchronously.
 
@@ -1336,7 +1348,7 @@ def _unavailable_topics(reason: str, *, refit_reason: str | None) -> dict:
 
 
 @router.get("/topics", response_model=TopicsOverview)
-def get_topics(_user: dict = Depends(require_admin)) -> dict:
+def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
     """Active clustering run, its topics, drift, and the pending-embedding backlog.
 
     Answers with ``available: false`` and zeroed fields rather than an error
@@ -1381,7 +1393,7 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
         #   (the sum of its live per-source counts here), not the stale
         #   fit-time column — the stored column stays in the database as the
         #   historical, fit-time record, untouched.
-        breakdown = topics_repo.topic_source_breakdown(run["id"])
+        breakdown = topics_repo.topic_source_breakdown(run["id"], visible_only=True)
         for topic in topics_list:
             by_source = breakdown.get(topic["topic_id"], {})
             topic["by_source"] = by_source
@@ -1394,7 +1406,7 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
         "refit_reason": refit_reason,
         "run": run,
         "topics": topics_list,
-        "drift": topics_repo.drift_for(run["id"]) if run else dict(_EMPTY_DRIFT),
+        "drift": topics_repo.drift_for(run["id"], visible_only=True) if run else dict(_EMPTY_DRIFT),
         # Reported SEPARATELY from drift, never folded into it: drift is
         # computed over rows that already have an assignment, so a growing
         # never-embedded backlog is invisible to it.
@@ -1406,7 +1418,7 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
 def get_topic_conversations(
     topic_id: int,
     limit: int = Query(default=50, ge=1, le=200),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Members of one topic, most representative (nearest centroid) first."""
     _cfg, reason = _clustering_availability()
@@ -1436,6 +1448,7 @@ def get_topic_conversations(
 def refit_topics(
     cold: bool = Query(default=False),
     _user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ) -> dict:
     """Enqueue a fit under the SAME fixed key the assign job uses.
 

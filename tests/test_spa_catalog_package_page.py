@@ -70,7 +70,11 @@ def test_ungranted_analyst_gets_the_not_shared_door(seeded_app):
     resp = seeded_app["client"].get(f"/catalog/p/{slug}", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 403
     assert not _is_shell(resp)
-    assert f"Package {slug}" in resp.text
+    assert slug in resp.text
+    assert f"Package {slug}" not in resp.text
+    api = seeded_app["client"].get(f"/api/data-packages/{slug}/detail", headers=_auth(seeded_app["analyst_token"]))
+    assert api.status_code == 403
+    assert api.json()["detail"] == f"not_shared:data package:{slug}"
 
 
 def test_draft_package_is_hidden_from_an_analyst_but_not_an_admin(seeded_app):

@@ -1,0 +1,27 @@
+{
+  "apply": [
+    "0354_agent_run_report",
+    "0355_agent_runs_stuck_dismissed",
+    "0356_agent_notify_outbox",
+    "0357_agent_pauses",
+    "0358_agent_tasks",
+    "0359_agent_contacts_questions",
+    "0360_product_events",
+    "0361_rolling_notification_counts",
+    "0362_push_notifications",
+    "0363_sp_membership_tracking",
+    "0364_memory_open_question_groups",
+    "0365_agent_schedule_timezone",
+    "0366_agent_schedule_proposals",
+    "0367_memory_signals_author",
+    "0368_private_batches_purged",
+    "0369_telemetry_batch_session_ids",
+    "0370_knowledge_repositories",
+    "0371_llm_calls_personal_opaque",
+    "0372_certified_query_refresh",
+    "0373_users_slack_user_id_unique",
+    "0374_knowledge_repository_leases",
+    "0375_artifact_auth_headers"
+  ],
+  "stamp": "0376_org_snapshot"
+}

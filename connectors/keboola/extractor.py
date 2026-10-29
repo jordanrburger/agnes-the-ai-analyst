@@ -213,6 +213,8 @@ def _duckdb_type_for(pa_type) -> str | None:
         return "DATE"
     if pa.types.is_timestamp(pa_type):
         return "TIMESTAMPTZ" if pa_type.tz else "TIMESTAMP"
+    if pa.types.is_decimal(pa_type):
+        return f"DECIMAL({pa_type.precision},{pa_type.scale})"
     return None
 
 
@@ -283,19 +285,28 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
     regardless of whether *dest* happens to be a "final" path or, as here,
     the caller's own intermediate one.
     """
+    import pyarrow as pa
     import pyarrow.parquet as pq  # footer-only read, never data
 
     source_schema = pq.read_schema(str(tmp_parquet))
     target_types = {f.name: f.type for f in target_schema}
 
     casts: dict[str, str] = {}
+    unrecoverable: list[str] = []
     for field in source_schema:
         target = target_types.get(field.name)
         if target is None or field.type == target:
             continue
+        if pa.types.is_decimal(target) and pa.types.is_floating(field.type):
+            unrecoverable.append(field.name)
         duck_type = _duckdb_type_for(target)
         if duck_type is not None:
             casts[field.name] = duck_type
+    if unrecoverable:
+        logger.warning(
+            "Columns %s arrived as floating point; casting them to an exact decimal cannot restore digits already lost",
+            unrecoverable,
+        )
     if not casts:
         return  # nothing to retype — skip the rewrite entirely
 
@@ -1223,6 +1234,16 @@ def _try_attach_extension(
         return False
 
 
+def _detach_aliases(conn: duckdb.DuckDBPyConnection, aliases: list[str]) -> None:
+    for alias in list(aliases):
+        try:
+            conn.execute(f"DETACH {quote_ident(alias)}")
+        except Exception as e:
+            logger.warning("DETACH %s failed: %s", alias, e)
+        else:
+            aliases.remove(alias)
+
+
 @contextlib.contextmanager
 def _extract_write_lock(output_path: Path):
     """Blocking, cross-process advisory lock serializing every writer to
@@ -1342,10 +1363,13 @@ def _run_locked(
     # Storage-API fallback. Drained in a parallel pool below the per-table
     # serial loop. Items are `(tc, pq_path)` tuples.
     legacy_queue: list[tuple] = []
+    attached_aliases: list[str] = []
 
     try:
         # Try DuckDB Keboola extension
         use_extension = _try_attach_extension(conn, keboola_url, keboola_token)
+        if use_extension:
+            attached_aliases.append(_KBC_GLOBAL_ALIAS)
 
         if merge:
             # Merge mode: keep foreign `_meta` rows (previous credential
@@ -1385,6 +1409,8 @@ def _run_locked(
         remote_use_extension = use_extension and (
             remote_alias == _KBC_GLOBAL_ALIAS or _try_attach_extension(conn, keboola_url, keboola_token, remote_alias)
         )
+        if remote_use_extension and remote_alias != _KBC_GLOBAL_ALIAS:
+            attached_aliases.append(remote_alias)
         if has_remote and remote_use_extension:
             if merge:
                 _ensure_remote_attach_row(conn, keboola_url, remote_alias)
@@ -1651,12 +1677,7 @@ def _run_locked(
                 stats["tables_failed"] += 1
                 stats["errors"].append({"table": table_name, "error": str(e)})
 
-        # Detach Keboola if extension was used
-        if use_extension:
-            try:
-                conn.execute("DETACH kbc")
-            except Exception:
-                pass
+        _detach_aliases(conn, attached_aliases)
 
         # Phase 2: legacy fallback in parallel. Keboola Storage API export
         # jobs are independent per table — a worker pool of N workers fans
@@ -1715,6 +1736,7 @@ def _run_locked(
                     stats["errors"].append({"table": tn, "error": str(e)})
 
     finally:
+        _detach_aliases(conn, attached_aliases)
         conn.execute("CHECKPOINT")
         conn.close()
 
@@ -1921,7 +1943,7 @@ def _extract_via_legacy(
         )
         pyarrow_schema = None
     try:
-        dtypes = metadata_client.get_pandas_dtypes(table_id) if pyarrow_schema else {}
+        dtypes = metadata_client.get_pandas_dtypes(table_id, pyarrow_schema=pyarrow_schema) if pyarrow_schema else {}
     except Exception:
         dtypes = {}
     try:

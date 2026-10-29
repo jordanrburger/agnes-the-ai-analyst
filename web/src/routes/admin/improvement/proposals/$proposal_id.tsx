@@ -4,8 +4,11 @@ import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
 import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
-import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
+import { ApproveProposalDialog } from '../../../../features/improvement/ApproveProposalDialog'
+import { approvedText } from '../../../../features/improvement/effects'
 import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
+import { MergeDialog } from '../../../../features/improvement/MergeDialog'
+import { allWaiting, mergeMessage, mergeTargets } from '../../../../features/improvement/merge'
 import { statementEditMessage } from '../../../../features/improvement/edit-statement'
 import {
   errorCode,
@@ -17,7 +20,15 @@ import {
   TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
-import { itemPath, proposalPath, reviewRoles } from '../../../../features/improvement/paths'
+import {
+  itemPath,
+  proposalPath,
+  reviewCountsOn,
+  reviewRoles,
+  reviewStatusOn,
+} from '../../../../features/improvement/paths'
+import { reviewKinds } from '../../../../features/improvement/proposalList'
+import { reviewFacets } from '../../../../features/improvement/review-facets'
 import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
@@ -45,6 +56,7 @@ import { listSearch } from '../../../../features/improvement/listState'
 import type {
   Decision,
   DecisionBody,
+  MergeBody,
   Proposal,
   PromoteBody,
   RetargetBody,
@@ -59,10 +71,15 @@ export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id'
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | null
+type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | null
 
-const decisionMessage = (decision: Decision, gap: boolean): string => {
-  if (decision.proposal.status === 'applied') return 'Approved and applied.'
+const decisionMessage = (
+  decision: Decision,
+  before: Proposal | undefined,
+  body: DecisionBody,
+  gap: boolean,
+): string => {
+  if (decision.proposal.status === 'applied') return approvedText(before ?? decision.proposal, body)
   return gap ? 'Dismissed.' : 'Rejected.'
 }
 
@@ -86,7 +103,13 @@ function ProposalRoute() {
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
+  const waiting = useQuery({
+    queryKey: ['improvement', 'proposals', 'open'],
+    queryFn: () => allWaiting(client),
+    enabled: dialog === 'merge',
+  })
   const isAdmin = bootstrap.user.is_admin
+  const statusOn = reviewStatusOn(bootstrap)
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -95,12 +118,12 @@ function ProposalRoute() {
       queryKey: ['improvement', 'domains'],
       queryFn: client.domains,
     })
-    return nextWaitingProposal(
-      client,
-      reviewRoles(bootstrap),
-      { search, facets: proposalFacets(known, isAdmin) },
-      current,
-    )
+    const roles = reviewRoles(bootstrap)
+    const stateFacet = statusOn ? 'status' : 'check'
+    const facets = reviewCountsOn(bootstrap)
+      ? reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
+      : proposalFacets(known, isAdmin, stateFacet)
+    return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['improvement'] })
@@ -144,13 +167,13 @@ function ProposalRoute() {
     mutationFn: async (body: DecisionBody) => {
       const decision = await client.decide(proposal_id, body)
       const next = await nextInFilter(decision.proposal).catch(() => null)
-      return { decision, next }
+      return { decision, next, body }
     },
-    onSuccess: ({ decision, next }) => {
+    onSuccess: ({ decision, next, body }) => {
       setDialog(null)
       const item = decision.item
       toast(
-        decisionMessage(decision, gap),
+        decisionMessage(decision, proposal.data, body, gap),
         'success',
         item
           ? {
@@ -162,6 +185,7 @@ function ProposalRoute() {
           : {},
       )
       void refreshAfterDecision(queryClient)
+      void client.refreshRail()
       if (gap || !proposal.data) return
       void navigate({
         href: next
@@ -215,8 +239,34 @@ function ProposalRoute() {
     onError: failed('Could not promote it'),
   })
 
+  const merge = useMutation({
+    mutationFn: ({ keepId, body }: { keepId: string; body: MergeBody }) =>
+      client.merge(keepId, body),
+    onSuccess: (result) => {
+      setDialog(null)
+      toast(mergeMessage(result.checks), 'success')
+      void refresh()
+      void navigate({ to: proposalPath(result.proposal.id) })
+    },
+    onError: failed('Could not merge the proposals'),
+  })
+
+  const cosign = useMutation({
+    mutationFn: (domainId: string) => client.cosign(proposal_id, domainId),
+    onSuccess: () => {
+      toast('Co-signed. An admin sees it when deciding.', 'success')
+      return refresh()
+    },
+    onError: failed('Could not co-sign it'),
+  })
+
   const handlers: ProposalHandlers = {
     isAdmin,
+    curatedDomainIds: reviewRoles(bootstrap).curatedDomainIds,
+    cosign: (domainId) => {
+      if (!cosign.isPending) cosign.mutate(domainId)
+    },
+    readable: statusOn,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -228,6 +278,7 @@ function ProposalRoute() {
     edit: () => setDialog('edit'),
     retarget: () => setDialog('retarget'),
     promote: () => setDialog('promote'),
+    merge: () => setDialog('merge'),
   }
 
   return (
@@ -245,6 +296,7 @@ function ProposalRoute() {
           client,
           current: current.data ?? null,
           isAdmin,
+          readable: statusOn,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [])}
@@ -255,13 +307,14 @@ function ProposalRoute() {
       {proposal.data && (
         <>
           {dialog === 'approve' && (
-            <DecisionDialog
+            <ApproveProposalDialog
               open
               proposal={proposal.data}
               domains={domains.data ?? []}
               audiences={audiences.data ?? []}
               busy={decide.isPending}
               asNewItem={approvalAddsNewItem(proposal.data, current.data ?? null)}
+              reach={client.reach}
               onCancel={() => setDialog(null)}
               onApprove={(body) => decide.mutate(body)}
             />
@@ -273,6 +326,15 @@ function ProposalRoute() {
               canDiscardOriginal={isAdmin}
               onCancel={() => setDialog(null)}
               onSave={(body) => editStatement.mutate(body)}
+            />
+          )}
+          {dialog === 'merge' && (
+            <MergeDialog
+              proposal={proposal.data}
+              targets={waiting.data ? mergeTargets(proposal.data, waiting.data) : undefined}
+              busy={merge.isPending}
+              onCancel={() => setDialog(null)}
+              onMerge={(keepId, body) => merge.mutate({ keepId, body })}
             />
           )}
           {proposal.data.target_kind === 'source_gap' && (

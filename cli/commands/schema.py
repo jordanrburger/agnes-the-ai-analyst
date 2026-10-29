@@ -4,18 +4,12 @@ import json as json_lib
 import typer
 from cli.v2_client import api_get_json, V2ClientError
 
-schema_app = typer.Typer(help="Show column metadata for a table")
 
-
-@schema_app.callback(invoke_without_command=True)
 def schema(
-    ctx: typer.Context,
     table_id: str = typer.Argument(...),
     json: bool = typer.Option(False, "--json"),
 ):
     """Show column metadata for a table."""
-    if ctx.invoked_subcommand is not None:
-        return
     try:
         data = api_get_json(f"/api/v2/schema/{table_id}")
     except V2ClientError as e:

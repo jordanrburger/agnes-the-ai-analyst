@@ -8,14 +8,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import require_person_credential
+from app.auth.super_admin import can_read_transcripts, require_transcript_access
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
+from src.corporate_memory.curation import curated_domain_ids, curator_tools_on, explicit_curated_domain_ids
 from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
     answer_open_question,
     dismiss_open_question,
     get_open_question,
+    list_domain_questions,
     list_open_questions,
     merge_open_questions,
     reopen_open_question,
@@ -23,8 +26,12 @@ from src.corporate_memory.open_questions import (
     split_open_question,
     unsplit_open_question,
 )
+from src.corporate_memory.who_decides import curators_of
 
-router = APIRouter(prefix="/api/memory/open-questions", tags=["memory"])
+router = APIRouter(
+    prefix="/api/memory/open-questions", tags=["memory"], dependencies=[Depends(require_transcript_access)]
+)
+curated_router = APIRouter(prefix="/api/memory/curated-questions", tags=["memory"])
 
 
 class OpenQuestionSampleOut(BaseModel):
@@ -69,6 +76,11 @@ class OpenQuestionDomainOut(BaseModel):
     domain_id: str
     name: str
     owners: list[OpenQuestionOwnerOut]
+    curators: list[OpenQuestionOwnerOut] = Field(
+        default_factory=list,
+        description="The domain's memory curators, listed while curator review tools are on. They review "
+        "the domain's knowledge but hold no decision rights unless also listed in `owners`.",
+    )
 
 
 class OpenQuestionOut(BaseModel):
@@ -145,13 +157,18 @@ def _domains(questions: list[OpenQuestion]) -> dict[str, OpenQuestionDomainOut]:
             continue
         routing = owners_for(domain_id)
         owner_ids = routing.user_ids if routing.source == SOURCE_DECISION_DOMAIN else []
-        info = users_repo().get_info_by_ids(owner_ids)
+        curator_ids = curators_of(domain_id) if curator_tools_on() else []
+        info = users_repo().get_info_by_ids([*owner_ids, *curator_ids])
         domains[domain_id] = OpenQuestionDomainOut(
             domain_id=domain_id,
             name=row["name"],
             owners=[
                 OpenQuestionOwnerOut(user_id=user_id, name=_person_name(info.get(user_id) or {}, user_id))
                 for user_id in owner_ids
+            ],
+            curators=[
+                OpenQuestionOwnerOut(user_id=user_id, name=_person_name(info.get(user_id) or {}, user_id))
+                for user_id in curator_ids
             ],
         )
     return domains
@@ -247,8 +264,8 @@ def list_memory_open_questions(
     are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
-    the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
-    Topic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words
+    the people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups
+    worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
     first, for an admin to merge; nothing is merged until they do. Pass
     `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
@@ -463,3 +480,30 @@ def set_memory_open_question_domain(
         raise _error(exc) from exc
     _audit(user, "memory.open_question_domain_set", question_id, {"domain_id": body.domain_id})
     return _out(question)
+
+
+@curated_router.get("", response_model=OpenQuestionListResponse)
+def list_curated_open_questions(
+    limit: int = Query(50, ge=1, le=200),
+    user: dict = Depends(require_person_credential),
+) -> OpenQuestionListResponse:
+    """The open knowledge questions in the domains you curate, for reading: an admin who may read conversation
+    transcripts sees every question that has a domain, any other caller only the domains their curation grants name
+    (curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
+    empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
+    with no domain is not listed. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
+    (`403 not_a_curator`).
+    """
+    if not curator_tools_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    curated = curated_domain_ids(user) if can_read_transcripts(user["id"]) else explicit_curated_domain_ids(user)
+    if curated is not None and not curated:
+        raise HTTPException(status_code=403, detail={"error": "not_a_curator"})
+    questions = list_domain_questions(curated, limit=limit)
+    titles = _decision_titles(questions)
+    domains = _domains(questions)
+    return OpenQuestionListResponse(
+        questions=[
+            _out(q, titles, domains).model_copy(update={"samples": [], "suggested_merges": []}) for q in questions
+        ]
+    )

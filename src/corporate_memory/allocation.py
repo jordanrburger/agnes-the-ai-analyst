@@ -10,6 +10,7 @@ T = TypeVar("T")
 ORGANISATION = "organisation"
 PERSONAL = "personal"
 AGENT = "agent"
+REPOSITORY = "repository"
 SCOPES: tuple[str, ...] = (ORGANISATION, PERSONAL, AGENT)
 
 DEFAULT_TOTAL = 15_000
@@ -21,6 +22,8 @@ SETTING_KEYS: Mapping[str, str] = {
     AGENT: "rules_share_agent",
 }
 TOTAL_KEY = "rules_budget_tokens"
+DEFAULT_REPOSITORY_SHARE = 0.5
+REPOSITORY_SETTING_KEY = "rules_share_repository"
 
 
 def _number(value: Any) -> float | None:
@@ -39,6 +42,7 @@ class RulesBudget:
     organisation: float
     personal: float
     agent: float
+    repository: float = DEFAULT_REPOSITORY_SHARE
 
     @classmethod
     def default(cls) -> RulesBudget:
@@ -56,9 +60,16 @@ class RulesBudget:
         weight = sum(shares.values())
         if weight <= 0:
             shares, weight = dict(DEFAULT_SHARES), sum(DEFAULT_SHARES.values())
-        return cls(total_tokens, *(shares[scope] / weight for scope in SCOPES))
+        repository = _number(raw.get(REPOSITORY_SETTING_KEY))
+        return cls(
+            total_tokens,
+            *(shares[scope] / weight for scope in SCOPES),
+            DEFAULT_REPOSITORY_SHARE if repository is None else min(max(repository, 0.0), 1.0),
+        )
 
     def share(self, scope: str) -> float:
+        if scope == REPOSITORY:
+            return self.personal * self.repository
         return float(getattr(self, scope))
 
 
@@ -89,19 +100,35 @@ def _spent(  # noqa: UP047
     return sum(cost(entry) for entry in entries)
 
 
+def _shares(budget: RulesBudget, ranked: Mapping[str, Sequence[Any]]) -> dict[str, float]:
+    shares = {scope: budget.share(scope) for scope in SCOPES}
+    if ranked.get(REPOSITORY):
+        shares[REPOSITORY] = budget.share(REPOSITORY)
+        shares[PERSONAL] -= shares[REPOSITORY]
+    return shares
+
+
 def allocate(  # noqa: UP047
     budget: RulesBudget, ranked: Mapping[str, Sequence[T]], cost: Callable[[T], int]
 ) -> dict[str, list[T]]:
-    lists = {scope: list(ranked.get(scope) or ()) for scope in SCOPES}
-    limits = {scope: quota(budget, scope) for scope in SCOPES}
-    picks = {scope: greedy(lists[scope], cost, limits[scope]) for scope in SCOPES}
-    spare = budget.total - sum(_spent(picks[scope], cost) for scope in SCOPES)
-    hungry = [scope for scope in SCOPES if len(picks[scope]) < len(lists[scope])]
-    weight = sum(budget.share(scope) for scope in hungry)
+    shares = _shares(budget, ranked)
+    lists = {scope: list(ranked.get(scope) or ()) for scope in shares}
+    limits = {scope: int(budget.total * shares[scope]) for scope in shares}
+    picks = {scope: greedy(lists[scope], cost, limits[scope]) for scope in shares}
+    if REPOSITORY in shares:
+        for taker, giver in ((PERSONAL, REPOSITORY), (REPOSITORY, PERSONAL)):
+            unused = limits[giver] - _spent(picks[giver], cost)
+            if unused > 0 and len(picks[taker]) < len(lists[taker]):
+                limits[giver] -= unused
+                limits[taker] += unused
+                picks[taker] = greedy(lists[taker], cost, limits[taker])
+    spare = budget.total - sum(_spent(picks[scope], cost) for scope in shares)
+    hungry = [scope for scope in shares if len(picks[scope]) < len(lists[scope])]
+    weight = sum(shares[scope] for scope in hungry)
     if spare > 0 and hungry:
         granted = 0
         for scope in hungry:
-            extra = int(spare * budget.share(scope) / weight) if weight > 0 else 0
+            extra = int(spare * shares[scope] / weight) if weight > 0 else 0
             limits[scope] = _spent(picks[scope], cost) + extra
             granted += extra
         leftover = spare - granted

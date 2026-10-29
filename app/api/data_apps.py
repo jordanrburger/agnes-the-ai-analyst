@@ -19,7 +19,7 @@ Task 7 for the full design rationale):
     token + build spec + hand to the runner sidecar
   - ``POST   /api/data-apps/{slug}/stop``     — runner stop, state -> stopped
   - ``DELETE /api/data-apps/{slug}``          — runner stop + token revoke +
-    row delete (repo directory intentionally left on disk); cascades to any
+    row delete; cascades to any
     live drafts
   - ``POST   /api/data-apps/{slug}/drafts``   — create a draft copy on a
     branch (owner/Admin of the parent)
@@ -82,20 +82,22 @@ from app.auth.dependencies import (
     is_chat_session_credential,
     is_mcp_connector_credential,
     reject_keboola_header_credential,
-    revocable_credential_id,
+    request_credential_anchor_claims,
+    request_credential_lineage_claims,
 )
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID_CLAIM
+from app.auth.public_url import cookie_secure
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
 from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
-from src.data_apps import files, runtime_settings, secret_blob, sizes, usage
+from src.data_apps import files, query_cost, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
 from src.data_apps.external_url import is_safe_operator_link_url
-from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
+from src.data_apps.git_repos import fast_forward_live, init_app_repo, remove_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
 from src.data_apps.packages import (
     broad_share_confirmation_detail,
@@ -166,6 +168,7 @@ _FILES_CACHE_TTL_MAX = 86400
 # a normal container pull/start, short enough that an operator doesn't wait a
 # full idle_timeout_s cycle to find out a wake silently failed.
 _DEPLOY_STALE_TIMEOUT_S = 600
+_DEPLOY_RECOVER_AFTER_S = 60
 
 # Marker the reconcile scan leaves in `state_detail` on the FIRST sweep that
 # finds a `running` row's container dead, so `error` is only written once a
@@ -178,7 +181,7 @@ _RECONCILE_PENDING = "reconcile-pending"
 # mirrors the documented defaults in config/instance.yaml.example so an
 # operator who only sets `enabled: true` still gets a working feature.
 _CONFIG_DEFAULTS = {
-    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.2_python-3.13_node-24",
+    "runtime_image": "keboolapublic.azurecr.io/data-app-python-js:1.6.5_python-3.13_node-24",
     "subdomain_base": "",
     # Serve hosted apps on the MAIN origin (same origin as the Agnes `/api`)?
     # OFF by default, deliberately: a hosted app runs user-authored JS, and on
@@ -659,6 +662,17 @@ def _finish_pending_deployment(row: dict) -> None:
         logger.warning("could not finalize pending deployment for data app %s: %s", row.get("slug"), exc)
 
 
+def _fail_pending_deployment(row: dict, error: str) -> None:
+    from src.repositories import data_app_deployments_repo
+
+    try:
+        latest = data_app_deployments_repo().latest(row["id"])
+        if latest is not None and latest["state"] == "deploying":
+            _finish_deployment(latest["id"], row, state="failed", error=error)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not fail pending deployment for data app %s: %s", row.get("slug"), exc)
+
+
 @contextlib.contextmanager
 def recorded_deployment(row: dict, *, sha: str, trigger: str, triggered_by: str):
     from src.data_apps import deployments
@@ -807,6 +821,12 @@ def _my_role(user: dict, row: dict) -> str:
     return data_app_role(user["id"], row)
 
 
+def _collaborator_blocked_from_data_packages(user: dict, row: dict) -> bool:
+    return (
+        _my_role(user, row) == "collaborator" and row.get("repo_mode") != "linked" and data_identity_of(row) == "owner"
+    )
+
+
 def _collaborating_app_ids(user: dict) -> set[str]:
     from src.repositories import RequiresPostgresBackend, data_app_collaborators_repo, user_group_members_repo
 
@@ -944,6 +964,7 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     # (`agnes stack add data_package <id>` already answers `403 no_grant`).
     out["data_package_ids"] = declared_package_ids_of(row)
     out["usage_tracking"] = usage.tracking_enabled(row)
+    out["query_cost_enabled"] = query_cost.enabled()
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
     out["parent_slug"] = None
     if row.get("is_draft") and row.get("parent_app_id"):
@@ -1252,6 +1273,30 @@ def _rmtree_config_dir(slug: str) -> None:
         logger.warning("failed to remove config dir %s (continuing)", config_dir)
 
 
+def _drop_slug_grants(slug: str) -> None:
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().delete_by_resource(ResourceType.DATA_APP.value, slug)
+
+
+def _claim_fresh_slug(slug: str) -> None:
+    remove_app_repo(slug)
+    _drop_slug_grants(slug)
+
+
+def _release_slug(slug: str) -> bool:
+    try:
+        _drop_slug_grants(slug)
+    except (sa_exc.SQLAlchemyError, duckdb.Error):
+        logger.warning("failed to remove grants of data app %s", slug, exc_info=True)
+    try:
+        remove_app_repo(slug)
+    except (OSError, ValueError):
+        logger.warning("failed to remove git repo of data app %s", slug, exc_info=True)
+        return False
+    return True
+
+
 def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
     """Mint a PAT for this app's owner, store it via `access_token_repo().create`,
     and return the new token id.
@@ -1471,9 +1516,7 @@ def credential_due(row: dict) -> bool:
 _GIT_CREDENTIAL_TTL = timedelta(hours=24)
 
 
-def mint_git_token(
-    row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None
-) -> tuple[str, str]:
+def mint_git_token(row: dict, *, lineage: dict | None = None, for_user: dict | None = None) -> tuple[str, str]:
     """Mint the raw `data-app-git:<slug>` PAT that `_mint_git_credential`
     embeds, and return ``(token_id, jwt)``.
 
@@ -1483,19 +1526,6 @@ def mint_git_token(
     `app/api/broker.py::data_apps_git_broker`). The token id comes back so
     that caller can revoke it the moment the request is done — a per-request
     credential that outlived the request would pile up rows for nothing.
-
-    ``parent_token_id`` binds the minted credential's life to the credential
-    that asked for it (`pat_resolver.PARENT_TOKEN_ID_CLAIM`): revoking that
-    one revokes this one, checked in `resolve_token_to_user`. Pass it whenever
-    the mint is driven by a caller holding a revocable credential — i.e. a
-    PAT, via `app.auth.dependencies.revocable_credential_id`. Without it a
-    leaked PAT's 24-hour successors survived the revocation of the PAT itself,
-    on every data app its owner owned, silently.
-
-    Defaults to ``None`` for the two mints that have no such parent: the
-    broker's per-request token (already revoked in its own ``finally``) and
-    any mint driven by an interactive session JWT, which has no
-    ``personal_access_tokens`` row to bind to.
     """
     owner = for_user or users_repo().get_by_id(row["owner_user_id"])
     if not owner:
@@ -1509,11 +1539,7 @@ def mint_git_token(
         token_id=token_id,
         typ="pat",
         expires_delta=_GIT_CREDENTIAL_TTL,
-        extra_claims=(
-            {"scope": f"data-app-git:{slug}", PARENT_TOKEN_ID_CLAIM: parent_token_id}
-            if parent_token_id
-            else {"scope": f"data-app-git:{slug}"}
-        ),
+        extra_claims={"scope": f"data-app-git:{slug}", **(lineage or {})},
     )
     access_token_repo().create(
         id=token_id,
@@ -1560,7 +1586,7 @@ def _git_base_url() -> str:
     return base
 
 
-def _mint_git_credential(row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None) -> str:
+def _mint_git_credential(row: dict, *, lineage: dict | None = None, for_user: dict | None = None) -> str:
     """Mint a PAT scoped `data-app-git:<slug>` for this app's owner and
     return a clone URL with it embedded as `agnes:<jwt>@` basic-auth.
 
@@ -1587,7 +1613,7 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None, for_u
     container's config.json, which only ever runs in-cluster.
     """
     _require_owner_can_author(row, for_user)
-    _token_id, jwt_token = mint_git_token(row, parent_token_id=parent_token_id, for_user=for_user)
+    _token_id, jwt_token = mint_git_token(row, lineage=lineage, for_user=for_user)
     return _clone_url_with_credential(_git_base_url(), jwt_token, row["slug"])
 
 
@@ -1599,7 +1625,7 @@ def _git_url_for_caller(row: dict, request: Request, user: dict | None = None) -
     if is_mcp_connector_credential(request):
         _require_owner_can_author(row, for_user)
         return f"{_git_base_url()}/data-apps.git/{row['slug']}"
-    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request), for_user=for_user)
+    return _mint_git_credential(row, lineage=request_credential_lineage_claims(request), for_user=for_user)
 
 
 def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
@@ -1621,15 +1647,10 @@ def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
     return f"{base.replace('://', f'://agnes:{jwt_token}@')}/data-apps.git/{slug}"
 
 
-# Cookie carrying a `data-app-preview:<slug>` token — see `_mint_preview_token`.
-# Name PREFIX only: the real name is per-app (`preview_cookie_name`), which is
-# what keeps two apps' credentials from colliding in the browser jar now that
-# the cookie is `Path=/`. Kept as a module constant because the proxy also
-# accepts the bare legacy name during a rollout.
 _PREVIEW_COOKIE_NAME = "adp_preview"
 
 
-def preview_cookie_name(slug: str) -> str:
+def preview_cookie_name(slug: str, *, secure: bool = False) -> str:
     """Browser cookie name carrying ``slug``'s preview credential.
 
     Per-app, and that is load-bearing: a browser keys a cookie on
@@ -1646,7 +1667,7 @@ def preview_cookie_name(slug: str) -> str:
     total — an unknown/malformed slug just yields a name no cookie carries.
     Header-safety is enforced where the header is actually built, at mint.
     """
-    return f"{_PREVIEW_COOKIE_NAME}_{slug}"
+    return f"{'__Host-' if secure else ''}{_PREVIEW_COOKIE_NAME}_{slug}"
 
 
 # What a slug may contain before it is interpolated into a `Set-Cookie` NAME.
@@ -1674,17 +1695,28 @@ class SlugNotCookieSafeError(ValueError):
 _PREVIEW_TOKEN_TTL_S = 1800
 
 
-def _preview_claims(slug: str, chat_session_id: str | None) -> dict[str, str]:
+def _preview_claims(
+    slug: str, chat_session_id: str | None, parent_token_id: str | None, anchor_claims: dict[str, Any] | None = None
+) -> dict[str, Any]:
     from app.auth.session_binding import CARRIED_SESSION_CLAIM
 
-    claims = {"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}"}
+    claims: dict[str, Any] = {"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}", **(anchor_claims or {})}
     if chat_session_id:
         claims[CARRIED_SESSION_CLAIM] = chat_session_id
+    if parent_token_id:
+        claims[PARENT_TOKEN_ID_CLAIM] = parent_token_id
     return claims
 
 
 def _mint_preview_token(
-    row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOKEN_TTL_S, chat_session_id: str | None = None
+    row: dict,
+    requester: dict,
+    *,
+    ttl_s: int = _PREVIEW_TOKEN_TTL_S,
+    chat_session_id: str | None = None,
+    parent_token_id: str | None = None,
+    anchor_claims: dict[str, Any] | None = None,
+    secure: bool = False,
 ) -> tuple[str, str]:
     """Mint a short-TTL `data-app-preview:<slug>` scoped token for the
     ``requester`` (the RBAC-approved caller who asked for the grant — owner,
@@ -1731,7 +1763,7 @@ def _mint_preview_token(
         token_id=token_id,
         typ="pat",
         expires_delta=ttl,
-        extra_claims=_preview_claims(slug, chat_session_id),
+        extra_claims=_preview_claims(slug, chat_session_id, parent_token_id, anchor_claims),
     )
     access_token_repo().create(
         id=token_id,
@@ -1764,7 +1796,10 @@ def _mint_preview_token(
     # unset). In subdomain mode the app is served on a different origin whose
     # paths start at `/`, so subdomain-mode preview remains a follow-up — it
     # needs a cross-origin cookie the same-origin fetch cannot set.
-    cookie = f"{preview_cookie_name(slug)}={jwt_token}; Max-Age={max(ttl_s, 0)}; Path=/; SameSite=Lax; HttpOnly"
+    name = preview_cookie_name(slug, secure=secure)
+    cookie = f"{name}={jwt_token}; Max-Age={max(ttl_s, 0)}; Path=/; SameSite=Lax; HttpOnly"
+    if secure:
+        cookie += "; Secure"
     return jwt_token, cookie
 
 
@@ -2122,6 +2157,7 @@ class DataAppSerialized(BaseModel):
     data_identity: Literal["owner", "viewer"]
     data_package_ids: list[str] = []
     usage_tracking: bool = False
+    query_cost_enabled: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     kind: Literal["hosted", "linked"]
@@ -2137,7 +2173,11 @@ class DataAppOut(DataAppSerialized):
     resolved the same lookup itself; this is the first JSON caller)."""
 
     owner_email: str
+    owner_name: str | None = None
+    visibility: Literal["private", "shared", "workspace"] | None = None
+    sent_to_me: bool = False
     cover_url: str | None = None
+    visible_as_admin: bool = False
     opens_total: int | None = None
     opens_unique: int | None = None
     my_role: Literal["owner", "admin", "collaborator", "viewer"]
@@ -2239,6 +2279,12 @@ def _cover_url(slug: str, path: str | None, cfg: dict) -> str | None:
     return f"{_app_url(slug, cfg)}{files.FILES_URL_SEGMENT}/{path}" if path else None
 
 
+def _granted_data_app_slugs(user_id: str) -> set[str]:
+    from src.grant_scopes import grants_reaching_user
+
+    return {g["resource_id"] for g in grants_reaching_user(user_id) if g["resource_type"] == "data_app"}
+
+
 def _matches_query(app: dict, terms: list[str]) -> bool:
     haystack = _fold_text(
         " ".join(str(app.get(field) or "") for field in ("name", "slug", "effective_description", "owner_email"))
@@ -2252,10 +2298,20 @@ async def list_data_apps(
     kind: str | None = None,
     source: str | None = None,
     q: str | None = None,
+    view: str | None = None,
 ):
     _feature_gate()
     if kind is not None and kind not in ("hosted", "linked"):
         raise HTTPException(status_code=400, detail="invalid_kind")
+    if view not in (None, "", "mine", "shared", "all", "instance"):
+        raise HTTPException(status_code=400, detail="invalid_view")
+    caller_is_admin = is_user_admin(user["id"])
+    instance_view = view == "instance"
+    if instance_view and not caller_is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
+        )
     cfg = _effective_config()
     # Drafts are working copies layered on a parent app, not independent
     # apps a caller should stumble onto in the human-facing/CLI list —
@@ -2264,8 +2320,9 @@ async def list_data_apps(
     # the `state='linked_hidden'` filter below only when filtering to linked;
     # the default list already omits them since callers key off visible state.
     repo = data_apps_repo()
-    caller_is_admin = is_user_admin(user["id"])
     collaborating_ids = _collaborating_app_ids(user)
+    personal_scope = caller_is_admin and view in ("mine", "shared")
+    granted_slugs = _granted_data_app_slugs(user["id"]) if caller_is_admin else set()
     if kind == "linked":
         # Filter in SQL, not post-fetch: linked rows are created per upstream
         # app by the ingest reconciler, so their count is data-driven and can
@@ -2282,7 +2339,15 @@ async def list_data_apps(
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
         collaborates = r["id"] in collaborating_ids
-        if not (collaborates or _can_view(user, r)):
+        mine = collaborates or r["owner_user_id"] == user["id"]
+        if view == "mine" and not mine:
+            continue
+        if view == "shared" and mine:
+            continue
+        if personal_scope:
+            if not (mine or r["slug"] in granted_slugs):
+                continue
+        elif not (collaborates or _can_view(user, r)):
             continue
         serialized = _serialize(r, cfg)
         if kind is not None and serialized["kind"] != kind:
@@ -2293,10 +2358,26 @@ async def list_data_apps(
             continue
         serialized["my_role"] = _role_from_parts(user["id"], r, caller_is_admin, collaborates)
         serialized["can_edit"] = serialized["my_role"] != "viewer"
+        serialized["_collaborates"] = collaborates
+        serialized["visible_as_admin"] = caller_is_admin and not (mine or r["slug"] in granted_slugs)
         visible.append((serialized, r["owner_user_id"]))
-    owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
+    from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import user_group_members_repo
+
+    shares = share_group_ids_by_resource(ResourceType.DATA_APP.value)
+    my_groups = set(user_group_members_repo().list_groups_for_user(user["id"]))
+    owners = users_repo().get_info_by_ids(list({owner_id for _, owner_id in visible}))
     for serialized, owner_id in visible:
-        serialized["owner_email"] = owner_emails.get(owner_id) or owner_id
+        owner = owners.get(owner_id) or {}
+        serialized["owner_email"] = owner.get("email") or owner_id
+        serialized["owner_name"] = owner.get("name") or None
+        granted = shares.get(serialized["slug"], set())
+        serialized["visibility"] = visibility_from_group_ids(granted)
+        collaborates = serialized.pop("_collaborates")
+        serialized["sent_to_me"] = owner_id != user["id"] and (
+            collaborates or bool((set(granted) - {EVERYONE_TARGET_ID}) & my_groups)
+        )
     terms = _fold_text(q).split() if q else []
     result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
     covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
@@ -2569,6 +2650,18 @@ async def patch_data_app(
                         "hint": "Only the app's owner or an Admin can change whose data the app reads.",
                     },
                 )
+            if (
+                payload.data_package_ids is not None
+                and sorted(payload.data_package_ids) != sorted(previous_package_ids)
+                and _collaborator_blocked_from_data_packages(user, row)
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "error": "collaborator_cannot_change_data_packages",
+                        "hint": "On an app that reads the owner's data, only the owner or an Admin can change the data packages it is built on.",
+                    },
+                )
             newly_added_package_ids = (
                 [p for p in payload.data_package_ids if p not in previous_package_ids]
                 if payload.data_package_ids is not None
@@ -2818,6 +2911,11 @@ async def create_data_app(
                 )
             except (duckdb.ConstraintException, sa_exc.IntegrityError):
                 raise HTTPException(status_code=409, detail="slug_exists")
+            try:
+                await run_in_threadpool(_claim_fresh_slug, payload.slug)
+            except Exception:
+                repo.delete(app_id)
+                raise
             _audit(
                 conn,
                 user["id"],
@@ -2845,6 +2943,11 @@ async def create_data_app(
             app_id = repo.create(**kwargs)
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise HTTPException(status_code=409, detail="slug_exists")
+        try:
+            await run_in_threadpool(_claim_fresh_slug, payload.slug)
+        except Exception:
+            repo.delete(app_id)
+            raise
 
         if requested_size is not None:
             repo.set_size(payload.slug, requested_size)
@@ -3146,10 +3249,11 @@ async def _deploy_locked(
                     tables_ref,
                     user["id"],
                     limits=tables_service.TableLimits.from_config(_effective_config()),
+                    may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
             except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
-                logger.warning("deploy_data_app: apply_tables_file failed for %s: %s", slug, exc)
-                tables_result = {"status": "error", "error": "internal_error"}
+                logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
+                tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
 
         try:
             # OFF the event loop. `redeploy_current` ends in a synchronous
@@ -3232,12 +3336,6 @@ async def mint_git_credential(
     holder reaches the same repo one `git push` away with no mint call at all.
     The mint is a convenience wrapper over authority the caller already holds,
     not the gate that grants it.
-
-    What the mint DID add was persistence: the credential is its own
-    `personal_access_tokens` row, so revoking the PAT that produced it left it
-    pushing for the rest of its 24 hours. `revocable_credential_id` closes
-    that — when the caller holds a PAT, the successor is stamped with its id
-    and dies with it.
     """
     _feature_gate()
     row = _get_row_or_404(slug)
@@ -3285,7 +3383,14 @@ async def create_preview_grant(
     if viewer_mode(row):
         refuse_viewer_data_for_a_refused_session(chat_session_id, user)
     try:
-        _token, cookie = _mint_preview_token(row, user, chat_session_id=chat_session_id)
+        _token, cookie = _mint_preview_token(
+            row,
+            user,
+            chat_session_id=chat_session_id,
+            parent_token_id=request_credential_lineage_claims(request).get(PARENT_TOKEN_ID_CLAIM),
+            anchor_claims=request_credential_anchor_claims(request),
+            secure=cookie_secure(request),
+        )
     except SlugNotCookieSafeError:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
         # is deliberate and side-effect-free — surface it as a clean 400, not
@@ -3370,6 +3475,11 @@ async def create_draft(
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
+    try:
+        await run_in_threadpool(_claim_fresh_slug, draft_slug)
+    except Exception:
+        repo.delete(draft_id)
+        raise
 
     if use_pg():
         repo.set_data_identity(draft_slug, data_identity_of(parent))
@@ -3439,33 +3549,36 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     draft_slug = draft["slug"]
     holder = require_op_lease(draft_slug)
     try:
-        await run_in_threadpool(_runner().stop, draft_slug, "recreate")
-    except (RunnerUnavailable, RunnerError):
-        logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+        current = repo.get_by_slug(draft_slug)
+        if current is None or current["id"] != draft["id"]:
+            return
+        try:
+            await run_in_threadpool(_runner().stop, draft_slug, "recreate")
+        except (RunnerUnavailable, RunnerError):
+            logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
+
+        _revoke_service_token(current)
+
+        from src.data_apps import tables_service
+        from src.data_apps.git_repos import delete_branch
+
+        try:
+            delete_branch(parent_slug, draft["draft_branch"])
+        except ValueError:
+            pass
+
+        try:
+            tables_service.purge_all_for_app(
+                draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
+
+        await run_in_threadpool(_release_slug, draft_slug)
+        repo.delete(draft["id"])
+        _rmtree_config_dir(draft_slug)
     finally:
         release_op_lease(draft_slug, holder)
-
-    _revoke_service_token(draft)
-
-    from src.data_apps import tables_service
-    from src.data_apps.git_repos import delete_branch
-
-    try:
-        delete_branch(parent_slug, draft["draft_branch"])
-    except ValueError:
-        pass
-
-    # Never blocks the teardown below (a DuckDB app-state instance raises
-    # `RequiresPostgresBackend`; any other failure is logged and skipped).
-    try:
-        tables_service.purge_all_for_app(
-            draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
-
-    repo.delete(draft["id"])
-    _rmtree_config_dir(draft_slug)
     await run_in_threadpool(_purge_app_files, draft["id"])
     await run_in_threadpool(_purge_app_deployments, draft["id"])
 
@@ -3549,19 +3662,20 @@ async def delete_data_app(
     slug: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    delete_tables: bool = True,
 ):
-    """Runner stop + service-token revoke + registry row delete.
+    """Runner stop + service-token revoke + git repo, sharing and registry row delete.
 
     204 No Content, no body (project convention — see
     ``tests/test_api_design_rules.py::test_delete_returns_204``). The git
-    repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is
-    intentionally left on disk — deletion is a registry-only operation;
-    that fact is recorded in the audit log params, not the response body.
+    repo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the
+    ``(data_app, <slug>)`` grants are removed, so an app created later under
+    the same slug starts with an empty repository and is shared with nobody.
     The RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the
     ``config.json`` apps-runner wrote — see ``_resolve_host_path`` in
     ``services/apps_runner/api.py``) is different: it carries the
     now-revoked service JWT in plaintext, so it's removed best-effort as
-    hygiene rather than kept like the git repo.
+    hygiene.
 
     Cascades to any live drafts: a prod app's drafts share its git repo and
     reference its id as ``parent_app_id``, so deleting the parent without
@@ -3578,6 +3692,10 @@ async def delete_data_app(
     on the PARENT's repo; going through here would silently orphan it.
     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
     draft down correctly.
+
+    ``delete_tables=false`` keeps the app-owned tables: their data and
+    declarations stay in the catalog as orphans an admin can still read and
+    purge, so deleting the app does not delete what it collected.
     """
     _feature_gate()
     # allow_hidden: a retired linked row (and its lingering grants) is exactly
@@ -3614,6 +3732,9 @@ async def delete_data_app(
 
     holder = require_op_lease(slug)
     try:
+        current = repo.get_by_slug(slug)
+        if current is None or current["id"] != row["id"]:
+            raise HTTPException(status_code=404, detail="data_app_not_found")
         # Best-effort: a dead runner must not block deleting the registry row
         # (there'd otherwise be no way to remove an app whose container host is
         # gone).
@@ -3622,8 +3743,9 @@ async def delete_data_app(
         except (RunnerUnavailable, RunnerError):
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
-        _revoke_service_token(row)
-        tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"])
+        _revoke_service_token(current)
+        tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
+        repo_removed = await run_in_threadpool(_release_slug, slug)
         repo.delete(row["id"])
 
         _rmtree_config_dir(slug)
@@ -3640,7 +3762,7 @@ async def delete_data_app(
             {
                 "files_deleted": files_outcome["deleted"],
                 "files_left_for_sweep": files_outcome["failed"],
-                "repo_dir_left_on_disk": True,
+                "repo_dir_left_on_disk": not repo_removed,
                 "tables_deleted": tables_deleted,
                 "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
             },
@@ -3826,7 +3948,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     from app.api.data_apps_proxy import _resolve_proxy_caller
 
     _feature_gate()
-    user, via_preview = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
+    user, via_preview, _credential_claims = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
     if user is None:
         raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     row = _get_row_or_404(slug)
@@ -4099,7 +4221,11 @@ async def reap_idle_data_apps(
             continue
         if updated_at.tzinfo is None:
             updated_at = updated_at.replace(tzinfo=UTC)
-        if (now - updated_at).total_seconds() <= _DEPLOY_STALE_TIMEOUT_S:
+        age = (now - updated_at).total_seconds()
+        if age <= _DEPLOY_RECOVER_AFTER_S:
+            continue
+        stale = age > _DEPLOY_STALE_TIMEOUT_S
+        if not stale and _op_lease_held(row["slug"]):
             continue
         ready = False
         try:
@@ -4109,10 +4235,14 @@ async def reap_idle_data_apps(
             logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
         if ready:
             repo.set_state(row["id"], "running")
+            _finish_pending_deployment(row)
             logger.info("reap-idle: %s was actually ready; recovered to running", row["slug"])
             recovered.append(row["slug"])
             continue
+        if not stale:
+            continue
         repo.set_state(row["id"], "error", "wake/deploy timed out")
+        _fail_pending_deployment(row, "wake/deploy timed out")
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
 

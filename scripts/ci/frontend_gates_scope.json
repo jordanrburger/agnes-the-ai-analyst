@@ -45,6 +45,9 @@
     "web/src/theme/**",
     "app/web/**/*.py",
     "app/main.py",
+    "app/middleware/**/*.py",
+    "app/branding.py",
+    "app/auth/dependencies.py",
     "config/**",
     "static/**",
     "pyproject.toml",
@@ -60,6 +63,23 @@
   "pages_dir": "web/pages",
   "openapi_snapshot": "tests/snapshots/openapi.json",
   "api_routers": "app/api/**/*.py",
+  "backend_python": ["src/**/*.py", "connectors/**/*.py", "app/**/*.py"],
+  "page_asset_suffixes": [
+    ".html", ".jinja", ".js", ".mjs", ".css", ".png", ".svg", ".ico", ".jpg", ".jpeg", ".gif", ".webp",
+    ".avif", ".woff", ".woff2", ".ttf", ".otf"
+  ],
+  "page_asset_markers": ["/static/", "favicon"],
+  "page_asset_prefixes": ["static/", "/static", "templates/"],
+  "route_wiring": [
+    "add_api_route", "add_api_websocket_route", "add_route", "add_websocket_route", "include_router", "mount",
+    "add_middleware", "middleware", "exception_handler", "add_exception_handler", "dependency_overrides",
+    "FastAPI", "Starlette", "Mount", "Route", "WebSocketRoute", "Host", "Router",
+    "BaseHTTPMiddleware", "ASGIApp"
+  ],
+  "page_rendering": [
+    "TemplateResponse", "Jinja2Templates", "StaticFiles", "HTMLResponse", "FileResponse", "RedirectResponse",
+    "templates", "url_for"
+  ],
   "jinja_tree": "app/web",
   "legacy_prefix": "/_legacy",
   "api_users": {
@@ -67,8 +87,7 @@
   },
   "spec_pages": {
     "bulk-bar-clearance.spec.ts": ["/chats"],
-    "chat-journeys.spec.ts": ["/chat"],
-    "chat-stream.spec.ts": ["/chat"],
+    "chat-flow.spec.ts": ["/chat"],
     "shared-globals.spec.ts": ["/admin/users", "/admin/adoption"],
     "data-packages-filters.spec.ts": ["/admin/data-packages"],
     "spa-portal-tokens.spec.ts": ["/admin/data-packages"]

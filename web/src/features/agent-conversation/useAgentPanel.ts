@@ -1,9 +1,15 @@
 import { useCallback, useState } from 'react'
 import { useNarrow } from '../../patterns'
-import { PANEL_DOCK_QUERY, readPanelChoice, rememberPanelChoice } from './model'
+import { useLookNext } from '../../patterns/look'
+import {
+  PANEL_DOCK_QUERY,
+  PANEL_DOCK_QUERY_NEXT,
+  readPanelChoice,
+  rememberPanelChoice,
+} from './model'
 
 export function useAgentPanel() {
-  const docked = useNarrow(PANEL_DOCK_QUERY)
+  const docked = useNarrow(useLookNext() ? PANEL_DOCK_QUERY_NEXT : PANEL_DOCK_QUERY)
   const [choice, setChoice] = useState<boolean | null>(readPanelChoice)
   const [sheet, setSheet] = useState(false)
   const open = docked ? (choice ?? true) : sheet

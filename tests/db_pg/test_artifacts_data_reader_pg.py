@@ -64,7 +64,11 @@ class FakeCache:
 
 
 class FakeCatalog:
+    def __init__(self) -> None:
+        self.reads = 0
+
     def list_all(self):
+        self.reads += 1
         return [{"id": "orders", "query_mode": "local"}]
 
 
@@ -133,7 +137,11 @@ def stack(pg_engine_at_head, tmp_path, monkeypatch):
         config=config,
         design_systems_repo=DesignSystemsPgRepository(pg_engine_at_head),
     )
-    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: FakeCatalog(), raising=False)
+    from src import repositories
+
+    catalog = FakeCatalog()
+    build = repositories._build
+    monkeypatch.setattr(repositories, "_build", lambda key: catalog if key == "table_registry" else build(key))
     live = LiveDataService(
         repo=repo,
         data_repo=data_repo,
@@ -143,7 +151,6 @@ def stack(pg_engine_at_head, tmp_path, monkeypatch):
         limits=limits,
         users_repo=users,
         jobs_repo=jobs,
-        catalog_repo=FakeCatalog(),
         # The reader may read every table the queries touch; revocation is
         # covered in tests/artifacts/test_live_data.py.
         table_access=lambda user, table_id: True,
@@ -183,6 +190,7 @@ def stack(pg_engine_at_head, tmp_path, monkeypatch):
         "runner": runner,
         "jobs": jobs,
         "store": store,
+        "catalog": catalog,
         "artifact": repo.get(artifact["id"]),
     }
 
@@ -237,6 +245,34 @@ def test_a_shared_snapshot_is_stored_once_and_served_to_every_reader(client, sta
     assert body["columns"] == ["n"] and body["rows"] == [[1]]
     assert body["generation"] == 1
     assert body["stale_seconds"] is not None
+
+
+@pytest.mark.parametrize(
+    "route",
+    ["/p/{share}/data/revenue", "/api/artifacts/{id}/data/revenue", "/api/artifacts/{id}/data"],
+)
+def test_a_data_read_loads_the_registry_and_the_manifest_once(client, stack, monkeypatch, route):
+    from app.auth.jwt import create_access_token
+
+    artifact = stack["artifact"]
+    stack["live"].refresh_shared(artifact, actor_user_id=READER)
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
+    queries_key = stack["repo"].get_version(artifact["id"], int(artifact["head_version"]))["queries_key"]
+    reads: list[str] = []
+    real_get_bytes = stack["store"].get_bytes
+    monkeypatch.setattr(stack["store"], "get_bytes", lambda key: reads.append(key) or real_get_bytes(key))
+    if route.startswith("/p/"):
+        headers = _auth(stack)
+    else:
+        client = TestClient(client.app)
+        headers = {"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"}
+    stack["catalog"].reads = 0
+
+    response = client.get(route.format(share=artifact["share_id"], id=artifact["id"]), headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert stack["catalog"].reads == 1
+    assert reads.count(queries_key) == 1
 
 
 def test_a_stored_snapshot_the_manifest_does_not_name_is_a_404(client, stack):

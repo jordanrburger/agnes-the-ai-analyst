@@ -176,6 +176,23 @@ class UserGroupMembersRepository:
         except duckdb.ConstraintException:
             pass  # already a member; preserve original source
 
+    def replace_member_source(
+        self,
+        user_id: str,
+        group_id: str,
+        source: str,
+        added_by: Optional[str] = None,
+    ) -> None:
+        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
+        self.conn.execute(
+            """INSERT INTO user_group_members
+               (user_id, group_id, source, added_by)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (user_id, group_id) DO UPDATE
+               SET source = EXCLUDED.source, added_by = EXCLUDED.added_by, added_at = now()""",
+            [user_id, group_id, source, added_by],
+        )
+
     def _refuse_if_service_account_targets_admin_group(self, user_id: str, group_id: str) -> None:
         """Guard 2 (issue #1534): a service account may never join the
         system Admin group — its god-mode short-circuit

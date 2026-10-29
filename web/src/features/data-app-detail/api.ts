@@ -19,7 +19,9 @@ import type {
   DataAppSecretUnsetResult,
   DataAppStopResult,
   DataAppTable,
+  DataAppQueryCost,
   DataAppUsage,
+  QueryCostPeriod,
 } from './types'
 
 interface LooseGet {
@@ -140,6 +142,12 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { query: { days } },
         }) as Promise<{ data?: DataAppUsage; error?: unknown; response: Response }>,
       ),
+    queryCost: (slug: string, period: QueryCostPeriod): Promise<DataAppQueryCost> =>
+      unwrap(
+        (api as unknown as LooseGet).GET(`/api/data-apps/${encodeURIComponent(slug)}/query-cost`, {
+          params: { query: { period } },
+        }) as Promise<{ data?: DataAppQueryCost; error?: unknown; response: Response }>,
+      ),
     setUsageTracking: (slug: string, enabled: boolean): Promise<DataAppPatchResult> =>
       unwrap(
         api.PATCH('/api/data-apps/{slug}', {
@@ -147,8 +155,12 @@ export function dataAppDetailApi(api: ApiClient) {
           body: { confirm_broad_share: false, usage_tracking: enabled } as DataAppPatchPayload,
         }),
       ),
-    remove: (slug: string): Promise<void> =>
-      unwrap(api.DELETE('/api/data-apps/{slug}', { params: { path: { slug } } })),
+    remove: (slug: string, deleteTables = false): Promise<void> =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}', {
+          params: { path: { slug }, query: { delete_tables: deleteTables } },
+        }),
+      ),
     removeDraft: (parentSlug: string, draftSlug: string): Promise<void> =>
       unwrap(
         api.DELETE('/api/data-apps/{slug}/drafts/{draft_slug}', {

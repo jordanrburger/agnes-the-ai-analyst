@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Optional
+from urllib.parse import quote
 
 from pydantic import BaseModel
 
@@ -76,7 +77,7 @@ def resolve_simulate_preview_ctx(user_id: Optional[str]) -> Optional[dict]:
         "user_id": user_id,
         "name": person.get("name") or person.get("email") or user_id,
         "groups": [g for g in groups if g],
-        "back_href": f"/admin/access?lens=simulate&user={user_id}",
+        "back_href": f"/admin/users/{quote(user_id, safe='')}#library",
     }
 
 

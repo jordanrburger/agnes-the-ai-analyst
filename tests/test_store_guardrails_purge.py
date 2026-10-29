@@ -482,7 +482,7 @@ class TestPurgeSparesLiveItems:
         from app.api.store import _entity_review_blocked
 
         assert StoreSubmissionsRepository(conn).get(v2)["entity_id"] == eid
-        assert _entity_review_blocked(eid), "TTL expiry lifted a quarantine"
+        assert _entity_review_blocked(StoreEntitiesRepository(conn).get(eid)), "TTL expiry lifted a quarantine"
 
 
 class TestPurgeRetainsUnreclaimedBytes:

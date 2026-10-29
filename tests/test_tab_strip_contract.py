@@ -49,14 +49,10 @@ def _blocks(text: str, selector: str) -> list[str]:
 
 
 class TestEveryStripUsesIt:
-    """The four surfaces, by their markup. A page that keeps its own class but
-    loses the shared one silently goes back to looking like itself."""
-
     @pytest.mark.parametrize(
         "template,marker",
         [
             ("_admin_tabs.html", "tab-strip__item tab-flow__item"),
-            ("admin_access.html", 'class="tab-strip ax-by"'),
             ("library.html", 'class="tab-strip lib-tabs"'),
         ],
     )
@@ -153,7 +149,7 @@ class TestActiveStateAttributeIsMaintained:
         Asserted per page rather than over one union, so a page that loses its
         radios cannot be covered by another page that kept them.
         """
-        for name in ("library.html", "chats.html"):
+        for name in ("library.html",):
             markup = (TEMPLATES / name).read_text(encoding="utf-8")
             group = markup[markup.index('role="radiogroup"') :][:2000]
             assert 'role="radio"' in group or 'type="radio"' in group, (

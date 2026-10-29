@@ -132,9 +132,10 @@ export function TopicsBody({
   const data = query.data
   if (!data.available) {
     return (
-      <Note tone="neutral" heading="Topics are not available">
-        {data.reason || 'Topics are unavailable.'}
-      </Note>
+      <StateView
+        state="empty"
+        message={data.reason || 'Topics appear once session analysis has run.'}
+      />
     )
   }
   const total = data.topics.reduce((sum, topic) => sum + topic.size, 0)
@@ -160,14 +161,14 @@ export function TopicsBody({
   )
 }
 
-const MEMBER_COLUMNS: Column<TopicConversation & { medoid: boolean }>[] = [
+const MEMBER_COLUMNS: Column<TopicConversation>[] = [
   {
     id: 'conversation',
     header: 'Conversation',
     cell: (row) => (
       <span className="tw:flex tw:items-center tw:gap-2">
         <span>{row.task_label || row.task_summary || `${row.source} · ${row.thread_id}`}</span>
-        {row.medoid && (
+        {row.is_medoid && (
           <Badge variant="pill" color="gray-inverse">
             Medoid
           </Badge>
@@ -199,7 +200,7 @@ function TopicMembers({
   if (query.isPending) return <StateView state="loading" message="Loading this topic…" />
   if (query.isError) return <StateView state="failed" message="Could not load this topic." />
   if (query.data.reason) return <Note tone="neutral">{query.data.reason}</Note>
-  const rows = query.data.conversations.map((row, index) => ({ ...row, medoid: index === 0 }))
+  const rows = query.data.conversations
   return (
     <IndexBody
       columns={MEMBER_COLUMNS}

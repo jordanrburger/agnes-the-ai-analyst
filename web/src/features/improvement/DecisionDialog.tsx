@@ -1,13 +1,17 @@
 import { Button, FormGroup, Label, Select, Textarea } from '@keboola/design'
 import { useState } from 'react'
+import { FactList, Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
+import type { ImprovementApi } from './api'
 import { DecisionWarnings } from './DecisionWarnings'
 import { DomainPicker } from './DomainPicker'
 import { draftOfStatement, statementEditChanged, type StatementDraft } from './edit-statement'
+import { retiresText, showsEffects, skipsChecks } from './effects'
 import { decisionWarnings } from './format'
 import { ProposalFields } from './ProposalFields'
 import { StatementChangedNote } from './StatementChangedNote'
 import type { DecisionBody, Domain, ProposalSummary, ShareTarget } from './types'
+import { useReachPreview } from './useReachPreview'
 
 const EVERYONE = 'all'
 const GROUP_PREFIX = 'group:'
@@ -32,14 +36,23 @@ function draftOf(proposal: ProposalSummary): Draft {
   }
 }
 
-function scopeItems(targets: ShareTarget[], current: string) {
-  const items = [{ value: EVERYONE, label: 'Everyone' }]
+function scopeItems(targets: ShareTarget[], current: string, everyoneLabel = 'Everyone') {
+  const items = [{ value: EVERYONE, label: everyoneLabel }]
   for (const target of targets) {
     if (!target.is_everyone) items.push({ value: GROUP_PREFIX + target.id, label: target.name })
   }
   if (!items.some((item) => item.value === current))
     items.push({ value: current, label: current.startsWith(GROUP_PREFIX) ? 'Group' : current })
   return items
+}
+
+function scopeLabel(targets: ShareTarget[], scope: string): string {
+  return scopeItems(targets, scope).find((item) => item.value === scope)?.label ?? scope
+}
+
+export function widening(proposal: ProposalSummary, scope: string): boolean {
+  const current = proposal.target_scope
+  return current != null && current !== EVERYONE && current !== scope
 }
 
 export function decisionBody(
@@ -72,8 +85,16 @@ export interface DecisionDialogProps {
   audiences: ShareTarget[]
   busy: boolean
   asNewItem?: boolean
+  reach?: ImprovementApi['reach']
   onCancel: () => void
   onApprove: (body: DecisionBody) => void
+}
+
+function approveLabel(busy: boolean, asNewItem: boolean, unchecked: boolean, warned: boolean) {
+  if (busy) return 'Applying…'
+  if (asNewItem) return 'Add as a new item'
+  if (unchecked) return 'Approve without checks'
+  return warned ? 'Approve anyway' : 'Approve and apply'
 }
 
 export function DecisionDialog({
@@ -83,6 +104,7 @@ export function DecisionDialog({
   audiences,
   busy,
   asNewItem = false,
+  reach,
   onCancel,
   onApprove,
 }: DecisionDialogProps) {
@@ -98,6 +120,25 @@ export function DecisionDialog({
     (semantic
       ? draft.newText.trim() === '' || draft.note.trim() === ''
       : draft.statement.trim() === '')
+  const effects = showsEffects(proposal) && !semantic
+  const unchecked = !semantic && skipsChecks(proposal, draft.statement)
+  const retires = effects ? retiresText(proposal) : null
+  const preview = useReachPreview(effects ? reach : undefined, draft.scope, draft.domainIds, {
+    domains,
+    audiences,
+  })
+  const effectNotes = [
+    ...(preview?.warning ? [{ id: 'reach', tone: 'warn' as const, title: preview.warning }] : []),
+    ...(unchecked
+      ? [
+          {
+            id: 'unchecked',
+            tone: 'warn' as const,
+            title: 'Edited text skips the checks: the item will be Not verified.',
+          },
+        ]
+      : []),
+  ]
   const useLatest = () => {
     set(latest)
     setSeen(latest)
@@ -118,13 +159,7 @@ export function DecisionDialog({
             onClick={() => onApprove(decisionBody(proposal, draft, seen, asNewItem))}
             disabled={busy || blocked}
           >
-            {busy
-              ? 'Applying…'
-              : asNewItem
-                ? 'Add as a new item'
-                : warnings.length > 0
-                  ? 'Approve anyway'
-                  : 'Approve and apply'}
+            {approveLabel(busy, asNewItem, unchecked, warnings.length > 0)}
           </Button>
         </>
       }
@@ -138,6 +173,31 @@ export function DecisionDialog({
         />
       )}
       {warnings.length > 0 && <DecisionWarnings warnings={warnings} />}
+      {effectNotes.length > 0 && <Note items={effectNotes} />}
+      {effects && (preview || retires) && (
+        <FactList
+          facts={[
+            ...(preview ? [{ label: 'Reaches', value: preview.text }] : []),
+            ...(retires ? [{ label: 'Retires', value: retires }] : []),
+          ]}
+        />
+      )}
+      {!semantic && proposal.target_scope && widening(proposal, draft.scope) && (
+        <Note
+          items={[
+            {
+              id: 'widens',
+              tone: 'warn',
+              title: `Widens: ${scopeLabel(audiences, proposal.target_scope)} → ${scopeLabel(audiences, draft.scope)}`,
+              detail: 'Approving it as proposed needs an admin.',
+              action: {
+                label: `Keep it in ${scopeLabel(audiences, proposal.target_scope)}`,
+                onClick: () => set({ scope: proposal.target_scope ?? draft.scope }),
+              },
+            },
+          ]}
+        />
+      )}
       {semantic ? (
         <FormGroup>
           <Label htmlFor="imp-new-text">Text</Label>
@@ -162,8 +222,7 @@ export function DecisionDialog({
             <Label htmlFor="imp-scope">Scope</Label>
             <Select
               id="imp-scope"
-              sizing="medium"
-              items={scopeItems(audiences, draft.scope)}
+              items={scopeItems(audiences, draft.scope, effects ? 'No extra limit' : 'Everyone')}
               value={draft.scope}
               onValueChange={(value) => set({ scope: String(value) })}
             />

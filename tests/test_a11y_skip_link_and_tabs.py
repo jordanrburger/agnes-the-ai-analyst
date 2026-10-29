@@ -69,18 +69,12 @@ def _assert_skip_link_leads(page: _Page, where: str) -> None:
     assert page.main.get("tabindex") == "-1"
 
 
-@pytest.mark.parametrize("path", ["/home", "/library", "/how-it-works", "/admin/users"])
+@pytest.mark.parametrize("path", ["/home", "/library", "/admin/users"])
 def test_skip_link_is_the_first_tab_stop_on_rail_pages(seeded_app, path):
     r = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text[:300]
     _assert_skip_link_leads(_parse(r.text), path)
     assert "Skip to main content" in r.text
-
-
-def test_skip_link_is_the_first_tab_stop_on_the_password_login_page(seeded_app):
-    r = seeded_app["client"].get("/_legacy/login/password")
-    assert r.status_code == 200, r.text[:300]
-    _assert_skip_link_leads(_parse(r.text), "/login/password")
 
 
 def test_skip_link_precedes_the_rail(seeded_app):
@@ -95,8 +89,6 @@ def _jinja_stripped(text: str) -> str:
 def test_every_main_landmark_under_a_rail_base_is_the_skip_target():
     offenders = []
     for path in sorted(TEMPLATES.glob("*.html")):
-        if path.name in {"privacy.html"}:
-            continue
         for tag in re.findall(r"<main\b[^>]*>", _jinja_stripped(path.read_text(encoding="utf-8"))):
             if 'id="main-content"' not in tag or 'tabindex="-1"' not in tag:
                 offenders.append(f"{path.name}: {tag}")
@@ -110,30 +102,6 @@ def test_skip_link_is_hidden_until_focused_and_never_removed_from_layout():
     assert "display: none" not in block.group(1) and "visibility: hidden" not in block.group(1)
     focused = re.search(r"\.skip-link:focus-visible\s*\{([^}]*)\}", css)
     assert focused and "transform: none" in focused.group(1)
-
-
-def test_login_password_switch_is_a_tablist(seeded_app):
-    r = seeded_app["client"].get("/_legacy/login/password")
-    assert r.status_code == 200, r.text[:300]
-    page = _parse(r.text)
-    assert len(page.tablists) == 1
-    assert len(page.tabs) == 2
-    assert [t.get("aria-selected") for t in page.tabs] == ["true", "false"]
-    assert [t.get("tabindex") for t in page.tabs] == ["0", "-1"]
-    assert len(page.panels) == 2
-    panel_ids = {p["id"] for p in page.panels}
-    for tab in page.tabs:
-        assert tab["aria-controls"] in panel_ids
-        assert tab["id"] in page.ids
-    for panel in page.panels:
-        assert panel["aria-labelledby"] in {t["id"] for t in page.tabs}
-
-
-def test_login_password_tab_script_keeps_aria_in_sync_and_handles_arrow_keys():
-    src = (TEMPLATES / "login_email.html").read_text(encoding="utf-8")
-    assert "setAttribute('aria-selected'" in src
-    assert "setAttribute('tabindex'" in src
-    assert "'ArrowRight'" in src and "'ArrowLeft'" in src
 
 
 def test_primary_buttons_keep_a_visible_focus_ring():

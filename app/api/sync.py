@@ -1029,7 +1029,7 @@ def _invoke_keboola_extractor_subprocess(
         _sys.executable,
         "-c",
         """
-import json, sys, os, logging, signal
+import json, sys, os, logging, signal, traceback
 from pathlib import Path
 
 # Subprocess inherits no logging config — without basicConfig, Python's
@@ -1067,11 +1067,24 @@ data_dir = Path(os.environ.get("DATA_DIR", "./data"))
 # scratch, so this group's swap does not clobber the previous group's
 # tables. See app.api.sync._invoke_keboola_extractor_subprocess.
 merge = "--merge" in sys.argv
-result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
+
+def _leave(code):
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+try:
+    result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
+except SystemExit as exc:
+    _leave(exc.code if isinstance(exc.code, int) else 1)
+except Exception:
+    traceback.print_exc()
+    _leave(1)
 print(json.dumps(result))
 # Issue #81 Group B: surface partial-failure as exit 2 so the API
 # caller can distinguish "every table failed" from "9/10 succeeded".
-sys.exit(compute_exit_code(result, len(configs)))
+_leave(compute_exit_code(result, len(configs)))
 """,
     ]
     if merge:
@@ -1581,7 +1594,10 @@ class _KeboolaMaterializedChangeCheck:
             if identity is None:
                 return
             write_extraction_fingerprints(
-                self._extract_dir, [row], connection_identity=identity, extracted_at=started_at
+                self._extract_dir,
+                [row],
+                connection_identity=identity,
+                extracted_at=started_at,
             )
             self._status = None  # re-read lazily on the next check
         except Exception:
@@ -2266,7 +2282,8 @@ def _run_sync(
         # system.duckdb lock semantics stay single-writer: the worker
         # returns the profile dict, the parent persists it.
         try:
-            from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+            from src._profiler_worker import run_profiler_worker
+            from src._subprocess_runner import SubprocessJobError
 
             data_dir = Path(os.environ.get("DATA_DIR", "./data"))
             extracts_dir = data_dir / "extracts"
@@ -2279,15 +2296,7 @@ def _run_sync(
                     if not pq_path.exists():
                         continue
                     try:
-                        profile = run_subprocess_job(
-                            "src._profiler_worker",
-                            {
-                                "table_name": table_name,
-                                "table_id": table_name,
-                                "parquet_path": str(pq_path),
-                            },
-                            timeout_sec=600,
-                        )
+                        profile = run_profiler_worker(table_name, table_name, str(pq_path), timeout_sec=600)
                         profiles.save(table_name, profile)
                         profiled += 1
                     except SubprocessJobError as pe:
@@ -2659,6 +2668,10 @@ def _build_data_packages_section(
     pkg_entries = resolver.stack(stack_subject, ResourceType.DATA_PACKAGE)
     if not pkg_entries:
         return [], set(), set()
+    from app.auth.elevation import admin_reach
+    from src.table_retirement import retired_table_ids
+
+    retired = frozenset() if admin_reach(user, conn, rolling_out=True) else retired_table_ids()
     repo = data_packages_repo()
     packaged_table_ids: set = set()
     non_download_table_names: set = set()
@@ -2671,6 +2684,8 @@ def _build_data_packages_section(
         tables_payload: list = []
         total_size_bytes = 0
         for t in table_rows:
+            if t["id"] in retired:
+                continue
             if is_internal_table(t["id"]):
                 # Not added to `packaged_table_ids` either: that set means
                 # "surfaced via a package", and this one deliberately is not.

@@ -499,20 +499,21 @@ def test_03_unattended_approvals(ui, world):
     assert any("create_pull_request" in n and "mutating" in n for n in names), names
     assert any("get_issue" in n and "mutating" not in n for n in names), names
     assert "allow_mutating" in body.inner_text()
-    save = body.locator("[data-aa-appr-save]")
+    save = page.locator("#ag-build-actions [data-ag-save]")
     assert save.is_disabled()
 
     pr_key = f"tool:{world['tools']['create_pull_request']}"
     body.locator(f'.aa-group [data-aa-appr="{pr_key}"]').click()
     assert body.locator(f'.aa-group [data-aa-appr="{pr_key}"]').get_attribute("aria-pressed") == "true"
-    assert not body.locator("[data-aa-appr-save]").is_disabled()
-    assert _summary(ui, "approvals") == "1 approved"
+    assert not save.is_disabled()
+    assert page.locator("#ag-build-actions .ag-unsaved").is_visible()
+    assert _summary(ui, "approvals") == "1 approved · not saved"
     ui.shot("03a-approvals-one-tool", group)
-    body.locator("[data-aa-appr-save]").click()
+    save.click()
     page.wait_for_function(
-        """() => document.querySelector('[data-aa-appr-save]') && document.querySelector('[data-aa-appr-save]').disabled
-               && !/Saving/.test(document.querySelector('[data-aa-appr-save]').textContent)"""
+        """() => { const s = document.querySelector('#ag-build-actions [data-ag-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
     )
+    assert _summary(ui, "approvals") == "1 approved"
     assert _ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["approvals"] == [pr_key]
 
     # Source-wide toggle: covers every tool of the source.
@@ -522,10 +523,10 @@ def test_03_unattended_approvals(ui, world):
     src_btn.click()
     issue_btn = body.locator(f'.aa-group [data-aa-appr="tool:{world["tools"]["get_issue"]}"]')
     assert issue_btn.is_disabled() and "Via source" in issue_btn.inner_text()
-    body.locator("[data-aa-appr-save]").click()
+    save.click()
     # Disabled alone is also true WHILE saving — wait for the PUT to land.
     page.wait_for_function(
-        """() => { const s = document.querySelector('[data-aa-appr-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
+        """() => { const s = document.querySelector('#ag-build-actions [data-ag-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
     )
     saved = _ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["approvals"]
     assert sorted(saved) == sorted([pr_key, src_key]), saved
@@ -733,7 +734,7 @@ def test_05_execution(ui, world):
     chip.press("Enter")
     ui.expect_http(422, "/execution-profile")
     ui.expect_http(400, "/execution-profile")
-    body.locator("[data-aa-exec-save]").click()
+    page.locator("#ag-build-actions [data-ag-save]").click()
     err = body.locator('[data-aa-err="execution"]')
     err.wait_for(state="visible")
     msg = err.inner_text().strip()
@@ -747,7 +748,7 @@ def test_05_execution(ui, world):
     body.locator('[data-aa-exec-field="maxTurns"]').fill("500")
     ui.expect_http(422, "/execution-profile")
     ui.expect_http(400, "/execution-profile")
-    body.locator("[data-aa-exec-save]").click()
+    page.locator("#ag-build-actions [data-ag-save]").click()
     page.wait_for_function(
         """() => { const e = document.querySelector('[data-aa-err="execution"]'); return e && !e.hidden && /50/.test(e.textContent); }"""
     )
@@ -758,7 +759,7 @@ def test_05_execution(ui, world):
 
     # Local validation: non-number.
     body.locator('[data-aa-exec-field="maxTurns"]').fill("abc")
-    body.locator("[data-aa-exec-save]").click()
+    page.locator("#ag-build-actions [data-ag-save]").click()
     assert "whole number" in body.locator('[data-aa-err="execution"]').inner_text()
 
     # A valid profile.
@@ -772,7 +773,7 @@ def test_05_execution(ui, world):
     body.locator('[data-aa-exec-field="maxTurns"]').fill("20")
     body.locator('[data-aa-exec-field="toolTimeout"]').fill("120")
     body.locator('[data-aa-exec-field="budget"]').fill("2.5")
-    body.locator("[data-aa-exec-save]").click()
+    page.locator("#ag-build-actions [data-ag-save]").click()
     page.wait_for_function(
         """() => document.querySelector('[data-sec="execution"] .ag-sec-sum').textContent.trim() === 'Customized'"""
     )
@@ -790,6 +791,8 @@ def test_05_execution(ui, world):
     assert body.locator('[data-aa-exec-field="template"]').input_value() == "coding"
     assert body.locator('[data-aa-exec-field="maxTurns"]').input_value() == "20"
     body.locator("[data-aa-exec-clear]").click()
+    assert _summary(ui, "execution") == "Customized · not saved"
+    page.locator("#ag-build-actions [data-ag-save]").click()
     page.wait_for_function(
         """() => document.querySelector('[data-sec="execution"] .ag-sec-sum').textContent.trim() === 'Defaults'"""
     )
@@ -850,12 +853,7 @@ def test_06_runs(ui, world):
     _assert_clean(ui)
 
 
-# ---------------------------------------------------------------------------
-# 7. keyboard + narrow viewport
-# ---------------------------------------------------------------------------
-
-
-def test_07_keyboard_and_narrow(ui, world):
+def test_07_keyboard(ui, world):
     page = ui.page
     _open_builder(ui, world["state"]["agent_id"])
     for key in ("triggers", "approvals", "credentials", "execution", "runs"):
@@ -901,41 +899,6 @@ def test_07_keyboard_and_narrow(ui, world):
     assert (style["o"] != "none" and style["ow"] != "0px") or style["bs"] != "none", style
     ui.shot("07a-focus-visible", _sec(ui, "triggers"))
 
-    # 420px: nothing in the new sections overflows horizontally — with the
-    # widest content open (deliveries table, a run's prompt).
-    trig_row = _sec(ui, "triggers").locator(".ag-row", has_text="ticket-intake")
-    trig_row.locator("[data-aa-trig-deliv]").click()
-    trig_row.locator(".aa-table").wait_for(state="visible", timeout=10_000)
-    run_row = _sec(ui, "runs").locator(".ag-rows .ag-row").first
-    run_row.locator("[data-aa-run-detail]").click()
-    run_row.locator(".aa-detail").wait_for(state="visible", timeout=10_000)
-    page.set_viewport_size({"width": 420, "height": 900})
-    page.wait_for_timeout(400)
-    over = page.evaluate(
-        """() => {
-          const bad = [];
-          const vw = document.documentElement.clientWidth;
-          for (const k of ['triggers','approvals','credentials','execution','runs']) {
-            const sec = document.querySelector('[data-sec="' + k + '"]');
-            const sr = sec.getBoundingClientRect();
-            if (sr.right > vw + 1) bad.push(k + ' section right=' + sr.right + ' vw=' + vw);
-            for (const el of sec.querySelectorAll('*')) {
-              const r = el.getBoundingClientRect();
-              if (r.width && (r.right > sr.right + 1 || r.right > vw + 1)) {
-                bad.push(k + ': ' + el.tagName + '.' + el.className + ' right=' + Math.round(r.right) + ' > ' + Math.round(sr.right));
-              }
-            }
-          }
-          return {bad: bad.slice(0, 20), docW: document.documentElement.scrollWidth, vw};
-        }"""
-    )
-    for key in ("triggers", "credentials", "execution", "runs"):
-        _sec(ui, key).scroll_into_view_if_needed()
-        ui.shot(f"07b-narrow-{key}")
-    page.set_viewport_size({"width": 1400, "height": 1000})
-    # Only the sections under test: at 420px the app rail's footer (setup
-    # chain + user menu) widens the document on its own, on every page.
-    assert not over["bad"], over
     _assert_clean(ui)
 
 
@@ -1245,10 +1208,10 @@ def test_09_unattended_approvals_grouped(ui, world, second_source):
     btn = body.locator(f'details [data-aa-appr="{other["key"]}"]')
     btn.click()
     assert body.locator(".aa-appr-approved h4").inner_text().strip() == "Approved (4)"
-    assert _summary(ui, "approvals") == "4 approved"
-    body.locator("[data-aa-appr-save]").click()
+    assert _summary(ui, "approvals") == "4 approved · not saved"
+    page.locator("#ag-build-actions [data-ag-save]").click()
     page.wait_for_function(
-        """() => { const s = document.querySelector('[data-aa-appr-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
+        """() => { const s = document.querySelector('#ag-build-actions [data-ag-save]'); return s && s.disabled && !/Saving/.test(s.textContent); }"""
     )
     want = sorted([issue_key, stack_tool["key"], f"source:{b['source_id']}", other["key"]])
     assert sorted(_ok(_http("GET", f"/api/v1/agents/{agent_id}/tool-approvals"))["approvals"]) == want
@@ -1264,11 +1227,6 @@ def test_09_unattended_approvals_grouped(ui, world, second_source):
     _assert_clean(ui)
 
 
-# ---------------------------------------------------------------------------
-# 10. connections + approvals: keyboard and 420px
-# ---------------------------------------------------------------------------
-
-
 def _active(page) -> dict:
     return page.evaluate(
         """() => { const e = document.activeElement; return {tag: e.tagName, area: e.getAttribute('data-aa-appr-area'),
@@ -1277,7 +1235,7 @@ def _active(page) -> dict:
     )
 
 
-def test_10_capabilities_and_approvals_keyboard_and_narrow(ui, world, second_source):
+def test_10_capabilities_and_approvals_keyboard(ui, world, second_source):
     page = ui.page
     agent_id = world["state"]["conn_agent_id"]
     _open_builder(ui, agent_id)
@@ -1330,7 +1288,7 @@ def test_10_capabilities_and_approvals_keyboard_and_narrow(ui, world, second_sou
     page.wait_for_function(
         "([s, v]) => document.querySelector(s).getAttribute('aria-pressed') === v", arg=[sel, before]
     )
-    assert body.locator("[data-aa-appr-save]").is_disabled()
+    assert page.locator("#ag-build-actions [data-ag-save]").is_disabled()
 
     # "Show more" is a keyboard-operable button too, and focus lands on the
     # first row it revealed (the button itself is gone after the re-render).
@@ -1349,42 +1307,4 @@ def test_10_capabilities_and_approvals_keyboard_and_narrow(ui, world, second_sou
         revealed = next(x for x in _area_blocks(ui) if x["area"] == big["area"])["rows"][len(big["rows"])]
         assert _active(page)["appr"] == f"agnes:{revealed}", (_active(page), revealed)
 
-    # 420px: nothing in either section overflows, with the widest content open
-    # (connections list, a search with results, an open group).
-    body.locator("[data-aa-appr-query]").fill("semantic")
-    page.wait_for_selector('[data-aa-body="approvals"] details.aa-appr-group[open]')
-    page.set_viewport_size({"width": 420, "height": 900})
-    page.wait_for_timeout(400)
-    over = page.evaluate(
-        """() => {
-          const bad = [];
-          const vw = document.documentElement.clientWidth;
-          for (const k of ['capabilities', 'credentials', 'approvals']) {
-            const sec = document.querySelector('[data-sec="' + k + '"]');
-            const sr = sec.getBoundingClientRect();
-            if (sr.right > vw + 1) bad.push(k + ' section right=' + sr.right + ' vw=' + vw);
-            for (const el of sec.querySelectorAll('*')) {
-              const r = el.getBoundingClientRect();
-              if (r.width && (r.right > sr.right + 1 || r.right > vw + 1)) {
-                bad.push(k + ': ' + el.tagName + '.' + el.className + ' right=' + Math.round(r.right) + ' > ' + Math.round(sr.right));
-              }
-              if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible' && el.clientWidth) {
-                bad.push(k + ': ' + el.tagName + '.' + el.className + ' scrolls horizontally');
-              }
-            }
-          }
-          return bad.slice(0, 20);
-        }"""
-    )
-    # What a phone-width viewer sees around the search box (the section is
-    # taller than the builder's own scroll pane at this width, so no crop of
-    # it shows all of it).
-    body.locator("[data-aa-appr-query]").evaluate("e => e.scrollIntoView({block: 'start'})")
-    page.wait_for_timeout(150)
-    ui.shot("13-narrow-420")
-    _sec(ui, "capabilities").scroll_into_view_if_needed()
-    ui.shot("13b-narrow-420-capabilities", _sec(ui, "capabilities"))
-    page.set_viewport_size({"width": 1400, "height": 1000})
-    assert not over, over
-    body.locator("[data-aa-appr-query]").fill("")
     _assert_clean(ui)

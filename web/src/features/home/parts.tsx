@@ -1,6 +1,7 @@
-import { Button, Kbd, ToggleGroup } from '@keboola/design'
+import { Button, Kbd } from '@keboola/design'
 import { CopyValue, Note } from '../../patterns'
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import { Segmented } from '../../patterns/Segmented'
 
 export type Os = 'unix' | 'windows'
 
@@ -9,8 +10,14 @@ const OsContext = createContext<{ os: Os; setOs: (os: Os) => void }>({
   setOs: () => undefined,
 })
 
+function detectOs(): Os {
+  return /^win/i.test(navigator.platform) || /windows/i.test(navigator.userAgent)
+    ? 'windows'
+    : 'unix'
+}
+
 export function OsProvider({ children }: { children: ReactNode }) {
-  const [os, setOs] = useState<Os>('unix')
+  const [os, setOs] = useState<Os>(detectOs)
   return <OsContext.Provider value={{ os, setOs }}>{children}</OsContext.Provider>
 }
 
@@ -21,16 +28,16 @@ export function useOs() {
 export function OsTabs() {
   const { os, setOs } = useOs()
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       aria-label="Operating system"
       value={os}
       onValueChange={(value: string) => value && setOs(value as Os)}
     >
-      <ToggleGroup.Item value="unix">macOS / Linux</ToggleGroup.Item>
-      <ToggleGroup.Item value="windows">Windows (PowerShell)</ToggleGroup.Item>
-    </ToggleGroup>
+      <Segmented.Item value="unix">macOS / Linux</Segmented.Item>
+      <Segmented.Item value="windows">Windows (PowerShell)</Segmented.Item>
+    </Segmented>
   )
 }
 

@@ -110,13 +110,21 @@ export function listsWithoutSearch(source: string): Offender[] {
   return offenders
 }
 
+const MAY_RENDER_LIST = /\bIndex(?:Page|Section)\b/
+
+let scanned: Map<string, Offender[]> | undefined
+
 function offendingFiles(): Map<string, Offender[]> {
+  if (scanned) return scanned
   const found = new Map<string, Offender[]>()
   for (const dir of SCANNED)
     for (const file of sourceFiles(join(SRC, dir))) {
-      const offenders = listsWithoutSearch(readFileSync(file, 'utf8'))
+      const source = readFileSync(file, 'utf8')
+      if (!MAY_RENDER_LIST.test(source)) continue
+      const offenders = listsWithoutSearch(source)
       if (offenders.length > 0) found.set(relative(SRC, file), offenders)
     }
+  scanned = found
   return found
 }
 

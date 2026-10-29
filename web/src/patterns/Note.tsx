@@ -1,5 +1,11 @@
 import { Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/design'
-import { InfoIcon, OctagonAlertIcon, TriangleAlertIcon, XIcon } from '@keboola/design/icons'
+import {
+  ChevronRight,
+  InfoIcon,
+  OctagonAlertIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from '@keboola/design/icons'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
 export type NoteAction =
@@ -8,7 +14,7 @@ export type NoteAction =
 
 export interface NoteItem {
   id: string
-  tone: 'warn' | 'danger'
+  tone: 'warn' | 'danger' | 'neutral'
   title: ReactNode
   detail?: ReactNode
   action?: NoteAction
@@ -19,13 +25,21 @@ export interface NoteItem {
 
 interface NoteBase {
   id?: string
+  role?: 'status' | 'alert'
   heading?: string
   dismissLabel?: string
 }
 
+export interface NoteDetails {
+  summary: string
+  body: ReactNode
+}
+
 interface NoteBodyProps extends NoteBase {
   tone: 'warn' | 'neutral' | 'danger'
+  icon?: 'warn' | 'neutral' | 'danger'
   children: ReactNode
+  details?: NoteDetails
   action?: NoteAction
   actions?: NoteAction[]
   onDismiss?: () => void
@@ -34,6 +48,8 @@ interface NoteBodyProps extends NoteBase {
 
 interface NoteListProps extends NoteBase {
   tone?: never
+  icon?: never
+  details?: never
   items: NoteItem[]
   children?: ReactNode
   action?: never
@@ -117,10 +133,17 @@ function focusNextOutside(root: HTMLElement) {
 }
 
 function listTone(items: NoteItem[]): NoteItem['tone'] {
-  return items.some((item) => item.tone === 'danger') ? 'danger' : 'warn'
+  if (items.some((item) => item.tone === 'danger')) return 'danger'
+  return items.some((item) => item.tone === 'warn') ? 'warn' : 'neutral'
 }
 
-function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps) {
+const TONE_ORDER: Record<NoteItem['tone'], number> = { danger: 0, warn: 1, neutral: 2 }
+
+export function byUrgency(items: NoteItem[]): NoteItem[] {
+  return [...items].sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone])
+}
+
+function NoteList({ id, role, heading, dismissLabel, items, children }: NoteListProps) {
   const tone = listTone(items)
   const root = useRef<HTMLDivElement>(null)
   const dismissing = useRef<{ id: string; index: number; last: boolean } | null>(null)
@@ -154,7 +177,7 @@ function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps)
   }, [])
 
   return (
-    <div className={`note note--${tone} note--list`} id={id} ref={root} tabIndex={-1}>
+    <div className={`note note--${tone} note--list`} id={id} role={role} ref={root} tabIndex={-1}>
       {heading ? <p className="note__heading note__list-heading">{heading}</p> : null}
       <ul className="note__items">
         {items.map((item, index) => {
@@ -189,18 +212,47 @@ function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps)
   )
 }
 
+function Details({ details }: { details: NoteDetails }) {
+  return (
+    <details className="note__details">
+      <summary className="note__details-summary">
+        <ChevronRight className="note__details-chevron" aria-hidden size={14} />
+        {details.summary}
+      </summary>
+      <div className="note__details-body">{details.body}</div>
+    </details>
+  )
+}
+
 export function Note(props: NoteProps) {
   if (props.items) return props.items.length > 0 ? <NoteList {...props} /> : null
-  const { tone, id, heading, children, action, actions, onDismiss, dismissLabel } = props
-  const Icon = ICON[tone]
+  const {
+    tone,
+    icon,
+    id,
+    role,
+    heading,
+    children,
+    details,
+    action,
+    actions,
+    onDismiss,
+    dismissLabel,
+  } = props
+  const Icon = ICON[icon ?? tone]
   const fixes = actions ?? []
-  if (heading || fixes.length > 0 || onDismiss) {
+  if (heading || fixes.length > 0 || onDismiss || details) {
     return (
-      <div className={`note note--${tone} note--stacked${heading ? ' note--headed' : ''}`} id={id}>
-        <Icon className="note__icon" aria-hidden="true" />
+      <div
+        className={`note note--${tone} note--stacked${heading ? ' note--headed' : ''}`}
+        id={id}
+        role={role}
+      >
+        <Icon className="note__icon" data-icon={icon} aria-hidden="true" />
         <div className="note__body">
           {heading ? <p className="note__heading">{heading}</p> : null}
           <div className="note__content">{children}</div>
+          {details ? <Details details={details} /> : null}
           {fixes.length > 0 ? (
             <div className="note__actions">
               <FixButton action={fixes[0]!} />
@@ -219,8 +271,10 @@ export function Note(props: NoteProps) {
     )
   }
   return (
-    <div className={`note note--${tone}`} id={id}>
-      {tone === 'warn' ? <Icon className="note__icon" aria-hidden="true" /> : null}
+    <div className={`note note--${tone}`} id={id} role={role}>
+      {tone === 'warn' || icon ? (
+        <Icon className="note__icon" data-icon={icon} aria-hidden="true" />
+      ) : null}
       <div className="note__body">{children}</div>
       {action ? (
         <span className="note__end">

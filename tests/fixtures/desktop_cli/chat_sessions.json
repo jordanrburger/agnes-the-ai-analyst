@@ -1,0 +1,27 @@
+[
+  {
+    "id": "<session_id>",
+    "surface": "api",
+    "title": "Q3",
+    "started_at": "<timestamp>",
+    "last_message_at": "<timestamp>",
+    "message_count": 2,
+    "paused": false,
+    "agent_id": null,
+    "agent_label": "Default agent",
+    "agent_thread": null,
+    "pinned": false,
+    "pinned_at": null,
+    "archived": false,
+    "status": null,
+    "subject": null,
+    "memory_off": false,
+    "url": "/chat?session=<session_id>",
+    "agent_name": null,
+    "agent_is_default": true,
+    "agent_unresolved": false,
+    "agent_initials": "",
+    "agent_deleted": false,
+    "unattended": false
+  }
+]

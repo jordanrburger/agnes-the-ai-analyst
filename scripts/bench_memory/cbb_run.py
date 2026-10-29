@@ -35,6 +35,7 @@ class Settings:
     judge_model: str
     check_timeout_s: float
     max_usd: float
+    check_budget_usd: float = AUTO_SETTINGS["check_daily_budget_usd"]
     arms: tuple[str, ...] = ("a0", "a1", "m3")
     workers: int = 3
     relay_timeout_s: float = 900.0
@@ -64,6 +65,7 @@ class RunState:
     snapshots: dict[str, dict] = field(default_factory=dict)
     answer_model: str = ""
     judge_model: str = ""
+    stated: dict[str, list[dict]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, run_dir: Path) -> RunState:
@@ -75,9 +77,10 @@ class RunState:
         (run_dir / STATE_FILE).write_text(json.dumps(self.__dict__, indent=2, default=str))
 
 
-def instance_sections(policy: str) -> dict[str, dict[str, Any]]:
+def instance_sections(policy: str, check_budget_usd: float = AUTO_SETTINGS["check_daily_budget_usd"]) -> dict:
     memory: dict[str, Any] = {"enabled": True, "approval_policy": "auto" if policy == "auto" else "review"}
-    memory |= AUTO_SETTINGS if policy == "auto" else {"check_daily_budget_usd": 0}
+    auto = AUTO_SETTINGS | {"check_daily_budget_usd": check_budget_usd}
+    memory |= auto if policy == "auto" else {"check_daily_budget_usd": 0}
     return {"session_analysis": {"enabled": True, "corpora": ["analyst"]}, "corporate_memory_v2": memory}
 
 
@@ -99,6 +102,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-usd", type=float, default=40.0, help="stop before a step whose estimate passes this")
     parser.add_argument(
         "--check-timeout-s", type=float, default=2700.0, help="auto: the longest an epoch drives the memory checks"
+    )
+    parser.add_argument(
+        "--check-budget-usd",
+        type=float,
+        default=AUTO_SETTINGS["check_daily_budget_usd"],
+        help="auto: the instance's daily memory-check budget; --max-usd still caps the run",
     )
     parser.add_argument("--arms", default="a0,a1,m3", help="comma-separated subset of a0,a1,m3")
     parser.add_argument("--workers", type=int, default=3, help="askers answering in parallel")
@@ -124,6 +133,64 @@ def _upload_all(driver: Any, uploads: tuple[Upload, ...], people: dict) -> None:
         if conversation.path is None:
             raise SystemExit(f"{conversation.id}: no file to upload")
         driver.upload(people[conversation.author], conversation.id, conversation.path)
+
+
+def _state_all(driver: Any, uploads: tuple[Upload, ...], people: dict, state: RunState, save: Any) -> None:
+    from src.repositories.memory_signals_pg import NOTE_THREAD_PREFIX
+
+    for upload in uploads:
+        rows = state.stated.setdefault(upload.conversation.id, []) if upload.statements else []
+        done = {(row["lesson"], row["channel"]) for row in rows}
+        for statement in upload.statements:
+            if (statement.lesson_id, statement.channel) in done:
+                continue
+            person = people[statement.author]
+            signal = driver.stated_signal(person.user_id, statement.text)
+            if signal is None:
+                note = driver.state_note(person, statement.text)
+                signal = {"id": note.get("signal_id"), "thread_id": f"{NOTE_THREAD_PREFIX}{note['id']}"}
+            rows.append(
+                {
+                    "lesson": statement.lesson_id,
+                    "author": statement.author,
+                    "author_user_id": person.user_id,
+                    "channel": statement.channel,
+                    "text": statement.text,
+                    "note_id": str(signal["thread_id"]).removeprefix(NOTE_THREAD_PREFIX),
+                    "signal_id": signal["id"],
+                    "thread_id": signal["thread_id"],
+                }
+            )
+            save()
+
+
+def stated_threads(state: RunState) -> dict[str, str]:
+    return {row["thread_id"]: conversation for conversation, rows in state.stated.items() for row in rows}
+
+
+def _stated_outcomes(driver: Any, state: RunState) -> None:
+    for rows in state.stated.values():
+        for row in rows:
+            signal = driver.direct_signal(row["signal_id"]) if row.get("signal_id") else None
+            if signal is None:
+                continue
+            row.update(
+                origin=signal.get("origin"),
+                confirmed_by_user=signal.get("confirmed_by_user"),
+                signal_user_id=signal.get("user_id"),
+                proposal_id=signal.get("consumed_by_proposal_id"),
+            )
+            if not row["proposal_id"]:
+                continue
+            proposal = driver.proposal(row["proposal_id"])
+            row.update(
+                proposal_action=proposal.get("action"),
+                proposal_status=proposal.get("status"),
+                proposal_statement=proposal.get("statement"),
+                decided_by=proposal.get("decided_by"),
+                policy_decision=proposal.get("policy_decision"),
+                check_verdict=(proposal.get("verification") or {}).get("reason"),
+            )
 
 
 def _check_threads(driver: Any, uploads: tuple[Upload, ...], state: RunState) -> None:
@@ -190,6 +257,7 @@ def ingest_epoch(ctx: Context, name: str, uploads: tuple[Upload, ...], *, seed_p
     before = ctx.driver.instance_cost()
     try:
         _upload_all(ctx.driver, uploads, ctx.people)
+        _state_all(ctx.driver, uploads, ctx.people, ctx.state, ctx.save)
         ctx.state.improve_runs.append({"epoch": name, "session_analysis": ctx.driver.drain_session_analysis()})
         _check_threads(ctx.driver, uploads, ctx.state)
         _improve(ctx.driver, ctx.state, name)
@@ -197,7 +265,9 @@ def ingest_epoch(ctx: Context, name: str, uploads: tuple[Upload, ...], *, seed_p
         ctx.budget.settle("ingest", estimate, max(0.0, ctx.driver.instance_cost() - before))
     ctx.state.ingested_until = until.isoformat()
     _match_signals(ctx.settings.tier, uploads, ctx.state, ctx.judge, ctx.budget)
-    fresh = cbb_review.match_new(ctx.driver, ctx.settings.tier, ctx.judge, ctx.review, ctx.budget)
+    fresh = cbb_review.match_new(
+        ctx.driver, ctx.settings.tier, ctx.judge, ctx.review, ctx.budget, aliases=stated_threads(ctx.state)
+    )
     _append(ctx.settings.run_dir / "proposals.jsonl", [{**p, "epoch": name} for p in fresh])
     decided = cbb_review.review(
         ctx.driver,
@@ -223,6 +293,7 @@ def ingest_epoch(ctx: Context, name: str, uploads: tuple[Upload, ...], *, seed_p
 
 
 def snapshot_proposals(ctx: Context) -> None:
+    _stated_outcomes(ctx.driver, ctx.state)
     proposals = ctx.driver.proposals()
     if ctx.settings.policy == "auto":
         for proposal in proposals:
@@ -287,8 +358,8 @@ def provision(ctx: Context) -> None:
 
 def run_epochs(ctx: Context, on_epoch: Any = None) -> None:
     tier = ctx.settings.tier
+    ctx.driver.configure(instance_sections(ctx.settings.policy, ctx.settings.check_budget_usd))
     if not ctx.state.seeded:
-        ctx.driver.configure(instance_sections(ctx.settings.policy))
         if tier.seed_uploads:
             last = max(u.at for u in tier.seed_uploads)
             ingest_epoch(ctx, "seed", tier.seed_uploads, seed_phase=True, until=last)
@@ -519,6 +590,7 @@ def build_context(args: argparse.Namespace) -> Context:
         judge_model=args.judge_model,
         check_timeout_s=args.check_timeout_s,
         max_usd=args.max_usd,
+        check_budget_usd=args.check_budget_usd,
         arms=tuple(a.strip() for a in args.arms.split(",") if a.strip()),
         workers=args.workers,
         relay_timeout_s=args.relay_timeout_s,

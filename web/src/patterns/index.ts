@@ -9,8 +9,10 @@ export const ARCHETYPES = [
   'SettingsOverview',
   'SettingsArea',
   'BuilderShell',
+  'LandingPage',
 ] as const
 
+export { BranchItem, BranchList } from './BranchList'
 export {
   CollapsibleList,
   type CollapsibleListItem,
@@ -30,8 +32,10 @@ export {
   dayAndClock,
   daysFrom,
   groupByPeriod,
+  localTimeZone,
   momentText,
   periodLabel,
+  recencyLabel,
   relativeAgo,
   shortDate,
   sinceWord,
@@ -41,6 +45,7 @@ export {
   type MomentOptions,
   type Period,
 } from './moment'
+export { isStoredFileName, readableFileName } from './fileName'
 export { ActorHeader, type ActorHeaderProps } from './ActorHeader'
 export { AppLink, type AppLinkProps } from './AppLink'
 export {
@@ -127,6 +132,20 @@ export {
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
 export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
+export {
+  KnowledgeMap,
+  KnowledgeMapExcerpt,
+  KnowledgeMapExplorer,
+  rankKnowledgeMatches,
+  type KnowledgeMapCommand,
+  knowledgeMapColor,
+  type KnowledgeMapExplorerProps,
+  type KnowledgeMapPanel,
+  type KnowledgeMapGroup,
+  type KnowledgeMapLink,
+  type KnowledgeMapNode,
+  type KnowledgeMapProps,
+} from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
   PageSkeleton,
@@ -168,13 +187,10 @@ export {
 } from './sharing'
 export {
   IconFlag,
-  StatusLabel,
   TagChip,
   TrustBadge,
   AuthorTrust,
   type IconFlagProps,
-  type MarkStatus,
-  type StatusLabelProps,
   type TagChipProps,
   type TrustLevel,
 } from './ResourceMarks'
@@ -200,6 +216,11 @@ export {
   type KpiTile,
   type KpiTilesProps,
 } from './KpiCharts'
+export { DeltaChip, type DeltaChipProps, type DeltaMovement, type DeltaTone } from './DeltaChip'
+export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
+export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
+export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
+export { FeatureOff, type FeatureOffProps } from './FeatureOff'
 export {
   IndexBody,
   type ActionsColumn,
@@ -236,6 +257,15 @@ export {
   type ViewDraftsConfig,
 } from './savedViews'
 export { ViewBar, type ViewBarActions, type ViewBarEditing, type ViewBarProps } from './ViewBar'
+export { AppliedFilters, type AppliedFiltersProps } from './AppliedFilters'
+export {
+  clearLabel,
+  NothingFound,
+  nothingFoundText,
+  type NothingFoundProps,
+  type NothingFoundRelax,
+} from './NothingFound'
+export { GroupHeading, type GroupHeadingProps } from './GroupHeading'
 export {
   IndexPage,
   PrimaryActionButton,
@@ -260,12 +290,26 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
+export { GlassIcon, type GlassIconProps } from './GlassIcon'
 export { KindTile, type KindTileProps } from './KindTile'
+export {
+  ArtifactCover,
+  coverVariant,
+  type ArtifactCoverKind,
+  type ArtifactCoverProps,
+} from './ArtifactCover'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
-export { Note, type NoteAction, type NoteItem, type NoteProps } from './Note'
+export {
+  byUrgency,
+  Note,
+  type NoteAction,
+  type NoteDetails,
+  type NoteItem,
+  type NoteProps,
+} from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {
   PageHeader,
@@ -299,6 +343,13 @@ export {
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
 export { ResultTable, resultCellText, type ResultCell, type ResultTableProps } from './ResultTable'
 export {
+  ConversationFlag,
+  ConversationList,
+  type ConversationGroup,
+  type ConversationListProps,
+  type ConversationRowContent,
+} from './ConversationList'
+export {
   ListRow,
   type ListRowButtonProps,
   type ListRowLinkProps,
@@ -327,7 +378,15 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { OutcomeView, type OutcomeViewProps } from './OutcomeView'
-export { StateView, type StateMessage, type StateViewProps, type ViewState } from './StateView'
+export {
+  KeyHints,
+  listKeyHints,
+  StateView,
+  type KeyHint,
+  type StateMessage,
+  type StateViewProps,
+  type ViewState,
+} from './StateView'
 export {
   DateRangeFilter,
   dayAfter,
@@ -335,8 +394,11 @@ export {
   type DateRangeValue,
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
+export { Segmented } from './Segmented'
+export { useLookNext } from './look'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
 export { SignInStatus } from './SignInStatus'
+export { TITLE_ACRONYMS, keepAcronyms } from './titleText'
 export {
   FINISHED_WORD,
   isMutedTone,
@@ -370,3 +432,38 @@ export {
   parseTimestamp,
   type TimestampInput,
 } from './timeFormat'
+export {
+  Composer,
+  type ComposerHandle,
+  type ComposerMenuItem,
+  type ComposerProps,
+} from './Composer'
+export {
+  RunDigest,
+  type RunDigestCount,
+  type RunDigestItem,
+  type RunDigestProps,
+} from './RunDigest'
+export { InlineAnswer, ResolveRow, type InlineAnswerProps, type ResolveRowProps } from './Resolve'
+export { RESOLVE_LEAVE_MS } from './resolveTiming'
+export {
+  ChatAgentChip,
+  ChatAnswerFoot,
+  ChatCardEyebrow,
+  ChatAnswerActions,
+  ChatAnswerFrame,
+  ChatFootPanel,
+  ChatFootToggle,
+  ChatDock,
+  ChatFileCards,
+  ChatFootToggles,
+  ChatInlineNotice,
+  ChatProcess,
+  ChatStarterChips,
+  ChatSuggestions,
+  ChatThreadHeader,
+  chatColumn,
+  type ChatFileCardItem,
+  type ChatStarterChip,
+  type ChatThreadAgent,
+} from './ChatThread'

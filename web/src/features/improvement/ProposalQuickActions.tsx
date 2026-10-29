@@ -8,6 +8,7 @@ export interface ProposalQuickActionsProps {
   domains: readonly Domain[]
   onApprove: (proposal: ProposalSummary) => void
   onReject: (proposal: ProposalSummary) => void
+  statusShown?: boolean
 }
 
 export function ProposalQuickActions({
@@ -15,8 +16,10 @@ export function ProposalQuickActions({
   domains,
   onApprove,
   onReject,
+  statusShown = false,
 }: ProposalQuickActionsProps) {
-  const title = proposalTitle(proposal)
+  const title = proposalTitle(proposal, statusShown)
+  if (!proposal.can_decide && statusShown) return null
   if (!proposal.can_decide)
     return (
       <span>

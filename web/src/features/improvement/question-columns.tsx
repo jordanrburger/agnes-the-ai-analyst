@@ -11,6 +11,7 @@ import {
 import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
 import { DialogShell } from '../../patterns/DialogShell'
+import { StatusMark } from '../../patterns/StatusMark'
 import type { OpenQuestion } from './types'
 
 export type QuestionView = 'open' | 'answered' | 'dismissed' | 'decided'
@@ -44,9 +45,9 @@ const baseQuestionColumns = (openHref: (questionId: string) => string): Column<O
           </Badge>
         )}{' '}
         {row.reopened && (
-          <Badge variant="pill" color="orange-inverse" title="Asked again after it was decided">
-            Reopened
-          </Badge>
+          <span title="Asked again after it was decided">
+            <StatusMark tone="needs-you" label="Reopened" />
+          </span>
         )}
         {row.status === 'decided' && row.decision_id && (
           <>

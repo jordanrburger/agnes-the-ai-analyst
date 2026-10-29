@@ -1,0 +1,122 @@
+{
+  "generated_for": {
+    "account_id": "admin1",
+    "instance_id": "<hex>",
+    "credential": "session"
+  },
+  "definitions": {
+    "semantic_models": 0,
+    "metrics": 0,
+    "glossary_terms": 0,
+    "browse_path": "/semantic-layer"
+  },
+  "counts": {
+    "knowledge": 2,
+    "capabilities": 0,
+    "in_stack": 1
+  },
+  "tabs": [
+    {
+      "key": "knowledge",
+      "label": "Knowledge",
+      "sections": [
+        {
+          "key": "data_package",
+          "label": "Data packages",
+          "lede": "Governed data you can query.",
+          "total": 1,
+          "rows": [
+            {
+              "key": "data_package:<package_id>",
+              "kind": "data_package",
+              "id": "<package_id>",
+              "backing": {
+                "service": "stack",
+                "type": "data_package"
+              },
+              "name": "Sales",
+              "description": "",
+              "owner": {
+                "kind": "workspace",
+                "label": "Your workspace",
+                "name": null,
+                "is_me": false
+              },
+              "sharing": {
+                "kind": "shared_with_me",
+                "label": "Shared with you"
+              },
+              "access": {
+                "member": true,
+                "requirement": "available",
+                "label": "Agents can query this",
+                "actions": {
+                  "add": {
+                    "available": false,
+                    "reason": "already_member",
+                    "label": null
+                  },
+                  "remove": {
+                    "available": false,
+                    "reason": "required_by_admin",
+                    "label": "Required by your admin"
+                  }
+                }
+              },
+              "detail_path": "/catalog/p/sales"
+            }
+          ]
+        },
+        {
+          "key": "files",
+          "label": "Files",
+          "lede": "Files you upload and the outputs your agent generates.",
+          "total": 1,
+          "rows": [
+            {
+              "key": "files:<file_id>",
+              "kind": "files",
+              "id": "<file_id>",
+              "backing": {
+                "service": "stack_artefacts",
+                "type": "files"
+              },
+              "name": "pricing-notes",
+              "description": "A private file — searchable by your agents.",
+              "owner": {
+                "kind": "me",
+                "label": "You",
+                "name": null,
+                "is_me": true
+              },
+              "sharing": {
+                "kind": "private",
+                "label": "Private"
+              },
+              "access": {
+                "member": false,
+                "requirement": "available",
+                "label": "Agents can use this",
+                "actions": {
+                  "add": {
+                    "available": true,
+                    "reason": null,
+                    "label": "Add to my agents"
+                  },
+                  "remove": {
+                    "available": false,
+                    "reason": "not_member",
+                    "label": null
+                  }
+                }
+              },
+              "detail_path": "/library/pricing-notes"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "next_cursor": null,
+  "load_errors": []
+}

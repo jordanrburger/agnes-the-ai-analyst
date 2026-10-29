@@ -43,7 +43,7 @@ backward compatibility with existing callers, but are IGNORED:
 The analyst's access token is deliberately NOT a placeholder in this
 template. It is written to `~/.agnes/token` out-of-band, before this
 prompt is generated (the install guide's login-token step: the CLI tab's
-"Set up a new Claude Code" button on `{server_url}/how-it-works#connect`, or
+"Set up a new Claude Code" button on `{server_url}/home#connect`, or
 step 4 on `{server_url}/home` for a second machine) — so the raw token
 value never has to appear in the prompt text or a pasted chat transcript.
 (Scope of that guarantee: THIS payload. Step 4's own copied shell command
@@ -362,6 +362,22 @@ def _preamble_lines(*, custom_preamble: str = "", instance_brand: str = "Agnes")
     return lines
 
 
+WINDOWS_UV_DIR_LINES = [
+    '   case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*)',
+    '     export UV_TOOL_DIR="$USERPROFILE\\.agnes\\uv\\tools"',
+    '     export UV_TOOL_BIN_DIR="$USERPROFILE\\.local\\bin"',
+    '     export UV_PYTHON_INSTALL_DIR="$USERPROFILE\\.agnes\\uv\\python" ;;',
+    "   esac",
+]
+
+WINDOWS_UV_DIR_NOTE = [
+    "   On Windows the `case` lines keep uv's tools and Python in ~/.agnes instead of",
+    "   AppData. A Windows app package (the Claude desktop app is one) redirects every",
+    "   AppData write made from inside it into its own private folder, which would",
+    "   leave `agnes` working only inside that app. Keep them when you run the commands.",
+]
+
+
 def _install_cli_commands(*, has_ca: bool, server_url_placeholder: str = "{server_url}") -> list[str]:
     """The shell lines that put the `agnes` wheel on a machine — nothing else.
 
@@ -377,6 +393,8 @@ def _install_cli_commands(*, has_ca: bool, server_url_placeholder: str = "{serve
         f'   (cd "$TMPDIR_WHEEL" && curl -fsSL --max-redirs 0{cacert} -OJ {server_url_placeholder}/cli/download)',
         '   WHEEL=$(ls "$TMPDIR_WHEEL"/*.whl 2>/dev/null | head -n1)',
         '   [ -n "$WHEEL" ] || { echo "error: wheel download failed (no .whl in $TMPDIR_WHEEL)" >&2; exit 1; }',
+        *WINDOWS_UV_DIR_LINES,
+        '   case "$(uname -sm)" in "Darwin x86_64") export UV_NO_BUILD_PACKAGE=cryptography ;; esac',
         f'   uv tool install{native_tls} --force "$WHEEL"',
     ]
 
@@ -457,6 +475,8 @@ def _install_cli_lines(*, has_ca: bool, server_url_placeholder: str = "{server_u
             "",
             *_install_cli_commands(has_ca=True, server_url_placeholder=server_url_placeholder),
             "",
+            *WINDOWS_UV_DIR_NOTE,
+            "",
             "   If `agnes --version` fails after install because ~/.local/bin is not on PATH:",
             '     export PATH="$HOME/.local/bin:$PATH"',
             "     # Persist for future shells. Use `grep -qF` (fixed-string,",
@@ -471,6 +491,8 @@ def _install_cli_lines(*, has_ca: bool, server_url_placeholder: str = "{server_u
         "1) Install the CLI:",
         '   If someone else runs this, copy the commands below into the reply in full — not a reference to "step 1".',
         *_install_cli_commands(has_ca=False, server_url_placeholder=server_url_placeholder),
+        "",
+        *WINDOWS_UV_DIR_NOTE,
         "",
         "   If uv is not installed yet, install it from the official instructions at",
         "   https://docs.astral.sh/uv/ — on Windows `winget install --id=astral-sh.uv`,",
@@ -849,6 +871,12 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes", agent: str | N
         "refreshes it.",
         "",
         *cmds,
+        "",
+        "On Windows the `case` lines put uv's tools and Python under",
+        "`%USERPROFILE%\\.agnes` instead of AppData: a packaged (MSIX) desktop app,",
+        "such as one installed from the Microsoft Store, redirects AppData writes",
+        "made from inside it into its own private folder, so an install there works",
+        "only inside that app.",
         "",
         "After a first install `~/.local/bin` may not be on PATH yet;",
         '`export PATH="$HOME/.local/bin:$PATH"` fixes the current shell, and the',

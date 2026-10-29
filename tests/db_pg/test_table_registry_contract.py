@@ -102,6 +102,16 @@ class TestListNameIndex:
         assert {row_id for row_id, _ in index} == {r["id"] for r in repos["registry"].list_all()}
 
 
+class TestGetMany:
+    def test_returns_only_the_requested_rows(self, repos):
+        _seed(repos, "t-a", "alpha", source_type="keboola")
+        _seed(repos, "t-b", "beta", source_type="collection")
+        _seed(repos, "t-c", "gamma", source_type="bigquery")
+        rows = repos["registry"].get_many(["t-b", "t-a", "t-missing"])
+        assert [(r["id"], r["source_type"]) for r in rows] == [("t-a", "keboola"), ("t-b", "collection")]
+        assert repos["registry"].get_many([]) == []
+
+
 class TestCountNonInternal:
     def test_empty_registry_is_zero(self, repos):
         assert repos["registry"].count_non_internal() == 0
@@ -584,6 +594,34 @@ class TestPoliciedRowRegisterInvariant:
         row = repos["registry"].get("plain2")
         assert bool(row["server_only"]) is False
         assert not (row["access_policy_sql"] or "")
+
+
+class TestRetirement:
+    def test_retiring_round_trips_on_pg_and_is_refused_on_duckdb(self, repos):
+        from datetime import UTC, datetime
+
+        from src.repositories import RequiresPostgresBackend
+
+        registry = repos["registry"]
+        _seed(repos, "old_t", "old_t")
+        _seed(repos, "new_t", "new_t")
+        registry.set_retirement("old_t", None, None, None)
+        assert registry.list_retired() == []
+        if repos["backend"] == "duckdb":
+            with pytest.raises(RequiresPostgresBackend):
+                registry.set_retirement("old_t", datetime.now(UTC), "new_t", "moved")
+            assert registry.get("old_t")["retired_at"] is None
+            return
+        registry.set_retirement("old_t", datetime.now(UTC), "new_t", "moved")
+        [row] = registry.list_retired()
+        assert (row["id"], row["replaced_by"], row["retired_note"], row["successor_registered"]) == (
+            "old_t",
+            "new_t",
+            "moved",
+            True,
+        )
+        registry.set_retirement("old_t", None, None, None)
+        assert registry.list_retired() == []
 
 
 class TestEnforcementModeOverride:

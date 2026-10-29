@@ -2,12 +2,14 @@ import { createRouter, type RouterHistory } from '@tanstack/react-router'
 import { PageSkeleton } from './patterns/PageSkeleton'
 import type { ApiClient } from './api/client'
 import type { Bootstrap } from './bootstrap'
+import { createGateMemory, type GateMemory } from './routeGate'
 import { routeTree } from './routeTree.gen'
 
 export interface RouterContext {
   bootstrap: Bootstrap
   api: ApiClient
   embedded?: boolean
+  gateMemory?: GateMemory
 }
 
 // `history` is for tests: the browser supplies its own, but jsdom has one URL
@@ -15,7 +17,7 @@ export interface RouterContext {
 export function createAppRouter(bootstrap: Bootstrap, api: ApiClient, history?: RouterHistory) {
   const router = createRouter({
     routeTree,
-    context: { bootstrap, api },
+    context: { bootstrap, api, gateMemory: createGateMemory() },
     defaultPreload: false,
     scrollRestoration: true,
     defaultPendingComponent: PageSkeleton,

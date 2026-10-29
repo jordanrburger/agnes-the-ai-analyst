@@ -182,8 +182,7 @@ class TestTimeline:
         runner, app = cli_non_admin
         r = runner.invoke(app, ["--json"])
         assert r.exit_code != 0
-        out = _clean(r.output)
-        assert "auth" in out.lower() or "403" in out or "401" in out or "forbidden" in out.lower()
+        assert "Admin access required" in _clean(r.output)
 
     def test_timeline_since_7d(self, cli_admin):
         runner, app = cli_admin

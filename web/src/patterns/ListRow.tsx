@@ -22,6 +22,7 @@ interface ListRowBase {
   selected?: boolean
   expanded?: boolean
   tooltip?: string
+  size?: 'large'
 }
 
 export interface ListRowButtonProps
@@ -35,8 +36,11 @@ export interface ListRowButtonProps
 
 export interface ListRowLinkProps extends ListRowBase {
   href: string
+  newTab?: boolean
   'aria-label'?: string
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
+  ref?: Ref<HTMLAnchorElement>
+  [data: `data-${string}`]: string | undefined
 }
 
 export type ListRowProps = ListRowButtonProps | ListRowLinkProps
@@ -83,10 +87,14 @@ function Shell({
   selected,
   action,
   actionReveal,
+  size,
   presentational,
   inert,
   children,
-}: Pick<ListRowBase, 'muted' | 'strong' | 'tone' | 'selected' | 'action' | 'actionReveal'> & {
+}: Pick<
+  ListRowBase,
+  'muted' | 'strong' | 'tone' | 'selected' | 'action' | 'actionReveal' | 'size'
+> & {
   presentational?: boolean
   inert?: boolean
   children: ReactNode
@@ -102,6 +110,7 @@ function Shell({
       data-action={action != null || undefined}
       data-action-reveal={(action != null && actionReveal) || undefined}
       data-inert={inert || undefined}
+      data-size={size}
     >
       {children}
       {action != null && <span className="list-row__action">{action}</span>}
@@ -109,18 +118,27 @@ function Shell({
   )
 }
 
+const dataAttributes = (props: object) =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => key.startsWith('data-')))
+
 function LinkRow({
   href,
+  newTab,
   selected,
   tooltip,
   'aria-label': label,
   onClick,
+  ref,
   ...row
 }: ListRowLinkProps) {
   return (
     <Shell {...row} selected={selected}>
       <AppLink
+        {...dataAttributes(row)}
+        ref={ref}
         href={href}
+        target={newTab ? '_blank' : undefined}
+        rel={newTab ? 'noopener noreferrer' : undefined}
         className="list-row__main"
         aria-current={selected ? 'page' : undefined}
         aria-label={label}
@@ -151,6 +169,7 @@ function ButtonRow({
   selected,
   expanded,
   tooltip,
+  size,
   interactive = true,
   role,
   ...rest
@@ -178,6 +197,7 @@ function ButtonRow({
       selected={selected}
       action={action}
       actionReveal={actionReveal}
+      size={size}
       inert={!interactive}
       presentational={interactive}
     >

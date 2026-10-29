@@ -9,13 +9,15 @@ only a fake can be made to fail on demand.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 
-from src.artifacts.errors import ArtifactError
+from src.artifacts.errors import ArtifactError, DesignSystemInvalid, TooLarge
+from src.artifacts.service import RefChange
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
@@ -154,6 +156,28 @@ def test_upload_failure_leaves_no_live_version(svc, store):
     assert all(
         v["state"] != "live" for p in svc.repo.list_all() for v in svc.repo.list_versions(p["id"], states=("live",))
     )
+
+
+def test_a_failed_finalisation_deletes_the_versions_cover_blob(svc, store, monkeypatch):
+    import base64
+    from io import BytesIO
+
+    from PIL import Image
+
+    from src.artifacts import covers
+
+    buffer = BytesIO()
+    Image.new("RGB", (1200, 630), (30, 90, 200)).save(buffer, format="JPEG")
+    snapshot = covers.normalize_image("data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode())
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("finalise failed")
+
+    monkeypatch.setattr(svc.repo, "finalize_version", _boom)
+    with pytest.raises(RuntimeError):
+        _create(svc, snapshot_cover=snapshot)
+    assert any(k.endswith("/cover.jpg") for k in store.deleted)
+    assert not [k for k in store.objects if k.endswith("/cover.jpg")]
 
 
 def test_an_upload_outliving_its_reservation_fails_cleanly(svc, store):
@@ -322,6 +346,7 @@ def _submit(svc, pub, actor=U1, **over):
         "base_version": 1,
         "title": None,
         "design_system_ref": None,
+        "require_head": False,
     }
     kwargs.update(over)
     return svc.submit_version(**kwargs)
@@ -1813,6 +1838,7 @@ def _submit(svc, pub, **over):
         "base_version": 1,
         "title": None,
         "design_system_ref": None,
+        "require_head": False,
     }
     kwargs.update(over)
     return svc.submit_version(**kwargs)
@@ -1994,10 +2020,21 @@ def test_require_head_means_the_latest_version_not_the_pinned_one(svc, store, ca
     assert exc.value.code == "base_not_head" and exc.value.as_dict()["head_version"] == 3
 
 
-def test_without_require_head_a_non_head_base_still_publishes(svc, store, catalog):
+def test_a_stale_base_is_refused_by_default_and_publishes_only_on_an_explicit_override(svc, store, catalog):
     pub = _create(svc)
     _submit(svc, pub)
-    assert _submit(svc, pub, base_version=1)["number"] == 3
+    with pytest.raises(ArtifactError) as exc:
+        svc.submit_version(
+            actor=U1,
+            artifact_id=pub["id"],
+            content={"html": "<p>c</p>"},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=None,
+        )
+    assert exc.value.code == "base_not_head" and exc.value.as_dict()["head_version"] == 2
+    assert _submit(svc, pub, base_version=1, require_head=False)["number"] == 3
 
 
 def test_the_carry_forward_follows_the_base_version_not_the_latest(svc, store, catalog):
@@ -2518,7 +2555,9 @@ def test_the_approval_card_derives_nothing_the_write_does_not(svc, monkeypatch):
         base_version=3,
         queries=[{"name": "revenue", "sql": "SELECT 2026"}, {"name": "new_q", "sql": "SELECT 1"}],
     )
-    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# five"})
+    card = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# five", "require_head": False}
+    )
     assert card["live_data"]["inherited_from"] == 3
     assert card["live_data"]["removed"] == ["new_q"]
     assert card["live_data"]["changed"] == [{"name": "revenue", "sql": True, "description": False, "max_rows": None}]
@@ -2742,7 +2781,6 @@ def test_chat_questions_invalid_write_leaves_the_row_alone(svc, chat_switch_on):
 
 def _starter_refs():
     from src.content_systems import starters
-
     from src.content_systems.schema import content_kind
 
     latest = [s for s in starters.latest_versions() if content_kind(s.payload) == "structure"]
@@ -2910,3 +2948,193 @@ def test_the_artifacts_refs_follow_the_served_head(svc, style_ref):
     svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
     row = svc.repo.get(pub["id"])
     assert row["writing_style_ref"] == style_ref[0] and row["content_system_ref"] == first.ref
+
+
+BUNDLE = json.loads((REPO_ROOT / "docs" / "examples" / "design-systems" / "exec-report.json").read_text())["bundle"]
+
+
+def _page_doc(agnes: str = "", body: str = "# Report\n\nText.\n") -> str:
+    return f"---\nagnes:\n{agnes}---\n\n{body}" if agnes else body
+
+
+def _bundled_design_system(svc, store, slug: str, bundle: dict | None = None) -> str:
+    repo = svc.design_systems
+    design = repo.create(slug=slug, name=slug.title(), description=None, owner_user_id="u1")
+    raw = json.dumps(bundle or BUNDLE).encode()
+    key = f"design-systems/{design['id']}/v1/bundle.json"
+    store.put_bytes(key, raw, hashlib.md5(raw).hexdigest())
+    with repo.engine.begin() as conn:
+        number = repo.allocate_version_number(conn, design["id"])
+        repo.add_version(
+            conn,
+            design["id"],
+            number,
+            bundle_key=key,
+            bundle_sha256=hashlib.sha256(raw).hexdigest(),
+            bundle_bytes=len(raw),
+            author_user_id="u1",
+        )
+    return design["id"]
+
+
+@pytest.fixture
+def editor_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "artifact_web_editor" else real(name))
+
+
+def test_the_header_and_the_request_may_not_name_different_design_systems(svc, store, editor_on):
+    a = _bundled_design_system(svc, store, "brand-a")
+    b = _bundled_design_system(svc, store, "brand-b")
+    header_a = _page_doc(f"  design_system: {a}@1\n")
+
+    page = _create(svc, content={"markdown": header_a}, design_system_ref=None)
+    assert page["design_system_ref"] == f"{a}@1"
+    version = svc.repo.get_version(page["id"], 1)
+    assert b"agnes-design" in store.get_bytes(version["html_key"])
+    assert _create(svc, content={"markdown": header_a}, design_system_ref="brand-a@1")["design_system_ref"] == f"{a}@1"
+
+    for request in (f"{b}@1", RefChange("clear")):
+        with pytest.raises(ArtifactError) as exc:
+            _create(svc, content={"markdown": header_a}, design_system_ref=request)
+        assert exc.value.code == "design_system_conflict" and exc.value.status == 409
+
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, content={"markdown": _page_doc("  design_system: null\n")}, design_system_ref=f"{a}@1")
+    assert exc.value.code == "design_system_conflict"
+
+    with pytest.raises(ArtifactError) as exc:
+        svc.submit_version(
+            actor=U1,
+            artifact_id=page["id"],
+            content={"markdown": header_a},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=f"{b}@1",
+        )
+    assert exc.value.code == "design_system_conflict"
+
+
+def test_an_explicit_null_in_the_header_clears_the_inherited_design_system(svc, store, editor_on):
+    a = _bundled_design_system(svc, store, "brand-a")
+    page = _create(svc, content={"markdown": _page_doc(f"  design_system: {a}@1\n")})
+    version = svc.submit_version(
+        actor=U1,
+        artifact_id=page["id"],
+        content={"markdown": _page_doc("  design_system: null\n")},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    assert version["design_system_ref"] is None
+    assert b"agnes-design" not in store.get_bytes(version["html_key"])
+
+
+def test_a_dead_inherited_design_system_still_blocks_until_the_page_names_none(svc, store, editor_on):
+    a = _bundled_design_system(svc, store, "brand-a")
+    page = _create(svc, content={"markdown": _page_doc(f"  design_system: {a}@1\n")})
+    svc.design_systems.delete(a)
+
+    def publish(markdown: str, base: int):
+        return svc.submit_version(
+            actor=U1,
+            artifact_id=page["id"],
+            content={"markdown": markdown},
+            note=None,
+            base_version=base,
+            title=None,
+            design_system_ref=None,
+        )
+
+    with pytest.raises(ArtifactError) as exc:
+        publish("# Plain\n", 1)
+    assert exc.value.code == "design_system_unavailable" and exc.value.status == 409
+    with pytest.raises(DesignSystemInvalid):
+        publish(_page_doc(f"  design_system: {a}@1\n"), 1)
+    version = publish(_page_doc("  design_system: null\n"), 1)
+    assert version["design_system_ref"] is None
+
+
+def test_the_approval_dry_run_sees_the_header_and_an_explicit_clear(svc, store, editor_on, monkeypatch):
+    from app.chat import approval_preview
+
+    a = _bundled_design_system(svc, store, "brand-a")
+    monkeypatch.setattr(approval_preview, "_design_systems", lambda: svc.design_systems)
+    monkeypatch.setattr(approval_preview, "_design_store", lambda: store)
+    markdown = _page_doc(f"  design_system: {a}@1\n")
+
+    checked, refusals = approval_preview._version_dry_run(
+        {"markdown": markdown, "base_version": 1}, remote_allowed=False, latest_version=None
+    )
+    assert refusals == [] and checked["design_change"] == RefChange("replace", f"{a}@1")
+
+    _checked, refusals = approval_preview._version_dry_run(
+        {"markdown": markdown, "base_version": 1, "design_system": None}, remote_allowed=False, latest_version=None
+    )
+    assert any("different design systems" in line for line in refusals)
+
+
+def _preview_page(svc, monkeypatch, page: dict, markdown: str):
+    from starlette.requests import Request
+
+    from app.api import artifacts_reader as reader
+
+    row = {"id": "wc_1", "title": page["title"], "markdown": markdown, "artifact_id": page["id"]}
+    monkeypatch.setattr(reader, "_preview_code_row", lambda code, working_copy_id: row)
+    monkeypatch.setattr(reader, "_service", lambda: svc)
+    monkeypatch.setattr(reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "scheme": "https",
+            "path": "/w/wc_1/preview",
+            "query_string": b"",
+            "headers": [(b"host", b"hub.agnes.example.com")],
+        }
+    )
+    return reader.working_copy_preview(request, "wc_1", "code").body.decode()
+
+
+def test_the_preview_is_the_page_that_publishing_writes(svc, store, editor_on, monkeypatch):
+    a = _bundled_design_system(svc, store, "brand-a")
+    page = _create(svc, content={"markdown": "# Report\n"})
+    markdown = _page_doc(f"  design_system: {a}@1\n  font:\n    body: serif\n  width: wide\n", "# Report\n\nBody.\n")
+    previewed = _preview_page(svc, monkeypatch, page, markdown)
+    version = svc.submit_version(
+        actor=U1,
+        artifact_id=page["id"],
+        content={"markdown": markdown},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    published = store.get_bytes(version["html_key"]).decode()
+    assert "agnes-design" in published and "/ds/" not in published
+    assert previewed.startswith(published)
+    assert previewed[len(published) :].strip().startswith("<script")
+
+
+def test_a_page_over_the_html_limit_is_refused_by_preview_and_by_publish(make_svc, store, editor_on, monkeypatch):
+    big = make_svc(limits=_limits(max_html_bytes=300_000))
+    a = _bundled_design_system(big, store, "brand-a")
+    page = _create(big, content={"markdown": "# Report\n"})
+    markdown = _page_doc(f"  design_system: {a}@1\n")
+    with pytest.raises(TooLarge):
+        _preview_page(big, monkeypatch, page, markdown)
+    with pytest.raises(TooLarge):
+        big.submit_version(
+            actor=U1,
+            artifact_id=page["id"],
+            content={"markdown": markdown},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=None,
+        )

@@ -29,7 +29,7 @@
    its own body from the dark tokens. */
 [data-theme="paper"] body {
     font-family: var(--ds-font);
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     background: var(--ds-bg);
@@ -45,12 +45,12 @@
    and headings changed weight, inputs grew rounder, in LIGHT mode, for
    everyone (found by the 2026-09-23 regression sweep). */
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) h1 {
-    font-weight: 700;
+    font-weight: var(--fw-700, 700);
     letter-spacing: -0.6px;
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) h2 {
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     letter-spacing: -0.15px;
 }
 
@@ -63,7 +63,7 @@
    chips, counters, circular icon-only buttons). */
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn {
     border-radius: var(--ds-radius-btn);
-    font-weight: 500;
+    font-weight: var(--fw-500, 500);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary {
@@ -198,7 +198,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .tag {
     border-radius: var(--ds-radius-pill);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     letter-spacing: 0.02em;
 }
 
@@ -258,10 +258,9 @@
    stays emerald.) Scoped to the connect banner's CTA rather than the whole
    `.cbn` container, so the knowledge-surface fill the container paints
    (style-custom.css) resolves --ds-primary to the app sky. */
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta,
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .aic-flow {
-    --ds-primary: #10b981;
-    --ds-primary-dark: #059669;
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta {
+    --ds-primary: var(--ds-agnes);
+    --ds-primary-dark: #065f46;
     --ds-primary-light: #ecfdf5;
     --ds-brand-accent: #a7f3d0;
 }
@@ -293,7 +292,7 @@
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .page-header--hero .page-header__title {
     color: var(--ds-text-primary);
-    font-weight: 700;
+    font-weight: var(--fw-700, 700);
     letter-spacing: -0.6px;
 }
 
@@ -402,7 +401,7 @@
     border-color: transparent;
     box-shadow: var(--ds-shadow-sm);
     color: var(--ds-text-primary);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button.is-active .tab-icon {
@@ -473,10 +472,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .owner-actions__label {
     display: block;
     margin-right: auto;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.06em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
@@ -542,16 +541,16 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__label {
     margin: 0;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.06em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__hint {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
 }
 
@@ -571,7 +570,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     border: 0;
     border-top: 1px solid var(--ds-border-light);
     border-radius: 0;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
 }
 
 /* Shared label column. Each block already carries a heading in its first
@@ -590,10 +589,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     grid-column: 1;
     grid-row: 1;
     margin: 0;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.06em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
@@ -618,10 +617,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip > .trust-strip__label {
     flex: 0 0 calc(var(--manage-label-col) - 16px);
     margin-right: 16px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.06em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
@@ -681,8 +680,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.pending > h3,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.blocked > h3 {
     margin: 0 0 6px;
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--fs-14, 14px);
+    font-weight: var(--fw-600, 600);
     letter-spacing: 0;
     text-transform: none;
     color: inherit;
@@ -728,4 +727,18 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .trust-strip > .trust-strip__actions {
         margin-left: 0;
     }
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .btn-secondary,
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-secondary {
+    background: color-mix(in srgb, var(--ln-ink) 10%, transparent);
+    border-color: transparent;
+    color: var(--ln-ink);
+}
+
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .btn-secondary:hover:not(:disabled),
+html[data-look="next"][data-palette="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .detail-hero__actions .btn-secondary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ln-ink) 20%, transparent);
+    border-color: transparent;
+    color: var(--ln-ink);
 }

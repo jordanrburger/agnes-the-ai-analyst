@@ -18,6 +18,12 @@ listing's own query, so it windows exactly like the rows it filters. Design rati
 Off by default. Turn it on with `session_analysis.enabled: true` in
 `instance.yaml` — see [Configuration](#configuration) below.
 
+Who reads it: facets, summaries and topics are derived from conversations, so
+with super admin mode on the page, its API routes and the CLI need Transcript
+access (the `/audit` panel needs Audit log access instead), and starting a run
+or editing the taxonomy needs admin as well. With the mode off, admins read it
+as before. See [RBAC.md](RBAC.md#super-admin-mode).
+
 ## The two corpora
 
 Facet extraction reads from two independent sources, both normalized into
@@ -571,9 +577,21 @@ something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
 the open question). The personal kind `user_stated_self` is asked for only in
 the chat corpus, and only when `personal_memory_capture` is on: that run uses
-`PERSONAL_SIGNALS_PROMPT_VERSION` (6), whose prompt adds the kind's definition
-(a lasting fact about the person's own work, in words they typed, with a
-subject that names only the kind of fact). Uploaded analyst sessions never get
+`PERSONAL_SIGNALS_PROMPT_VERSION` (7), whose prompt adds the kind's definition:
+something the person said about themselves in words they typed, limited to
+their work and role, how they want answers, a lasting fact about their own life
+(where they live or moved from, their background, family plans, a long-running
+commitment or something they are learning), what they study or the career they
+aim at, and a dated event in their own life. It refuses another person's life,
+the special categories (gender identity, ethnic origin and criminal record
+included), romantic relationships, money and plans to leave a job, and the
+subject names only the kind of fact. The personal pass backs these refusals
+with term screens on both the statement and its quote
+(`src/corporate_memory/personal_signal_pass.py`); they are coarse lists that
+catch the common wording, not a guarantee, and the prompt and the capture gate
+remain the main line. A year written for "N years ago" is accepted only when
+that phrase is in the note's own quote, in the same clause as the event the
+note dates. Uploaded analyst sessions never get
 it: a sample of that corpus fired it in most conversations, because briefs and
 automated prompts sit in the user's turn. Turning the switch on re-extracts
 that instance's chat conversations once. The parser and the guards are in place for it (`PERSONAL_KIND`, at most three
@@ -621,8 +639,9 @@ stored as an organisation signal: it is a statement about one person, offered
 to that person's notebook when the conversation has an eligible owner (see the
 capture ledger below). The remaining results
 are stored in `memory_signals`, admin-only via
-`GET /api/memory/signals` or `agnes admin memory signals list`, which show only
-signals from the current signals prompt version. Storing a conversation's
+`GET /api/memory/signals` or `agnes admin memory signals list` (with super admin
+mode on they need Transcript access, because a signal quotes people's words),
+which show only signals from the current signals prompt version. Storing a conversation's
 signals at a version replaces that conversation's signals from older versions;
 the same transaction re-points the proposal evidence of every older signal the
 new version finds again and withdraws the evidence of the ones it does not
@@ -653,8 +672,17 @@ draft never reaches the organisation. A lesson the signal pass marked
 `personal` is recorded as `dropped:personal_audience` with only its kind (no
 subject, no turn ids), and in a private conversation with an eligible owner it
 is also offered to the person through the personal signal pass and their
-notebook's gates. A conversation offers at most three statements to the
-person, its own `user_stated_self` references first. The ledger
+notebook's gates. A conversation offers at most three references to the
+person, its own `user_stated_self` references first. The personal pass writes
+one note per distinct fact of a reference's excerpt, at most four, each with its
+own verbatim quote from a user turn, and a conversation keeps at most six
+(`MAX_PERSONAL_NOTES`). Two notes of one conversation whose words, apart from
+numbers, match as closely as the notebook's duplicate check asks are one note:
+the fuller wording is kept, or, when their numbers or dates differ, the one the
+person said later, so a correction made in the same conversation wins. A note
+that adds a second fact to another is kept beside it. The notebook's own duplicate check never counts a note whose
+numbers differ as a duplicate, so a later correction is still proposed beside
+the old note. The ledger
 looks the same whether or not it became a note: what happens to a personal
 statement is recorded only in the person's own notebook signals, and
 `user_stated_self` references never enter the ledger. Personal passes run after
@@ -765,7 +793,7 @@ first experience.
   cleanly (a `"skipped"` result, not an error) if the feature is off, the
   chat corpus is excluded from `corpora`, or the instance is DuckDB-backed.
 
-Both routes require admin (`Depends(require_admin)`).
+Both routes require admin (`Depends(require_admin)`); with super admin mode on, `/api/admin/session-analysis/run` also needs Transcript access (`require_transcript_access`).
 
 ## Late feedback
 
@@ -1367,7 +1395,7 @@ the page that shows the taxonomy comes in a later slice.
 ### Taxonomy API, CLI and admin edits
 
 `app/api/admin_session_taxonomy.py` serves the taxonomy under
-`/api/admin/session-analysis/taxonomy` (all `require_admin`, Postgres-only):
+`/api/admin/session-analysis/taxonomy` (Postgres-only, behind the `session_analysis_hierarchy` switch, see [The hierarchy page](#the-hierarchy-page); the reads need `require_transcript_access` and the edits and rebuilds `require_admin` as well, and with super admin mode off the right is the admin check):
 the tree, one node with its members, and the events, plus the four admin
 edits and a rebuild. The CLI is `agnes admin session-analysis taxonomy
 list|show|events|rename|move|merge|retire|rebuild|refit`. The MCP tool
@@ -1437,8 +1465,12 @@ slice built to read it. Design: spec §3.1.
 - **Membership at read time.** A conversation counts toward the Topic, and so
   the Category and Theme, that its `session_conversation_paths` row names
   now. Signals have no stored Topic: they reach a node through their
-  conversation, so a move or merge carries them along. Probes and unplaced
-  conversations count toward no node.
+  conversation, so a move or merge carries them along. Probes and
+  conversations outside every Topic count toward no node. A conversation in a
+  Topic with no Category is Unplaced: at Category and Theme level it is
+  counted under `unplaced`, so the Categories plus `unplaced` add up to the
+  Topics. A Category whose Theme was retired counts toward no Theme until it
+  is moved under one.
 - **Outcomes.** Conversations, distinct users, the success rate, failures,
   and the behavioural share of failures: the failures whose
   `is_technical_failure` is false. Also the count of each `failure_type`.
@@ -1607,7 +1639,8 @@ is Postgres-only.
   admin REST route and the admin CLI return. The finding moves to `acted`
   with `proposal_id` set, in the same transaction.
 - **Review.** Admins review it on the Improvement page beside memory and
-  semantic-layer proposals; curators and metric owners never see it. It is
+  semantic-layer proposals, so reviewing needs `corporate_memory_v2` on like
+  the rest of that page; curators and metric owners never see it. It is
   never applied automatically. Until skill checks and apply land (SA2-14),
   approving answers `409 skill_apply_unavailable` and the page offers only
   Reject. Rejecting closes it; the finding stays `acted`.
@@ -1661,7 +1694,12 @@ off by default) puts the taxonomy on the React page
 (`web/src/features/admin-session-analysis/taxonomy.tsx`). `GET /status`
 reports it as `hierarchy`, so the page reads one flag. While it is off the
 page keeps its Themes, Categories and Topics tables, and the
-parameters below answer `404 session_analysis_hierarchy_disabled`.
+parameters below and every `/taxonomy` route except `/taxonomy/findings`
+(the tree, nodes, events, health, the four edits and rebuilds) answer
+`404 session_analysis_hierarchy_disabled`, after the Transcript access check
+and before the admin check of the edits and rebuilds. The CLI's
+`taxonomy` commands and the `admin_session_taxonomy` tool read those routes,
+so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
 
 - **Overview.** Themes (with an Unplaced line), the Conversation Taxonomy
   table and What changed replace the Categories and Topics sections. The

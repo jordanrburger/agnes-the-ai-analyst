@@ -119,6 +119,7 @@ def test_telemetry_summary(seeded_app_both):
             duration_ms=120,
             client_kind="web",
         )
+        audit_repo().log(user_id="analyst1", action="standing_instruction.capture", duration_ms=900)
 
     client = seeded_app_both["client"]
     r = client.get(
@@ -146,6 +147,7 @@ def test_telemetry_summary(seeded_app_both):
     slow = {s["action"]: s for s in body["slow_actions"]}
     assert "data.export" in slow
     assert slow["data.export"]["n"] == 6
+    assert "standing_instruction.capture" not in slow
 
 
 def test_telemetry_summary_forbids_non_admin(seeded_app_both):
@@ -367,7 +369,7 @@ def test_sessions_kpis(seeded_app_both):
 
 
 def test_sessions_cost_is_priced_per_model_from_reconciled_turns(seeded_app_both):
-    from src.llm_pricing import cost_usd
+    from src.llm_pricing import aggregate_cost_usd
     from src.repositories import usage_repo
 
     backend = seeded_app_both["backend"]
@@ -410,7 +412,7 @@ def test_sessions_cost_is_priced_per_model_from_reconciled_turns(seeded_app_both
     body = kpis.json()
 
     if backend == "pg":
-        expected = cost_usd(model="claude-opus-4-7", input_tokens=100, output_tokens=10) + cost_usd(
+        expected = aggregate_cost_usd(model="claude-opus-4-7", input_tokens=100, output_tokens=10) + aggregate_cost_usd(
             model="claude-haiku-4-5", input_tokens=200, output_tokens=20
         )
         assert row["cost_basis"] == "per_model"
@@ -418,7 +420,7 @@ def test_sessions_cost_is_priced_per_model_from_reconciled_turns(seeded_app_both
         assert body["cost_basis"] == "per_model"
         assert body["per_model_sessions"] == 1
     else:
-        expected = cost_usd(model="claude-opus-4-7", input_tokens=300, output_tokens=30)
+        expected = aggregate_cost_usd(model="claude-opus-4-7", input_tokens=300, output_tokens=30)
         assert row["cost_basis"] == "primary_model"
         assert row.get("cost_models") is None
         assert body["cost_basis"] == "primary_model"

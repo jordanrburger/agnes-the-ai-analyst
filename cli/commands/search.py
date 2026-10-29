@@ -24,8 +24,6 @@ from cli.v2_client import V2ClientError, api_get_json
 #: overrides. `--local` remains a frozen legacy shorthand.
 _SCOPES = ("auto", "server", "local")
 
-search_app = typer.Typer(help="Unified search across documents, knowledge, and the catalog.")
-
 
 def _open_suffix(hit: dict) -> str:
     """Render a hit's `open` routing (spec §5.9) as a trailing annotation.
@@ -76,7 +74,6 @@ def _local_body(query: str, k: int, *, flag_hint: str) -> dict:
     return {"query": query, "results": local_search(query, workspace=_Path(ws), k=k), "source": "local"}
 
 
-@search_app.callback(invoke_without_command=True)
 def search(
     query: str = typer.Argument(..., help="Search query"),
     k: int = typer.Option(10, "--k", "--limit", help="Max results"),
@@ -95,8 +92,8 @@ def search(
         "--scope",
         help=(
             "auto (default: the server, falling back to the local index when the server "
-            "cannot be reached) | server (documents + knowledge + catalog + metrics + "
-            "glossary + plugins) | local (offline, documents only)"
+            "cannot be reached) | server (documents + knowledge + company decisions + catalog + "
+            "metrics + glossary + plugins) | local (offline, documents only)"
         ),
     ),
 ):
@@ -146,19 +143,22 @@ def search(
             typer.echo(str(exc), err=True)
             raise typer.Exit(1) from None
 
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
     if as_json:
-        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        typer.echo(json_lib.dumps(mark_knowledge_json(body), indent=2, default=str))
         return
     sources_line = (
         "sources: documents (local)"
         if body.get("source") == "local"
-        else "sources: documents + knowledge + catalog + metrics + glossary + plugins (server)"
+        else "sources: documents + knowledge + company decisions + catalog + metrics + glossary + plugins (server)"
     )
     results = body.get("results", [])
     if not results:
         typer.echo("No matches.")
         typer.echo(sources_line)
         return
+    lines = []
     for r in results:
         t = r.get("type")
         if t == "chunk":
@@ -172,6 +172,8 @@ def search(
         elif t == "knowledge":
             disputed = " (disputed: a newer statement contradicts it)" if r.get("disputed") else ""
             line = f"[{r.get('score')}] know {r.get('title')}{disputed}: {(r.get('snippet') or '')[:110]}"
+        elif t == "decision":
+            line = f"[{r.get('score')}] dec  {r.get('title')}: {(r.get('snippet') or '')[:110]}"
         elif t == "metric":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] mtrc {label}: {(r.get('description') or '')[:110]}"
@@ -180,7 +182,11 @@ def search(
         elif t == "plugin":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] plug {label}: {(r.get('description') or '')[:110]}"
-        else:
+        elif t == "table":
             line = f"[{r.get('score')}] tbl  {r.get('name')} — {r.get('pivot_hint')}"
-        typer.echo(line + _open_suffix(r))
+        else:
+            label = r.get("title") or r.get("display_name") or r.get("name") or r.get("id") or "?"
+            line = f"[{r.get('score')}] {str(t or '?')[:4]:<4} {label}"
+        lines.append(line + _open_suffix(r))
+    typer.echo(fence_knowledge_text("\n".join(lines)))
     typer.echo(sources_line)
