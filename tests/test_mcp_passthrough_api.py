@@ -974,9 +974,6 @@ def _facts_listing(monkeypatch, flag: str) -> set[str]:
 
 
 def test_list_tools_hides_the_fact_tools_while_facts_are_off(seeded_app, monkeypatch):
-    """Every fact tool 404s (``facts_disabled``) while the switch is off, and
-    its own description tells the agent to call it FIRST — so an instance
-    with facts off saw the first tool call of a turn fail (issue #2161)."""
     assert _facts_listing(monkeypatch, "0") == {"catalog"}
 
 

@@ -192,7 +192,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "graph": SweptFlag(
         ("graph", "enabled"),
-        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="facts_disabled"),),
+        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="graph_disabled"),),
     ),
     "sharepoint": SweptFlag(
         ("sharepoint", "enabled"),

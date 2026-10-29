@@ -1619,11 +1619,6 @@ async def _graph_marked(
     return await turn_marks.run_graph_marked(turn_marks.session_for_token(token), scope, call, *args, **kwargs)
 
 
-#: The fact-graph query tools — every one of them 404s (``facts_disabled``)
-#: while the ``facts`` feature switch is off, so ``tools/list`` must not offer
-#: them then: each tool's own description tells the agent to reach for it
-#: FIRST on who/what questions, and an instance with the switch off saw the
-#: first tool call of a turn fail with ``404: facts_disabled`` (issue #2161).
 GRAPH_TOOL_NAMES: frozenset[str] = frozenset(
     {"graph_search", "graph_type_map", "graph_facets", "graph_neighbors", "graph_claims", "graph_edges"}
 )

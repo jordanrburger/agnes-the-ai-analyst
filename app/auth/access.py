@@ -776,7 +776,10 @@ def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import feature_enabled_with_legacy
 
     if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."},
+        )
 
 
 def caller_agent_id(caller: Any, token_payload: dict | None) -> str | None:

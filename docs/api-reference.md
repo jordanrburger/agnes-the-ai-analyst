@@ -7213,10 +7213,18 @@ Under the Document read model the caller must also be able to open the folder in
 
 Typed subjects (facts/edges) extracted from Collections documents, each
 claim carrying its evidencing document, a verbatim quote and a date. Behind
-the `facts` feature flag (off by default; `404` on the whole router when
-disabled) and Postgres-only (A3 ratchet — a DuckDB-backed instance answers a
+the `graph.enabled` feature switch (off by default) and Postgres-only (A3
+ratchet — a DuckDB-backed instance answers a
 typed `501`). See
 `docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md`.
+
+When `graph.enabled` is off, authenticated requests return HTTP `404` with
+`{"detail": {"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."}}`.
+The same refusal applies to the legacy `/api/facts` aliases, ontology and
+graph-gated fact-maintenance routes. MCP `graph_search`, `graph_type_map`,
+`graph_facets`, `graph_neighbors`, `graph_claims` and `graph_edges` report
+the code and hint on direct calls and are absent from `tools/list` while
+the switch is off. Unauthenticated REST requests still return `401`.
 
 **Read surface** (build order steps 2+3+6) — any authenticated caller, no
 admin gate; visibility is enforced entirely server-side, per caller, from

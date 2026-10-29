@@ -2,14 +2,6 @@ test_chat_stream.py::test_long_answer_turn_completes:
   issue: keboola/agnes-the-ai-analyst#3222
   note: long streamed chat answers are cut at about 1.5k chars with engine_error
   match: "a long streamed answer must complete .*errors=\\[.*'kind': 'engine_error'"
-test_findings.py::test_graph_off_rest_speaks_graph_vocabulary:
-  issue: TEAG-773
-  note: with the knowledge graph off, /api/graph answers the legacy facts_disabled code
-  match: 'C6-007: with graph off, /api/graph answers the raw legacy code'
-test_findings.py::test_graph_off_mcp_speaks_graph_vocabulary:
-  issue: TEAG-773
-  note: with the knowledge graph off, MCP graph_search answers the legacy facts_disabled code
-  match: 'C6-007: with graph off, MCP graph_search surfaces the raw legacy code'
 test_content_store.py::test_upload_keeps_private_item_owner_only[plugin]:
   issue: TEAG-775
   note: a plugin whose name plus username exceeds 64 chars fails the plugin.json name check (422 validation_failed)
