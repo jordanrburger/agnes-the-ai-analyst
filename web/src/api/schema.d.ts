@@ -15745,7 +15745,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List My Cant Answer Reports
+         * @description Your own Can't-Answer Reports, newest first, with the state of what each one became.
+         */
+        get: operations["list_my_cant_answer_reports_api_cant_answer_reports_get"];
         put?: never;
         /**
          * File Cant Answer Report
@@ -41518,6 +41522,47 @@ export interface components {
             outcome: "recorded";
             /** Report Id */
             report_id: string;
+        };
+        /** CantAnswerReportList */
+        CantAnswerReportList: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["CantAnswerReportView"][];
+        };
+        /** CantAnswerReportView */
+        CantAnswerReportView: {
+            /** Closing Note */
+            closing_note?: string | null;
+            /** Connector */
+            connector?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Detail */
+            detail: string;
+            /** Id */
+            id: string;
+            /**
+             * Missing
+             * @enum {string}
+             */
+            missing: "data" | "definition";
+            /** Question */
+            question: string;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "added" | "duplicate" | "declined" | "resolved";
+            /** Table Ids */
+            table_ids: string[];
+            /** What */
+            what: string;
         };
         /** CaptureBody */
         CaptureBody: {
@@ -105233,6 +105278,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_cant_answer_reports_api_cant_answer_reports_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CantAnswerReportList"];
                 };
             };
             /** @description Not authenticated */

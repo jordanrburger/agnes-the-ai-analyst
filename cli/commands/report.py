@@ -3,7 +3,7 @@ from typing import Any
 
 import typer
 
-from cli.client import api_post, error_detail, error_detail_object
+from cli.client import api_get, api_post, error_detail, error_detail_object
 
 report_app = typer.Typer(help="Report what an agent could not answer.")
 
@@ -53,3 +53,27 @@ def cant_answer(
         typer.echo(json_lib.dumps(data, indent=2))
         return
     typer.echo(f"Recorded {data['report_id']}. The admins will see what is missing.")
+
+
+@report_app.command("cant-answer-list")
+def cant_answer_list(
+    limit: int = typer.Option(50, "--limit", help="Page size, 1-200"),
+    offset: int = typer.Option(0, "--offset", help="Rows to skip"),
+    as_json: bool = typer.Option(False, "--json", help="Print the page as JSON"),
+):
+    """List your own Can't-Answer Reports, newest first, with what became of each."""
+    resp = api_get("/api/cant-answer-reports", params={"limit": limit, "offset": offset})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    for item in data["items"]:
+        typer.echo(f"{item['state']:9s} {item['created_at'][:10]}  {item['question']}")
+        if item.get("closing_note"):
+            typer.echo(f"          {item['closing_note']}")
+    if not data["items"]:
+        typer.echo("No Can't-Answer Reports.")
+    elif data["has_more"]:
+        typer.echo(f"More: --offset {offset + limit}")

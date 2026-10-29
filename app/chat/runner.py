@@ -336,6 +336,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
+        "cant_answer_reports_list",
         "catalog",
         "certified_queries_list",
         "certified_query_get",

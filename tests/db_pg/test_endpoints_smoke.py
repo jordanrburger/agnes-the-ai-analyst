@@ -5276,12 +5276,14 @@ class TestCantAnswerReportsSmoke:
             headers=_analyst_headers(s),
         )
         listed = c.get("/api/admin/data-requests", headers=_admin_headers(s))
+        mine = c.get("/api/cant-answer-reports", headers=_analyst_headers(s))
         if s["backend"] == "duckdb":
-            for r in (filed, listed):
+            for r in (filed, listed, mine):
                 assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
             return
         assert filed.status_code == 201 and filed.json()["outcome"] == "recorded", filed.text
         assert listed.status_code == 200, listed.text
+        assert mine.status_code == 200 and [r["state"] for r in mine.json()["items"]] == ["open"], mine.text
         [item] = listed.json()["items"]
         assert item["what"] == "daily refunds by country" and item["people"] == 1
         shown = c.get(f"/api/admin/data-requests/{item['id']}", headers=_admin_headers(s))
