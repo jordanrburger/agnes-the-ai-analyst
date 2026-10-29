@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
+from app.auth.access import can_access, require_agent_profiles_enabled
+from app.auth.elevation import admin_reach
 from app.auth.dependencies import get_current_user
 from app.resource_types import ResourceType
 
@@ -139,7 +140,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
     prefill = agent_template_prefill(template, user)
     return AgentBuilderPageContext(
         viewer=BuilderViewer(
-            is_admin=is_user_admin(user["id"]),
+            is_admin=admin_reach(user),
             chat_enabled=chat_enabled,
             can_chat=chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat"),
         ),
