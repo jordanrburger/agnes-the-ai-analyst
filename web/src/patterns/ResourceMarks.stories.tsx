@@ -21,7 +21,7 @@ export const Vocabulary: Story = {
       <TagChip onSelect={() => {}} selectLabel="Filter by tag finance">
         finance
       </TagChip>
-      <TagChip icon={<Lock aria-hidden size={10} />} title="board-pack: my label, only you see it">
+      <TagChip icon={<Lock aria-hidden />} title="board-pack: my label, only you see it">
         board-pack
       </TagChip>
       <IconFlag tooltip="2 open comments">
@@ -38,7 +38,7 @@ export const ShortRow: Story = {
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: 220 }}>
       <TagChip active>finance</TagChip>
       <TagChip title="quarterly-revenue-review">quarterly-revenue-review</TagChip>
-      <TagChip icon={<Lock aria-hidden size={10} />} title="finance-operations: my label">
+      <TagChip icon={<Lock aria-hidden />} title="finance-operations: my label">
         finance-operations
       </TagChip>
     </div>

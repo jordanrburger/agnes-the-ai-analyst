@@ -19,16 +19,17 @@ export function TagChip({
   title,
 }: TagChipProps) {
   const fit = active ? 'tag-chip tag-chip--active' : 'tag-chip'
+  const named = title ?? (typeof children === 'string' ? children : undefined)
   const badge = (
-    <Badge
+    <Badge.Root
       variant="tag"
       color={active ? 'blue-inverse' : 'gray-inverse'}
-      prefix={icon}
-      title={onSelect ? undefined : title}
+      title={onSelect ? undefined : named}
       className={fit}
     >
-      {children}
-    </Badge>
+      {icon && <Badge.Addon align="inline-start">{icon}</Badge.Addon>}
+      <Badge.Label>{children}</Badge.Label>
+    </Badge.Root>
   )
   if (!onSelect) return badge
   return (

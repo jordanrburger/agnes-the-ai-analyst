@@ -226,7 +226,6 @@ export function rowTags(
           active={isActive}
           onSelect={onPick ? () => onPick(tag) : undefined}
           selectLabel={isActive ? `Remove tag filter ${tag}` : `Filter by tag ${tag}`}
-          title={tag}
         >
           {tag}
         </TagChip>
@@ -235,7 +234,7 @@ export function rowTags(
       <TagChip
         key={`${source}:${tag}`}
         active={isActive}
-        icon={<Lock aria-hidden size={10} />}
+        icon={<Lock aria-hidden />}
         title={`${tag}: my label, only you see it`}
       >
         {tag}
@@ -377,7 +376,6 @@ function SummaryLine({ row }: { row: ArtifactRowData }) {
 
 interface ChipGroup {
   key: string
-  names: string[]
   chips: ReactNode[]
 }
 
@@ -396,11 +394,7 @@ function ChipLine({
       {groups.length > 0 && (
         <span className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
           {groups.map((group) => (
-            <span
-              key={group.key}
-              className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5"
-              title={group.names.join(', ')}
-            >
+            <span key={group.key} className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5">
               {group.chips}
             </span>
           ))}
@@ -418,15 +412,9 @@ function ChipLine({
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const groups = [
     seen(ctx, 'topics')
-      ? {
-          key: 'public',
-          names: row.all_topics ?? [],
-          chips: rowTags(row, ctx.activeTopics, 'public', ctx.onTopic),
-        }
+      ? { key: 'public', chips: rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) }
       : null,
-    seen(ctx, 'tags')
-      ? { key: 'mine', names: row.my_tags ?? [], chips: rowTags(row, ctx.activeTags) }
-      : null,
+    seen(ctx, 'tags') ? { key: 'mine', chips: rowTags(row, ctx.activeTags) } : null,
   ].filter((group): group is ChipGroup => group !== null && group.chips.length > 0)
   const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
   if (!ctx.kinds)
