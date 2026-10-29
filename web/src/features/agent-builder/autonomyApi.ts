@@ -1,0 +1,127 @@
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+import {
+  parseAgentFacts,
+  type AgentFacts,
+  type Approvals,
+  type CancelResult,
+  type CreateTrigger,
+  type Credential,
+  type Delivery,
+  type Execution,
+  type ExecutionBody,
+  type PassthroughTool,
+  type Run,
+  type RunDetail,
+  type RunPage,
+  type Runtime,
+  type Trigger,
+  type TriggerWithSecret,
+} from './autonomyModel'
+
+export const RUNS_PAGE = 20
+
+export function autonomyApi(api: ApiClient) {
+  const slugPath = (slug: string) => ({ params: { path: { slug } } })
+  const idPath = (agentId: string) => ({ params: { path: { agent_id: agentId } } })
+  return {
+    facts: async (agentId: string): Promise<AgentFacts> =>
+      parseAgentFacts(await unwrap(api.GET('/api/v1/agents/{agent_id}', idPath(agentId)))),
+    tools: (): Promise<PassthroughTool[]> => unwrap(api.GET('/api/mcp/passthrough/tools')),
+    triggers: async (slug: string): Promise<Trigger[]> =>
+      (await unwrap(api.GET('/api/v1/agents/{slug}/triggers', slugPath(slug)))).data,
+    createTrigger: (slug: string, body: CreateTrigger): Promise<TriggerWithSecret> =>
+      unwrap(api.POST('/api/v1/agents/{slug}/triggers', { ...slugPath(slug), body })),
+    setTriggerEnabled: (slug: string, id: string, enabled: boolean): Promise<Trigger> =>
+      unwrap(
+        api.PATCH('/api/v1/agents/{slug}/triggers/{trigger_id}', {
+          params: { path: { slug, trigger_id: id } },
+          body: { enabled },
+        }),
+      ),
+    deleteTrigger: (slug: string, id: string): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/v1/agents/{slug}/triggers/{trigger_id}', {
+          params: { path: { slug, trigger_id: id } },
+        }),
+      ),
+    rotateTrigger: (slug: string, id: string): Promise<TriggerWithSecret> =>
+      unwrap(
+        api.POST('/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret', {
+          params: { path: { slug, trigger_id: id } },
+        }),
+      ),
+    deliveries: async (slug: string, id: string): Promise<Delivery[]> =>
+      (
+        await unwrap(
+          api.GET('/api/v1/agents/{slug}/triggers/{trigger_id}/deliveries', {
+            params: { path: { slug, trigger_id: id }, query: { limit: 20 } },
+          }),
+        )
+      ).data,
+    approvals: (agentId: string): Promise<Approvals> =>
+      unwrap(api.GET('/api/v1/agents/{agent_id}/tool-approvals', idPath(agentId))),
+    saveApprovals: (agentId: string, approvals: string[]): Promise<Approvals> =>
+      unwrap(
+        api.PUT('/api/v1/agents/{agent_id}/tool-approvals', {
+          ...idPath(agentId),
+          body: { approvals },
+        }),
+      ),
+    credentials: async (agentId: string): Promise<Credential[]> =>
+      (await unwrap(api.GET('/api/v1/agents/{agent_id}/credentials', idPath(agentId)))).data,
+    putCredential: (
+      agentId: string,
+      kind: string,
+      ref: string,
+      value: string,
+      repos: string[],
+    ): Promise<unknown> =>
+      unwrap(
+        api.PUT('/api/v1/agents/{agent_id}/credentials/{kind}/{ref}', {
+          params: { path: { agent_id: agentId, kind, ref } },
+          body: { value, ...(kind === 'git' ? { config: { allowed_repos: repos } } : {}) },
+        }),
+      ),
+    removeCredential: (agentId: string, kind: string, ref: string): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/v1/agents/{agent_id}/credentials/{kind}/{ref}', {
+          params: { path: { agent_id: agentId, kind, ref } },
+        }),
+      ),
+    execution: (agentId: string): Promise<Execution> =>
+      unwrap(api.GET('/api/v1/agents/{agent_id}/execution-profile', idPath(agentId))),
+    saveExecution: (agentId: string, body: ExecutionBody): Promise<Execution> =>
+      unwrap(api.PUT('/api/v1/agents/{agent_id}/execution-profile', { ...idPath(agentId), body })),
+    saveRuntime: async (agentId: string, runtime: Runtime): Promise<Runtime> =>
+      parseAgentFacts(
+        await unwrap(
+          api.PUT('/api/v1/agents/{agent_id}', { ...idPath(agentId), body: { runtime } }),
+        ),
+      ).runtime,
+    runs: (slug: string, cursor: string | null): Promise<RunPage> =>
+      unwrap(
+        api.GET('/api/v1/agents/{slug}/runs', {
+          params: { path: { slug }, query: { limit: RUNS_PAGE, ...(cursor ? { cursor } : {}) } },
+        }),
+      ),
+    run: (slug: string, runId: string): Promise<RunDetail> =>
+      unwrap(
+        api.GET('/api/v1/agents/{slug}/runs/{run_id}', {
+          params: { path: { slug, run_id: runId } },
+        }),
+      ),
+    acknowledge: (slug: string, runId: string): Promise<Run> =>
+      unwrap(
+        api.POST('/api/v1/agents/{slug}/runs/{run_id}/acknowledge', {
+          params: { path: { slug, run_id: runId } },
+        }),
+      ),
+    cancel: (runId: string): Promise<CancelResult> =>
+      unwrap(
+        api.POST('/api/v1/agent-runs/{run_id}/cancel', { params: { path: { run_id: runId } } }),
+      ),
+  }
+}
+
+export type AutonomyApi = ReturnType<typeof autonomyApi>

@@ -12,6 +12,9 @@ import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemp
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { agentBuilderApi } from './api'
 import { ChannelsSection } from './ChannelsSection'
+import { AutonomySections, sectionId } from './AutonomySections'
+import { AUTONOMY_KEYS, partialSaveToast } from './autonomyModel'
+import { BoundariesSection } from './BoundariesSection'
 import { ConfigPane } from './ConfigPane'
 import { plannedSurfaces } from './ingredients'
 import { InstructionHistorySection } from './InstructionHistorySection'
@@ -26,6 +29,7 @@ import {
 import { SchedulesSection } from './SchedulesSection'
 import { StandingSection } from './StandingSection'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
+import { useAutonomy, type AutonomyTarget } from './useAutonomy'
 import { useIngredientSections } from './useIngredientSections'
 import { useScheduleTemplate } from './useScheduleTemplate'
 
@@ -100,6 +104,60 @@ export function useAgentBuilderShell(
     firstNumber: firstIngredient,
     onEdit: builder.edit,
   })
+  const target: AutonomyTarget | null =
+    ready && !builder.isNew && ready.agent.slug && ready.row?.ownership.kind !== 'shared'
+      ? { id: ready.agent.id, slug: ready.agent.slug }
+      : null
+  const autonomy = useAutonomy(api, target, search.tool)
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    approvals: !!search.tool,
+  })
+  const [moreChoice, setMoreChoice] = useState<{ id: string; open: boolean } | null>(null)
+  const [committing, setCommitting] = useState(false)
+  const [scrollTo, setScrollTo] = useState<string | null>(null)
+  const agentId = ready?.agent.id ?? ''
+  const moreOpen =
+    moreChoice?.id === agentId
+      ? moreChoice.open
+      : (isAdmin && !builder.isNew) ||
+        (!!ready && plannedSurfaces(ready.agent.surfaces) > 0) ||
+        autonomy.customized ||
+        !!search.tool
+  const setMoreOpen = (open: boolean) => setMoreChoice({ id: agentId, open })
+  useEffect(() => {
+    if (!scrollTo) return
+    document
+      .getElementById(sectionId(scrollTo))
+      ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    setScrollTo(null)
+  }, [scrollTo])
+  const sectionWork = autonomy.pending
+  const saveAll = async () => {
+    if (builder.isNew) return builder.save()
+    const agentChanged = builder.dirty
+    if (agentChanged && !(await builder.save({ quiet: true }))) return null
+    setCommitting(true)
+    try {
+      const failed = await autonomy.commit()
+      if (failed.length) {
+        setOpenSections((was) => ({
+          ...was,
+          ...Object.fromEntries(failed.map((section) => [section.key, true])),
+        }))
+        setMoreOpen(true)
+        setScrollTo(failed[0]?.key ?? null)
+        toast.error(partialSaveToast(failed, agentChanged || sectionWork.length > failed.length))
+        return null
+      }
+      builder.savedToast()
+      return true
+    } catch {
+      toast.error('Could not save. Try again.')
+      return null
+    } finally {
+      setCommitting(false)
+    }
+  }
   const saveTemplate = useMutation({
     mutationFn: async (draft: { name: string; description: string }) => {
       if (builder.load.kind !== 'ready') throw new Error('not loaded')
@@ -134,7 +192,9 @@ export function useAgentBuilderShell(
   }
 
   const { agent, row, context } = builder.load
-  const { isNew, editable, saving } = builder
+  const { isNew, editable } = builder
+  const saving = builder.saving || committing
+  const dirty = builder.dirty || sectionWork.length > 0
   const name = displayName(agent, isNew ? 'New agent' : 'Untitled')
   const owner = isNew || row?.ownership.kind === 'mine'
   const canShare =
@@ -152,18 +212,18 @@ export function useAgentBuilderShell(
     </Button>
   )
   const saveButton = isNew ? (
-    <Button variant="secondary" disabled={saving} onClick={() => void builder.save()}>
+    <Button variant="secondary" disabled={saving} onClick={() => void saveAll()}>
       {saving ? 'Saving…' : 'Save draft'}
     </Button>
   ) : (
     <Button
-      disabled={saving || !builder.dirty}
+      disabled={saving || !dirty}
       title={
-        builder.dirty
+        dirty
           ? 'Save your changes to this agent'
           : 'Nothing to save. Lists like Schedules and Triggers apply each change right away.'
       }
-      onClick={() => void builder.save()}
+      onClick={() => void saveAll()}
     >
       {saving ? 'Saving…' : 'Save'}
     </Button>
@@ -197,7 +257,7 @@ export function useAgentBuilderShell(
       ? row?.ownership.owner_name
         ? `Owned by ${row.ownership.owner_name}`
         : 'Shared with you'
-      : builder.dirty && !isNew
+      : dirty && !isNew
         ? 'Unsaved changes'
         : undefined,
     ...(editable
@@ -260,6 +320,11 @@ export function useAgentBuilderShell(
     </>
   )
 
+  const afterAutonomy = firstIngredient + 4 + (target ? AUTONOMY_KEYS.length : 0)
+  const boundariesNumber =
+    owner && !isNew
+      ? afterAutonomy + (context.switches.instruction_history ? 2 : 1)
+      : firstIngredient + 4
   return {
     header,
     configLabel: 'Configuration',
@@ -269,7 +334,8 @@ export function useAgentBuilderShell(
         agent={agent}
         isNew={isNew}
         readOnly={!editable}
-        moreOpenByDefault={(isAdmin && !isNew) || plannedSurfaces(agent.surfaces) > 0}
+        moreOpen={moreOpen}
+        onMoreOpenChange={setMoreOpen}
         onEdit={builder.edit}
         sections={
           <>
@@ -301,8 +367,21 @@ export function useAgentBuilderShell(
         moreSections={
           <>
             {ingredients.moreSections}
+            {target && (
+              <AutonomySections
+                key={target.id}
+                autonomy={autonomy}
+                first={firstIngredient + 4}
+                open={{
+                  isOpen: (key) => !!openSections[key],
+                  setOpen: (key, open) => setOpenSections((was) => ({ ...was, [key]: open })),
+                }}
+                inboundEnabled={context.switches.inbound_triggers}
+                toolsRuntime={context.switches.tools_runtime}
+              />
+            )}
             {owner && !isNew && (
-              <ChannelsSection api={api} agentId={agent.id} number={firstIngredient + 4} />
+              <ChannelsSection api={api} agentId={agent.id} number={afterAutonomy} />
             )}
             {owner && !isNew && context.switches.instruction_history && (
               <InstructionHistorySection
@@ -311,17 +390,22 @@ export function useAgentBuilderShell(
                 slug={agent.slug}
                 instructions={agent.instructions}
                 dirty={builder.dirty}
-                number={firstIngredient + 5}
+                number={afterAutonomy + 1}
                 onRestored={builder.adoptInstructions}
               />
             )}
+            <BoundariesSection
+              number={boundariesNumber}
+              facts={target ? autonomy.facts.data : undefined}
+              limits={context.daily_limit}
+            />
           </>
         }
       >
         {dialogs}
       </ConfigPane>
     ),
-    dirty: builder.dirty,
+    dirty,
     leave: leaveCopy(isNew, agent.name.trim()),
     chatLabel: 'Build',
     chat: <StateView state="empty" message="The builder conversation comes in the next slice." />,

@@ -29,6 +29,7 @@ export interface BuilderSearch {
   focus?: string
   schedule?: string
   newSchedule?: boolean
+  tool?: string
 }
 
 export interface BuilderOptions {
@@ -271,7 +272,8 @@ export function useAgentBuilder(
     readyBlocker: agent ? readyBlocker(agent) : null,
     deleteBody,
     edit,
-    save: () => (agent ? save(agent) : Promise.resolve(null)),
+    save: (options?: { quiet?: boolean }) => (agent ? save(agent, options) : Promise.resolve(null)),
+    savedToast: () => toast.success(savedToastText(row.data ?? undefined)),
     toggleStatus,
     remove,
     refreshSharing: refresh,
