@@ -508,11 +508,47 @@ off clears it.
 **While the rubric is on**, a new report is written as waiting for triage in
 the transaction that files it, together with an `issue-triage` job. The job
 assigns the report a responder once: a responder whose group is gone, and a
-decision that fails, both fall back to the default responder. Until a
-classifier is added, every decision is the default responder. A report the
+decision that fails, both fall back to the default responder. A report the
 instance withholds from outside services (filed from a transcript or audit
 log page, or by session analysis, while super admin mode is on) skips the
 job and goes straight to the default responder.
+
+**How the job decides.** One structured LLM call per report, on the
+instance's own `ai:` key, labelled with the `issue_triage` workload in the
+`llm_calls` ledger. The rubric (each responder's id, name and description)
+and the rules go in the system prompt; the report's title, body, surface,
+page and context go in the user prompt, each fenced as untrusted text the
+model must not take instructions from. The answer is a responder id from an
+enum of the rubric's ids plus `default`, a confidence between 0 and 1 and a
+one-sentence reason. A rubric with no responders makes no call. The model is
+`issue_triage.model` in `/admin/server-config`; blank means
+`claude-sonnet-5-5` on Anthropic or Vertex, falling back to the `ai:` block's
+model when the provider lacks it, and the `ai:` block's model on any other
+provider. Each job attempt makes one call of at most 60 seconds (two when the
+default model is not available and the fallback model is tried). A rate limit,
+a timeout or a provider 5xx fails the attempt, so the job retries a minute
+later, while the report has waited less than the job's retry delay times its
+attempts minus one (two minutes by default). The job's last attempt always
+starts past that, so there such an error is a failed triage, and a report never
+waits for the stale-triage sweep because of one. Any other error is a failed
+triage at once.
+
+Each outcome is a row in `issue_responder_moves`, so tuning has the data:
+
+| Outcome | `issue_triage.state` | Move | Responder | Reason |
+|---|---|---|---|---|
+| Decided | `decided` | `triage` | the pick | the model's reason |
+| Unsure: a responder other than `default` picked with confidence below `issue_triage.confidence_threshold` (default 0.6) | `decided` | `triage_unsure` | default | `` picked `<id>`: `` and the model's reason |
+| Failed: no AI key, a timeout, a provider error, or an answer outside the schema | `failed` | `triage_failed` | default | `triage failed: <error type>` |
+| The pick's group is gone | `decided` | `triage` | default | `` the chosen responder is gone: picked `<id>`: `` and the model's reason |
+| Withheld from outside services | `skipped` | `triage` | default | `withheld from outside services` |
+
+The confidence is stored on the move and the triage row in every case the
+model answered. The doctor's `issue-triage` check warns when, over the last
+7 days (or since the rubric was last saved, if later) and at least 10
+triaged reports, more than half were unsure or failed: triage looks healthy
+while every report lands with the coordinators. It also warns while the rubric
+names no responder, since then no report is triaged at all.
 
 **Only a report assigned to the support tracker is sent there**, from the
 immediate send and from the retry worker alike; a report waiting for triage

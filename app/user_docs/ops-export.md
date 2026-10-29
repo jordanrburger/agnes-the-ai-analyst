@@ -22,7 +22,9 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   `agnes admin ops-export run --days`.
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
-  checks. An administrator can turn the lists off and send totals only.
+  checks. They cover the same last days as the totals, so the first run sends a
+  week of rows too, not the whole retention. An administrator can turn the lists
+  off with `include_recent` and send totals only.
 - **One row of state per day**: the {{ brand }} version and build, whether the
   instance reports itself healthy, and counts of accounts and active people.
 - **The name of this instance**, on every row, so rows of different instances
@@ -64,7 +66,7 @@ agnes admin ops-export token clear
 
 - `status` shows whether the export is on, the Storage host, when it last ran and
   last succeeded, how many runs in a row failed, and the outcome of each table.
-- `run` starts a run now. `--days` re-sends that many days of the daily tables.
+- `run` starts a run now. `--days` re-sends that many days of the daily tables and the recent rows.
 - `token set` stores a new token; `token clear` removes it **and switches the
   export off for good**. Switching the setting off in Instance settings does the
   same. The operator's provisioning never turns an export back on that an

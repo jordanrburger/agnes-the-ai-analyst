@@ -8,7 +8,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.issue_triage import InitialTriage, Responder
+from src.issue_triage import MOVE_FAILED, MOVE_TRIAGE, MOVE_UNSURE, REASON_WITHHELD, InitialTriage, Responder
 from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 
@@ -91,7 +91,7 @@ def write_initial_triage(conn: Connection, issue_id: str, plan: InitialTriage) -
         _insert_move(
             conn,
             issue_id,
-            move="triage",
+            move=MOVE_TRIAGE,
             from_responder_id=None,
             responder=responder,
             confidence=None,
@@ -177,6 +177,29 @@ class IssueTriagePgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def count_triage_moves(self, *, within_seconds: int) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT move, count(*) FROM issue_responder_moves
+                        WHERE actor_id IS NULL AND move IN (:triage, :unsure, :failed)
+                          AND reason IS DISTINCT FROM :withheld
+                          AND created_at > GREATEST(
+                                current_timestamp - make_interval(secs => :within),
+                                (SELECT updated_at FROM issue_triage_rubric WHERE id = :rubric))
+                        GROUP BY move"""
+                ),
+                {
+                    "within": within_seconds,
+                    "triage": MOVE_TRIAGE,
+                    "unsure": MOVE_UNSURE,
+                    "failed": MOVE_FAILED,
+                    "withheld": REASON_WITHHELD,
+                    "rubric": RUBRIC_ROW_ID,
+                },
+            ).all()
+        return {move: count for move, count in rows}
 
     def ensure_waiting(self, issue_id: str) -> bool:
         with self._engine.begin() as conn:

@@ -486,9 +486,21 @@ def check_support_mirror() -> dict:
     )
 
 
+TRIAGE_HEALTH_WINDOW_DAYS = 7
+TRIAGE_HEALTH_MIN_REPORTS = 10
+TRIAGE_HEALTH_MAX_MISSED_RATE = 0.5
+
+
 def check_issue_triage() -> dict:
-    from src.issue_triage import active_member_count, default_group_id, load_rubric, triage_on
-    from src.repositories import RequiresPostgresBackend
+    from src.issue_triage import (
+        MOVE_FAILED,
+        MOVE_UNSURE,
+        active_member_count,
+        default_group_id,
+        load_rubric,
+        triage_on,
+    )
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
 
     if not triage_on():
         return _row("issue-triage", "info", "issue triage is switched off; reports go to the support tracker as before")
@@ -513,6 +525,24 @@ def check_issue_triage() -> dict:
             "the coordinators group behind the default responder has no active members, so issue reports that "
             "triage cannot place, and reports withheld from outside services, reach nobody. Add a member, or name "
             "another group with `agnes admin issue rubric set`.",
+        )
+    if not rubric.responders:
+        return _row(
+            "issue-triage",
+            "warning",
+            "the issue triage rubric names no responder, so every report goes to the coordinators without being "
+            "triaged. Add responders with `agnes admin issue rubric set`.",
+        )
+    moves = issue_triage_repo().count_triage_moves(within_seconds=TRIAGE_HEALTH_WINDOW_DAYS * 86400)
+    total = sum(moves.values())
+    missed = moves.get(MOVE_UNSURE, 0) + moves.get(MOVE_FAILED, 0)
+    if total >= TRIAGE_HEALTH_MIN_REPORTS and missed / total > TRIAGE_HEALTH_MAX_MISSED_RATE:
+        return _row(
+            "issue-triage",
+            "warning",
+            f"issue triage was unsure of or failed on {missed} of the {total} reports it triaged in the last "
+            f"{TRIAGE_HEALTH_WINDOW_DAYS} days, so they went to the coordinators. Check the worker log for failures, "
+            "the rubric's responder descriptions, and `issue_triage.confidence_threshold`.",
         )
     return _row("issue-triage", "ok", "issue triage is on and its coordinators group has active members")
 

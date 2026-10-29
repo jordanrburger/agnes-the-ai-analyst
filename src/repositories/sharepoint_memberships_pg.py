@@ -283,17 +283,10 @@ class SharePointMembershipsPgRepository:
         return {**dict(row), "members": sorted(members)}
 
     def snapshot_counts(self, tenant_id: str, stale_before: datetime) -> dict[str, int]:
-        s = self._snapshots
-        stmt = sa.select(
-            sa.func.count().filter(s.c.completed_at.is_not(None)).label("complete"),
-            sa.func.count().filter(s.c.completed_at.is_(None)).label("never_complete"),
-            sa.func.count().filter(s.c.last_attempt_status == "failed").label("last_attempt_failed"),
-            sa.func.count().filter(s.c.completed_at < stale_before).label("stale"),
-            sa.func.count().filter(s.c.account_enabled.is_(False)).label("disabled"),
-        ).where(sa.func.lower(s.c.tenant_id) == tenant_id.lower())
+        from src.sharepoint_access.predicate import snapshot_counts
+
         with self._engine.connect() as conn:
-            row = conn.execute(stmt).mappings().one()
-        return {k: int(v or 0) for k, v in row.items()}
+            return snapshot_counts(conn, tenant_id, stale_before)
 
     def replace_site_group_snapshot(
         self,

@@ -953,7 +953,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "days",
-        "help": "How many days of the daily tables each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
+        "help": "How many days of the daily tables and of the recent rows each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
     },
     "ops_export.include_recent": {
         "label": "Include recent rows",
@@ -2269,6 +2269,22 @@ FIELDS: dict[str, _Field] = {
         "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
         "Off by default.",
         "control": "toggle",
+    },
+    "issue_triage.model": {
+        "label": "Issue triage model",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The AI model that picks a responder for each new issue report. "
+        "Blank uses Claude Sonnet 5.5, or the default AI model when Sonnet 5.5 isn't available.",
+        "control": "model",
+    },
+    "issue_triage.confidence_threshold": {
+        "label": "Issue triage confidence threshold",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
     },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",

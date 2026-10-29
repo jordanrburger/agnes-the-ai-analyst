@@ -13,6 +13,7 @@ RESPONDER_KINDS: tuple[str, ...] = ("group", "support_tracker")
 DEFAULT_RESPONDER_ID = "default"
 RUBRIC_ROW_ID = "instance"
 TRIAGE_JOB_KIND = "issue-triage"
+TRIAGE_RETRY_IN_SECONDS = 60
 
 
 class IssueTriage(Base):

@@ -30,6 +30,7 @@ from src.workflows.dsl import (
     MAX_LOOP_NESTING,
     MAX_NESTING_DEPTH,
     MAX_REWORK_REPEATS,
+    MAX_SCHEDULE_MINUTES,
     MAX_STEPS,
     MIN_SCHEDULE_MINUTES,
     NAME_PATTERN,
@@ -67,7 +68,7 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "agent": frozenset(
         {"agent", "task", "tools", "input", "output_schema", "checks", "sandbox", "budget", "profile", "retry"}
     ),
-    "call": frozenset({"call", "action", "input", "output_schema", "approval", "checks", "dedupe_by", "as", "retry"}),
+    "call": frozenset({"call", "action", "input", "output_schema", "approval", "dedupe_by", "as", "retry"}),
     "human": frozenset({"human", "task", "output_schema", "checks"}),
     "workflow": frozenset({"workflow", "digest", "input", "output_schema", "checks"}),
     "by": frozenset({"by", "scope", "source"}),
@@ -348,6 +349,12 @@ class _Walk:
                         "invalid_schedule",
                         "trigger.schedule",
                         f"a schedule runs at most every {MIN_SCHEDULE_MINUTES} minutes",
+                    )
+                elif minutes > MAX_SCHEDULE_MINUTES:
+                    self.error(
+                        "invalid_schedule",
+                        "trigger.schedule",
+                        f"a schedule runs at least every {MAX_SCHEDULE_MINUTES // (24 * 60)} days",
                     )
             elif cron is not None:
                 from src.scheduler import _parse_cron_fields
@@ -1104,6 +1111,11 @@ class _Walk:
                     f"{contract.name} writes outside; declare approval: none, agent or person",
                 )
             return "none"
+        if isinstance(raw, list) and not raw:
+            self.error(
+                "invalid_approval", where, "approval is 'none' or at least one approver; an empty list is refused"
+            )
+            return "none"
         items = raw if isinstance(raw, list) else [raw]
         parsed: list[dict[str, Any]] = []
         texts: list[str] = []
@@ -1374,8 +1386,8 @@ class _Walk:
                 f"{where}.max_iterations",
                 f"a loop needs max_iterations from 1 to {MAX_LOOP_ITERATIONS}",
             )
-        if "in" not in loop and "while" not in loop:
-            self.error("invalid_loop", where, "a loop iterates 'in' a list or runs 'while' an expression holds")
+        if ("in" in loop) == ("while" in loop):
+            self.error("invalid_loop", where, "a loop has exactly one of 'in' (a list) or 'while' (an expression)")
         if loop_depth + 1 > MAX_LOOP_NESTING:
             self.error("loop_nesting", where, f"loops nest at most {MAX_LOOP_NESTING} levels")
         steps = loop.get("do")
