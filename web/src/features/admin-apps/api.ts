@@ -10,10 +10,10 @@ export type GcResult = components['schemas']['GcResponse']
 export const APPS_KEY = ['admin-data-apps'] as const
 
 export const WINDOWS = [
-  { id: '7', label: 'Last 7 days' },
-  { id: '30', label: 'Last 30 days' },
-  { id: '90', label: 'Last 90 days' },
-  { id: 'all', label: 'All time' },
+  { value: '7', label: '7d', title: 'Last 7 days' },
+  { value: '30', label: '30d', title: 'Last 30 days' },
+  { value: '90', label: '90d', title: 'Last 90 days' },
+  { value: 'all', label: 'All', title: 'All time' },
 ] as const
 
 export function appsKey(days: string | undefined) {

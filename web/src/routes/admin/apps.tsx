@@ -16,8 +16,7 @@ import {
   type TransferResult,
 } from '../../features/admin-apps/api'
 import { COLUMNS, ORDERINGS, searchText, stateWord } from '../../features/admin-apps/model'
-import { IndexPage, ResultDialog, type FacetSelection } from '../../patterns'
-import { Segmented } from '../../patterns/Segmented'
+import { IndexPage, ResultDialog, TimeRange, type FacetSelection } from '../../patterns'
 import { toast } from '../../patterns/toast'
 
 interface AppsSearch {
@@ -36,7 +35,7 @@ function validateSearch(raw: Record<string, unknown>): AppsSearch {
   const sort = text(raw.sort)
   const days = text(raw.days)
   return {
-    ...(days && days !== '30' && WINDOWS.some((w) => w.id === days) && { days }),
+    ...(days && days !== '30' && WINDOWS.some((w) => w.value === days) && { days }),
     ...(text(raw.q) && { q: text(raw.q) }),
     ...(text(raw.state) && { state: text(raw.state) }),
     ...(text(raw.owner) && { owner: text(raw.owner) }),
@@ -106,19 +105,11 @@ function AdminAppsRoute() {
         subtitle: 'Every app on this instance, whoever owns it.',
       }}
       views={
-        <Segmented
-          type="single"
-          size="small"
-          aria-label="Usage period"
+        <TimeRange
           value={days}
-          onValueChange={(next: string) => next && update({ days: next === '30' ? undefined : next })}
-        >
-          {WINDOWS.map((w) => (
-            <Segmented.Item key={w.id} value={w.id}>
-              {w.label}
-            </Segmented.Item>
-          ))}
-        </Segmented>
+          options={[...WINDOWS]}
+          onChange={(next) => update({ days: next === '30' ? undefined : next })}
+        />
       }
       primaryAction={{ label: 'Remove unused apps', onClick: () => setCleaning(true) }}
       search={{

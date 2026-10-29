@@ -432,13 +432,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 ],
             },
             {
-                "label": "Apps",
-                "href": "/admin/apps",
-                "gloss": "Every app on the instance: transfer, delete, clean up idle ones",
-                "match": ["/admin/apps"],
-                "when": "can_data_apps",
-            },
-            {
                 "label": "Submissions",
                 "href": "/admin/store/submissions",
                 "gloss": "Plugins, skills and agent templates awaiting review",
@@ -604,6 +597,13 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/adoption",
                 "gloss": "Who is really using it, and how much",
                 "match": ["/admin/adoption"],
+            },
+            {
+                "label": "Apps",
+                "href": "/admin/apps",
+                "gloss": "How often each app is opened, and by how many people",
+                "match": ["/admin/apps"],
+                "when": "can_data_apps",
             },
         ],
     },
