@@ -746,7 +746,8 @@ export const ChatPage = ({
   const paneAgentId = panelInParent
     ? (embeddedProfile?.id ?? (agents.isPending ? null : embeddedAgent))
     : null
-  useHeaderShownReport(paneAgentId)
+  const transcriptShown = !session.loading && !lookingForMain
+  useHeaderShownReport(transcriptShown ? paneAgentId : null)
   useSessionReport(
     paneAgentId,
     shownSession({
@@ -759,7 +760,7 @@ export const ChatPage = ({
       liveSessionId: conversation.liveSessionId,
     }),
   )
-  useHistoryPaintedReport(chatId, !session.loading && !lookingForMain)
+  useHistoryPaintedReport(chatId, transcriptShown)
 
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''

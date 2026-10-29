@@ -26,6 +26,6 @@ export const useAgentConversation = (
   return {
     readOnly: row !== undefined && (row.archived || !row.live),
     liveSessionId: query.data?.live_session_id ?? null,
-    settled: !active || !query.isPending,
+    settled: !active || query.isSuccess,
   }
 }
