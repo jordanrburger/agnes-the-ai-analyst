@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0436_grants_access_level"
-down_revision: str | Sequence[str] | None = "0435_ops_memory_cost_columns"
+revision: str = "0437_grants_access_level"
+down_revision: str | Sequence[str] | None = "0436_usage_session_started_idx"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

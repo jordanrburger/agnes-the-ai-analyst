@@ -384,7 +384,7 @@ whether they can open the app itself.
 
 A `resource_grants` row on a `collection` carries `access_level`: `read`
 (the column default, and every grant written before migration
-`0436_grants_access_level`) or `edit`. A CHECK constraint allows
+`0437_grants_access_level`) or `edit`. A CHECK constraint allows
 `edit` on collection rows only.
 
 | Action on a collection's files | read grant | edit grant | owner (`created_by`) | admin |

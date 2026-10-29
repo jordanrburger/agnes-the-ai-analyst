@@ -4679,6 +4679,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/memory/notes/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Screen Sensitive Notes
+         * @description Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the ones the model labels sensitive out of use. Notes people typed themselves are never screened. The term screens' hits are counted but never archive a note on their own. Answers counts by category and by owner, never a note's text.
+         */
+        post: operations["screen_sensitive_notes_api_admin_memory_notes_screen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/metadata/{table_id}": {
         parameters: {
             query?: never;
@@ -8416,7 +8436,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Sessions */
+        /**
+         * List Sessions
+         * @description One page of sessions across all users.
+         *
+         *     Page with `next_cursor` to walk a whole window: each page resumes after
+         *     the previous page's last row (the sort value, then the session file), so
+         *     a session is returned once however many arrive during the walk. A
+         *     session whose sort value changes mid-walk (a reprocessed `tool_calls`,
+         *     `total_tokens`, `ended_at` or `active_seconds`) can move across the
+         *     cursor; `started_at` and `uploaded_at` do not change. `offset` and
+         *     `next_offset` still work up to an offset of 50000.
+         */
         get: operations["list_sessions_api_admin_sessions_list_get"];
         put?: never;
         post?: never;
@@ -53119,6 +53150,19 @@ export interface components {
             /** Policied Tables */
             policied_tables?: components["schemas"]["PoliciedTable"][] | null;
         };
+        /** LabellingReport */
+        LabellingReport: {
+            /** Estimated Usd */
+            estimated_usd?: number | null;
+            /** Failed */
+            failed: number;
+            /** Model */
+            model?: string | null;
+            /** Notes */
+            notes: number;
+            /** Ran */
+            ran: boolean;
+        };
         /** LandingAdminNotice */
         LandingAdminNotice: {
             /** Cta */
@@ -63564,6 +63608,66 @@ export interface components {
             /** Collection Kept */
             collection_kept: boolean;
         };
+        /**
+         * ScreenReport
+         * @description Counts only: the text of a note is never returned.
+         */
+        ScreenReport: {
+            /** Archived */
+            archived: number;
+            /** Before */
+            before: string;
+            /** Categories */
+            categories: {
+                [key: string]: number;
+            };
+            /** Dry Run */
+            dry_run: boolean;
+            /** Flagged */
+            flagged: number;
+            labelling: components["schemas"]["LabellingReport"];
+            /** Notified Owners */
+            notified_owners: number;
+            /** Owners */
+            owners: {
+                [key: string]: number;
+            };
+            /** Run Id */
+            run_id: string;
+            /** Screened */
+            screened: number;
+            /** Term Hits */
+            term_hits: {
+                [key: string]: number;
+            };
+        };
+        /** ScreenRequest */
+        ScreenRequest: {
+            /**
+             * Archive
+             * @description Take every note the model labelled sensitive out of use; needs label.
+             * @default false
+             */
+            archive: boolean;
+            /**
+             * Before
+             * Format: date-time
+             * @description Screen notes captured automatically before this time (ISO 8601, with zone).
+             */
+            before: string;
+            /**
+             * Dry Run
+             * @description Archive nothing, even with archive set.
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Label
+             * @description Label every screened note with the model; spends model calls.
+             * @default false
+             */
+            label: boolean;
+        };
         /** SecretValueBody */
         SecretValueBody: {
             /** Value */
@@ -65337,6 +65441,8 @@ export interface components {
             annotations: components["schemas"]["SessionAvailability"];
             /** Limit */
             limit: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Next Offset */
             next_offset?: number | null;
             /** Offset */
@@ -84211,6 +84317,55 @@ export interface operations {
             };
         };
     };
+    screen_sensitive_notes_api_admin_memory_notes_screen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScreenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenReport"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_table_metadata_api_admin_metadata__table_id__get: {
         parameters: {
             query?: never;
@@ -92329,7 +92484,10 @@ export interface operations {
                 anchor?: string;
                 sort?: string;
                 limit?: number;
+                /** @description Rows to skip. Capped at 50000: past it `next_offset` is null and `next_cursor` is the way on. */
                 offset?: number;
+                /** @description Resume after the last row of a previous page: pass that page's `next_cursor`, with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps one window and does not shift as new sessions arrive. Not combined with `offset`. */
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -98162,6 +98320,7 @@ export interface operations {
                 group_by?: string | null;
                 sort?: string;
                 limit?: number;
+                /** @description Rows to skip. Capped at 50000: past it `next_offset` is null. For every raw event in a window, use `GET /api/admin/telemetry/export`. */
                 offset?: number;
             };
             header?: {

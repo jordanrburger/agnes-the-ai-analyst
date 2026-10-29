@@ -192,8 +192,8 @@ deletes the template.
 
 - [ ] Core sections in order: Identity (1), Standing instructions (2, when on and not a new agent), Data & resources, Capabilities, Schedules; numbers shift by one when Standing instructions shows — `cfgBodyHtml`
 - [x] Identity header summary "{name or 'Unnamed'} · {tone}", sub "Who it is and how it behaves." — `cfgBodyHtml`
-- [ ] Data & resources header note "what it knows", sub "What this agent is allowed to reach. Outside of this it says it cannot help, rather than guessing.", summary "N source(s)" — `cfgBodyHtml`
-- [ ] Capabilities header note "what it can do", sub "The tools it can use — plugins, skills and connected systems.", summary "N enabled" (plugins + connections) — `cfgBodyHtml`
+- [x] Data & resources header note "what it knows", sub "What this agent is allowed to reach. Outside of this it says it cannot help, rather than guessing.", summary "N source(s)" — `cfgBodyHtml`
+- [x] Capabilities header note "what it can do", sub "The tools it can use — plugins, skills and connected systems.", summary "N enabled" (plugins + connections) — `cfgBodyHtml`
 - [ ] Schedules header note "when it runs on its own", sub "Run this agent unattended on a cadence — each schedule sends its own prompt. Changes here apply right away.", summary from `scheduleSummary` — `cfgBodyHtml`
 - [ ] "More settings" `<details>` holding address, Surfaces, autonomy sections, spending, voice, action policy, channels, instruction history and Boundaries in that order — `cfgBodyHtml`, `[data-ag-more]`
 - [x] New agent note inside More settings: "Triggers, approvals, credentials and run limits are here once you save the draft." — `cfgBodyHtml`, `.ag-more-note`
@@ -355,8 +355,8 @@ deletes the template.
 
 - [x] Numbered collapsible section: number, title, optional note, summary, chevron; header is `role="button"` `tabindex="0"` with `aria-expanded` — `BuilderShell.section`, `data-ag-toggle-sec`
 - [x] Enter / Space on a section header toggles it — page `keydown` handler (`[data-ag-toggle-sec]`)
-- [ ] Optional "+" in a section header ("Add by hand", aria "Add to {title}"), reachable while collapsed — `BuilderShell.section` `addKey`, `data-ag-add`
-- [ ] Section description leads the body, not the header — `BuilderShell.section` `sub`
+- [x] Optional "+" in a section header ("Add by hand", aria "Add to {title}"), reachable while collapsed — `BuilderShell.section` `addKey`, `data-ag-add`
+- [x] Section description leads the body, not the header — `BuilderShell.section` `sub`
 
 #### Picker modal (knowledge / capabilities)
 
@@ -404,127 +404,127 @@ deletes the template.
 
 #### Attached list
 
-- [ ] Empty: "Nothing grounded yet." / "Say what it should know — “ground it in our sales data” — and the builder attaches it. Or add one by hand." / "+ Add data, memory or files" — `knowledgeBody`, `emptySlot`
-- [ ] Data gap note (template's suggested data missing) above the list — `knowledgeBody`, `dataGapHtml`
-- [ ] Artifact reach note "This agent can read every artifact you can open, and comment where comments are open." when switch on — `artifactReachNote`
-- [ ] Attached rows: name, kind tag (Data / Memory / File), meta, description, "Remove" — `knowledgeRow` mode attached, `data-ag-kn`
-- [ ] Footer button "+ Add data, memory or files" — `knowledgeBody` `data-ag-add="knowledge"`
-- [ ] Unknown id on someone else's agent: "Data you can’t see" · "Not available to you" · "It’s attached, but you don’t have access to it. The owner can say what it is." — `unknownKnowledgeRow`
-- [ ] Unknown id no longer shared: "{name}" · "Not shared with you" · "It’s still attached, but you can’t see it any more, so the agent can’t use it either. Ask an admin to share it with you again, or remove it." — `unknownKnowledgeRow`, `ATTACHED_NAMES`
-- [ ] Unknown id deleted: "A deleted source" · "Deleted" · "It was deleted, so the agent can’t use it. Remove it to tidy up." — `unknownKnowledgeRow`
-- [ ] Knowledge count excludes deleted ids for own agents — `knowledgeCount`
+- [x] Empty: "Nothing grounded yet." / "Say what it should know — “ground it in our sales data” — and the builder attaches it. Or add one by hand." / "+ Add data, memory or files" — `knowledgeBody`, `emptySlot`
+- [x] Data gap note (template's suggested data missing) above the list — `knowledgeBody`, `dataGapHtml`
+- [x] Artifact reach note "This agent can read every artifact you can open, and comment where comments are open." when switch on — `artifactReachNote`
+- [x] Attached rows: name, kind tag (Data / Memory / File), meta, description, "Remove" — `knowledgeRow` mode attached, `data-ag-kn`
+- [x] Footer button "+ Add data, memory or files" — `knowledgeBody` `data-ag-add="knowledge"`
+- [x] Unknown id on someone else's agent: "Data you can’t see" · "Not available to you" · "It’s attached, but you don’t have access to it. The owner can say what it is." — `unknownKnowledgeRow`
+- [x] Unknown id no longer shared: "{name}" · "Not shared with you" · "It’s still attached, but you can’t see it any more, so the agent can’t use it either. Ask an admin to share it with you again, or remove it." — `unknownKnowledgeRow`, `ATTACHED_NAMES`
+- [x] Unknown id deleted: "A deleted source" · "Deleted" · "It was deleted, so the agent can’t use it. Remove it to tidy up." — `unknownKnowledgeRow`
+- [x] Knowledge count excludes deleted ids for own agents — `knowledgeCount`
 
 #### Knowledge picker
 
-- [ ] Picker "Add data, memory or files", sub "Everything you can reach. Adding it here never widens what the person talking to the agent may see.", search "Search data, memory & files…", foot links Catalog (`/catalog`) and Files (`/artefacts`) — `PICKERS.knowledge`
-- [ ] Rows toggle "Add" / "✓ Added" — `knowledgeRow` mode pick
-- [ ] Library FilterToolbar: Filter button, menu "Filter the pool", "Kind" facet (only when ≥2 kinds, with counts), "In this agent → Already added" toggle, "Clear all", chip row, live item count — `kindControlsHtml`, `kindChipsHtml`, `initPickerFilter`
-- [ ] Search matches name, description and kind words — `knowledgeRow` `data-search`
-- [ ] No results "Nothing here matches that." — `#ag-kn-noresults`
-- [ ] Empty pool "Nothing you can access yet — add data or memory from the Catalog, or upload files in Files." — `knowledgeRows`
+- [x] Picker "Add data, memory or files", sub "Everything you can reach. Adding it here never widens what the person talking to the agent may see.", search "Search data, memory & files…", foot links Catalog (`/catalog`) and Files (`/artefacts`) — `PICKERS.knowledge`
+- [x] Rows toggle "Add" / "✓ Added" — `knowledgeRow` mode pick
+- [x] Library FilterToolbar: Filter button, menu "Filter the pool", "Kind" facet (only when ≥2 kinds, with counts), "In this agent → Already added" toggle, "Clear all", chip row, live item count — `kindControlsHtml`, `kindChipsHtml`, `initPickerFilter` (React: `FacetFilter` + `FacetChips`, count under the search)
+- [x] Search matches name, description and kind words — `knowledgeRow` `data-search` (decided: `matchesAllTerms`, per list-quick-filter)
+- [x] No results "Nothing here matches that." — `#ag-kn-noresults`
+- [x] Empty pool "Nothing you can access yet — add data or memory from the Catalog, or upload files in Files." — `knowledgeRows`
 
 ### Capabilities and connections
 
 #### Attached list
 
-- [ ] Marketplace load failure: "Could not load the marketplace right now — try reloading the page." — `capabilitiesBody`, `pluginsErr`
-- [ ] "Loading…" while plugins or connections load and nothing attached — `capabilitiesBody`
-- [ ] Empty: "No tools yet." / "Tell the builder what it should be able to do and it picks the plugin or skill. Or add a plugin, skill or connection by hand." / "+ Add a plugin, skill or connection" — `capabilitiesBody`
-- [ ] Attached plugin rows: name, type tag (Plugin / Skill / Agent Template), category, description, "Remove" — `capabilityRow`, `TYPE_LABEL`, `data-ag-cap`
-- [ ] Unknown plugin: humanised id name, "Loading" while marketplace loads, else "Not available" / "It was removed, or it’s no longer shared with you, so the agent can’t use it. Remove it, or ask an admin to share it again." — `unknownPluginRow`, `pluginLabel`
-- [ ] Attached connection rows: name, "Connection" tag, "Read-only" / "Can change data" (or "Prepaid" / "Spends prepaid credit"), first 6 tools "+{n} more", "Remove" — `connectionRow`, `data-ag-conn`
-- [ ] Write warning "Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones." — `connectionRow`
-- [ ] Purchased access note "Prepaid access bought with the Agent Wallet. [Some tools run paid actions at the Merchant and use up the access’s prepaid credit, without asking first. ]It uses the access’s own credential, never yours." — `connectionRow`
-- [ ] Unknown connection: "Loading" while loading; "A connection you can’t see" · "Not available" + removed/unshared text — `unknownConnectionRow`
-- [ ] Unknown connection needing sign-in: "Sign in needed" / "Sign in to {name} so the agent can use it." with "Sign in" link; expired: "Sign-in expired" / "Your sign-in to {name} expired, so the agent can’t use it until you reconnect." with "Reconnect" (OAuth → `/api/mcp/sources/{id}/oauth/authorize`, else `/settings/connections`) — `unknownConnectionRow`, `loadMyConnections`
-- [ ] Signed in but no tools: "No tools for you" / "You’re signed in, but none of its tools are available to you right now. Ask an admin which tools your groups can use." — `unknownConnectionRow`
-- [ ] Withheld connection row: "{source name|A connection you cannot see}" · "Connection" · "Not available to you" (+ "one of the unavailable connections above"), list "Not available to you:" with "{tool} — {detail}" — `withheldConnectionRow`, `withheldToolsHtml`
-- [ ] Footer button "+ Add a plugin, skill or connection" — `capabilitiesBody`
-- [ ] Card warning lines: "Couldn’t check which connected tools work, so some may fail when it runs.", "Tool availability not checked for this engine", "1 tool isn't available to you" / "{n} tools aren't available to you"; "{n} tool(s) is/are limited"; "{n} more unavailable" — `withheldCardLine`
+- [x] Marketplace load failure: "Could not load the marketplace right now — try reloading the page." — `capabilitiesBody`, `pluginsErr`
+- [x] "Loading…" while plugins or connections load and nothing attached — `capabilitiesBody` (decided: a skeleton, D19)
+- [x] Empty: "No tools yet." / "Tell the builder what it should be able to do and it picks the plugin or skill. Or add a plugin, skill or connection by hand." / "+ Add a plugin, skill or connection" — `capabilitiesBody`
+- [x] Attached plugin rows: name, type tag (Plugin / Skill / Agent Template), category, description, "Remove" — `capabilityRow`, `TYPE_LABEL`, `data-ag-cap`
+- [x] Unknown plugin: humanised id name, "Loading" while marketplace loads, else "Not available" / "It was removed, or it’s no longer shared with you, so the agent can’t use it. Remove it, or ask an admin to share it again." — `unknownPluginRow`, `pluginLabel` (decided: "Loading" is a skeleton, D19)
+- [x] Attached connection rows: name, "Connection" tag, "Read-only" / "Can change data" (or "Prepaid" / "Spends prepaid credit"), first 6 tools "+{n} more", "Remove" — `connectionRow`, `data-ag-conn`
+- [x] Write warning "Some tools change data in the connected system — your admin has to allow writes for your groups, otherwise the agent gets the read-only ones." — `connectionRow`
+- [x] Purchased access note "Prepaid access bought with the Agent Wallet. [Some tools run paid actions at the Merchant and use up the access’s prepaid credit, without asking first. ]It uses the access’s own credential, never yours." — `connectionRow`
+- [x] Unknown connection: "Loading" while loading; "A connection you can’t see" · "Not available" + removed/unshared text — `unknownConnectionRow` (decided: "Loading" is a skeleton, D19)
+- [x] Unknown connection needing sign-in: "Sign in needed" / "Sign in to {name} so the agent can use it." with "Sign in" link; expired: "Sign-in expired" / "Your sign-in to {name} expired, so the agent can’t use it until you reconnect." with "Reconnect" (OAuth → `/api/mcp/sources/{id}/oauth/authorize`, else `/settings/connections`) — `unknownConnectionRow`, `loadMyConnections`
+- [x] Signed in but no tools: "No tools for you" / "You’re signed in, but none of its tools are available to you right now. Ask an admin which tools your groups can use." — `unknownConnectionRow`
+- [x] Withheld connection row: "{source name|A connection you cannot see}" · "Connection" · "Not available to you" (+ "one of the unavailable connections above"), list "Not available to you:" with "{tool} — {detail}" — `withheldConnectionRow`, `withheldToolsHtml`
+- [x] Footer button "+ Add a plugin, skill or connection" — `capabilitiesBody`
+- [x] Card warning lines: "Couldn’t check which connected tools work, so some may fail when it runs.", "Tool availability not checked for this engine", "1 tool isn't available to you" / "{n} tools aren't available to you"; "{n} tool(s) is/are limited"; "{n} more unavailable" — `withheldCardLine` (decided: the list card is hidden in the builder, so the line is a `Note` at the top of Capabilities)
 
 #### Capabilities picker
 
-- [ ] Picker "Add a plugin, skill or connection", sub "Any plugin, skill or connected system (MCP server) available to you — not only the ones your agents already use.", search "Search plugins, skills & connections…", foot "Browse the full set in the Catalog." (`/catalog?kind=plugins`) — `PICKERS.capabilities`
-- [ ] Pool = curated ∪ community store, de-duped, in-stack first then alphabetical — `loadMarketplace`
-- [ ] Plugin rows toggle "+ Enable" / "✓ Enabled", "Agents can use this" for installed items — `capabilityRow` mode pick
-- [ ] Connection rows toggle "Add" / "✓ Added" — `connectionRow` mode pick
-- [ ] Search (case-insensitive substring) over name, description, category, type; connections over name, "connection mcp", tool names — `matchesQuery`, `connectionMatches`, `capabilityRows`
-- [ ] No match "No plugins or skills match “{q}”." — `capabilityRows`
-- [ ] Nothing available "No plugins or skills are available to you yet — browse the Catalog." — `capabilityRows`
-- [ ] No connections: "No connections yet. Register an MCP server in MCP sources." (admin, `/admin/mcp-sources`) / "No connections yet. Ask an admin to register an MCP server."; load error "Could not load connections right now — try reloading the page." — `connectionEmpty`
+- [x] Picker "Add a plugin, skill or connection", sub "Any plugin, skill or connected system (MCP server) available to you — not only the ones your agents already use.", search "Search plugins, skills & connections…", foot "Browse the full set in the Catalog." (`/catalog?kind=plugins`) — `PICKERS.capabilities`
+- [x] Pool = curated ∪ community store, de-duped, in-stack first then alphabetical — `loadMarketplace`
+- [x] Plugin rows toggle "+ Enable" / "✓ Enabled", "Agents can use this" for installed items — `capabilityRow` mode pick
+- [x] Connection rows toggle "Add" / "✓ Added" — `connectionRow` mode pick
+- [x] Search (case-insensitive substring) over name, description, category, type; connections over name, "connection mcp", tool names — `matchesQuery`, `connectionMatches`, `capabilityRows` (decided: `matchesAllTerms`, case- and accent-blind with every term required, per the list-quick-filter principle)
+- [x] No match "No plugins or skills match “{q}”." — `capabilityRows`
+- [x] Nothing available "No plugins or skills are available to you yet — browse the Catalog." — `capabilityRows`
+- [x] No connections: "No connections yet. Register an MCP server in MCP sources." (admin, `/admin/mcp-sources`) / "No connections yet. Ask an admin to register an MCP server."; load error "Could not load connections right now — try reloading the page." — `connectionEmpty`
 
 #### Picker behaviour
 
-- [ ] Picker is a modal (`.modal-backdrop > .modal-card`), opened by section "+" / add buttons; search cleared and focused on open — `openPicker`, `pickerHtml`, `BuilderShell.picker`
-- [ ] Search shown/total count — `pickerHtml`
-- [ ] Typing re-renders only rows (keeps focus) — `renderPickerRows`
-- [ ] Toggle in picker updates the row and the config pane in place without closing the modal — `afterIngredientChange`, `syncPickerRow`
-- [ ] Closing destroys the filter engine — `closePicker`, `destroyPickerFilter`
+- [x] Picker is a modal (`.modal-backdrop > .modal-card`), opened by section "+" / add buttons; search cleared and focused on open — `openPicker`, `pickerHtml`, `BuilderShell.picker` (decided: `DialogShell` `size="large"`, search focused through `initialFocusId`)
+- [x] Search shown/total count — `pickerHtml`
+- [x] Typing re-renders only rows (keeps focus) — `renderPickerRows` (React: only the list re-renders)
+- [x] Toggle in picker updates the row and the config pane in place without closing the modal — `afterIngredientChange`, `syncPickerRow`
+- [x] Closing destroys the filter engine — `closePicker`, `destroyPickerFilter` (React: the picker unmounts with its filter state)
 
 #### Connection pool loading
 
-- [ ] Connections grouped by source from `GET /api/mcp/passthrough/tools` (name, sign-in kind, tools with mutating flag), sorted by name — `loadConnections`
-- [ ] Purchased wallet accesses added as "Purchased access: {adapter} (expires {YYYY-MM-DD|?})", active only, paged up to 25 pages — `loadPurchasedAccess`
+- [x] Connections grouped by source from `GET /api/mcp/passthrough/tools` (name, sign-in kind, tools with mutating flag), sorted by name — `loadConnections`
+- [x] Purchased wallet accesses added as "Purchased access: {adapter} (expires {YYYY-MM-DD|?})", active only, paged up to 25 pages — `loadPurchasedAccess`
 
 #### Sign-in modes (attached connection, not purchased)
 
-- [ ] Agent's own token: "Signs in with the agent’s own token — everyone who uses this agent goes through it." + "Replace token" + "Remove token" — `signInHtml`
-- [ ] Shared login: "Signs in with one shared login your admin set up — it works the same for everyone." (+ "Give the agent its own token") — `signInHtml`
-- [ ] Shared agent, each person: "Signs in with your own account. If it does not work, connect your account in Plugins." (`/plugins?sel=mcp_source:{id}`) or "Library." (`/library?view=connections&sel=…`) depending on nav — `signInHtml`
-- [ ] Shared agent, owner: "Signs in with its owner’s account — here you act as them."; owner only: "Kept to its owner — these tools are not available to you in this agent." (+ withheld tools) — `signInHtml`
-- [ ] Owner: question "When someone you share this agent with uses {name}, whose account does it use?" with options "Their own account" (Recommended), "My account", "Nobody else" and their descriptions, `aria-pressed` — `signInHtml`, `signInOptions`
-- [ ] "Or give the agent an account of its own — then everyone uses that, whatever you pick above." + "Give the agent its own token" (owner, not personal OAuth, saved agent, creds loaded) — `signInHtml`
-- [ ] Picking "My account" confirms "Let them use your {name} account?" / "People you share this agent with will act as you there instead of signing in themselves. They see what you see, and whatever they change is changed in your name." / "Use my account" (danger) / "Cancel" — `setSignInMode`
-- [ ] Default mode each_person is stored by deleting the key; a change marks unsaved — `setSignInMode`, `signInMode`
+- [x] Agent's own token: "Signs in with the agent’s own token — everyone who uses this agent goes through it." + "Replace token" + "Remove token" — `signInHtml`
+- [x] Shared login: "Signs in with one shared login your admin set up — it works the same for everyone." (+ "Give the agent its own token") — `signInHtml`
+- [x] Shared agent, each person: "Signs in with your own account. If it does not work, connect your account in Plugins." (`/plugins?sel=mcp_source:{id}`) or "Library." (`/library?view=connections&sel=…`) depending on nav — `signInHtml`
+- [x] Shared agent, owner: "Signs in with its owner’s account — here you act as them."; owner only: "Kept to its owner — these tools are not available to you in this agent." (+ withheld tools) — `signInHtml`
+- [x] Owner: question "When someone you share this agent with uses {name}, whose account does it use?" with options "Their own account" (Recommended), "My account", "Nobody else" and their descriptions, `aria-pressed` — `signInHtml`, `signInOptions` (decided: a `RadioGroup` `radio-block` group instead of `aria-pressed` buttons)
+- [x] "Or give the agent an account of its own — then everyone uses that, whatever you pick above." + "Give the agent its own token" (owner, not personal OAuth, saved agent, creds loaded) — `signInHtml`
+- [x] Picking "My account" confirms "Let them use your {name} account?" / "People you share this agent with will act as you there instead of signing in themselves. They see what you see, and whatever they change is changed in your name." / "Use my account" (danger) / "Cancel" — `setSignInMode`
+- [x] Default mode each_person is stored by deleting the key; a change marks unsaved — `setSignInMode`, `signInMode`
 
 #### Agent credentials
 
-- [ ] Creds loaded for own saved agents from `GET /api/v1/agents/{id}/credentials` (mcp_source kind); failure hides token actions — `loadAgentCreds`
-- [ ] Token form: "Token for {name}" / "New token for {name}" "— write-only: stored encrypted, never shown again", placeholder "The bot token or key for this system", "Cancel", "Save token" / "Saving…" — `credFormHtml`
-- [ ] Empty token error "Paste the token first." — `saveAgentCred`
-- [ ] Save `PUT …/credentials/mcp_source/{source}`; toast "Token saved — the agent now signs in with its own token there."; error inline (server message or "Could not save the token — try again.") — `saveAgentCred`, `credErrorText`
-- [ ] Remove confirm "Remove the agent’s own token?" / "The stored token is deleted. From the next call this connection signs in the way it did before." / "Remove token" (danger) / "Cancel" — `removeAgentCred`
-- [ ] Remove `DELETE` (404 ok); toast "Token removed." or "Could not remove the token — try again." — `deleteAgentCred`
+- [x] Creds loaded for own saved agents from `GET /api/v1/agents/{id}/credentials` (mcp_source kind); failure hides token actions — `loadAgentCreds`
+- [x] Token form: "Token for {name}" / "New token for {name}" "— write-only: stored encrypted, never shown again", placeholder "The bot token or key for this system", "Cancel", "Save token" / "Saving…" — `credFormHtml`
+- [x] Empty token error "Paste the token first." — `saveAgentCred`
+- [x] Save `PUT …/credentials/mcp_source/{source}`; toast "Token saved — the agent now signs in with its own token there."; error inline (server message or "Could not save the token — try again.") — `saveAgentCred`, `credErrorText`
+- [x] Remove confirm "Remove the agent’s own token?" / "The stored token is deleted. From the next call this connection signs in the way it did before." / "Remove token" (danger) / "Cancel" — `removeAgentCred`
+- [x] Remove `DELETE` (404 ok); toast "Token removed." or "Could not remove the token — try again." — `deleteAgentCred`
 
 #### Tools for you (toolset)
 
-- [ ] "Tools for you" heading, meta "tools from connected systems, checked when you opened this agent"; only for saved agents — `toolsetHtml`
-- [ ] "Checking…" while loading; error "Could not check this agent’s tools right now." — `toolsetHtml`, `loadToolset`
-- [ ] Check failed "Could not check this agent’s tools: {message}"; not supported "Not checked: {message}" — `toolsetBodyHtml`
-- [ ] Tool rows: name, "Works" / "Not available", source, " · you may be asked to approve each use", message + remedy when unavailable — `toolsetRowHtml`
-- [ ] Unavailable sources rows; "{n} more tool(s) are unavailable; the agent’s owner can say why."; empty "This agent uses no tools from connected systems." — `toolsetBodyHtml`
+- [x] "Tools for you" heading, meta "tools from connected systems, checked when you opened this agent"; only for saved agents — `toolsetHtml`
+- [x] "Checking…" while loading; error "Could not check this agent’s tools right now." — `toolsetHtml`, `loadToolset` (decided: a skeleton, D19)
+- [x] Check failed "Could not check this agent’s tools: {message}"; not supported "Not checked: {message}" — `toolsetBodyHtml`
+- [x] Tool rows: name, "Works" / "Not available", source, " · you may be asked to approve each use", message + remedy when unavailable — `toolsetRowHtml`
+- [x] Unavailable sources rows; "{n} more tool(s) are unavailable; the agent’s owner can say why."; empty "This agent uses no tools from connected systems." — `toolsetBodyHtml`
 
 ### Surfaces (definitions in range)
 
-- [ ] Surface list: "Web chat" (The chat on this site, base), "Slack" (As a Slack app in your workspace), "Telegram" (As a Telegram bot), "Claude Code / CLI" (In analyst workspaces via agnes), "MCP" (As a tool server for other AI clients) — `SURFACE_DEFS`
+- [x] Surface list: "Web chat" (The chat on this site, base), "Slack" (As a Slack app in your workspace), "Telegram" (As a Telegram bot), "Claude Code / CLI" (In analyst workspaces via agnes), "MCP" (As a tool server for other AI clients) — `SURFACE_DEFS`
 
 ### Surfaces
 
-- [ ] Note "Web chat is where this agent runs today — every card's Chat opens it. The other surfaces are being rolled out one by one; marking one records where you want this agent once it lands, and publishes nothing yet." shown first — `surfacesBody`
-- [ ] Rows Web chat ("The chat on this site", "base" badge), Slack ("As a Slack app in your workspace"), Telegram ("As a Telegram bot"), Claude Code / CLI ("In analyst workspaces via agnes"), MCP ("As a tool server for other AI clients") — `SURFACE_DEFS`, `surfacesBody`
-- [ ] Web chat toggle always on and disabled, label "✓ On" — `surfacesBody`
-- [ ] Other toggles "+ Mark planned" / "✓ Planned" with `aria-pressed` — `surfacesBody`, `[data-ag-surf]`
-- [ ] Section header note "where it runs", sub "Web chat today; the rest as each surface lands." — `cfgBodyHtml`
-- [ ] Summary "Web chat" or "Web chat · N planned" — `surfaceSummary`, `plannedSurfaces`
-- [ ] Picker rows' Add buttons repaint "✓ Added" / "Add", set `data-added`, and re-apply the "Already added" facet — end of picker sync before `plannedSurfaces`
+- [x] Note "Web chat is where this agent runs today — every card's Chat opens it. The other surfaces are being rolled out one by one; marking one records where you want this agent once it lands, and publishes nothing yet." shown first — `surfacesBody`
+- [x] Rows Web chat ("The chat on this site", "base" badge), Slack ("As a Slack app in your workspace"), Telegram ("As a Telegram bot"), Claude Code / CLI ("In analyst workspaces via agnes"), MCP ("As a tool server for other AI clients") — `SURFACE_DEFS`, `surfacesBody`
+- [x] Web chat toggle always on and disabled, label "✓ On" — `surfacesBody`
+- [x] Other toggles "+ Mark planned" / "✓ Planned" with `aria-pressed` — `surfacesBody`, `[data-ag-surf]`
+- [x] Section header note "where it runs", sub "Web chat today; the rest as each surface lands." — `cfgBodyHtml`
+- [x] Summary "Web chat" or "Web chat · N planned" — `surfaceSummary`, `plannedSurfaces`
+- [x] Picker rows' Add buttons repaint "✓ Added" / "Add", set `data-added`, and re-apply the "Already added" facet — end of picker sync before `plannedSurfaces` (React: "Already added" is derived from the live attached list)
 
 ### Configuration controls (delegated clicks)
 
 #### Controls
 
-- [ ] Tone choice — `[data-ag-tone]`
-- [ ] Knowledge, connection and capability toggles — `[data-ag-kn]`, `[data-ag-conn]`, `[data-ag-cap]`, `afterIngredientChange`
-- [ ] Surface (channel) toggle, base surfaces fixed — `[data-ag-surf]`, `SURFACE_DEFS`
-- [ ] Credential form open/cancel/save/remove — `[data-ag-cred-open]`, `[data-ag-cred-cancel]`, `[data-ag-cred-save]`, `[data-ag-cred-del]`
-- [ ] Sign-in mode — `[data-ag-signin-mode]`, `setSignInMode`
-- [ ] Picker open/close, backdrop click, Escape closes — `[data-ag-add]`, `[data-ag-pick-close]`, `[data-ag-pick-backdrop]`, keydown Escape
-- [ ] Picker search filters rows and count "N of M" (knowledge handled by FilterToolbar) — input `[data-ag-search]`, `renderPickerRows`
-- [ ] Status toggle saves — `[data-ag-status]`, `toggleStatus`
-- [ ] Save saves all, then rerenders — `[data-ag-save]`, `saveAll`
-- [ ] Back leaves the builder (with unsaved check) — `[data-ag-back]`, `leaveBuilder`
-- [ ] Share — `[data-ag-share]`, `shareAgent`
-- [ ] Voice call button — `[data-ag-call]`, `AgnesVoiceCall.start`
-- [ ] "More" menu open state remembered — `toggle` handler `[data-ag-more]`, `moreChoice`
+- [x] Tone choice — `[data-ag-tone]` (slice 1 `IdentitySection`)
+- [x] Knowledge, connection and capability toggles — `[data-ag-kn]`, `[data-ag-conn]`, `[data-ag-cap]`, `afterIngredientChange`
+- [x] Surface (channel) toggle, base surfaces fixed — `[data-ag-surf]`, `SURFACE_DEFS`
+- [x] Credential form open/cancel/save/remove — `[data-ag-cred-open]`, `[data-ag-cred-cancel]`, `[data-ag-cred-save]`, `[data-ag-cred-del]`
+- [x] Sign-in mode — `[data-ag-signin-mode]`, `setSignInMode`
+- [x] Picker open/close, backdrop click, Escape closes — `[data-ag-add]`, `[data-ag-pick-close]`, `[data-ag-pick-backdrop]`, keydown Escape
+- [x] Picker search filters rows and count "N of M" (knowledge handled by FilterToolbar) — input `[data-ag-search]`, `renderPickerRows`
+- [x] Status toggle saves — `[data-ag-status]`, `toggleStatus` (slice 1 header)
+- [x] Save saves all, then rerenders — `[data-ag-save]`, `saveAll` (slice 1 header)
+- [x] Back leaves the builder (with unsaved check) — `[data-ag-back]`, `leaveBuilder` (slice 1 header and `LeaveGuard`)
+- [x] Share — `[data-ag-share]`, `shareAgent` (slice 1 header)
+- [ ] Voice call button — `[data-ag-call]`, `AgnesVoiceCall.start` (slice 6, voice)
+- [x] "More" menu open state remembered — `toggle` handler `[data-ag-more]`, `moreChoice` (React: `ConfigPane` keeps the open state while the page is open)
 
 ## Slice 3 — builder conversation, turn card, attachments, templates
 
