@@ -1417,6 +1417,48 @@ class TestMultiModelSync:
         slugs = sorted(m["slug"] for m in semantic_model_repo().list_all(source="keboola_metastore", source_ref=None))
         assert len(slugs) == 2, slugs
 
+    def test_a_same_named_model_keeps_its_id_and_access_when_the_first_is_dropped(self, e2e_env):
+        """Two models named `core` are stored as `core` and `core-model-2`.
+        When model-1 leaves the Metastore, model-2 must stay at
+        `core-model-2` instead of taking `core` and the access an admin set
+        on model-1, and a second sync of the same state changes nothing."""
+        from src.repositories import resource_grants_repo, semantic_model_repo, user_groups_repo
+
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+
+        def _per_model(*uuids):
+            return {
+                uuid: {
+                    "semantic-dataset": [_dataset_item(model_uuid=uuid)],
+                    "semantic-metric": [
+                        _metric_item(f"m_{uuid.replace('-', '_')}", "COUNT(*)", "in.c-example_source.orders", uuid)
+                    ],
+                }
+                for uuid in uuids
+            }
+
+        both = [_model_item("model-1", "core"), _model_item("model-2", "core")]
+        self._run(both, _per_model("model-1", "model-2"))
+        assert sorted(m["slug"] for m in semantic_model_repo().list_all(source="keboola_metastore")) == [
+            "core",
+            "core-model-2",
+        ]
+        group = user_groups_repo().create(name="Team X", description="", created_by="test")
+        gid = group["id"] if isinstance(group, dict) else group
+        for resource_id in ("keboola_metastore/_/core", "keboola_metastore/_/core-model-2"):
+            resource_grants_repo().create(
+                group_id=gid, resource_type="semantic_model", resource_id=resource_id, assigned_by="test"
+            )
+
+        only_second = [_model_item("model-2", "core")]
+        self._run(only_second, _per_model("model-2"))
+        self._run(only_second, _per_model("model-2"))
+
+        rows = semantic_model_repo().list_all(source="keboola_metastore")
+        assert [m["slug"] for m in rows] == ["core-model-2"]
+        granted = {g["resource_id"] for g in resource_grants_repo().list_all(resource_type="semantic_model")}
+        assert granted == {"keboola_metastore/_/core-model-2"}
+
     def test_a_surviving_model_is_still_reconciled_when_another_is_dropped(self, e2e_env):
         """The partial-composition guard narrows the prune rather than
         skipping it: a model that IS in the projection and genuinely lost a

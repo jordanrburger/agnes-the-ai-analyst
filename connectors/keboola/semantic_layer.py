@@ -700,15 +700,18 @@ def _store_ossie_documents(
 
     from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
-    from src.semantic.importer import prune_orphan_model_grants
+    from src.semantic.importer import allocate_model_slugs, prune_orphan_model_grants, release_repurposed_access
     from src.semantic.prune_notice import notify_prune_skipped
-    from src.semantic.projection import _model_key
 
     repo = semantic_model_repo()
-    existing_by_slug = {m["slug"]: m for m in repo.list_all(source=source, source_ref=source_ref)}
+    existing_rows = repo.list_all(source=source, source_ref=source_ref)
+    if source_ref is None:
+        existing_rows = [m for m in existing_rows if not m.get("source_ref")]
+    existing_by_slug = {m["slug"]: m for m in existing_rows}
     keep_slugs: list[str] = []
     parsed_documents: list[tuple[str, dict]] = []
     any_invalid = False
+    valid: list[tuple[str, Any, str, str]] = []
 
     for text in documents:
         result = validate_document(text)
@@ -724,38 +727,30 @@ def _store_ossie_documents(
             )
             continue
         models = (result.parsed or {}).get("semantic_model") or []
-        slug = models[0].get("name") if models else None
-        if not slug:
+        name = models[0].get("name") if models else None
+        if not name:
             any_invalid = True
             continue
-        if slug in keep_slugs:
-            # A model NAME is not unique upstream, and the slug is this
-            # table's storage key — two models named the same upserted onto
-            # ONE row, so the second document silently replaced the first (and
-            # `keep_slugs` listed the name twice, hiding it from the prune
-            # too). Disambiguate with the model's own stable Metastore id,
-            # which the adapter carries. The first model keeps the clean slug,
-            # so an existing install's export URL does not move.
-            disambiguator = _model_key(models[0]) or str(len(keep_slugs))
-            logger.warning(
-                "Keboola semantic layer: two composed models share the name %r for source %s; "
-                "storing the later one as %r so neither document is lost.",
-                slug,
-                source_ref,
-                f"{slug}-{disambiguator}",
-            )
-            slug = f"{slug}-{disambiguator}"
-        keep_slugs.append(slug)
-        if result.parsed is not None:
-            parsed_documents.append(("/".join([source, source_ref or "_", slug]), result.parsed))
+        valid.append((text, result, name, hashlib.sha256(text.encode()).hexdigest()))
 
-        content_hash = hashlib.sha256(text.encode()).hexdigest()
+    slugs = allocate_model_slugs(
+        [(name, result.parsed, content_hash) for _text, result, name, content_hash in valid],
+        existing_rows,
+    )
+
+    for (text, result, _name, content_hash), slug in zip(valid, slugs):
+        keep_slugs.append(slug)
+        model_id = "/".join([source, source_ref or "_", slug])
+        if result.parsed is not None:
+            parsed_documents.append((model_id, result.parsed))
+
         existing = existing_by_slug.get(slug)
         if existing is not None and existing.get("content_hash") == content_hash:
             continue
 
+        release_repurposed_access(existing, result.parsed, model_id)
         repo.upsert(
-            id="/".join([source, source_ref or "_", slug]),
+            id=model_id,
             slug=slug,
             name=slug,
             description=None,
