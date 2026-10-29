@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
 
@@ -202,9 +201,7 @@ class JiraCreateIssue(_Base):
         if "description" in content:
             arguments["description"] = content["description"]
         try:
-            reply = call_connected_tool(
-                source, JIRA_CREATE_ISSUE, arguments, subject_user_id=subject, recheck=recheck
-            )
+            reply = call_connected_tool(source, JIRA_CREATE_ISSUE, arguments, subject_user_id=subject, recheck=recheck)
         except NotSent as exc:
             return SendResult("rejected", error=str(exc))
         if reply.is_error:

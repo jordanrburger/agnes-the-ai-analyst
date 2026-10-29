@@ -811,7 +811,7 @@ def _connected_plan() -> EffectPlan:
             "input": {
                 "channel": "#alerts",
                 "text": "hi",
-                "project": "Desk",
+                "project": "site-1/SUP/Bug",
                 "issue": "i1",
                 "body": "b",
                 "summary": "s",
