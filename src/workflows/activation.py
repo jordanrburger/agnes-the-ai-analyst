@@ -6,7 +6,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
-from src.workflows.errors import NotEligible, WorkflowError
+from src.workflows.errors import ActivationConflict, NotEligible, WorkflowError
 from src.workflows.readiness import Prober, ReadinessReport, readiness
 
 logger = logging.getLogger(__name__)
@@ -22,6 +22,31 @@ class NotReady(WorkflowError):
 
 class FeatureOff(WorkflowError):
     code = "feature_disabled"
+
+
+class ActiveChanged(WorkflowError):
+    code = "active_changed"
+
+
+class InvalidNote(WorkflowError):
+    code = "invalid_note"
+
+
+NO_PRECONDITION: Any = object()
+NOTE_MAX_CHARS = 500
+
+
+def normalize_note(note: str | None) -> str | None:
+    if note is None:
+        return None
+    text = note.strip()
+    if not text:
+        return None
+    if len(text) > NOTE_MAX_CHARS:
+        raise InvalidNote(f"the note is longer than {NOTE_MAX_CHARS} characters")
+    if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 or 0x80 <= ord(c) < 0xA0 for c in text):
+        raise InvalidNote("the note contains control characters")
+    return text
 
 
 def _json_safe(value: Any) -> Any:
@@ -47,7 +72,57 @@ def check_readiness(
     probe: bool = True,
     prober: Prober | None = None,
 ) -> ReadinessReport:
-    return readiness(artifact_id, version_number, acknowledged=acknowledged, probe=probe, prober=prober)
+    report = readiness(artifact_id, version_number, acknowledged=acknowledged, probe=probe, prober=prober)
+    _show_recorded_acknowledgements(report)
+    return report
+
+
+def _show_recorded_acknowledgements(report: ReadinessReport) -> None:
+    active = report.active_snapshot
+    if (
+        active is None
+        or report.digest is None
+        or report.current_activation_id != active["id"]
+        or report.version_number != int(active["version_number"])
+        or report.digest != active["definition_digest"]
+    ):
+        return
+    recorded = {
+        item["pair_id"]: item
+        for item in active.get("acknowledgements") or []
+        if isinstance(item, dict) and item.get("pair_id")
+    }
+    if not recorded:
+        return
+    from src.workflows.readiness import Check
+
+    checks: list[Check] = []
+    for check in report.checks:
+        entry = recorded.get(check.subject or "") if check.code == "disclosure_unacknowledged" else None
+        if entry is None:
+            checks.append(check)
+            continue
+        checks.append(
+            Check(
+                "disclosure_acknowledged",
+                "ok",
+                check.kind,
+                _acknowledged_message(entry, int(active["version_number"])),
+                check.path,
+                check.subject,
+            )
+        )
+    report.checks = checks
+    report.to_confirm_count = sum(1 for c in checks if c.code == "disclosure_unacknowledged")
+
+
+def _acknowledged_message(entry: dict[str, Any], version_number: int) -> str:
+    from src.workflows.readiness import person_name
+
+    who = person_name(str(entry.get("acknowledged_by") or "")) if entry.get("acknowledged_by") else "the owner"
+    stamp = str(entry.get("at") or "")[:10]
+    when = f" on {stamp}" if stamp else ""
+    return f"acknowledged by {who} when version {version_number} was activated{when}"
 
 
 def activate(
@@ -58,22 +133,32 @@ def activate(
     acknowledged: Collection[str] = (),
     prober: Prober | None = None,
     now: datetime | None = None,
+    note: str | None = None,
+    expected_active_activation_id: Any = NO_PRECONDITION,
 ) -> dict[str, Any]:
     from app.instance_config import get_agent_workflows_enabled
     from src.repositories import workflow_activations_repo, workflows_repo
 
     _require_owner(user_id, artifact_id)
+    clean_note = normalize_note(note)
     if version_number is None:
         latest = workflows_repo().latest_version(artifact_id)
         if latest is None:
             raise WorkflowError("the workflow has no version")
         version_number = int(latest["version_number"])
     report = readiness(artifact_id, version_number, acknowledged=set(acknowledged), probe=True, prober=prober)
+    if (
+        expected_active_activation_id is not NO_PRECONDITION
+        and expected_active_activation_id != report.current_activation_id
+    ):
+        raise ActiveChanged("the active version changed since you reviewed it; review the changes again")
     if not report.ready or report.digest is None or report.authority_epoch is None:
         raise NotReady(report)
     if not get_agent_workflows_enabled():
         raise FeatureOff("workflows were turned off while the check ran")
-    _materialize_borrowed(report.pins.get("borrowed_agents") or {}, user_id)
+    borrowed_pins = report.pins.get("borrowed_agents") or {}
+    prepared = _prepare_borrowed(borrowed_pins)
+    revisions: list[Any] = []
     stamp = (now or datetime.now(UTC)).isoformat()
     acknowledgements = [
         {
@@ -86,18 +171,32 @@ def activate(
         }
         for pair in report.disclosure["acknowledgements_required"]
     ]
-    activation = workflow_activations_repo().activate(
-        artifact_id=artifact_id,
-        version_number=int(report.version_number or version_number),
-        expected_digest=report.digest,
-        activated_by=user_id,
-        expected_epoch=report.authority_epoch,
-        expect_current=report.current_activation_id,
-        pins=_json_safe(report.pins),
-        execution_snapshot=_json_safe(report.execution_snapshot),
-        acknowledgements=_json_safe(acknowledgements),
-    )
-    _tell_lenders(report.pins.get("borrowed_agents") or {}, activation["id"], artifact_id)
+    try:
+        activation = workflow_activations_repo().activate(
+            artifact_id=artifact_id,
+            version_number=int(report.version_number or version_number),
+            expected_digest=report.digest,
+            activated_by=user_id,
+            expected_epoch=report.authority_epoch,
+            expect_current=report.current_activation_id,
+            pins=_json_safe(report.pins),
+            execution_snapshot=_json_safe(report.execution_snapshot),
+            acknowledgements=_json_safe(acknowledgements),
+            note=clean_note,
+            before_insert=lambda conn: _materialize_borrowed(prepared, user_id, conn, revisions),
+        )
+    except ActivationConflict as exc:
+        if expected_active_activation_id is NO_PRECONDITION:
+            raise
+        active = workflow_activations_repo().get_active(artifact_id)
+        if (active["id"] if active else None) != expected_active_activation_id:
+            raise ActiveChanged("the active version changed since you reviewed it; review the changes again") from exc
+        raise
+    from src.agent_instruction_history import audit_revision
+
+    for revision in revisions:
+        audit_revision(revision)
+    _tell_lenders(borrowed_pins, activation["id"], artifact_id)
     logger.info(
         "workflow activated artifact=%s version=%s activation=%s epoch=%s",
         artifact_id,
@@ -108,19 +207,33 @@ def activate(
     return activation
 
 
-def _materialize_borrowed(pins: dict[str, Any], borrower_user_id: str) -> None:
+def _prepare_borrowed(pins: dict[str, Any]) -> list[tuple[Any, dict[str, Any]]]:
     from src.repositories import agents_repo
     from src.workflows import shared_agents
 
+    prepared = []
     for pin in pins.values():
         source = agents_repo().get_by_id(pin["source_agent_id"])
         if source is None:
             raise WorkflowError("a lent agent no longer exists; check readiness again")
         try:
             spec = shared_agents.build_spec(source, pin["lender_user_id"])
-            if spec.digest != pin["spec_digest"]:
-                raise WorkflowError("a lent agent changed while the workflow was being activated; try again")
-            shared_agents.materialize(spec, borrower_user_id, pin["agent_id"])
+        except shared_agents.SpecRefused as exc:
+            raise WorkflowError(str(exc)) from exc
+        if spec.digest != pin["spec_digest"]:
+            raise WorkflowError("a lent agent changed while the workflow was being activated; try again")
+        prepared.append((spec, pin))
+    return prepared
+
+
+def _materialize_borrowed(
+    prepared: list[tuple[Any, dict[str, Any]]], borrower_user_id: str, conn: Any, revisions: list[Any]
+) -> None:
+    from src.workflows import shared_agents
+
+    for spec, pin in prepared:
+        try:
+            revisions.append(shared_agents.materialize(spec, borrower_user_id, pin["agent_id"], conn))
         except shared_agents.SpecRefused as exc:
             raise WorkflowError(str(exc)) from exc
 

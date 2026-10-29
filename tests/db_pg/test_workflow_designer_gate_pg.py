@@ -234,6 +234,7 @@ def test_an_unattended_approval_is_refused_once_the_editor_lost_access(
         profile="workflow-designer",
         user_email="analyst@test.com",
         surface="web",
+        approvals_shadowed=False,
     )
     allow = lambda: asyncio.run(manager._auto_allow_if_approved(live, {"tool": "mcp__x__y"}, "req-1"))  # noqa: E731
 

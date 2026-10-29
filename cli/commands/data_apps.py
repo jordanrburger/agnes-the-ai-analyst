@@ -115,10 +115,11 @@ from urllib.parse import quote
 import httpx
 import typer
 
-from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
+from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
-from src.data_apps import sizes
+from src.data_apps import sizes, tables
 from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
 
 SizeChoice = Enum("SizeChoice", {name: name for name in sizes.SIZES}, type=str)
@@ -447,7 +448,10 @@ def _print_tables_result(result: dict | None) -> None:
     if not result or result.get("status") == "skipped":
         return
     if result.get("status") == "error":
-        typer.echo(f"Tables: error applying agnes-config/tables.json ({result.get('error')})")
+        error = result.get("error")
+        if result.get("error_class"):
+            error = f"{error}: {result['error_class']}"
+        typer.echo(f"Tables: error applying agnes-config/tables.json ({error})")
         return
     lines: list[str] = []
     for table in result.get("created") or []:
@@ -1042,6 +1046,17 @@ class QueryCostPeriod(str, Enum):
     last_90_days = "last_90_days"
 
 
+def _duration_label(ms: int) -> str:
+    if 0 < ms < 50:
+        return f"{ms} ms"
+    seconds = ms / 1000
+    if seconds < 60:
+        return f"{seconds:.1f} s"
+    if seconds < 3600:
+        return f"{seconds / 60:.1f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
 def _bytes_label(n: int) -> str:
     value = float(n)
     for unit in ("B", "KiB", "MiB", "GiB"):
@@ -1059,7 +1074,7 @@ def query_cost_app(
 ):
     """Show what an app's queries cost.
 
-    Lists the queries an app ran, the data they scanned and an estimated spend, and who was
+    Lists the queries an app ran, how long they ran, the data they scanned and billed, and who was
     using the app. For the owner, collaborators and admins, once an admin has turned on query
     cost tracking.
     """
@@ -1081,11 +1096,11 @@ def query_cost_app(
         return
     summary = body["summary"]
     typer.echo(f"Period:          {body['since']} to {body['until']}")
-    typer.echo(
-        f"Estimated spend: ${summary['spend_usd']:.2f} ({_bytes_label(summary['bytes_billed'])} billed at ${body['usd_per_tib']} per TiB)"
-    )
+    typer.echo(f"Query time:      {_duration_label(summary['duration_ms'])}")
     typer.echo(f"Queries:         {summary['queries']} ({summary['failed']} failed)")
     typer.echo(f"Data scanned:    {_bytes_label(summary['bytes_scanned'])}")
+    if summary["bytes_billed"]:
+        typer.echo(f"Data billed:     {_bytes_label(summary['bytes_billed'])}")
     if body["data_identity"] == "owner":
         typer.echo(
             "This app reads data as its owner, so its queries are counted under the owner. "
@@ -1093,11 +1108,13 @@ def query_cost_app(
         )
     if not body["by_user"]:
         return
-    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'BILLED':>10s} {'SPEND':>9s}")
+    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'TIME':>10s} {'SCANNED':>10s} {'BILLED':>10s}")
     for person in body["by_user"]:
         label = person.get("email") or person["name"]
+        billed = _bytes_label(person["bytes_billed"]) if person["bytes_billed"] else "-"
         typer.echo(
-            f"{label:40s} {person['queries']:>8d} {_bytes_label(person['bytes_billed']):>10s} ${person['spend_usd']:>8.2f}"
+            f"{label:40s} {person['queries']:>8d} {_duration_label(person['duration_ms']):>10s} "
+            f"{_bytes_label(person['bytes_scanned']):>10s} {billed:>10s}"
         )
 
 
@@ -1934,6 +1951,10 @@ def tables_show(
     typer.echo(f"Rows:        {t.get('row_count', 0)}")
     typer.echo(f"Size:        {t.get('size_bytes', 0)} bytes")
     typer.echo(f"Parts:       {t.get('part_count', 0)}")
+    if t.get("rebuild") == "pending":
+        typer.echo(
+            "Catalog:     refresh pending for this app's tables (appends work; queries catch up when it finishes)"
+        )
     if t.get("primary_key"):
         typer.echo(f"Primary key: {', '.join(t['primary_key'])}")
     if t.get("description"):
@@ -1962,6 +1983,10 @@ def tables_declare(
     Evolution is additive-only: a type change or a column removal fails with
     ``schema_incompatible`` rather than being silently applied. Owner/Admin,
     or the app's own service token.
+
+    Answers once the declaration is stored; appends work right away and the
+    table becomes queryable when its catalog view refresh finishes
+    (``agnes app tables show`` reports it).
     """
     if schema_file and column:
         typer.echo("Use --schema-file OR --column, not both.", err=True)
@@ -1970,7 +1995,7 @@ def tables_declare(
     payload: dict = {}
     if schema_file:
         try:
-            data = json_lib.loads(Path(schema_file).read_text())
+            data = json_lib.loads(read_user_text(schema_file))
         except (OSError, json_lib.JSONDecodeError) as exc:
             typer.echo(f"Could not read --schema-file: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -2003,21 +2028,46 @@ def tables_declare(
     if description is not None:
         payload["description"] = description
 
-    resp = api_put(f"/api/data-apps/{slug}/tables/{table}", json=payload)
-    if resp.status_code not in (200, 201):
-        _handle_table_errors(resp, slug)
-
-    body = resp.json()
+    body = _declare_table(slug, table, payload)
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
 
-    verb = "Created" if body.get("created") else "Updated"
+    verb = "Declared" if body.get("read_back") else "Created" if body.get("created") else "Updated"
     typer.echo(f"{verb} {table} (view={body.get('view', '')})")
     if body.get("columns_added"):
         typer.echo(f"Columns added: {', '.join(body['columns_added'])}")
     if body.get("rebuild") == "pending":
-        typer.echo("Note: the catalog view refresh is pending (it is retried automatically).", err=True)
+        typer.echo(
+            "Note: appends work now; the table becomes queryable once its catalog view refresh finishes "
+            f"(`agnes app tables show {slug} {table}` reports it).",
+            err=True,
+        )
+
+
+def _declare_table(slug: str, table: str, payload: dict) -> dict:
+    path = f"/api/data-apps/{slug}/tables/{table}"
+    try:
+        resp = api_put(path, json=payload)
+    except AgnesTransportError as exc:
+        if not isinstance(exc.__cause__, httpx.ReadTimeout):
+            raise
+        typer.echo("The server is slow to answer; checking whether the declaration landed...", err=True)
+        landed = tables.wait_for_declaration(lambda: _read_table(path), payload)
+        if landed is None:
+            raise
+        return landed
+    if resp.status_code not in (200, 201):
+        _handle_table_errors(resp, slug)
+    return resp.json()
+
+
+def _read_table(path: str) -> dict | None:
+    try:
+        resp = api_get(path)
+    except AgnesTransportError:
+        return None
+    return resp.json() if resp.status_code == 200 else None
 
 
 @tables_app.command("append")
@@ -2046,7 +2096,7 @@ def tables_append(
 
     if rows_file:
         try:
-            rows = json_lib.loads(Path(rows_file).read_text())
+            rows = json_lib.loads(read_user_text(rows_file))
         except (OSError, json_lib.JSONDecodeError) as exc:
             typer.echo(f"Could not read --rows-file: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -2063,15 +2113,18 @@ def tables_append(
                 raise typer.Exit(1) from exc
     elif not sys.stdin.isatty():
         rows = []
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json_lib.loads(line))
-            except json_lib.JSONDecodeError as exc:
-                typer.echo(f"Invalid NDJSON line: {exc}", err=True)
-                raise typer.Exit(1) from exc
+        try:
+            for line in sys.stdin:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json_lib.loads(line))
+                except json_lib.JSONDecodeError as exc:
+                    typer.echo(f"Invalid NDJSON line: {exc}", err=True)
+                    raise typer.Exit(1) from exc
+        except UnicodeDecodeError as exc:
+            not_utf8("stdin", exc)
         # An empty pipe reads no different from no `--rows-file`/`--row` at
         # all under a non-interactive stdin (e.g. `CliRunner`'s default empty
         # stream) — proceeding here would silently POST `{"rows": []}`.

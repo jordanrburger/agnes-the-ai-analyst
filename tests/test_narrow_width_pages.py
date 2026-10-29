@@ -57,7 +57,7 @@ def _file_page(client, token: str, filename: str) -> str:
     assert uploaded.status_code == 201, uploaded.text
     body = uploaded.json()
     rows = body if isinstance(body, list) else body.get("files", body.get("items", []))
-    return f"/library/{col['slug']}/f/{rows[0]['file_id']}"
+    return f"/_legacy/library/{col['slug']}/f/{rows[0]['file_id']}"
 
 
 def _open_detail(open_page, path: str, viewport: dict, token: str):
@@ -91,7 +91,7 @@ def test_file_header_keeps_unbroken_names_inside_wider_screens(open_page, chat_e
 @pytest.mark.parametrize("name", ["Board packs", UNBROKEN_COLLECTION], ids=["short", "unbroken"])
 def test_collection_header_keeps_actions_beside_the_title_on_wider_screens(open_page, chat_enabled, viewport, name):
     col = _collection(chat_enabled["client"], chat_enabled["analyst_token"], name)
-    page = _open_detail(open_page, f"/library/{col['slug']}", viewport, chat_enabled["analyst_token"])
+    page = _open_detail(open_page, f"/_legacy/library/{col['slug']}", viewport, chat_enabled["analyst_token"])
 
     hero = page.evaluate(_HERO)
     assert page.evaluate(_SCROLL_OVERFLOW) <= 0

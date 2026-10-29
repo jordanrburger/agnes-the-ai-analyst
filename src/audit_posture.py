@@ -61,6 +61,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/groups/{group_id}/members/{user_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memberships/{group_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memory": "memory.user_erase",
+    "POST /api/admin/memory/notes/screen": "memory.sensitive_notes_screen",
     "PATCH /api/admin/groups/{group_id}": "user_group.updated",
     "POST /api/admin/grants": "resource_grant.created",
     "POST /api/admin/grants/reconcile-everyone-scope": "resource_grant.everyone_scope_reconciled",
@@ -527,6 +528,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/notifications": "notification.delete_read",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
+    "POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft": "agent.memory.promotion_draft",
     "POST /api/v1/agents": "agent.create",
     "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
     "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
@@ -552,6 +554,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
     "POST /api/voice/twilio/incoming": "voice.twilio.incoming",
     "POST /api/voice/twilio/status": "voice.twilio.status",
+    "POST /api/voice/twilio/outbound/opening": "voice.twilio.opening",
     "POST /api/voice/twilio/extension": "voice.twilio.extension",
     "POST /api/voice/twilio/pin": "voice.twilio.pin",
     "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
@@ -695,6 +698,9 @@ POSTURE: dict[str, str] = {
     "POST /api/me/knowledge-repository/lease/renew": "knowledge_repository.lease_renewed",
     "DELETE /api/me/knowledge-repository/lease": "knowledge_repository.lease_released",
     "POST /api/me/knowledge-repository/capture/backfill": "knowledge_repository.capture_backfill_started",
+    "POST /api/broker/knowledge-repository/{path:path}": "knowledge_repository.fetched",
+    "POST /api/broker/knowledge-repository/lease": "knowledge_repository.lease_acquired",
+    "DELETE /api/broker/knowledge-repository/lease": "knowledge_repository.lease_released",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -795,6 +801,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/me/display-name": "user_display_name_updated",
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
+    "POST /api/me/journey/use-anywhere": "exempt:noise",
     "POST /api/me/setup-code": "setup_code_minted",
     "POST /api/me/sharepoint-access/membership-refresh": "sharepoint.membership_refresh_self",
     # -- app.api.memory --------------------------------------------------------
@@ -1085,6 +1092,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issues/{issue_id}/comments/{comment_id}/uploads": "issue.comment_upload",
     "DELETE /api/issues/{issue_id}/uploads/{upload_id}": "issue.comment_upload_delete",
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
+    "PUT /api/admin/issue-triage/rubric": "issue.triage_rubric_saved",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "POST /api/artifacts": "artifact.create",
@@ -1180,6 +1188,7 @@ POSTURE: dict[str, str] = {
     "POST /api/workflows": "workflow.create",
     "POST /api/workflows/{artifact_id}/runs": "workflow.run.start",
     "POST /api/workflows/{artifact_id}/test-runs": "workflow.run.test",
+    "POST /api/workflows/{artifact_id}/form-runs": "workflow.run.form",
     "POST /api/workflow-runs/{run_id}/cancel": "workflow.run.cancel",
     "POST /api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": "workflow.invocation.reconcile",
     "POST /api/workflows/validate": "exempt:ui_support",
@@ -1372,6 +1381,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/super-admins": "exempt:ui_support",
     "GET /api/me/home/day/{kind}": "exempt:self",
     "GET /api/me/home/layout": "exempt:self",
+    "GET /api/page-data/settings": "exempt:ui_support",
+    "GET /api/page-data/memory-review": "exempt:ui_support",
+    "GET /api/page-data/artifacts": "exempt:ui_support",
+    "GET /api/page-data/chat": "exempt:ui_support",
+    "GET /api/page-data/personal-agent": "exempt:ui_support",
+    "GET /api/page-data/home": "exempt:ui_support",
     "GET /api/me/home/pins": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
     # -- app.api.activity --
@@ -1599,6 +1614,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/people": "wallet.people.read",
     "GET /api/v1/wallet/finance/people/{user_id}": "wallet.person.read",
     "GET /api/v1/wallet/merchants": "wallet.merchant.read",
+    "GET /api/v1/wallet/merchants/{merchant_id}": "wallet.merchant.read",
     "GET /api/v1/wallet/notices": "wallet.notices.read",
     "GET /api/v1/wallet/notices/{notice_id}": "wallet.notice.read",
     "GET /api/v1/wallet/notice-settings": "wallet.notice_settings.read",
@@ -1618,6 +1634,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /workflows": "exempt:ui_support",
     "GET /workflows/{artifact_id}": "exempt:ui_support",
     "GET /workflow-tasks/{task_id}": "exempt:ui_support",
+    "GET /workflows/{artifact_id}/form": "exempt:ui_support",
     "GET /workflow-approvals/{approval_id}": "exempt:ui_support",
     "GET /workflow-runs/{run_id}/settle": "exempt:ui_support",
     "GET /wallet/mandates": "exempt:ui_support",
@@ -1701,6 +1718,7 @@ READ_POSTURE: dict[str, str] = {
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
+    "GET /api/v1/agent-schedule-proposals/schedules": "exempt:self",
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}/transcript": "agent_run.transcript_view",
@@ -1790,6 +1808,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/authoring-suggestions": "exempt:ui_support",
     "GET /api/studio/suggestions/mine": "exempt:self",
     "GET /api/studio/domains": "exempt:ui_support",
+    "GET /api/studio/domains/{slug}": "exempt:ui_support",
     # -- app.api.bq_metadata_refresh --
     "GET /api/v2/metadata-cache/status": "exempt:noise",
     # -- app.api.broker --
@@ -1934,6 +1953,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
     "GET /api/me/knowledge-repository/lease": "exempt:self",
     "GET /api/me/knowledge-repository/capture": "exempt:self",
+    "GET /api/broker/knowledge-repository/lease": "exempt:self",
+    "GET /api/broker/knowledge-repository/{path:path}": "exempt:self",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2022,6 +2043,10 @@ READ_POSTURE: dict[str, str] = {
     # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     "GET /api/library/page": "exempt:ui_support",
+    "GET /api/library/collections/{slug}": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/facts": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/files/{file_id}": "exempt:ui_support",
+    "GET /api/library/collections/{slug}/files/{file_id}/graph": "exempt:ui_support",
     "GET /api/library/folders/{collection_id}/files": "exempt:ui_support",
     "GET /api/library/facets/{facet}": "exempt:ui_support",
     # -- app.api.marketplace --
@@ -2036,6 +2061,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:static",
     "GET /api/marketplace/flea/{entity_id}/detail": "exempt:ui_support",
     "GET /api/marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:static",
+    "GET /api/marketplace/flea/{entity_id}/viewer": "exempt:ui_support",
     "GET /api/marketplace/items": "exempt:ui_support",
     # -- app.api.marketplaces --
     "GET /api/marketplaces": "exempt:ui_support",
@@ -2117,6 +2143,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
+    "GET /api/cant-answer-reports": "exempt:self",
     "GET /api/admin/data-requests": "data_request.list",
     "GET /api/admin/data-requests/{request_id}": "data_request.read",
     "GET /api/certification-requests/suggestions": "exempt:ui_support",
@@ -2169,6 +2196,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
     "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",
+    "GET /api/v1/agent-builder/page-context": "exempt:self",
     "GET /api/admin/semantic-layer/mutes": "exempt:ui_support",
     "GET /api/admin/semantic-model/coverage": "exempt:ui_support",
     # -- app.api.semantic_models --
@@ -2301,14 +2329,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /activity": "exempt:ui_support",
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
-    "GET /_legacy/admin/access": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
-    "GET /_legacy/admin/data-sources": "exempt:ui_support",
-    "GET /_legacy/data-packages": "exempt:ui_support",
-    "GET /_legacy/memory": "exempt:ui_support",
+    "GET /_legacy/me/artifact-watches": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
@@ -2406,6 +2431,15 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
+    "GET /_legacy/agents/build": "exempt:ui_support",
+    "GET /_legacy/artifacts/{artifact_id}": "exempt:ui_support",
+    "GET /_legacy/admin/studio/{domain}": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}/skill/{skill_name}": "exempt:ui_support",
+    "GET /_legacy/marketplace/flea/{entity_id}/agent/{agent_name}": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",
@@ -2436,7 +2470,9 @@ READ_POSTURE: dict[str, str] = {
     # posture as the index it extends.
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
+    "GET /_legacy/library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    "GET /_legacy/library/{slug}/f/{file_id}": "exempt:ui_support",
     # The file page's graph card (TEAG-237), split out like the collection
     # Facts section below and gated on the same file access as the page.
     "GET /library/{slug}/f/{file_id}/facts": "exempt:ui_support",
@@ -2512,6 +2548,7 @@ READ_POSTURE: dict[str, str] = {
     # as /library either way.
     "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
+    "GET /_legacy/memory/d/{slug}": "exempt:ui_support",
     "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /api/news": "exempt:ui_support",
@@ -2534,6 +2571,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /store/new": "exempt:ui_support",
     # -- app.api.issues (issue reporting, step 1) -------------------------
     "GET /api/admin/issues": "issue.queue_read",
+    "GET /api/admin/issue-triage/rubric": "exempt:ui_support",
     "GET /api/issues/mine": "exempt:ui_support",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
@@ -2548,6 +2586,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/page-context": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions/{number}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/diff/{spec}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/comments": "artifact.read",
@@ -2561,6 +2600,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflows": "artifact.read",
     "GET /api/workflows/{artifact_id}/runs": "artifact.read",
     "GET /api/workflows/{artifact_id}/runs/summary": "artifact.read",
+    "GET /api/workflows/{artifact_id}/form": "workflow.form.view",
+    "GET /api/workflows/{artifact_id}/form-runs": "workflow.form.view",
     "GET /api/workflow-runs/{run_id}": "workflow.run.read",
     "GET /api/workflows/dsl": "exempt:static",
     "GET /api/workflow-approvals": "exempt:self",
@@ -2600,6 +2641,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
     "GET /api/artifacts/{artifact_id}/links": "artifact.read",
     "GET /api/artifacts/{artifact_id}/context": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/knowledge": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data": "artifact.read",
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
@@ -3002,10 +3044,13 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "issue-triage": "job.run",
+    "issue-triage-sweep": "job.run",
     "session-topic-findings": "job.run",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
+    "data-app-tables-rebuild": "job.run",
     "corpus-extraction": "job.run",
     # A shard child (2026-09-03 auto-parallel-crawl design §4.3) is the SAME
     # crawl pipeline `corpus-extraction` runs, just planner-enqueued over a
@@ -3078,6 +3123,7 @@ JOB_POSTURE: dict[str, str] = {
     "agent-job-sweep": "job.run",
     "agent_run": "job.run",
     "voice-call-post": "job.run",
+    "workflow-phone-call-result": "job.run",
     "voice-call-sweep": "job.run",
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
@@ -3114,6 +3160,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "metrics_list": "exempt:ui_support",
     "metric_get": "exempt:ui_support",
     "report_cant_answer": "cant_answer_report.file",
+    "cant_answer_reports_list": "exempt:self",
     "data_request_list": "data_request.list",
     "data_request_get": "data_request.read",
     "data_request_resolve": "data_request.resolve",
@@ -3324,6 +3371,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
     "agent_schedule_propose": "agent_schedule_proposals.create",
+    "agent_schedule_list": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",
@@ -3444,6 +3492,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_webhook_test": "artifact.webhook.test",
     "artifact_tag": "artifact.tags.update",
     "artifact_links": "artifact.read",
+    "artifact_knowledge": "artifact.read",
     "artifact_link_add": "artifact.related.add",
     "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
@@ -3463,6 +3512,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "workflow_tasks": "exempt:self",
     "workflow_run": "workflow.run.start",
     "workflow_test_run": "workflow.run.test",
+    "workflow_form": "workflow.form.view",
+    "workflow_form_submit": "workflow.run.form",
+    "workflow_form_runs": "workflow.form.view",
     "workflow_cancel_run": "workflow.run.cancel",
     "workflow_reconcile": "workflow.invocation.reconcile",
     "workflow_runs": "artifact.read",

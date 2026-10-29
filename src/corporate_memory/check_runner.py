@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 
+from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
@@ -24,7 +25,7 @@ from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
 from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
-from src.corporate_memory.checks import requeue_budget_waiting
+from src.corporate_memory.checks import requeue_budget_waiting, requeue_now_checkable
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
     ARM_CANDIDATE,
@@ -34,18 +35,20 @@ from src.corporate_memory.check_scoring import (
     STATUS_VERIFIED,
     ArmResult,
     Verdict,
+    both_arms_failed,
     required_attempts,
     run_verdict,
     score_evaluation,
 )
-from src.corporate_memory.check_sessions import check_audience, runner_domain_ids
+from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, runner_domain_ids
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
-from src.corporate_memory.review import auto_apply_if_allowed
+from src.corporate_memory.policy import redrafts_unproven
+from src.corporate_memory.review import auto_apply_if_allowed, close_already_known
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import STATUS_EVALUATING
-from src.repositories.memory_checks_pg import REMATERIALISED_MISMATCH, SANDBOX_FULL
+from src.repositories.memory_checks_pg import CONCURRENCY_CAP, REMATERIALISED_MISMATCH, SANDBOX_FULL
 from src.repository_errors import RequiresPostgresBackend
 from src.tool_call_capture import MalformedTranscript, extract_tool_calls, extract_tool_results
 
@@ -78,6 +81,9 @@ STALLED = "stalled"
 EXHAUSTED = "exhausted"
 FAILED = "failed"
 REASON_DIRECTIVE = "directive_flagged"
+REASON_NO_LIFT = "no_lift"
+REASON_REDRAFTED = "checks_redrafted"
+REASON_UNPROVEN = "unproven"
 _LOST = "lost"
 _ERROR = "error"
 _UNRECORDED = "unrecorded"
@@ -160,6 +166,8 @@ def _settle(
     reason: str,
     rates: tuple[float | None, float | None],
     cost: float,
+    *,
+    redraft: bool = False,
 ) -> bool:
     baseline_rate, candidate_rate = rates
     checks, proposals = memory_checks_repo(), improvement_proposals_repo()
@@ -175,6 +183,9 @@ def _settle(
                 cost_usd=cost,
                 conn=conn,
             )
+            if closed and redraft:
+                checks.retire_checks(proposal_id=proposal_id, created_by=CHECK_RUNNER_ACTOR, conn=conn)
+                return proposals.requeue_for_evaluation(proposal_id, conn=conn)
             return closed and proposals.finish_evaluation(proposal_id, status=status, conn=conn)
         checks.close_evaluation(
             evaluation["id"],
@@ -274,10 +285,12 @@ def _open_or_resume(
     if work:
         return work
     room = MAX_PROPOSALS_PER_TICK if proposal_ids is None else len(proposal_ids)
+    if proposal_ids is None:
+        stats["requeued"] = len(requeue_now_checkable(room, max_evaluations=MAX_EVALUATIONS_PER_PROPOSAL))
     if budget.spent():
         return work
     if proposal_ids is None:
-        stats["requeued"] = len(requeue_budget_waiting(room))
+        stats["requeued"] += len(requeue_budget_waiting(room))
     for proposal in proposals.claim_for_evaluation(limit=room, proposal_ids=proposal_ids):
         try:
             evaluation = checks.open_evaluation(
@@ -492,6 +505,16 @@ def _run_attempt(
         raise
     if lost:
         return _LOST
+    if outcome.session_id is None and outcome.error == CONCURRENCY_CAP:
+        logger.warning(
+            "memory checks: the session cap refused a turn for %s before a session existed "
+            "(check %s, %s arm, position %d); waiting for room",
+            MEMORY_CHECK_RUNNER_USER_EMAIL,
+            check["id"],
+            arm,
+            ordinal,
+        )
+        return _NO_SANDBOX
     attempt = repo.attempt_for_session(outcome.session_id, reader=MemoryReader.organisation()) if outcome.session_id else None
     if attempt is None:
         return _UNRECORDED
@@ -577,16 +600,45 @@ def _close(
     if positions_failed and verdict.reason == "incomplete":
         verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)
+    reason = _settled_reason(proposal_id, verdict)
     settled = _settle(
-        evaluation, proposal_id, verdict.status, verdict.reason, rates, total + _drafting_cost(evaluation)
+        evaluation,
+        proposal_id,
+        verdict.status,
+        reason,
+        rates,
+        total + _drafting_cost(evaluation),
+        redraft=reason == REASON_REDRAFTED,
     )
-    if settled and verdict.reason == "error":
+    if settled and reason == "error":
         _retry_or_file(proposal_id)
-    elif settled:
-        applied = _auto_apply(proposal_id) if verdict.status == STATUS_VERIFIED else None
-        if applied is None:
+    elif settled and reason != REASON_REDRAFTED:
+        if _settle_without_review(proposal_id, verdict.status, reason) is None:
             file_for_proposal(proposal_id)
     return FINISHED
+
+
+def _settled_reason(proposal_id: str, verdict: Verdict) -> str:
+    if not both_arms_failed(verdict):
+        return verdict.reason
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
+    if proposal is None or not redrafts_unproven(proposal, get_memory_config()):
+        return verdict.reason
+    repo = memory_checks_repo()
+    if REASON_REDRAFTED in repo.evaluation_reasons(proposal_id, reader=MemoryReader.organisation()):
+        return REASON_UNPROVEN
+    own = repo.list_checks(proposal_id=proposal_id, reader=MemoryReader.organisation())
+    if own and all(check.get("created_by") == CHECK_RUNNER_ACTOR for check in own):
+        return REASON_REDRAFTED
+    return REASON_UNPROVEN
+
+
+def _settle_without_review(proposal_id: str, status: str, reason: str) -> dict | None:
+    if status == STATUS_VERIFIED:
+        return _auto_apply(proposal_id)
+    if reason == REASON_NO_LIFT:
+        return _close_known(proposal_id)
+    return None
 
 
 def _auto_apply(proposal_id: str) -> dict | None:
@@ -594,6 +646,14 @@ def _auto_apply(proposal_id: str) -> dict | None:
         return auto_apply_if_allowed(proposal_id)
     except Exception:
         logger.exception("memory checks: auto-apply of verified proposal %s failed; it waits for review", proposal_id)
+        return None
+
+
+def _close_known(proposal_id: str) -> dict | None:
+    try:
+        return close_already_known(proposal_id)
+    except Exception:
+        logger.exception("memory checks: closing already-known proposal %s failed; it waits for review", proposal_id)
         return None
 
 
@@ -760,8 +820,9 @@ def evaluate_proposal(
         return _abandon(evaluation)
     if current.get("directive_findings"):
         return _finish(evaluation, proposal_id, REASON_DIRECTIVE)
-    if check_audience(proposal.get("payload") or {}, domain_ids=runner_domain_ids()) is None:
-        return _finish(evaluation, proposal_id, "audience_not_checkable")
+    payload = proposal.get("payload") or {}
+    if check_audience(payload, domain_ids=runner_domain_ids()) is None:
+        return _finish(evaluation, proposal_id, not_checkable_reason(payload))
     if _time_left(deadline) < ATTEMPT_MARGIN_S:
         return PAUSED
     try:

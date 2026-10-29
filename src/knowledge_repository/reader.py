@@ -8,6 +8,7 @@ INDEXER = "indexer"
 CAPTURE = "capture"
 METADATA = "metadata"
 PRIVACY = "privacy"
+LEASE_KEEPER = "lease_keeper"
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,10 @@ class RepositoryReader:
             raise ValueError("a privacy check reads one owner's repository labels")
         return cls(kind=PRIVACY, user_id=str(user_id))
 
+    @classmethod
+    def lease_keeper(cls) -> RepositoryReader:
+        return cls(kind=LEASE_KEEPER)
+
     def require_owner(self) -> str:
         if self.kind != OWNER or not self.user_id:
             raise ValueError("this repository read serves the repository's owner only")
@@ -81,3 +86,7 @@ class RepositoryReader:
     def require_metadata(self) -> None:
         if self.kind != METADATA:
             raise ValueError("this repository read serves counts only")
+
+    def require_lease_keeper(self) -> None:
+        if self.kind != LEASE_KEEPER:
+            raise ValueError("this lease write serves the server's own lease keeping only")

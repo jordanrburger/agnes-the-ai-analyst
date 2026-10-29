@@ -38,7 +38,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cached_property
@@ -89,7 +89,7 @@ from src.repositories import marketplace_plugins_repo, store_entities_repo
 # attribution and usage_events.source / ref_id are populated per-event from
 # the live marketplace_plugins + store_entities tables.)
 # (v4: #293 user_id column; v3: #303 <command-name> slash extraction.)
-USAGE_PROCESSOR_VERSION = 15
+USAGE_PROCESSOR_VERSION = 16
 
 #: The event_types that are a tool invocation by the model — one Anthropic
 #: `tool_use` block each. `slash_command` is excluded: it is a user action,
@@ -163,6 +163,18 @@ def is_typed_prompt(turn: dict) -> bool:
         return origin.get("kind", "human") == "human"
     text = _LEADING_SYSTEM_REMINDERS.sub("", "\n".join(parts)).lstrip()
     return not text.startswith(_INJECTED_PROMPT_PREFIXES)
+
+
+def _counts_as_new_prompt(turn: dict, seen: set[str]) -> bool:
+    if not is_typed_prompt(turn):
+        return False
+    prompt_id = _non_empty_str(turn.get("promptId"))
+    if prompt_id is None:
+        return True
+    if prompt_id in seen:
+        return False
+    seen.add(prompt_id)
+    return True
 
 
 def _typed_chat_command(text_parts: list[str]) -> str | None:
@@ -605,6 +617,7 @@ class MessageUsage:
     model: str | None
     occurred_at: datetime | None
     counts: dict[str, int]
+    prompts: int = 0
 
 
 def _non_empty_str(value: Any) -> str | None:
@@ -631,10 +644,15 @@ def _is_first_line_of_its_message(turn: dict, msg: Any, counted: set[tuple[str, 
     return True
 
 
-def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
+def _message_usage(turns: list[dict], seen_prompts: set[str] | None) -> tuple[list[MessageUsage], int]:
     messages: list[MessageUsage] = []
     position_of: dict[tuple[str, str], int] = {}
+    pending = 0
     for turn in turns:
+        if turn.get("type") == "user":
+            if seen_prompts is not None:
+                pending += _counts_as_new_prompt(turn, seen_prompts)
+            continue
         if turn.get("type") != "assistant":
             continue
         msg = turn.get("message")
@@ -647,19 +665,49 @@ def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
             model=msg.get("model"),
             occurred_at=_parse_ts(turn.get("timestamp")),
             counts=counts,
+            prompts=pending,
         )
         message_key = _message_key(turn, msg)
-        if message_key is None:
-            messages.append(line)
-            continue
-        position = position_of.get(message_key)
+        position = None if message_key is None else position_of.get(message_key)
         if position is None:
-            position_of[message_key] = len(messages)
+            if message_key is not None:
+                position_of[message_key] = len(messages)
             messages.append(line)
+            pending = 0
         elif messages[position].turn_uuid is None and line.turn_uuid is not None:
             counted_once = messages[position]
-            messages[position] = replace(line, model=counted_once.model, counts=counted_once.counts)
-    yield from messages
+            messages[position] = replace(
+                line, model=counted_once.model, counts=counted_once.counts, prompts=counted_once.prompts
+            )
+    return messages, pending
+
+
+def iter_message_usage(turns: list[dict]) -> Iterator[MessageUsage]:
+    yield from _message_usage(turns, None)[0]
+
+
+def turn_usage_rows(
+    turns: list[dict], *, seen_prompts: Iterable[str] = (), unanswered: int = 0
+) -> tuple[list[dict], int]:
+    messages, trailing = _message_usage(turns, set(seen_prompts))
+    rows: list[dict] = []
+    carried = unanswered
+    for usage in messages:
+        carried += usage.prompts
+        if usage.turn_uuid is None:
+            continue
+        rows.append(
+            {
+                "turn_uuid": usage.turn_uuid,
+                "parent_uuid": usage.parent_uuid,
+                "model": usage.model,
+                **usage.counts,
+                "occurred_at": usage.occurred_at,
+                "prompts": carried,
+            }
+        )
+        carried = 0
+    return rows, carried + trailing
 
 
 def iter_turn_usage(turns: list[dict]) -> Iterator[dict]:
@@ -682,16 +730,7 @@ def iter_turn_usage(turns: list[dict]) -> Iterator[dict]:
     into time windows, and stamping an unparseable timestamp with "now"
     would drag a backfilled session's tokens into today's totals.
     """
-    for usage in iter_message_usage(turns):
-        if usage.turn_uuid is None:
-            continue
-        yield {
-            "turn_uuid": usage.turn_uuid,
-            "parent_uuid": usage.parent_uuid,
-            "model": usage.model,
-            **usage.counts,
-            "occurred_at": usage.occurred_at,
-        }
+    yield from turn_usage_rows(turns)[0]
 
 
 _ACTIVE_GAP_SECONDS = 600
@@ -736,12 +775,8 @@ class SummaryFold:
         for t in turns:
             turn_type = t.get("type", "")
             if turn_type == "user":
-                if is_typed_prompt(t):
-                    prompt_id = _non_empty_str(t.get("promptId"))
-                    if prompt_id is None or prompt_id not in self.prompts:
-                        self.user_messages += 1
-                    if prompt_id is not None:
-                        self.prompts.add(prompt_id)
+                if _counts_as_new_prompt(t, self.prompts):
+                    self.user_messages += 1
             elif turn_type == "assistant":
                 msg = t.get("message", {}) or {}
                 if not _is_first_line_of_its_message(t, msg, counted):

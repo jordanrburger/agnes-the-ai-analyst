@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import type { ServerFrame } from '../../api/chatFrames'
 import { WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from '../workflows/designer'
 import { bareToolName } from './dataApp'
+import { unwrapped } from './toolText'
 
 const UPDATE_TOOL = 'workflow_update'
 
@@ -41,7 +42,16 @@ export function useWorkflowBridge(artifactId: string | null | undefined) {
       calls.current.delete(id)
       sent.current.add(id)
       if (frame.is_error || target !== artifactId) return
-      tell({ type: WORKFLOW_SAVED_MESSAGE, artifactId })
+      const outcome: unknown = unwrapped(frame.result ?? null)
+      const version =
+        typeof outcome === 'object' && outcome !== null
+          ? (outcome as Record<string, unknown>).version_number
+          : undefined
+      tell(
+        typeof version === 'number' && Number.isInteger(version) && version > 0
+          ? { type: WORKFLOW_SAVED_MESSAGE, artifactId, version }
+          : { type: WORKFLOW_SAVED_MESSAGE, artifactId },
+      )
     },
     [artifactId],
   )

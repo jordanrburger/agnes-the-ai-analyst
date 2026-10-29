@@ -39,6 +39,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
+from app.api.agent_runtime import ScheduleRunOut
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat import agent_jobs
@@ -56,6 +57,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.repositories.agent_schedules_pg import ScheduleConflict
 from src.scheduler import describe_schedule, is_table_due, is_valid_schedule, is_valid_timezone, parse_interval_minutes
 
 logger = logging.getLogger(__name__)
@@ -122,6 +124,19 @@ class ScheduleOut(BaseModel):
     updated_at: str | None = None
 
 
+class AgentScheduleRowOut(ScheduleOut):
+    last_run: ScheduleRunOut | None = None
+    attention_count: int = 0
+    run_count: int = 0
+
+
+class AgentSchedulesOut(BaseModel):
+    data: list[AgentScheduleRowOut]
+    has_more: bool = False
+    next_cursor: str | None = None
+    runs_available: bool
+
+
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     for key in ("last_run_at", "created_at", "updated_at"):
@@ -141,12 +156,7 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _has_invisible_format(name: str) -> bool:
-    """Unicode FORMAT characters (category Cf): the bidi overrides that let a
-    name display reversed or re-ordered in a listing or a notification, and
-    zero-width marks that make two names look identical. The zero-width
-    joiner stays allowed, since emoji sequences are built from it
-    (Devin Review on #3066)."""
-    return any(unicodedata.category(ch) == "Cf" and ch != "\u200d" for ch in name)
+    return any(unicodedata.category(ch) in {"Cf", "Cs"} and ch != "\u200d" for ch in name)
 
 
 def _validate_name(name: str) -> str:
@@ -241,8 +251,8 @@ class UpdateScheduleRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{slug}/schedules")
-async def list_schedules(
+@router.get("/{slug}/schedules", response_model=AgentSchedulesOut)
+def list_schedules(
     slug: str,
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -300,8 +310,8 @@ def _outcomes_for(owner_user_id: str, agent_id: str) -> tuple[dict[str, dict[str
     )
 
 
-@router.post("/{slug}/schedules", status_code=201)
-async def create_schedule(
+@router.post("/{slug}/schedules", status_code=201, response_model=ScheduleOut)
+def create_schedule(
     slug: str,
     payload: CreateScheduleRequest,
     user: dict = Depends(require_session_token),
@@ -404,6 +414,10 @@ async def update_schedule(
             # old anchor and fired the very catch-up run the re-anchor exists
             # to prevent (Devin Review on #3066).
             repo.update(schedule_id, reanchor_at=datetime.now(UTC) if cadence_changed else None, **updates)
+        except ScheduleConflict as exc:
+            if exc.code == "schedule_not_found":
+                raise _err(404, "schedule_not_found", "Schedule not found")
+            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
         audit_params: dict[str, Any] = {"fields": sorted(updates)}
@@ -667,7 +681,7 @@ def _claim_and_enqueue(row: dict[str, Any], agent: dict[str, Any], last_run_at: 
     if prev_job_id:
         prev = jobs_repo().get(prev_job_id)
         if prev is not None and prev.get("status") == "queued":
-            if not repo.claim_for_run(row["id"], last_run_at, now):
+            if not repo.claim_for_run(row["id"], last_run_at, now, row.get("config_revision")):
                 return False
             logger.warning(
                 "agent_schedule %s: previous run %s is still queued — recording backlogged instead of enqueuing another",
@@ -677,7 +691,7 @@ def _claim_and_enqueue(row: dict[str, Any], agent: dict[str, Any], last_run_at: 
             repo.record_dispatch_result(row["id"], "backlogged", job_id=prev_job_id)
             return True
 
-    if not repo.claim_for_run(row["id"], last_run_at, now):
+    if not repo.claim_for_run(row["id"], last_run_at, now, row.get("config_revision")):
         # Lost the race to a concurrent sweep tick — not an error.
         return False
 

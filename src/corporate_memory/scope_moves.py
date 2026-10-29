@@ -31,6 +31,7 @@ class ScopeMovePermit:
     source: str
     target: str
     issuer: object = field(repr=False, compare=False)
+    actor_user_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.issuer is not _ISSUER:
@@ -120,3 +121,35 @@ def move(note_id: str, action: Move, *, reader: MemoryReader) -> dict[str, Any] 
     permit = ScopeMovePermit(note_id=note_id, source=str(scope), target=target, issuer=_ISSUER)
     repo.rescope(note_id, permit=permit, reader=reader)
     return repo.get(note_id, reader=reader)
+
+
+def promote(
+    note_id: str, statement: str, *, actor_user_id: str, writes_per_hour: int, reader: MemoryReader
+) -> dict[str, Any] | None:
+    from src.corporate_memory import promotion
+    from src.repositories import memory_notes_repo
+
+    note = memory_notes_repo().get(note_id, reader=reader)
+    if note is None:
+        return None
+    promotion.check_promotable(note, actor_user_id)
+    refuse_leaving(note, ORGANISATION_REVIEW)
+    permit = ScopeMovePermit(
+        note_id=note_id,
+        source=str(note["scope"]),
+        target=ORGANISATION_REVIEW,
+        issuer=_ISSUER,
+        actor_user_id=actor_user_id,
+    )
+    return promotion.submit(permit, note, statement, actor_user_id=actor_user_id, writes_per_hour=writes_per_hour)
+
+
+def withdraw(note_id: str, *, reader: MemoryReader) -> bool:
+    from src.corporate_memory import promotion
+    from src.repositories import memory_notes_repo
+
+    note = memory_notes_repo().get(note_id, reader=reader)
+    if note is None:
+        return False
+    promotion.withdraw(note, reader=reader)
+    return True

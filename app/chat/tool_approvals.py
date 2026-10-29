@@ -19,22 +19,6 @@ An approval only skips the *card*. It never bypasses ``check_mutating``,
 ``tool_grants``, the agent's connection scope or the file-hook ``deny`` —
 the forward seam still enforces every one of those.
 
-Sandbox-facing names:
-
-- native runner: the stdio ``agnes`` MCP server, so ``mcp__agnes__<tool>``
-  for a foundation tool and ``mcp__agnes__<source_name>.<exposed_name>`` for a
-  passthrough tool (``cli/mcp/_dynamic_passthrough.py``). Only the ``agnes``
-  server is ever considered — a plugin's own MCP server exposing a same-named
-  tool must not inherit an approval meant for the Agnes one.
-- kai engine: ``/api/kai/mcp`` exposes the raw ``exposed_name`` (and the
-  foundation tools by name) under the one server the engine's sandbox
-  registers for the host (``HOST_MCP_SERVER_NAME = "host"`` in
-  ``kai-agent-sandbox``), so ``mcp__host__<name>``. Any other server prefix —
-  the engine's own ``keboola``/``cmcp`` servers, a plugin's server — never
-  inherits an approval, even for a same-named tool. A name that could mean
-  two tools (two sources exposing the same name, or a passthrough name equal
-  to a foundation tool) matches NEITHER.
-
 Failure posture: every lookup failure — the frozen DuckDB backend
 (``RequiresPostgresBackend``), a database error, anything — is "no approval",
 which falls through to the existing unattended deny. This runs inside a live
@@ -54,6 +38,7 @@ logger = logging.getLogger(__name__)
 #: (``app/chat/runner.py::_AGNES_MCP_SERVER_NAME``). Restated rather than
 #: imported so this module stays importable without the runner's globals.
 AGNES_MCP_SERVER = "agnes"
+FOUNDATION_MCP_SERVER = "agnes-foundation"
 
 #: The server name the kai engine's sandbox registers the host (Agnes) MCP
 #: under (``packages/kai-agent-sandbox/src/tools.ts::HOST_MCP_SERVER_NAME``).
@@ -61,7 +46,7 @@ KAI_HOST_MCP_SERVER = "host"
 
 GRANT_KINDS = ("tool", "source", "agnes")
 
-AUTO_ALLOWED_TOOL_NAMES = frozenset({"agent_schedule_propose"})
+AUTO_ALLOWED_TOOL_NAMES = frozenset({"agent_schedule_propose", "agent_schedule_list"})
 
 #: One grant key: ``<kind>:<ref>`` with a printable, whitespace-free ref.
 _KEY_RE = re.compile(r"\A(tool|source|agnes):([A-Za-z0-9_.:@/-]{1,200})\Z")
@@ -123,6 +108,32 @@ def approvable_agnes_tool_names(engine: bool = False) -> frozenset[str]:
         return frozenset()
 
 
+@functools.lru_cache(maxsize=1)
+def approvable_native_foundation_tool_names() -> frozenset[str]:
+    try:
+        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+        from app.chat.runner import _POSTING_TOOLS, _READ_ONLY_FOUNDATION_MCP_TOOLS
+
+        prefix = f"mcp__{FOUNDATION_MCP_SERVER}__"
+        posting = frozenset(n[len(prefix) :] for n in _POSTING_TOOLS if n.startswith(prefix))
+        return frozenset(FOUNDATION_TOOL_NAMES) - _READ_ONLY_FOUNDATION_MCP_TOOLS - posting
+    except Exception:
+        logger.warning("tool approval: could not enumerate the native foundation surface", exc_info=True)
+        return frozenset()
+
+
+def native_foundation_approvals_available() -> bool:
+    from app.chat.config import foundation_mcp_enabled
+
+    return foundation_mcp_enabled()
+
+
+def _is_foundation_namespace_name(name: str) -> bool:
+    from app.api.mcp.foundation_tools import is_reserved_tool_name
+
+    return is_reserved_tool_name(name)
+
+
 def _passthrough_index() -> list[dict[str, Any]]:
     """Every enabled passthrough tool of an enabled source, with its source
     name. Deliberately NOT narrowed to one agent's reach: ambiguity has to be
@@ -176,27 +187,37 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     if len(parts) != 3 or parts[0] != "mcp" or not parts[1] or not parts[2]:
         return []
     server, rest = parts[1], parts[2]
-    approvable = approvable_agnes_tool_names(engine)
-
     passthrough: dict[str, dict[str, Any]] = {}
     foundation: str | None = None
     if engine:
         if server != KAI_HOST_MCP_SERVER:
             return []
-        for tool in _passthrough_index():
-            if tool["exposed_name"] == rest:
-                passthrough[tool["tool_id"]] = tool
-        if rest in approvable:
-            foundation = rest
-    else:
-        if server != AGNES_MCP_SERVER:
-            return []
+        if _is_foundation_namespace_name(rest):
+            if rest in approvable_agnes_tool_names(True):
+                foundation = rest
+        else:
+            for tool in _passthrough_index():
+                if tool["exposed_name"] == rest:
+                    passthrough[tool["tool_id"]] = tool
+    elif server == AGNES_MCP_SERVER:
         if "." in rest:
             for tool in _passthrough_index():
                 if rest == f"{tool['source_name']}.{tool['exposed_name']}":
                     passthrough[tool["tool_id"]] = tool
-        elif rest in approvable:
+        elif rest in approvable_agnes_tool_names(False):
             foundation = rest
+    elif server == FOUNDATION_MCP_SERVER:
+        if not native_foundation_approvals_available():
+            return []
+        if _is_foundation_namespace_name(rest):
+            if rest in approvable_native_foundation_tool_names():
+                foundation = rest
+        else:
+            for tool in _passthrough_index():
+                if tool["exposed_name"] == rest:
+                    passthrough[tool["tool_id"]] = tool
+    else:
+        return []
 
     matches = len(passthrough) + (1 if foundation else 0)
     if matches != 1:

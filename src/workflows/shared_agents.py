@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any
 
-from src.agents_managed import MANAGED_PREFIX, MANAGED_SLUG_PREFIX, allow_writes
+from src.agents_managed import MANAGED_PREFIX, MANAGED_SLUG_PREFIX
 from src.workflows import definition_view as view
 from src.workflows import rights
 from src.workflows.approval_policy import parse_policy
@@ -211,78 +211,42 @@ def pick_copy_id(spec: AgentSpec, borrower_user_id: str, artifact_id: str) -> st
     raise SpecRefused("too many deleted copies of this agent exist")
 
 
-def materialize(spec: AgentSpec, borrower_user_id: str, clone_id: str) -> None:
-    from sqlalchemy.exc import IntegrityError
+def materialize(spec: AgentSpec, borrower_user_id: str, clone_id: str, conn: Any) -> dict[str, Any] | None:
+    from src.repositories import workflow_borrowed_copies_repo
 
-    from src.repositories import agent_action_policy_repo, agent_execution_profiles_repo, agents_repo, workflows_repo
-
-    repo = agents_repo()
-    with allow_writes():
-        if repo.get_by_id(clone_id, include_managed=True) is None:
-            try:
-                repo.create(
-                    id=clone_id,
-                    owner_user_id=borrower_user_id,
-                    name=f"{spec.name} (borrowed)",
-                    slug=slug_for(clone_id),
-                    description="A copy of a lent agent, made when the workflow was activated.",
-                    system_prompt=spec.instructions or None,
-                    model=spec.model,
-                    status="ready",
-                )
-            except IntegrityError:
-                pass
-            agent_action_policy_repo().replace(clone_id, spec.policy, borrower_user_id)
-            if spec.profile:
-                agent_execution_profiles_repo().upsert(
-                    clone_id,
-                    sandbox_template=spec.profile["sandbox_template"],
-                    egress_allow=list(spec.profile["egress_allow"]),
-                    max_turns=spec.profile["max_turns"],
-                    tool_timeout_s=spec.profile["tool_timeout_s"],
-                    run_budget_usd=spec.profile["run_budget_usd"],
-                    updated_by=borrower_user_id,
-                )
-    with workflows_repo().engine.connect() as conn:
-        problem = copy_problem(conn, clone_id, spec.copy_digest(), borrower_user_id)
+    repo = workflow_borrowed_copies_repo()
+    revision = None
+    if not repo.exists(conn, clone_id):
+        _created, revision = repo.create_copy(
+            conn,
+            agent_id=clone_id,
+            owner_user_id=borrower_user_id,
+            name=f"{spec.name} (borrowed)",
+            slug=slug_for(clone_id),
+            description="A copy of a lent agent, made when the workflow was activated.",
+            system_prompt=spec.instructions or None,
+            model=spec.model,
+            policy=spec.policy,
+            profile=spec.profile,
+        )
+    problem = copy_problem(conn, clone_id, spec.copy_digest(), borrower_user_id)
     if problem:
         raise SpecRefused(problem)
-
-
-_PROFILE_COLUMNS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
+    return revision
 
 
 def copy_problem(conn: Any, agent_id: str, expected_digest: str, borrower_user_id: str) -> str | None:
-    import sqlalchemy as sa
+    from src.repositories import workflow_borrowed_copies_repo
 
-    row = (
-        conn.execute(
-            sa.text("SELECT system_prompt, model, status, deleted_at, owner_user_id FROM agents WHERE id = :a"),
-            {"a": agent_id},
-        )
-        .mappings()
-        .first()
-    )
+    row = workflow_borrowed_copies_repo().read_copy(conn, agent_id)
     if row is None or row["deleted_at"] is not None or row["owner_user_id"] != borrower_user_id:
         return "the borrowed copy of the agent is gone; activate the workflow again"
     if str(row["status"] or "draft") != "ready":
         return "the borrowed copy of the agent is not ready"
-    if conn.execute(sa.text("SELECT 1 FROM agent_pauses WHERE agent_id = :a"), {"a": agent_id}).first():
+    if row["paused"]:
         return "the borrowed copy of the agent is paused"
-    policy = {
-        tool: (constraints if isinstance(constraints, dict) else {})
-        for tool, constraints in conn.execute(
-            sa.text("SELECT tool_id, arg_constraints FROM agent_action_tools WHERE agent_id = :a"), {"a": agent_id}
-        )
-    }
-    profile_row = conn.execute(
-        sa.text(f"SELECT {', '.join(_PROFILE_COLUMNS)} FROM agent_execution_profiles WHERE agent_id = :a"),
-        {"a": agent_id},
-    ).first()
-    profile = (
-        _profile_fields(dict(zip(_PROFILE_COLUMNS, profile_row, strict=True))) if profile_row is not None else None
-    )
-    if copy_digest(row["system_prompt"] or None, row["model"], policy, profile) != expected_digest:
+    profile = _profile_fields(row["profile"]) if row["profile"] is not None else None
+    if copy_digest(row["system_prompt"] or None, row["model"], row["policy"], profile) != expected_digest:
         return "the borrowed copy of the agent was changed after the workflow was activated; activate it again"
     return None
 

@@ -120,7 +120,7 @@ def test_a_collection_is_a_binding_and_never_a_literal_or_another_kind(switches_
     assert "destination_from_data" in _codes(from_output)
 
     fine = _base()
-    fine["do"][1]["kb"]["input"]["query"] = "$read.output.rows"
+    fine["do"][1]["kb"]["input"]["query"] = "Rows: $read.output.rows"
     assert validate_definition(fine).valid
 
 
@@ -138,7 +138,7 @@ def _with_write(raw: dict) -> dict:
         {
             "tell": {
                 "call": "slack.post_message",
-                "input": {"channel": "$bindings.alerts", "text": "$read.output.rows"},
+                "input": {"channel": "$bindings.alerts", "text": "Rows: $read.output.rows"},
                 "approval": "none",
             }
         }

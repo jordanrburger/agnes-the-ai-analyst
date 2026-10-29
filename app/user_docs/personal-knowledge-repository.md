@@ -64,7 +64,7 @@ agnes knowledge-repo read knowledge-base/people/sam.md
 agnes knowledge-repo links sam
 ```
 
-`search` finds notes by their words (and by meaning, when your organization has turned that on), `read` shows one file, and `links` shows the notes a note links to and the notes that link to it. Every result is marked as coming from your repository. Private notes are included, because they are yours. The general knowledge search never looks in your repository.
+`search` finds notes by their words (and by meaning, when your organization has turned that on), `read` shows one file, and `links` shows the notes a note links to and the notes that link to it. Every result is marked as coming from your repository. Private notes are included, because they are yours. The general knowledge search never looks in your repository. The note text is printed between fence lines that mark it as data rather than instructions, so an assistant reading the output treats it that way; `read --raw` prints only the text, for example to save it to a file.
 
 Your own agent can search and read your repository too, but only in a conversation that is yours alone: a conversation you started, with no agent or with an agent you own, that nobody else has joined. The first time your agent reads your repository in a conversation, that conversation becomes private to you:
 

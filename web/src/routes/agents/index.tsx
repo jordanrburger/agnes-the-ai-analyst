@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
@@ -45,7 +46,7 @@ import { AgentsList } from '../../features/agents-list/AgentsList'
 import { TopicTree } from '../../features/agents-list/TopicTree'
 import { conversationApi } from '../../features/agent-conversation/api'
 import type { TopicItem } from '../../features/agent-conversation/model'
-import { startTopic } from '../../features/agent-conversation/ConversationHeader'
+import { startTopic } from '../../features/agent-conversation/startTopic'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import {
@@ -683,9 +684,16 @@ function AgentsRoute() {
     setSearch({ run: run.id })
     if (!agentPanel.docked) agentPanel.set(false)
   }
-  const openRunDetails = (runId: string) => {
+  const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
-    setDetail({ agentId: openAgent.id, runId })
+    if (inChat && runReadingOn() && !isRecipient(openAgent)) {
+      setDetail(null)
+      setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
+      setSearch({ run: runId })
+    } else {
+      if (search.run === runId) setSearch({ run: undefined })
+      setDetail({ agentId: openAgent.id, runId })
+    }
     agentPanel.set(true)
   }
   useRailHold(openAgent !== null && !nextLook)
@@ -1173,7 +1181,6 @@ function AgentsRoute() {
         agentName={agentDisplayName(openAgent, brand)}
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
-        sessionIsTopic={openTopicId !== null}
         context={{
           agent: openAgent,
           schedules: schedulesByAgent.get(openAgent.id) ?? [],
@@ -1211,6 +1218,10 @@ function AgentsRoute() {
             ? () => openDelete(openAgent)
             : undefined
         }
+        onSchedulesChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+        }}
       />
     )
   ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (
@@ -1264,6 +1275,7 @@ function AgentsRoute() {
         onSelectRun={selectRun}
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
+        onClearRun={() => setSearch({ run: undefined })}
         onDuplicate={() => duplicate.mutate(openAgent)}
         duplicating={duplicate.isPending}
       />
@@ -1283,6 +1295,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
+          resizableAside={agentsNext}
           list={list}
           pane={
             templatesView

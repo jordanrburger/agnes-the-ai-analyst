@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import quote
 
 from src.workflows import rework as rework_rules
 from src.workflows import shared_agents
@@ -49,6 +50,8 @@ APPROVER_FRAMING_TOKENS = 2000
 MAX_AGENT_POLICY_CHARS = 4000
 VERDICT_KEY = "workflow_approval"
 MAX_REASON_CHARS = 500
+MAX_NOTICE_TITLE_CHARS = 80
+MAX_NOTICE_STEP_CHARS = 120
 APPROVAL_KIND = "workflow_approval"
 APPROVAL_TARGET = "workflow_approval"
 NOTICE_RESOLUTIONS = {
@@ -262,15 +265,54 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, reason: str) -> None:
+def notice_context(artifact_id: Any, step_name: Any) -> str | None:
+    leaf = str(step_name or "").rsplit("/", 1)[-1]
+    step = " ".join(leaf.replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
+    if not step or not artifact_id:
+        return None
+    try:
+        from src.repositories import artifacts_repo
+
+        raw = (artifacts_repo().get(str(artifact_id)) or {}).get("title")
+    except Exception:
+        logger.warning("the title of workflow %s could not be read for a notice", artifact_id, exc_info=True)
+        return None
+    title = " ".join(raw.split()) if isinstance(raw, str) else ""
+    if not title:
+        return None
+    if len(title) > MAX_NOTICE_TITLE_CHARS:
+        title = title[: MAX_NOTICE_TITLE_CHARS - 1] + "\u2026"
+    return f"{title} \u00b7 step {step}"
+
+
+def run_notice_url(context: Mapping[str, Any], approval_id: str) -> str:
+    artifact_id = context.get("artifact_id")
+    run_id = context.get("run_id")
+    if not artifact_id or not run_id:
+        return approval_url(approval_id)
+    return f"/workflows/{quote(str(artifact_id), safe='')}?tab=runs&run={quote(str(run_id), safe='')}"
+
+
+def _owner_notice(
+    owner_user_id: str,
+    approval: Mapping[str, Any],
+    title: str,
+    reason: str,
+    *,
+    context: str | None = None,
+    url: str | None = None,
+) -> None:
     try:
         from src.repositories import notifications_inbox_repo
 
+        clipped = reason[:MAX_REASON_CHARS]
+        body = f"{context}: {clipped}" if context and clipped else (context or clipped or None)
         notifications_inbox_repo().add(
             user_id=owner_user_id,
             kind="workflow_approval_denied",
             title=title,
-            body=reason[:MAX_REASON_CHARS] or None,
+            body=body,
+            url=url,
             event_key=f"workflow-approval:{approval['id']}:denied",
             target_type="workflow_approval",
             target_id=str(approval["id"]),
@@ -298,10 +340,11 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
             )
             return
         recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
+    fallback = f"Step {' '.join(str(ctx.step_name).split())[:MAX_NOTICE_STEP_CHARS]}"
     payload = {
         "kind": APPROVAL_KIND,
         "title": "A workflow action waits for your approval",
-        "body": f"Step {ctx.step_name}",
+        "body": notice_context(ctx.artifact_id, ctx.step_name) or fallback,
         "url": approval_url(str(row["id"])),
         "event_key": f"workflow-approval:{row['id']}:open",
         "target_type": APPROVAL_TARGET,
@@ -402,6 +445,9 @@ class WorkflowApprovalGate:
                 return ApprovalState("denied", detail={"reason": exc.reason})
             state = row["state"]
             if state in ("approved", "consumed") and row.get("approver_agent_id"):
+                stopped = _runnable_problem(row["approver_agent_id"])
+                if stopped:
+                    return ApprovalState("denied", detail={"reason": stopped})
                 problem = _loan_problem(ctx, row["approver_agent_id"])
                 if problem:
                     _loan_notice(ctx, problem)
@@ -454,6 +500,8 @@ class WorkflowApprovalGate:
                 assignee = person_user_id(ctx, spec.approver_binding)
                 if assignee is None:
                     raise _Refused(f"the approver binding {spec.approver_binding!r} names nobody Agnes knows")
+                if assignee == ctx.initiator_user_id and assignee != ctx.owner_user_id:
+                    raise _Refused("the person who started this run cannot approve its actions")
             else:
                 owner_routed = True
         else:
@@ -482,29 +530,10 @@ class WorkflowApprovalGate:
 
     @staticmethod
     def _approver_drift(ctx: StepContext, invocation: Mapping[str, Any], plan: EffectPlan, repo: Any) -> str | None:
-        from src.repositories import agents_repo
-        from src.workflows.rights import agent_digest
-
-        if not rework_rules.rework_enabled():
-            return None
-        pinned = ctx.execution_snapshot.get("approvers") or {}
-        for spec in plan.approvals:
-            pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
-            if not isinstance(pin, Mapping):
-                continue
-            agent = agents_repo().get_by_id(str(pin.get("agent_id")), include_managed=True)
-            selected = (_loan_pins(ctx).get(spec.approver_binding) or {}).get("agent_id") or _agent_id(
-                ctx, spec.approver_binding
-            )
-            if (
-                agent is None
-                or agent.get("deleted_at") is not None
-                or selected != pin.get("agent_id")
-                or agent_digest(dict(agent)) != pin.get("digest")
-            ):
-                repo.cancel_agent_rows(invocation["id"])
-                return "the approver agent changed since the workflow was activated; reactivate the workflow"
-        return None
+        problem = pin_problem(ctx, plan)
+        if problem:
+            repo.cancel_agent_rows(invocation["id"])
+        return problem
 
     def _open_escalated(
         self,
@@ -531,6 +560,9 @@ class WorkflowApprovalGate:
         agent = agents_repo().get_by_id(row["approver_agent_id"], include_managed=True)
         if agent is None:
             raise _Refused("the approver agent no longer exists")
+        stopped = _runnable_problem(agent["id"])
+        if stopped:
+            raise _Refused(stopped)
         problem = _loan_problem(ctx, agent["id"])
         if problem:
             raise _Refused(problem, notify=True)
@@ -650,7 +682,10 @@ class WorkflowApprovalGate:
         self, ctx: StepContext, repo: Any, row: dict[str, Any], verdict: Verdict, run_id: str, spec: ApprovalSpec
     ) -> dict:
         if verdict.allow:
-            problem = _loan_problem(ctx, row["approver_agent_id"])
+            stopped = _runnable_problem(row["approver_agent_id"])
+            if stopped:
+                verdict = Verdict(False, stopped, verdict.usage, unavailable=True)
+            problem = _loan_problem(ctx, row["approver_agent_id"]) if verdict.allow else None
             if problem:
                 _loan_notice(ctx, problem)
                 verdict = Verdict(False, problem, verdict.usage)
@@ -680,7 +715,14 @@ class WorkflowApprovalGate:
                 raise
             return current
         if not verdict.allow and not verdict.escalate:
-            _owner_notice(ctx.owner_user_id, decided, "An approver agent denied a workflow action", verdict.reason)
+            _owner_notice(
+                ctx.owner_user_id,
+                decided,
+                "An approver agent denied a workflow action",
+                verdict.reason,
+                context=notice_context(ctx.artifact_id, ctx.step_name),
+                url=run_notice_url({"artifact_id": ctx.artifact_id, "run_id": ctx.run_id}, str(decided["id"])),
+            )
         return decided
 
 
@@ -736,6 +778,61 @@ def _approver_agent_id(ctx: StepContext, binding: str) -> str:
     if agent_id is None:
         raise _Refused(f"the approver agent {binding!r} is not one of the owner's agents")
     return agent_id
+
+
+def pin_problem(ctx: StepContext, plan: EffectPlan) -> str | None:
+    from src.repositories import agents_repo
+    from src.workflows.rights import agent_digest
+
+    if not rework_rules.rework_enabled():
+        return None
+    pinned = ctx.execution_snapshot.get("approvers") or {}
+    for spec in plan.approvals:
+        pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
+        if not isinstance(pin, Mapping):
+            continue
+        agent = agents_repo().get_by_id(str(pin.get("agent_id")), include_managed=True)
+        selected = (_loan_pins(ctx).get(spec.approver_binding) or {}).get("agent_id") or _agent_id(
+            ctx, spec.approver_binding
+        )
+        if (
+            agent is None
+            or agent.get("deleted_at") is not None
+            or selected != pin.get("agent_id")
+            or agent_digest(dict(agent)) != pin.get("digest")
+        ):
+            return "the approver agent changed since the workflow was activated; reactivate the workflow"
+    return None
+
+
+def approver_problem(ctx: StepContext, invocation_id: str, plan: EffectPlan | None = None) -> str | None:
+    from src.repositories import workflow_approvals_repo
+
+    if plan is not None:
+        drift = pin_problem(ctx, plan)
+        if drift:
+            return drift
+
+    for row in workflow_approvals_repo().for_invocation(invocation_id):
+        agent_id = row.get("approver_agent_id")
+        if row.get("policy") == "agent" and row.get("state") in ("approved", "consumed") and agent_id:
+            problem = _runnable_problem(agent_id) or _loan_problem(ctx, agent_id)
+            if problem:
+                return problem
+    return None
+
+
+def _runnable_problem(agent_id: str) -> str | None:
+    from src.repositories import agent_pauses_repo, agents_repo
+
+    agent = agents_repo().get_by_id(agent_id, include_managed=True)
+    if agent is None or agent.get("deleted_at") is not None:
+        return "the approver agent no longer exists"
+    if str(agent.get("status") or "draft") != "ready":
+        return "the approver agent is not ready"
+    if agent_pauses_repo().is_paused(agent_id):
+        return "the approver agent is paused"
+    return None
 
 
 def _loan_problem(ctx: StepContext, agent_id: str) -> str | None:
@@ -949,6 +1046,8 @@ def decide_by_person(
             decided,
             "A workflow action was rejected",
             (reason or "")[:MAX_REASON_CHARS],
+            context=notice_context(artifact_id, context.get("step_path")),
+            url=run_notice_url(context, approval_id),
         )
     return decided
 

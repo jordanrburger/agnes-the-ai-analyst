@@ -49,16 +49,7 @@ CORPUS_GLOBS = (
 SKIP_PARTS = frozenset({"vendor", "spa"})
 
 # relative-to-app/web path -> where the name is built dynamically
-_CONNECT_GUIDE_SITE = "app/web/agent_registry.py::_guide_if_exists builds f'_connect/{agent_id}.html'"
-DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {
-    "templates/_connect/chatgpt.html": _CONNECT_GUIDE_SITE,
-    "templates/_connect/claude-ai.html": _CONNECT_GUIDE_SITE,
-    "templates/_connect/claude-code.html": _CONNECT_GUIDE_SITE,
-    "templates/_connect/claude-desktop.html": _CONNECT_GUIDE_SITE,
-    "templates/_connect/codex.html": _CONNECT_GUIDE_SITE,
-    "templates/_connect/cursor.html": _CONNECT_GUIDE_SITE,
-    "templates/_connect/vscode-copilot.html": _CONNECT_GUIDE_SITE,
-}
+DYNAMIC_ASSET_ALLOWLIST: dict[str, str] = {}
 
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)

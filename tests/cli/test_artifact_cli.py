@@ -886,3 +886,52 @@ def test_read_all_json_keeps_the_untrusted_envelope(runner, api):
     assert body["truncated"] is False and body["next_offset"] is None
     assert body["offset"] == 0 and body["pages"] == 3
     assert body["sha256"] == _sha(text) and body["total_chars"] == 10
+
+
+def test_knowledge_prints_offsets_fenced_comments_and_what_was_left_out(runner, api):
+    from src.artifacts.agent_access import FENCE_BEGIN
+
+    bundle = {
+        "artifact": {"id": "pub_1", "title": "Q3", "status": "draft", "head_version": 2, "latest_version": 2},
+        "outline": {"version": 2, "total_chars": 40, "headings": [{"level": 2, "text": "Revenue", "offset": 12}]},
+        "decisions": {"current": [], "superseded_count": 0},
+        "comments": {"scope": "all", "open": [{"id": "c1", "status": "open", "body": "fix the total"}], "recent": []},
+        "links": {"related": [], "references": [], "referenced_by": []},
+        "versions": {"total": 2, "data": []},
+        "live_data": None,
+        "omitted": [
+            {
+                "section": "versions",
+                "count": 2,
+                "reason": "budget",
+                "mcp": 'artifact_versions(artifact_id="pub_1")',
+                "cli": "agnes artifact versions pub_1",
+            }
+        ],
+        "as_of": {"head_version": 2, "generated_at": "2026-10-28T00:00:00+00:00"},
+        "max_chars": 8000,
+    }
+    api.route("GET", "/api/artifacts/pub_1/knowledge", httpx.Response(200, json=bundle))
+
+    result = runner.invoke(app, ["artifact", "knowledge", "pub_1", "--max-chars", "8000"])
+
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"] == {"max_chars": 8000}
+    assert "Revenue  [offset 12]" in result.output
+    line = next(i for i, text in enumerate(result.output.splitlines()) if "fix the total" in text)
+    assert result.output.splitlines()[line - 1].startswith(FENCE_BEGIN)
+    assert "agnes artifact versions pub_1" in result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_knowledge_while_switched_off_shows_the_server_answer_without_a_not_found_hint(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/pub_1/knowledge",
+        httpx.Response(404, json={"detail": {"error": "artifact_knowledge_spaces_disabled"}}),
+    )
+    result = runner.invoke(app, ["artifact", "knowledge", "pub_1"])
+
+    assert result.exit_code == 1
+    assert "artifact_knowledge_spaces_disabled" in result.output
+    assert "agnes artifact list" not in result.output

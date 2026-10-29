@@ -10,18 +10,25 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.workflow_engine_pg import OPEN_RUN_STATES
 from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_STARTED, enqueue_run_event_in
+from src.workflows import form as form_rules
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
     ActivationInactive,
+    FormChanged,
+    FormIdempotencyConflict,
+    FormLimited,
+    FormNotAvailable,
     NestingTooDeep,
+    ReplayRefused,
     RunCancelled,
     SeedNotAllowed,
     WorkflowPaused,
     new_id,
 )
 from src.workflows.fence import Fence, assert_fence
-from src.workflows.grants import SeedGrant
+from src.workflows.grants import ReplayGrant, SeedGrant
 from src.workflows.locks import (
     chain_gates,
     chain_problem,
@@ -91,6 +98,7 @@ class WorkflowRunsPgRepository:
         mode: str = "live",
         budget_cap_usd: Decimal | None = None,
         guard: Callable[[Connection, dict[str, Any]], None] | None = None,
+        input_value: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         return self._create_root_run(
             activation_id=activation_id,
@@ -100,6 +108,7 @@ class WorkflowRunsPgRepository:
             mode=mode,
             budget_cap_usd=budget_cap_usd,
             guard=guard,
+            input_value=input_value,
         )
 
     def create_seeded_test_run(
@@ -118,6 +127,28 @@ class WorkflowRunsPgRepository:
             grant=grant,
         )
 
+    def create_replay_run(
+        self,
+        *,
+        grant: ReplayGrant,
+        activation_id: str,
+        trigger_key: str,
+        budget_cap_usd: Decimal | None,
+        expected_activation_id: str | None = None,
+    ) -> tuple[dict[str, Any], bool]:
+        if not isinstance(grant, ReplayGrant):
+            raise ReplayRefused("replay_not_allowed", "a replay needs a grant issued for the authenticated caller")
+        return self._create_root_run(
+            activation_id=activation_id,
+            initiator_user_id=grant.reader_user_id,
+            trigger_kind="replay",
+            trigger_key=trigger_key,
+            mode="test",
+            budget_cap_usd=budget_cap_usd,
+            replay_grant=grant,
+            expected_activation_id=expected_activation_id,
+        )
+
     def insert_root_run_in(
         self,
         conn: Connection,
@@ -132,19 +163,27 @@ class WorkflowRunsPgRepository:
         grant: SeedGrant | None = None,
         guard: Callable[[Connection, dict[str, Any]], None] | None = None,
         input_value: dict[str, Any] | None = None,
+        replay_grant: ReplayGrant | None = None,
+        expected_activation_id: str | None = None,
     ) -> str:
         run_id = new_id("wfr")
         activation = self._runnable_activation(conn, activation_id)
         if guard is not None:
             guard(conn, activation)
+        replay_context: dict[str, Any] | None = None
+        replayed_from: str | None = None
         if seed_run_id is not None and grant is not None:
-            self._check_seed(conn, seed_run_id, activation, grant)
+            replay_context = self._check_seed(conn, seed_run_id, activation, grant)
+        if replay_grant is not None:
+            replay_context = self._check_replay(conn, activation, replay_grant, expected_activation_id)
+            replayed_from = replay_grant.source_run_id
         conn.execute(
             sa.text(
                 "INSERT INTO workflow_runs (id, root_run_id, depth, artifact_id, activation_id, owner_user_id, "
                 "initiator_user_id, mode, trigger_kind, trigger_key, authority_epoch, budget_cap_usd, "
-                "seeded_from_run_id) VALUES (:id, :id, 0, :artifact_id, :activation_id, :owner, :initiator, "
-                ":mode, :kind, :key, :epoch, :cap, :seeded)"
+                "seeded_from_run_id, replayed_from_run_id, replay_context) VALUES (:id, :id, 0, :artifact_id, "
+                ":activation_id, :owner, :initiator, :mode, :kind, :key, :epoch, :cap, :seeded, :replayed, "
+                "CAST(:context AS jsonb))"
             ),
             {
                 "id": run_id,
@@ -158,15 +197,18 @@ class WorkflowRunsPgRepository:
                 "epoch": activation["authority_epoch"],
                 "cap": budget_cap_usd,
                 "seeded": seed_run_id,
+                "replayed": replayed_from,
+                "context": json.dumps(replay_context) if replay_context is not None else None,
             },
         )
-        if seed_run_id is not None:
+        copy_from = replayed_from or seed_run_id
+        if copy_from is not None:
             conn.execute(
                 sa.text(
                     "INSERT INTO workflow_run_inputs (run_id, input) "
                     "SELECT :id, input FROM workflow_run_inputs WHERE run_id = :seed"
                 ),
-                {"id": run_id, "seed": seed_run_id},
+                {"id": run_id, "seed": copy_from},
             )
         if input_value is not None:
             conn.execute(
@@ -187,6 +229,9 @@ class WorkflowRunsPgRepository:
         seed_run_id: str | None = None,
         grant: SeedGrant | None = None,
         guard: Callable[[Connection, dict[str, Any]], None] | None = None,
+        input_value: dict[str, Any] | None = None,
+        replay_grant: ReplayGrant | None = None,
+        expected_activation_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         try:
             with self._engine.begin() as conn:
@@ -201,6 +246,9 @@ class WorkflowRunsPgRepository:
                     seed_run_id=seed_run_id,
                     grant=grant,
                     guard=guard,
+                    input_value=input_value,
+                    replay_grant=replay_grant,
+                    expected_activation_id=expected_activation_id,
                 )
         except IntegrityError:
             if trigger_key is None:
@@ -213,11 +261,143 @@ class WorkflowRunsPgRepository:
         assert created is not None
         return created, True
 
+    def create_form_run(
+        self,
+        *,
+        artifact_id: str,
+        activation_id: str,
+        user_id: str,
+        idempotency_key: str,
+        input_value: dict[str, Any],
+        schema_digest: str,
+        budget_cap_usd: Decimal | None,
+    ) -> tuple[str, bool]:
+        trigger_key = f"form:{user_id}:{idempotency_key}"
+        with self._engine.begin() as conn:
+            lock_workflow(conn, artifact_id)
+            active = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, owner_user_id, pins FROM workflow_activations "
+                        "WHERE artifact_id = :a AND state = 'active'"
+                    ),
+                    {"a": artifact_id},
+                )
+                .mappings()
+                .first()
+            )
+            if active is None or active["id"] != activation_id:
+                raise FormChanged("the form changed; reload it and submit again")
+            self._runnable_activation(conn, activation_id)
+            pinned = (active["pins"] or {}).get("form") or {}
+            if pinned.get("schema_digest") != schema_digest:
+                raise FormChanged("the form changed; reload it and submit again")
+            submitting = (
+                conn.execute(sa.text("SELECT active, kind FROM users WHERE id = :id"), {"id": user_id})
+                .mappings()
+                .first()
+            )
+            if (
+                submitting is None
+                or submitting["active"] is not True
+                or submitting["kind"] != "human"
+                or (user_id != active["owner_user_id"] and user_id not in (pinned.get("submitter_user_ids") or []))
+            ):
+                raise FormNotAvailable("no such form")
+            earlier = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.id, i.input FROM workflow_runs r "
+                        "LEFT JOIN workflow_run_inputs i ON i.run_id = r.id "
+                        "WHERE r.activation_id = :act AND r.trigger_kind = 'form' AND r.trigger_key = :key "
+                        "AND r.parent_run_id IS NULL"
+                    ),
+                    {"act": activation_id, "key": trigger_key},
+                )
+                .mappings()
+                .first()
+            )
+            if earlier is not None:
+                if not isinstance(earlier["input"], dict) or form_rules.input_digest(
+                    earlier["input"]
+                ) != form_rules.input_digest(input_value):
+                    raise FormIdempotencyConflict("this idempotency key was already used with a different input")
+                return earlier["id"], False
+            counts = (
+                conn.execute(
+                    sa.text(
+                        "SELECT "
+                        "count(*) FILTER (WHERE state = ANY(CAST(:open AS VARCHAR[])) AND initiator_user_id = :u) "
+                        "AS user_open, "
+                        "count(*) FILTER (WHERE state = ANY(CAST(:open AS VARCHAR[]))) AS workflow_open, "
+                        "count(*) FILTER (WHERE created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour' "
+                        "AND initiator_user_id = :u) AS user_hour, "
+                        "count(*) FILTER (WHERE created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour') AS workflow_hour "
+                        "FROM workflow_runs WHERE artifact_id = :a AND trigger_kind = 'form' "
+                        "AND mode = 'live' AND parent_run_id IS NULL"
+                    ),
+                    {"a": artifact_id, "u": user_id, "open": list(OPEN_RUN_STATES)},
+                )
+                .mappings()
+                .one()
+            )
+            retry = form_rules.RETRY_AFTER_SECONDS
+            if counts["user_open"] >= form_rules.USER_OPEN_RUNS:
+                raise FormLimited(
+                    "too_many_open_runs",
+                    f"you already have {form_rules.USER_OPEN_RUNS} submissions running; wait for one to finish",
+                    retry,
+                )
+            if counts["workflow_open"] >= form_rules.WORKFLOW_OPEN_RUNS:
+                raise FormLimited(
+                    "too_many_open_runs",
+                    f"this form already has {form_rules.WORKFLOW_OPEN_RUNS} submissions running; try again shortly",
+                    retry,
+                )
+            if counts["user_hour"] >= form_rules.USER_RUNS_PER_HOUR:
+                raise FormLimited(
+                    "form_rate_limited",
+                    f"you can submit this form {form_rules.USER_RUNS_PER_HOUR} times an hour",
+                    retry,
+                )
+            if counts["workflow_hour"] >= form_rules.WORKFLOW_RUNS_PER_HOUR:
+                raise FormLimited(
+                    "form_rate_limited",
+                    f"this form accepts {form_rules.WORKFLOW_RUNS_PER_HOUR} submissions an hour",
+                    retry,
+                )
+            run_id = self.insert_root_run_in(
+                conn,
+                activation_id=activation_id,
+                initiator_user_id=user_id,
+                trigger_kind="form",
+                trigger_key=trigger_key,
+                mode="live",
+                budget_cap_usd=budget_cap_usd,
+                input_value=input_value,
+            )
+        return run_id, True
+
+    def list_form_runs(self, artifact_id: str, user_id: str | None, limit: int = 50) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, state, created_at, started_at, finished_at FROM workflow_runs "
+                    "WHERE artifact_id = :a AND trigger_kind = 'form' AND mode = 'live' AND parent_run_id IS NULL "
+                    "AND (CAST(:u AS VARCHAR) IS NULL OR initiator_user_id = :u) "
+                    "ORDER BY created_at DESC, id DESC LIMIT :limit"
+                ),
+                {"a": artifact_id, "u": user_id, "limit": limit},
+            ).mappings()
+            return [dict(r) for r in rows]
+
     @staticmethod
-    def _check_seed(conn: Connection, seed_run_id: str, activation: dict[str, Any], grant: SeedGrant) -> None:
+    def _check_seed(
+        conn: Connection, seed_run_id: str, activation: dict[str, Any], grant: SeedGrant
+    ) -> dict[str, Any] | None:
         seed = (
             conn.execute(
-                sa.text("SELECT artifact_id FROM workflow_runs WHERE id = :id"),
+                sa.text("SELECT artifact_id, replay_context FROM workflow_runs WHERE id = :id FOR SHARE"),
                 {"id": seed_run_id},
             )
             .mappings()
@@ -225,6 +405,51 @@ class WorkflowRunsPgRepository:
         )
         if seed is None or seed["artifact_id"] != activation["artifact_id"] or grant.artifact_id != seed["artifact_id"]:
             raise SeedNotAllowed("the seed run belongs to another workflow")
+        return seed["replay_context"]
+
+    @staticmethod
+    def _check_replay(
+        conn: Connection, activation: dict[str, Any], grant: ReplayGrant, expected_activation_id: str | None
+    ) -> dict[str, Any]:
+        if activation["owner_user_id"] != grant.reader_user_id:
+            raise ReplayRefused("not_owner", "only the workflow's owner starts a run", 403)
+        if expected_activation_id is not None and expected_activation_id != activation["id"]:
+            raise ReplayRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
+        source = (
+            conn.execute(
+                sa.text(
+                    "SELECT id, artifact_id, parent_run_id, trigger_kind, started_at, created_at, replay_context "
+                    "FROM workflow_runs WHERE id = :id FOR SHARE"
+                ),
+                {"id": grant.source_run_id},
+            )
+            .mappings()
+            .first()
+        )
+        if source is None:
+            raise ReplayRefused("run_not_found", "no such run", 404)
+        if (
+            source["artifact_id"] != activation["artifact_id"]
+            or grant.artifact_id != source["artifact_id"]
+            or source["parent_run_id"] is not None
+        ):
+            raise ReplayRefused("replay_not_allowed", "only a run of this workflow that was not nested can be replayed")
+        if source["replay_context"] is not None:
+            return dict(source["replay_context"])
+        cutoff = source["started_at"] or source["created_at"]
+        previous = conn.execute(
+            sa.text(
+                "SELECT MAX(finished_at) FROM workflow_runs WHERE artifact_id = :a AND parent_run_id IS NULL "
+                "AND mode = 'live' AND state = 'succeeded' AND id <> :ex AND finished_at <= :started"
+            ),
+            {"a": source["artifact_id"], "ex": source["id"], "started": cutoff},
+        ).scalar()
+        return {
+            "trigger_kind": source["trigger_kind"],
+            "started_at": cutoff.isoformat(),
+            "previous_success": previous.isoformat() if previous else None,
+            "reconstructed": source["started_at"] is None,
+        }
 
     def create_child_run(
         self,
@@ -363,17 +588,27 @@ class WorkflowRunsPgRepository:
         until: datetime | None = None,
         status_groups: tuple[str, ...] | None = None,
         mode: str | None = None,
+        definition_version: int | None = None,
     ) -> list[dict[str, Any]]:
         where, params = self._root_filter(since, until, status_groups, mode)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"SELECT r.* FROM workflow_runs r WHERE {where} "
+                    "SELECT r.*, a.version_number AS definition_version FROM workflow_runs r "
+                    "LEFT JOIN workflow_activations a ON a.id = r.activation_id "
+                    f"WHERE {where} "
+                    "AND (CAST(:definition_version AS INTEGER) IS NULL OR a.version_number = :definition_version) "
                     "AND (CAST(:before AS VARCHAR) IS NULL OR (r.created_at, r.id) < "
                     "(SELECT created_at, id FROM workflow_runs WHERE id = :before AND artifact_id = :artifact_id)) "
                     "ORDER BY r.created_at DESC, r.id DESC LIMIT :limit"
                 ),
-                {**params, "artifact_id": artifact_id, "limit": limit, "before": before},
+                {
+                    **params,
+                    "artifact_id": artifact_id,
+                    "limit": limit,
+                    "before": before,
+                    "definition_version": definition_version,
+                },
             ).mappings()
             return [dict(r) for r in rows]
 

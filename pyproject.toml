@@ -59,7 +59,7 @@ dependencies = [
     # stale-lock detection required). Used by cli/lib/push_lock.py and by
     # src/memory_rules.py, which serializes the corporate-memory rule
     # write+prune against concurrent chat-workspace convergences.
-    "filelock>=3.13,<3.30",
+    "filelock>=4.2.1",
     # MCP (Model Context Protocol) server for Claude Desktop Cowork integration.
     # `agnes mcp` starts a stdio subprocess that Claude Desktop connects to;
     # the subprocess has full network access so tools like catalog/query can
@@ -518,7 +518,7 @@ dev-dependencies = [
 # the resolver pick a urllib3 line that closes Dependabot advisories
 # CVE-2024-37891 / CVE-2025-{xxx}. See `urllib3>=2.7.0` in [project]
 # dependencies above for the security rationale.
-override-dependencies = ["urllib3>=2.7.0", "google-auth>=2.56.0,<3"]
+override-dependencies = ["urllib3>=2.7.0", "google-auth>=2.56.0,<3", "cryptography>=50.0.2"]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
@@ -530,4 +530,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "01840ded31a938d854841f5fd144b0ab2f9eee51c2b94dcd911fba60be83f8b3"
+released_changelog_sha256 = "b230aa0bb745fc4d2ddb964b130d27781061ab632c81f91968716b3c7225aec2"

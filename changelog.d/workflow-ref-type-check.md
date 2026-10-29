@@ -1,0 +1,2 @@
+### Fixed
+- **A workflow that passes a non-text value where text is expected is refused when it is saved.** A step input such as `body: $count.output` (a whole object, list or number into a text field) used to pass validation and readiness and then fail every run; the validator now names the field, the reference and its type and suggests putting the reference inside text, so an already-saved version shows red in readiness.

@@ -445,6 +445,72 @@ def test_parallel_attempts_on_a_full_sandbox_host_wait_for_a_slot_instead_of_fai
     ]
 
 
+def test_two_evaluations_under_a_per_user_cap_of_one_wait_instead_of_erroring(world, monkeypatch):
+    import asyncio
+
+    from app.chat.check_executor import ChatTurnExecutor
+    from app.chat.manager import ConcurrencyCapHit
+    from app.chat.memory_rules import render_check_session_rules
+    from src.corporate_memory import check_runner
+
+    monkeypatch.setattr(check_runner, "SANDBOX_WAIT_S", 0.05, raising=False)
+    monkeypatch.setattr("app.chat.check_executor._session_cost", lambda chat_id: 0.01)
+    use_check_config(world, monkeypatch, check_parallel_attempts=2)
+    first, second = _create_proposal("BENCH-NEW first."), _create_proposal("BENCH-NEW second.")
+    cap = {"active": 0, "calls": 0, "refused": 0}
+    answers: dict[str, str] = {}
+    held: list[asyncio.Event] = []
+
+    async def one_shot(manager, *, on_session_created, **_):
+        if not held:
+            held.append(asyncio.Event())
+        if cap["active"] >= 1:
+            cap["refused"] += 1
+            if cap["refused"] >= 2:
+                held[0].set()
+            raise ConcurrencyCapHit(
+                "user memory-check-runner@system.local has 1 active sessions; cap = 1", active=1, cap=1
+            )
+        cap["active"] += 1
+        cap["calls"] += 1
+        session_id = f"s{cap['calls']}"
+        try:
+            on_session_created(session_id)
+            session = SimpleNamespace(id=session_id, user_email="memory-check-runner@system.local", agent_id=None)
+            rules = "\n".join((render_check_session_rules(session) or {}).values())
+            answers[session_id] = RIGHT if "BENCH-NEW" in rules else WRONG
+            await asyncio.wait_for(held[0].wait(), timeout=10)
+        finally:
+            cap["active"] -= 1
+        return {"chat_id": session_id, "answer": answers[session_id], "timed_out": False, "error": None}
+
+    async def close(*_, **__):
+        return None
+
+    manager = SimpleNamespace(
+        _repo=SimpleNamespace(
+            list_messages=lambda chat_id: [{"parts": [{"type": "text", "text": answers.get(chat_id, "")}]}]
+        ),
+        kill=close,
+        archive_abandoned_session=lambda chat_id: None,
+    )
+    monkeypatch.setattr("app.chat.check_executor.run_one_shot", one_shot)
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        _run(ChatTurnExecutor(manager, loop))
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=5)
+        loop.close()
+    assert cap["refused"] >= 2
+    for proposal in (first, second):
+        latest = _latest(proposal["id"])
+        assert (latest["status"], latest["reason"]) == ("verified", "verified")
+        assert all(a["status"] in ("passed", "failed") for a in _attempts(latest["id"]))
+
+
 def test_a_proposal_the_budget_stopped_is_checked_once_the_budget_has_room(world):
     proposal = _create_proposal()
     _settled(proposal["id"], "budget_exhausted")
@@ -643,7 +709,7 @@ def test_a_check_job_while_a_run_holds_the_lock_is_skipped(world, monkeypatch):
 
     monkeypatch.setattr(job, "get_memory_config", lambda: world.config)
     monkeypatch.setattr(job, "_chat_runtime", lambda: (object(), object()))
-    monkeypatch.setattr(job, "_catalog", lambda: None)
+    monkeypatch.setattr(job, "_catalog", lambda _runner: None)
     monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: DraftingExtractor())
     proposal = _create_proposal("BENCH-NEW waiting.")
     with memory_checks_repo().exclusive(CHECK_RUN_LOCK) as held:
@@ -1161,8 +1227,11 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
     assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
-@pytest.mark.parametrize("payload", [{"scope": "group:g_finance"}, {"domain_ids": ["md_deleted"]}])
-def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload):
+@pytest.mark.parametrize(
+    ("payload", "reason"),
+    [({"scope": "group:g_finance"}, "audience_not_checkable"), ({"domain_ids": ["md_deleted"]}, "domains_deleted")],
+)
+def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload, reason):
     from src.repositories import memory_checks_repo, memory_domains_repo
 
     world.add_domain("md_deleted", "md_deleted", "md_deleted")
@@ -1172,10 +1241,25 @@ def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(w
     extractor = DraftingExtractor()
     _run(executor, extractor=extractor)
     latest = _latest(proposal["id"])
-    assert (latest["status"], latest["reason"]) == ("unverified", "audience_not_checkable")
+    assert (latest["status"], latest["reason"]) == ("unverified", reason)
     assert _status(proposal["id"]) == "unverified"
     assert executor.calls == 0 and extractor.calls == 0
     assert memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation()) == []
+
+
+def test_a_stale_not_checkable_verdict_is_checked_on_the_next_tick(world):
+    world.add_domain("md_staff", "md_staff", "md_staff")
+    staff = _create_proposal(domain_ids=["md_staff"])
+    group = _create_proposal("Group BENCH-NEW statement", scope="group:g_finance")
+    _settled(staff["id"], "audience_not_checkable")
+    _settled(group["id"], "audience_not_checkable")
+    executor = _executor()
+    stats = _run(executor)
+    assert stats["requeued"] == 1
+    assert (_latest(staff["id"])["status"], _latest(staff["id"])["reason"]) == ("verified", "verified")
+    assert executor.calls == PLANNED_ONE_CHECK
+    assert _status(group["id"]) == "unverified"
+    assert _latest(group["id"])["reason"] == "audience_not_checkable"
 
 
 def test_a_proposal_with_no_usable_draft_ends_no_checks(world):
@@ -1550,3 +1634,27 @@ def test_a_redraft_that_yields_nothing_keeps_the_existing_checks(world):
     _run(_executor(), extractor=DraftingExtractor(checks=[]))
     assert [c["id"] for c in memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())] == [legacy["id"]]
     assert _latest(proposal["id"])["reason"] == "verified"
+
+
+def test_an_already_known_create_closes_as_rejected_by_policy(world, monkeypatch):
+    from src.repositories import audit_repo, improvement_proposals_repo
+
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal = _create_proposal()
+    _run(_executor(wrong=RIGHT))
+    latest = _latest(proposal["id"])
+    decided = improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())
+    assert (latest["reason"], latest["baseline_rate"], latest["candidate_rate"]) == ("no_lift", 1.0, 1.0)
+    assert (decided["status"], decided["policy_decision"], decided["decided_by"]) == ("rejected", "auto", None)
+    rows, _ = audit_repo().query(action="memory.proposal_decide", limit=10)
+    assert [(r["resource"], r["params"]["reason"]) for r in rows] == [
+        (f"improvement_proposal:{proposal['id']}", "already_known")
+    ]
+
+
+def test_an_already_known_update_still_waits_for_a_person(world, monkeypatch):
+    use_check_config(world, monkeypatch, approval_policy="auto", settle_unproven=True)
+    proposal, _ = _update_proposal(world)
+    _run(_executor(wrong=RIGHT))
+    assert _status(proposal["id"]) == "unverified"
+    assert _latest(proposal["id"])["reason"] == "no_lift"

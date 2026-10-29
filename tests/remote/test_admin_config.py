@@ -78,9 +78,12 @@ EXCLUDED_FROM_SWEEP = {
     "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
     "workflow_web_reads": "gates a workflow action that only runs inside an activated workflow and reads the public internet, which the shared instance has none of",
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
+    "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
+    "voice_transcription_language_hint": "changes the Gemini Live setup of every voice call, and an unverified field could break them",
+    "workflow_phone_calls": "turning it on lets a workflow ring real phone numbers through the Twilio account",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
-    "library_xlsm_and_visio": "adds no route; it only widens which file types a Library upload accepts",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
+    "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
 }
 
 
@@ -174,6 +177,10 @@ SWEEP: dict[str, SweptFlag] = {
     "rail_library_bands": SweptFlag(
         ("library", "rail_bands"),
         (MarkerProbe("analyst_a", "/home", 'id="nav-marketplace"'),),
+    ),
+    "spa_client_navigation": SweptFlag(
+        ("instance", "client_navigation"),
+        (MarkerProbe("analyst_a", "/settings/profile", 'id="agnes-rail"'),),
     ),
     "named_browse_destinations": SweptFlag(
         ("instance", "named_browse_destinations"),
@@ -275,6 +282,19 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_knowledge_spaces": SweptFlag(
+        ("features", "artifact_knowledge_spaces"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/artifacts/{slug_prefix}none/knowledge",
+                (404,),
+                (404,),
+                off_code="artifact_knowledge_spaces_disabled",
+            ),
+        ),
+        surface_needs_on=("artifacts",),
+    ),
     "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
@@ -325,14 +345,22 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
+    "issue_triage": SweptFlag(
+        ("features", "issue_triage"),
+        (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
+    ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
+    "memory_promotion": SweptFlag(("memory", "promotion_enabled"), inert_while_off=("corporate_memory_v2",)),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_settle_unproven": SweptFlag(
+        ("corporate_memory_v2", "settle_unproven"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_trust_upstream_approval": SweptFlag(
         ("corporate_memory_v2", "trust_upstream_approval"), inert_while_off=("corporate_memory_v2",)
@@ -341,6 +369,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "personal_memory_capture"),
         inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
     ),
+    "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
@@ -349,6 +378,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "cant_answer_reports"),
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
+    "table_retirement": SweptFlag(("features", "table_retirement")),
     "quiet_telemetry": SweptFlag(
         ("features", "quiet_telemetry"),
         (

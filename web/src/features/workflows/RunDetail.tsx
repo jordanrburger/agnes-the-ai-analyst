@@ -15,11 +15,14 @@ import {
   type CollapsibleListItem,
   type Fact,
 } from '../../patterns'
+import { formatSize } from '../../patterns/fileSize'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
+import { DestinationView, SentView } from './ApprovalContent'
 import { workflowsApi } from './api'
 import { isForbidden, isNothingToSettle, workflowError } from './errors'
 import { RunConsoleView } from './RunConsole'
+import { CheckFix } from './ReadinessFix'
 import { ALL_OF, RUNS_KEY, RUN_KEY } from './keys'
 import {
   attemptWord,
@@ -34,6 +37,8 @@ import {
   receiptWord,
   runMark,
   runNote,
+  plannedAction,
+  type PlannedTestAction,
   simulatedReceipt,
   stepMark,
   stepState,
@@ -118,6 +123,40 @@ export function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
   )
 }
 
+const PLANNED_NOTE =
+  'Nothing was sent. Live runs still check permissions, approvals and duplicate sends, and use their own message ids and versions.'
+
+function PlannedInTest({ planned }: { planned: PlannedTestAction }) {
+  if (planned.kind === 'too_large') {
+    return (
+      <Note
+        tone="neutral"
+        heading="Planned in this test"
+        details={
+          planned.hash
+            ? {
+                summary: 'Show technical details',
+                body: <span>{`The hash of the planned action is ${planned.hash}.`}</span>,
+              }
+            : undefined
+        }
+      >
+        {`Too large to show${planned.bytes === null ? '' : ` (${formatSize(planned.bytes)})`}. ${PLANNED_NOTE}`}
+      </Note>
+    )
+  }
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <Note tone="neutral" heading="Planned in this test">
+        {PLANNED_NOTE}
+      </Note>
+      <DestinationView destination={planned.content.destination} />
+      <h4 className="tw:m-0 tw:text-sm tw:font-semibold">What this test would have sent</h4>
+      <SentView content={planned.content} label="What this test would have sent" />
+    </div>
+  )
+}
+
 function StepDetail({
   step,
   invocations,
@@ -132,6 +171,7 @@ function StepDetail({
   onSettle: (invocation: RunInvocation, outcome: WorkflowReconcileOutcome) => void
 }) {
   const simulated = simulatedReceipt(step)
+  const planned = simulated ? plannedAction(step) : null
   const preview = previewOf(step.output)
   const error = typeof step.decision?.error === 'string' ? step.decision.error : null
   const mine = invocationsOf(invocations, step)
@@ -146,13 +186,14 @@ function StepDetail({
           {error}
         </Note>
       )}
-      {simulated && (
+      {simulated && !planned && (
         <Note tone="neutral" heading="Simulated receipt">
           Nothing was sent
           {simulated.contract ? ` for ${simulated.contract}` : ''}. A test run only pretends to
           write.
         </Note>
       )}
+      {planned && <PlannedInTest planned={planned} />}
       {mine.map((invocation) => (
         <div key={invocation.id} className="tw:flex tw:flex-col tw:gap-3">
           {invocation.state === 'outcome_unknown' && (
@@ -225,7 +266,45 @@ function runFacts(
           },
         ]
       : []),
+    ...(run.replayed_from_run_id
+      ? [
+          {
+            label: 'Replays',
+            value: (
+              <Button
+                type="button"
+                variant="inline"
+                onClick={() => onOpen(run.replayed_from_run_id as string)}
+              >
+                Open that run
+              </Button>
+            ),
+          },
+        ]
+      : run.trigger_kind === 'replay'
+        ? [{ label: 'Replays', value: 'The run it replayed no longer exists' }]
+        : []),
+    ...(eventTime(run)
+      ? [
+          {
+            label: 'Event time',
+            value: (
+              <>
+                <Timestamp value={eventTime(run) as string} />
+                {run.replay_context?.reconstructed
+                  ? ' (estimated: that run never started, so this is when it was queued)'
+                  : ''}
+              </>
+            ),
+          },
+        ]
+      : []),
   ]
+}
+
+function eventTime(run: WorkflowRun): string | null {
+  const at = run.replay_context?.started_at
+  return typeof at === 'string' ? at : null
 }
 
 export function RunDetail({
@@ -315,6 +394,16 @@ export function RunDetail({
     mutationFn: (step: string) => client.startTestRun(id, { fromStep: step, seedRunId: runId }),
     onSuccess: async (run) => {
       toast.success('Test run started from that step')
+      await refresh()
+      onOpen(run.id)
+    },
+    onError: (error: unknown) => toast.error(workflowError(error)),
+  })
+
+  const replay = useMutation({
+    mutationFn: () => client.startReplay(id, runId, show.active_activation_id),
+    onSuccess: async (run) => {
+      toast.success('Replay started as a test run')
       await refresh()
       onOpen(run.id)
     },
@@ -412,6 +501,21 @@ export function RunDetail({
   const ownerCanRerun = isOwner && show.active_version != null && isSettled(run)
   const sameActivation = show.active_activation_id === run.activation_id
   const canRerun = ownerCanRerun && sameActivation
+  const canReplay =
+    isOwner &&
+    show.active_version != null &&
+    show.active_activation_id != null &&
+    run.parent_run_id == null &&
+    run.id === runId
+  const usedVersion = detail.console?.definition_version
+  const replayNote = canReplay
+    ? `Runs the active version (v${show.active_version}) over this run's input; writes are only simulated.${
+        usedVersion != null && usedVersion !== show.active_version
+          ? ` (this run used v${usedVersion})`
+          : ''
+      }`
+    : undefined
+  const blockedChecks = detail.console?.blocked_checks ?? []
   const items: CollapsibleListItem[] = steps.map((step) => {
     const mark = stepMark(step)
     return {
@@ -450,7 +554,27 @@ export function RunDetail({
           tone="danger"
           heading={isOpen(run) ? 'This run needs attention' : 'This run did not finish'}
         >
-          {run.error}
+          <div className="tw:flex tw:flex-col tw:gap-2">
+            <span>{run.error}</span>
+            {blockedChecks.map((check) => (
+              <CheckFix
+                key={`${check.code}:${check.subject ?? ''}`}
+                check={check}
+                withMessage={false}
+              />
+            ))}
+            {isOpen(run) && (
+              <AppLink
+                href={`/workflows/${encodeURIComponent(run.artifact_id)}?tab=readiness${
+                  usedVersion != null ? `&version=${usedVersion}` : ''
+                }`}
+              >
+                {usedVersion != null
+                  ? `Check readiness of version ${usedVersion}`
+                  : 'Check readiness'}
+              </AppLink>
+            )}
+          </div>
         </Note>
       )}
       <SectionCard
@@ -458,6 +582,18 @@ export function RunDetail({
         title={modeLabel(run)}
         actions={
           <>
+            {canReplay && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={replay.isPending}
+                title={replayNote}
+                onClick={() => replay.mutate()}
+              >
+                {replay.isPending ? 'Starting…' : 'Replay as test run'}
+              </Button>
+            )}
             <AppLink
               href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
             >

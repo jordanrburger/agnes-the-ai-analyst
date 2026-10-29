@@ -2,8 +2,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DesignerChat } from './DesignerChat'
 import { versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
-import { SHOW, WF_ID } from './testing/fixtures'
-import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
+import { DEPUTIES, SHOW, WF_ID } from './testing/fixtures'
+import {
+  bodyOf,
+  json,
+  OWNER,
+  renderAt,
+  requestsTo,
+  stubFetch,
+  type Handler,
+} from './testing/harness'
 
 vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
 
@@ -79,6 +87,106 @@ describe('Designer entry', () => {
     expect(chat.querySelector('iframe')?.getAttribute('src')).toContain(`workflow=${WF_ID}`)
     expect(screen.getByText('Version 2, not active · version 1 is active')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  })
+})
+
+describe('Saved version bar', () => {
+  const OTHER = { id: 'u-editor', email: 'editor@example.com' }
+
+  async function openAndSave(
+    data: Record<string, unknown>,
+    viewer = OWNER,
+    overrides: Record<string, Handler> = {},
+  ) {
+    renderAt(`/workflows/${WF_ID}?designer=1`, overrides, viewer)
+    const chat = await screen.findByRole('region', { name: 'Designer chat' })
+    const frame = chat.querySelector('iframe')!
+    post(frame, { type: WORKFLOW_TURN_END_MESSAGE, artifactId: WF_ID })
+    post(frame, data)
+    return frame
+  }
+
+  const savedBar = async () =>
+    waitFor(() => {
+      const found = screen.getAllByRole('status').find((el) => /saved/i.test(el.textContent ?? ''))
+      if (!found) throw new Error('no saved bar')
+      return found
+    })
+  const link = (name: string) => screen.queryByRole('link', { name })
+
+  it('shows nothing before a save event, including after a turn ends or a save without a version', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID })
+    await screen.findByText('Version 2, not active · version 1 is active')
+    expect(
+      screen.queryAllByRole('status').filter((el) => /saved/i.test(el.textContent ?? '')),
+    ).toHaveLength(0)
+  })
+
+  it('names the saved version and leaves the designer for its readiness and activation', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 })
+    expect((await savedBar()).textContent).toContain('2')
+    expect(link('Check readiness')?.getAttribute('href')).toBe(
+      `/workflows/${WF_ID}?tab=readiness&version=2`,
+    )
+    expect(link('Review and activate')?.getAttribute('href')).toBe(`/workflows/${WF_ID}?activate=2`)
+  })
+
+  it('offers the newer head instead of the saved version', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 1 })
+    await savedBar()
+    expect(link('Review and activate')?.getAttribute('href')).toBe(`/workflows/${WF_ID}?activate=2`)
+    expect(link('Check readiness')?.getAttribute('href')).toBe(
+      `/workflows/${WF_ID}?tab=readiness&version=2`,
+    )
+  })
+
+  it('offers no activation while the workflow is paused, but keeps the readiness check', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OWNER, {
+      [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, paused: { reason: 'owner_request' } }),
+    })
+    expect((await savedBar()).textContent).toMatch(/paused/i)
+    expect(link('Review and activate')).toBeNull()
+    expect(link('Check readiness')?.getAttribute('href')).toBe(
+      `/workflows/${WF_ID}?tab=readiness&version=2`,
+    )
+  })
+
+  it('tells a plain editor on a paused workflow to ask the owner to resume it, with no links', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER, {
+      [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, paused: { reason: 'owner_request' } }),
+    })
+    await waitFor(async () => {
+      const text = (await savedBar()).textContent ?? ''
+      expect(text).toMatch(/paused/i)
+      expect(text).toContain('Olga Owner')
+      expect(text).toContain('2')
+    })
+    expect(link('Review and activate')).toBeNull()
+    expect(link('Check readiness')).toBeNull()
+  })
+
+  it('gives no role-specific guidance until the deputies lookup has answered', async () => {
+    let answer: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (answer = resolve))
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER, {
+      [`GET /api/workflows/${WF_ID}/deputies`]: async () => {
+        await gate
+        return json(DEPUTIES)
+      },
+    })
+    const pending = (await savedBar()).textContent
+    expect(link('Check readiness')).toBeNull()
+    expect(link('Review and activate')).toBeNull()
+    answer()
+    await waitFor(async () => expect((await savedBar()).textContent).not.toBe(pending))
+    expect(link('Check readiness')).toBeNull()
+  })
+
+  it('sends a plain editor to the owner instead of offering links', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER)
+    await waitFor(async () => expect((await savedBar()).textContent).toContain('Olga Owner'))
+    expect(link('Review and activate')).toBeNull()
+    expect(link('Check readiness')).toBeNull()
   })
 })
 

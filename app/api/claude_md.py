@@ -41,6 +41,7 @@ _VALIDATION_STUB_CONTEXT = {
     "metrics": {"count": 3, "categories": ["revenue", "growth"]},
     "semantic_layer": {"has_models": True},
     "graph": {"enabled": True},
+    "cant_answer_reports": {"enabled": True},
     "collections": {
         "entries": [
             {

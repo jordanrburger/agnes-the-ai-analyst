@@ -14,7 +14,7 @@ export interface ArtifactResultItem {
   audience?: string
 }
 
-const SERVERS: readonly string[] = ['mcp__agnes__', 'mcp__host__']
+export const SERVERS: readonly string[] = ['mcp__agnes__', 'mcp__agnes-foundation__', 'mcp__host__']
 const RESULT_TOOLS: readonly string[] = ['artifact_create', 'artifact_update']
 const READER_PATH = /^https?:\/\/[^/]+\/p\/[A-Za-z0-9_-]+\/?$/
 

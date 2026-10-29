@@ -23,6 +23,19 @@ MAX_EXPRESSION_CHARS = 300
 MAX_SHORTHAND_DEPTH = 6
 MAX_SHORTHAND_PROPERTIES = 50
 MIN_SCHEDULE_MINUTES = 15
+MAX_SCHEDULE_MINUTES = 366 * 24 * 60
+
+INTERPOLATION_NOTE = (
+    "References: a string input may mix text and references, such as "
+    "'Customer count: $count.output.rows.0.0' (agnes.query rows are lists of cell values, so rows.0.0 is the "
+    "first cell of the first row and row_count is the number of rows). Inside text each reference is replaced "
+    "by its value when the step runs: text and numbers as they are, a missing value as empty text "
+    "('Customer count: ' is still sent), an empty list or object as [] or {}, other lists and objects as JSON. "
+    "A reference that is the whole value of a field keeps its type and stays null when missing, and a field "
+    "that is not text (a list, a number, an object) takes a reference only that way, such as "
+    "'$read.output.rows'. Check every output path against the action's output_schema in the contracts. "
+    "Destinations are never taken from a step's output: use a fixed value or $bindings.<name>."
+)
 
 NAME_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 WORKFLOW_NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
@@ -172,6 +185,7 @@ def workflow_json_schema() -> dict[str, Any]:
             "for": {
                 "type": "object",
                 "additionalProperties": False,
+                "oneOf": [{"required": ["in"]}, {"required": ["while"]}],
                 "properties": {
                     "max_iterations": {"type": "integer"},
                     "in": _string(300),
@@ -188,7 +202,7 @@ def workflow_json_schema() -> dict[str, Any]:
                     "do": step_list,
                 },
             },
-            "approval": {"type": ["string", "array"], "items": {"type": "string"}, "maxItems": 3},
+            "approval": {"type": ["string", "array"], "items": {"type": "string"}, "minItems": 1, "maxItems": 3},
             "scope": {"enum": ["workflow"]},
             "source": {**_string(100), "pattern": "^(?!agnes:)"},
             "digest": {"type": "string", "pattern": DIGEST_PATTERN},
@@ -205,6 +219,7 @@ def workflow_json_schema() -> dict[str, Any]:
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": SCHEMA_ID,
         "title": "Agnes workflow definition, DSL version 1",
+        "description": INTERPOLATION_NOTE,
         "type": "object",
         "required": ["workflow", "goal", "do"],
         "additionalProperties": False,
@@ -222,7 +237,7 @@ def workflow_json_schema() -> dict[str, Any]:
                         "type": "object",
                         "minProperties": 1,
                         "maxProperties": 1,
-                        "propertyNames": {"enum": ["manual", "schedule", "webhook", "event"]},
+                        "propertyNames": {"enum": ["manual", "schedule", "webhook", "event", "form"]},
                         "properties": {
                             "manual": {"type": ["boolean", "object"]},
                             "schedule": _string(100),
@@ -235,6 +250,15 @@ def workflow_json_schema() -> dict[str, Any]:
                                     "jira": {"const": "issue_created"},
                                     "site": {"type": "string", "pattern": JIRA_SITE_PATTERN},
                                     "project": {"type": "string", "pattern": JIRA_PROJECT_KEY_PATTERN},
+                                },
+                            },
+                            "form": {
+                                "type": "object",
+                                "required": ["fields"],
+                                "additionalProperties": False,
+                                "properties": {
+                                    "fields": {"type": "object", "minProperties": 1, "maxProperties": 20},
+                                    "by": {"type": "array", "maxItems": 20, "items": _string(100)},
                                 },
                             },
                         },
@@ -299,6 +323,8 @@ def workflow_json_schema() -> dict[str, Any]:
                 "minProperties": 1,
                 "additionalProperties": False,
                 "properties": step_body_properties,
+                "if": {"anyOf": [{"required": ["call"]}, {"required": ["action"]}]},
+                "then": {"not": {"required": ["checks"]}},
             }
         },
     }

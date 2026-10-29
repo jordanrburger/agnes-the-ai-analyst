@@ -953,7 +953,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "unit": "days",
-        "help": "How many days of the daily tables each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
+        "help": "How many days of the daily tables and of the recent rows each run re-sends, the first run included, 1 to 90. Grows by itself after a gap.",
     },
     "ops_export.include_recent": {
         "label": "Include recent rows",
@@ -2119,6 +2119,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
         "fixed by the workflow. Needs agentic workflows. Off by default.",
     },
+    "features.workflow_phone_calls": {
+        "label": "Workflow phone calls",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets a workflow have an agent ring a number and ask fixed questions, after a person approves "
+        "the exact call. Needs agentic workflows and voice calls. Off by default.",
+    },
     "features.desktop_app_download": {
         "label": "macOS app download",
         "area": "look",
@@ -2252,6 +2260,32 @@ FIELDS: dict[str, _Field] = {
         "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
         "control": "toggle",
     },
+    "features.issue_triage": {
+        "label": "Triage issue reports before the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "While a rubric is on, a new issue report waits until it is assigned a responder, and only a "
+        "report assigned to the support tracker is sent there. Set the rubric with agnes admin issue rubric set. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "issue_triage.model": {
+        "label": "Issue triage model",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The AI model that picks a responder for each new issue report. "
+        "Blank uses Claude Sonnet 5.5, or the default AI model when Sonnet 5.5 isn't available.",
+        "control": "model",
+    },
+    "issue_triage.confidence_threshold": {
+        "label": "Issue triage confidence threshold",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
+    },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
         "area": "integrations",
@@ -2359,6 +2393,14 @@ FIELDS: dict[str, _Field] = {
         "control": "seg",
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
+    },
+    "instance.client_navigation": {
+        "label": "Menu drawn by the app",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
+        "between pages. Off by default, which keeps the menu as it is today.",
     },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
@@ -2501,6 +2543,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Saves each telemetry batch as soon as it arrives and processes it in the background, so a slow "
         "database never makes Agnes refuse or lose a batch. Off by default.",
+        "control": "toggle",
+    },
+    "features.table_retirement": {
+        "label": "Retired tables",
+        "area": "data",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets an admin mark a table retired and name the table that replaces it. Every read of a retired "
+        "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
     "features.cant_answer_reports": {
@@ -3044,6 +3095,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
         "to 1. The rest stays for the notes they saved themselves.",
     },
+    "memory.promotion_enabled": {
+        "label": "Suggest notes for everyone",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "A note's owner can send a general version of it to the organisation's reviewers while the note "
+        "stays theirs. Off: suggesting answers 404; a suggestion already sent can still be withdrawn.",
+        "control": "toggle",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",
@@ -3194,15 +3254,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Shares collections an admin creates with everyone when they "
         "are made. Off by default. It can still be revoked per "
         "collection.",
-    },
-    "features.library_xlsm_and_visio": {
-        "label": "Accept .xlsm workbooks and Visio diagrams",
-        "area": "knowledge",
-        "group": "Library",
-        "tier": "advanced",
-        "help": "The Library takes macro-enabled Excel workbooks (.xlsm), loaded as tables with macros never "
-        "run, and Visio diagrams (.vsdx), indexed as their shape text and connections. Off by default.",
-        "control": "toggle",
     },
     "features.connection_agent_tool_grants": {
         "label": "Show which connection tools agents get",
@@ -3699,6 +3750,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_knowledge_spaces": {
+        "label": "Artifact knowledge for agents",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An agent reads one artifact's outline, decisions, comments, links, versions and live data "
+        "queries in one call, limited to what the person it works for may see.",
+        "control": "toggle",
+    },
     "features.usage_visible_to_everyone": {
         "label": "Everyone sees everyone's sessions",
         "area": "access",
@@ -3737,16 +3797,8 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Integrations",
         "tier": "basic",
-        "help": "Shows each hosted app how many queries it ran and how much data they scanned, and labels its BigQuery jobs with the app.",
+        "help": "Shows each hosted app how many queries it ran, how long they ran and how much data they scanned, and labels its BigQuery jobs with the app.",
         "control": "toggle",
-    },
-    "features.data_app_query_cost_usd_per_tib": {
-        "label": "Price per TiB for app query spend",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "advanced",
-        "unit": "USD per TiB",
-        "help": "Turns the billed BigQuery bytes of a hosted app into the estimated spend on its page.",
     },
     "artifacts.editor_assistant.model": {
         "label": "Editor assistant model",
@@ -3789,6 +3841,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Chat",
         "tier": "advanced",
         "help": "Session analysis proposes a note to a person from what they said about themselves, their work or the people they work with; each waits for them to save it. Needs corporate memory, session analysis and chat memory.",
+        "control": "toggle",
+    },
+    "features.personal_notes_sensitive_screen": {
+        "label": "Screen notes saved automatically for sensitive topics",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Admins can screen the notes saved automatically about people for sensitive topics and take the ones a model labels sensitive out of use; each owner is told and can restore them. Counts only, never a note's text.",
         "control": "toggle",
     },
     "features.agent_memory_capture": {
@@ -3924,12 +3984,43 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The voice an agent speaks with unless its own settings pick another.",
     },
+    "voice.say_voice_follow_agent": {
+        "label": "Opening in the agent's voice",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Workflow calls read their opening in the same voice the agent then speaks with, so the voice does not change mid-call. Works only for languages Twilio's beta voices support, which does not include Czech (Czech calls keep the standard voice); off by default.",
+    },
+    "voice.transcription_language_hint": {
+        "label": "Transcribe in the call's language",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "Tells the speech model which language the caller speaks (Czech or English) so short answers are not transcribed in another language. Applies to every voice call; off by default.",
+    },
     "voice.enrolment_from_number": {
         "label": "Number for phone verification",
         "area": "ai",
         "group": "Voice calls",
         "tier": "advanced",
         "help": "The phone number (in international format, e.g. +15551234567) that calls people to verify their number. Empty turns phone verification off.",
+    },
+    "voice.outbound.max_calls_per_day": {
+        "label": "Workflow calls per day",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "calls",
+        "help": "The most calls workflows may start in 24 hours, counting unanswered ones.",
+    },
+    "voice.outbound.telephony_usd_per_minute": {
+        "label": "Telephony allowance per minute",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "unit": "US dollars",
+        "help": "What a workflow call reserves per minute for the phone line before it is placed; the real price "
+        "replaces it once the phone provider reports it.",
     },
     "voice.connect_timeout_s": {
         "label": "Wait for the voice service",
@@ -3982,7 +4073,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "control": "number",
-        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "help": "From 0 to 1. A passage that has every query word once scores 0.5, so keep it below 0.5. "
+        "Lower it if people miss documents they expect; raise it if unrelated results show up. "
         "Only used while Hide weak search results is on.",
     },
     "knowledge.retrieval.min_cosine": {
@@ -4269,6 +4361,25 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
         "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "features.scout_runtime": {
+        "label": "Scout Runs in the sandbox",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "A person's own agent can clone and push their repository from its sandbox, with no password in "
+        "the sandbox; Agnes holds the writer lease for the run. Needs Personal Knowledge Repositories and the "
+        "docker chat provider. Off by default.",
+        "control": "toggle",
+    },
+    "agents.execution.max_run_minutes_ceiling": {
+        "label": "Longest run an agent may ask for",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "The most minutes an agent's execution profile may set as its run length (Scout Runs). "
+        "A lower value shortens saved profiles at their next run.",
     },
     "knowledge_repository.include_groups": {
         "label": "Offer a repository to these groups",
@@ -4612,6 +4723,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.settle_unproven": {
+        "label": "Settle proposals checks show no gain for",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
+        "checks again once when they fail with and without it.",
         "control": "toggle",
     },
     "corporate_memory_v2.proposal_merge": {

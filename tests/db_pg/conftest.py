@@ -826,3 +826,32 @@ def registered_table_both(seeded_app_both):
     )
 
     yield {"table_id": table_id, "source_name": source_name, "data_dir": data_dir}
+
+
+@pytest.fixture
+def data_app_table_rebuilds(monkeypatch, isolated_data_app_debounce):
+    import asyncio
+
+    from app.worker import runtime
+    from app.worker.kinds import register_all_kinds
+    from app.worker.registry import JOB_KINDS
+    from src.data_apps import tables_service
+    from src.repositories import jobs_repo
+
+    monkeypatch.setattr(tables_service, "_DEBOUNCE_INTERVAL_S", 0.0)
+    register_all_kinds()
+    kind = JOB_KINDS[tables_service.REBUILD_JOB_KIND]
+
+    def run_queued() -> int:
+        ran = 0
+        while (job := jobs_repo().claim_next(kinds=[kind.name], worker_id="test")) is not None:
+            asyncio.run(runtime._run_one(job, kind, "test", {}))
+            ran += 1
+        return ran
+
+    return run_queued
+
+
+@pytest.fixture
+def corporate_memory_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.api.memory_review.delivery_enabled", lambda: True)

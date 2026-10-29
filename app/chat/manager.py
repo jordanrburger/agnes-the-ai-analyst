@@ -121,6 +121,7 @@ from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
+from src.knowledge_repository import sandbox_route as knowledge_repository_sandbox
 from src.llm_pricing import aggregate_cost_usd
 from src.observability import otel as _otel
 from src.product_events import emit as product_events
@@ -1130,6 +1131,7 @@ class LiveSession:
     #: approvals (``app/chat/tool_approvals.py``); set from the session row
     #: at every construction site, never from client input.
     agent_id: str | None = None
+    approvals_shadowed: bool = False
     #: The session row's ``profile`` slug, carried here so the seams that
     #: only hold a LiveSession (delegation, unattended approvals, the
     #: delivery boundary) can tell an ``artifact-companion`` apart without
@@ -6423,6 +6425,8 @@ class ChatManager:
             # ticket arrives in the `ticket_push` frame, the token never.
             if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
                 env["AGNES_GIT_BROKER"] = "1"
+            if await asyncio.to_thread(knowledge_repository_sandbox.offered, session):
+                env["AGNES_KNOWLEDGE_REPOSITORY"] = "1"
         if not foundation_mcp_enabled():
             env["AGNES_FOUNDATION_MCP"] = "0"
         if is_action_mode_session(session):
@@ -6431,9 +6435,11 @@ class ChatManager:
             env[ACTION_MODE_ENV] = "1"
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
+            env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
         if getattr(session, "channel_thread_id", None):
             env["AGNES_FOUNDATION_MCP"] = "0"
             env.pop("AGNES_GIT_BROKER", None)
+            env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
@@ -6724,6 +6730,8 @@ class ChatManager:
                                 exc_info=True,
                             )
                 continue
+            if frame.get("type") == "approval_request" and frame.pop("shadowed", None):
+                live.approvals_shadowed = True
             if frame.get("type") in ("tool_call", "approval_request"):
                 # A secret argument (a link password) is blanked on EVERY
                 # frame that carries the call's arguments, before anything
@@ -7908,16 +7916,20 @@ class ChatManager:
             await self._save_crashed_lifetime(live)
             self._interrupt_bound_turns(live, "runner_gone")
             live.crash_count += 1
+            holds_repository_lease = await asyncio.to_thread(knowledge_repository_sandbox.ends_on_crash, live.chat_id)
             await self._broadcast(
                 live,
                 {
                     "type": "error",
                     "kind": "subprocess_crashed",
-                    "auto_respawn": live.crash_count < 3,
+                    "auto_respawn": live.crash_count < 3 and not holds_repository_lease,
                 },
             )
-            if live.crash_count >= 3:
+            if live.crash_count >= 3 or holds_repository_lease:
                 live.state = SessionState.DEAD
+                if holds_repository_lease:
+                    await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
+                    await self._end_headless_waiters(live)
                 # Given up on respawning: whatever turn was in flight ends
                 # here, with no ``done`` and no teardown to follow, so this
                 # is the only chance to stop the rail row pulsing — and, for
@@ -8726,6 +8738,7 @@ class ChatManager:
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
         live.prompt_free_approvals.clear()
+        live.approvals_shadowed = False
         for request_id in retired:
             await self._broadcast(
                 live,
@@ -8875,6 +8888,8 @@ class ChatManager:
             return False
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool or tool.rsplit("__", 1)[-1] == "ExitPlanMode":
+            return False
+        if live.approvals_shadowed:
             return False
         from app.chat import tool_approvals
 
@@ -9097,7 +9112,7 @@ class ChatManager:
             return True
         if not request_id or live.handle is None:
             return False
-        if admission.kind == "allow_read":
+        if admission.kind == "allow_read" and not live.approvals_shadowed:
             live.prompt_free_approvals.add(request_id)
             if not await self._deliver_local_approval(live, request_id, "allow"):
                 live.prompt_free_approvals.discard(request_id)
@@ -9107,7 +9122,7 @@ class ChatManager:
 
     async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
         request_id = str(frame.get("request_id") or "")
-        if is_action_mode_session(live):
+        if is_action_mode_session(live) or live.approvals_shadowed:
             return False
         if not request_id or live.handle is None or frame.get("plan"):
             return False
@@ -11667,6 +11682,24 @@ class ChatManager:
             except Exception:
                 logger.exception("chat idle reaper sweep failed; continuing to next sweep")
 
+    async def _end_headless_waiters(self, live: LiveSession) -> None:
+        from app.chat.headless import HeadlessSink
+
+        for entry in list(live.sinks):
+            if isinstance(entry.sink, HeadlessSink):
+                await entry.sink.close()
+
+    async def _keep_repository_leases(self) -> None:
+        live_ids = [
+            chat_id
+            for chat_id, live in list(self._live.items())
+            if live.state in (SessionState.ACTIVE, SessionState.IDLE)
+        ]
+        try:
+            await asyncio.to_thread(knowledge_repository_sandbox.keep_alive, live_ids)
+        except Exception:
+            logger.warning("reaper: keeping repository writer leases failed; they lapse at their TTL", exc_info=True)
+
     async def _reap_once(self) -> None:
         """One sweep of the reaper.
 
@@ -11691,6 +11724,7 @@ class ChatManager:
 
         await self._renew_routing_leases()
         await self._sweep_channel_turns()
+        await self._keep_repository_leases()
 
         to_pause: list[str] = []
         to_kill: list[tuple[str, str]] = []

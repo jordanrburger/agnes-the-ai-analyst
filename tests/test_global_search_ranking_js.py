@@ -239,7 +239,7 @@ def test_idle_questions_follow_the_page_you_are_on():
 
 def test_idle_questions_come_from_the_page_not_a_request():
     assert "/api/chat/suggestions" not in SEARCH_JS.read_text(encoding="utf-8")
-    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail_overlays.html").read_text(encoding="utf-8")
     asks = rail.split("{% set _search_asks = [] %}", 1)[1].split("<dialog", 1)[0]
     assert asks.index("{% if can_chat %}") < asks.index("{{ _sq(")
     assert asks.index("{% if can_agent_profiles %}") < asks.index("How do agents work?")
@@ -265,7 +265,7 @@ def test_admin_mode_puts_admin_pages_first_among_equal_matches():
 
 
 def test_a_suggested_question_is_sent_as_written():
-    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail_overlays.html").read_text(encoding="utf-8")
     assert "{'label': label, 'text': label, 'area': area}" in rail, "the composer filled with a longer prompt than the row said"
 
 
@@ -288,7 +288,7 @@ def test_library_shortcuts_are_the_sections_this_person_has():
         ["Library › Recipes", "/library?section=recipe#recipes"],
         ["Library › Skills", "/library?section=skill#lib-sec-skill"],
     ]
-    rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+    rail = (ROOT / "app" / "web" / "templates" / "_app_rail_overlays.html").read_text(encoding="utf-8")
     unified = rail.split("{% if named_browse_destinations %}\n{{ _sp('Marketplace'", 1)[1].split("{% endif %}", 1)[0].split("{% else %}", 1)[1]
     assert "_sp('Marketplace'" not in unified, "this Library has no Marketplace; its browse view is the Not added yet filter"
     assert "Library › Not added yet" in unified

@@ -1314,7 +1314,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
           title: 'Query cost',
           meta: 'Queries the app ran, data scanned and who was using it',
           collapsible: 'closed',
-          body: <QueryCostSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} />,
+          body: <QueryCostSection api={ctx.api} app={app} />,
         })
       }
     }

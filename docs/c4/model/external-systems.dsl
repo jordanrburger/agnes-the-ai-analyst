@@ -122,7 +122,7 @@ telegram = softwareSystem "Telegram" "Bot API: verification codes, notifications
     tags "Vendor" "Messaging"
 }
 
-twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams in, enrolment calls out." {
+twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out." {
     tags "Vendor" "Messaging"
 }
 

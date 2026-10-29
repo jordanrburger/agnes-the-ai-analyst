@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import {
   canDesign,
@@ -8,8 +8,10 @@ import {
   designerRequested,
   withDesigner,
 } from '../../features/workflows/designer'
+import { ActivateReason } from '../../features/workflows/ActivateReason'
+import { positiveInteger, readinessHref } from '../../features/workflows/readiness'
 import { useDesignerShell } from '../../features/workflows/useDesignerShell'
-import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
+import { DEPUTIES_KEY, FORM_KEY, SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
 import { useRuns } from '../../features/workflows/useRuns'
 import { useRunNow } from '../../features/workflows/useRunNow'
@@ -33,9 +35,11 @@ import { pausedNote, useWorkflowControls, type Role } from '../../features/workf
 import { BuilderShell } from '../../patterns/BuilderShell'
 import {
   DetailPage,
+  byUrgency,
   IconButton,
   InfoTip,
   Note,
+  type NoteItem,
   StateView,
   Timestamp,
   UrlTabs,
@@ -79,6 +83,11 @@ function WorkflowRoute() {
   const router = useRouter()
   const searchStr = useRouterState({ select: (state) => state.location.searchStr })
   const wantsDesigner = designerRequested(searchStr)
+  const params = useMemo(() => new URLSearchParams(searchStr), [searchStr])
+  const activateRaw = wantsDesigner ? null : params.get('activate')
+  const readinessVersion = positiveInteger(params.get('version'))
+  const [activateProblem, setActivateProblem] = useState<string | null>(null)
+  const consumed = useRef<string | null>(null)
   const query = useQuery({
     queryKey: SHOW_KEY(id),
     queryFn: () => client.show(id),
@@ -114,9 +123,29 @@ function WorkflowRoute() {
   const controls = useWorkflowControls(api, show, state, role)
   const runNowAvailable =
     !query.isError && role === 'owner' && show?.active_version != null && state.kind === 'active'
+  const startsFromForm =
+    useQuery({
+      queryKey: FORM_KEY(id),
+      queryFn: () => client.form(id),
+      enabled: runNowAvailable,
+      retry: false,
+    }).data !== undefined
   const schedule = runsPage.data?.schedule
   const scheduleFact = schedule ? scheduleFactOf(schedule) : null
-  const runNowButton = (
+  const runNowButton = startsFromForm ? (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      <IconButton
+        variant={controls.canActivate ? 'secondary' : 'primary'}
+        label="Fill in the form"
+        onClick={() => void router.navigate({ href: `/workflows/${encodeURIComponent(id)}/form` })}
+      >
+        Start…
+      </IconButton>
+      <InfoTip label="About Start">
+        This workflow starts from a form. Fill it in to start a run with your rights.
+      </InfoTip>
+    </span>
+  ) : (
     <span className="tw:inline-flex tw:items-center tw:gap-1">
       <IconButton
         variant={controls.canActivate ? 'secondary' : 'primary'}
@@ -149,8 +178,65 @@ function WorkflowRoute() {
     api,
     enabled: designerOpen,
     status: { label: state.label, tone: state.tone },
+    role,
+    roleKnown: role !== 'none' || !deputies.isLoading,
+    paused: state.kind === 'paused',
     onDone: closeDesigner,
   })
+
+  useEffect(() => {
+    if (!wantsDesigner || params.get('activate') === null) return
+    const rest = new URLSearchParams(searchStr)
+    rest.delete('activate')
+    const { pathname } = router.state.location
+    void router.navigate({
+      href: withDesigner(pathname, rest.toString(), false),
+      replace: true,
+    })
+    setActivateProblem(
+      'The designer was closed and the activation link was not used. Press Activate when you are ready.',
+    )
+  }, [wantsDesigner, params, searchStr, router])
+
+  const showFetching = query.isFetching
+  const { activate: openActivation, versionBlockedReason } = controls
+  useEffect(() => {
+    if (activateRaw === null) {
+      consumed.current = null
+      return
+    }
+    if (!show || showFetching) return
+    const key = `${id}:${activateRaw}`
+    if (consumed.current === key) return
+    consumed.current = key
+    const { pathname, searchStr: current } = router.state.location
+    const rest = new URLSearchParams(current)
+    rest.delete('activate')
+    const tail = rest.toString()
+    void router.navigate({ href: tail ? `${pathname}?${tail}` : pathname, replace: true })
+    const wanted = positiveInteger(activateRaw)
+    const numbers = show.versions.map((entry) => entry.version_number)
+    const newest = numbers[0] ?? null
+    const oldest = numbers[numbers.length - 1] ?? null
+    if (wanted === null) {
+      setActivateProblem('The link names no valid version, so nothing was opened.')
+    } else if (role !== 'owner') {
+      setActivateProblem('Only the owner can activate a version of this workflow.')
+    } else if (
+      newest === null ||
+      wanted > newest ||
+      (oldest !== null && wanted >= oldest && !numbers.includes(wanted))
+    ) {
+      setActivateProblem(`Version ${wanted} does not exist, so nothing was opened.`)
+    } else {
+      const blocked = versionBlockedReason(wanted)
+      if (blocked) setActivateProblem(`Version ${wanted} cannot be activated: ${blocked}.`)
+      else {
+        setActivateProblem(null)
+        openActivation(wanted)
+      }
+    }
+  }, [activateRaw, show, showFetching, id, role, router, openActivation, versionBlockedReason])
 
   if (designer) return <BuilderShell {...designer} />
 
@@ -188,14 +274,23 @@ function WorkflowRoute() {
         ],
         secondaryAction: runNowAvailable && controls.canActivate ? runNowButton : undefined,
         primaryAction: controls.canActivate ? (
-          <IconButton
-            variant="primary"
-            label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
-            disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
-            onClick={controls.activate}
-          >
-            {controls.activateLabel}
-          </IconButton>
+          <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-3">
+            <IconButton
+              variant="primary"
+              label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
+              disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
+              onClick={() => controls.activate()}
+            >
+              {controls.activateLabel}
+            </IconButton>
+            <ActivateReason
+              checking={controls.activateChecking}
+              failed={controls.readinessFailed}
+              reason={controls.activateBlockedReason}
+              href={readinessHref(id, latest)}
+              onRecheck={controls.recheck}
+            />
+          </span>
         ) : runNowAvailable ? (
           runNowButton
         ) : undefined,
@@ -211,32 +306,44 @@ function WorkflowRoute() {
       })}
       notes={(workflow) => {
         const text = pausedNote(workflow)
-        return (
-          <>
-            {text && (
-              <Note
-                tone="warn"
-                heading="This workflow is paused"
-                action={
-                  controls.canResume ? { label: 'Resume', onClick: controls.resume } : undefined
-                }
-              >
-                {text}
-              </Note>
-            )}
-            {controls.canActivate && controls.activateBlockedReason && (
-              <Note tone="warn" heading="Not ready to activate">
-                {controls.activateBlockedReason}
-              </Note>
-            )}
-            {workflow.needs_reactivation && !text && (
-              <Note tone="warn" heading="Its authority changed">
-                A consent, a deputy or the owner changed since this version was activated. The owner
-                activates it again before it runs.
-              </Note>
-            )}
-          </>
-        )
+        const items: NoteItem[] = [
+          ...(text
+            ? [
+                {
+                  id: 'paused',
+                  tone: 'warn' as const,
+                  title: 'This workflow is paused',
+                  detail: text,
+                  action: controls.canResume
+                    ? { label: 'Resume', onClick: controls.resume }
+                    : undefined,
+                },
+              ]
+            : []),
+          ...(activateProblem
+            ? [
+                {
+                  id: 'activation-not-opened',
+                  tone: 'warn' as const,
+                  title: 'The activation was not opened',
+                  detail: activateProblem,
+                  onDismiss: () => setActivateProblem(null),
+                },
+              ]
+            : []),
+          ...(workflow.needs_reactivation && !text
+            ? [
+                {
+                  id: 'authority-changed',
+                  tone: 'warn' as const,
+                  title: 'Its authority changed',
+                  detail:
+                    'A consent, a deputy or the owner changed since this version was activated. The owner activates it again before it runs.',
+                },
+              ]
+            : []),
+        ]
+        return items.length > 0 ? <Note items={byUrgency(items)} /> : null
       }}
       sections={() => []}
       loading="Loading workflow…"
@@ -253,7 +360,7 @@ function WorkflowRoute() {
           label="Workflow"
           source={{ param: 'tab' }}
           defaultTab="diagram"
-          resetParams={['run']}
+          resetParams={['run', 'version']}
           tabs={
             show.deputy_view
               ? [
@@ -278,7 +385,9 @@ function WorkflowRoute() {
                   {
                     id: 'readiness',
                     title: 'Readiness',
-                    content: <ReadinessTab api={api} show={show} />,
+                    content: (
+                      <ReadinessTab api={api} show={show} versionOverride={readinessVersion} />
+                    ),
                   },
                   {
                     id: 'runs',
@@ -298,7 +407,14 @@ function WorkflowRoute() {
                   {
                     id: 'definition',
                     title: 'Definition',
-                    content: <DefinitionTab api={api} show={show} />,
+                    content: (
+                      <DefinitionTab
+                        api={api}
+                        show={show}
+                        onActivate={role === 'owner' ? controls.activate : undefined}
+                        blockedReason={controls.versionBlockedReason}
+                      />
+                    ),
                   },
                   {
                     id: 'settings',

@@ -1,0 +1,128 @@
+import type { ApiClient } from './api/client'
+import { type Bootstrap, BootstrapSchema, routeEntryFor } from './bootstrap'
+
+type PageFields = Partial<Bootstrap>
+type RouteEntry = Bootstrap['routes'][number] | undefined
+
+interface PageLoader {
+  fields: (keyof Bootstrap)[]
+  applies: (bootstrap: Bootstrap, pathname: string, entry: RouteEntry) => boolean
+  load: (api: ApiClient) => Promise<Record<string, unknown>>
+}
+
+const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor'])
+const CHAT_SESSION = /^[A-Za-z0-9_-]{1,128}$/
+
+async function data<T>(answer: Promise<{ data?: T; response: Response }>): Promise<T | undefined> {
+  const { data: body, response } = await answer
+  return response.ok ? body : undefined
+}
+
+export const PAGE_LOADERS: Record<string, PageLoader> = {
+  settings: {
+    fields: ['settings'],
+    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/settings/'),
+    load: async (api) => ({ settings: await data(api.GET('/api/page-data/settings')) }),
+  },
+  memory_review: {
+    fields: ['memory_review'],
+    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/admin/improvement'),
+    load: async (api) => ({ memory_review: await data(api.GET('/api/page-data/memory-review')) }),
+  },
+  artifacts: {
+    fields: ['artifacts'],
+    applies: (_b, _pathname, entry) => ARTIFACT_GUARDS.has(entry?.guard ?? ''),
+    load: async (api) => ({ artifacts: await data(api.GET('/api/page-data/artifacts')) }),
+  },
+  chat: {
+    fields: [
+      'artifacts',
+      'agent_conversations',
+      'web_journey_metrics',
+      'user_memory',
+      'chat_media_upload',
+      'chat_pin_to_home',
+      'voice',
+    ],
+    applies: (_b, _pathname, entry) => entry?.guard === 'chat',
+    load: async (api) => {
+      const chat = await data(api.GET('/api/page-data/chat'))
+      if (!chat) return {}
+      return {
+        artifacts: chat.artifacts,
+        agent_conversations: chat.agent_conversations,
+        web_journey_metrics: chat.web_journey_metrics,
+        user_memory: chat.user_memory,
+        chat_media_upload: chat.media_upload,
+        chat_pin_to_home: chat.pin_to_home,
+        voice: chat.voice,
+      }
+    },
+  },
+  personal_agent: {
+    fields: ['agent_conversations', 'standing_instructions'],
+    applies: (_b, pathname) => pathname === '/me/personal-agent',
+    load: async (api) => (await data(api.GET('/api/page-data/personal-agent'))) ?? {},
+  },
+  home: {
+    fields: ['home'],
+    applies: (_b, pathname) => pathname === '/dashboard',
+    load: async (api) => ({ home: await data(api.GET('/api/page-data/home')) }),
+  },
+  password: {
+    fields: ['password'],
+    applies: (b, _pathname, entry) => b.user.id !== null && entry?.guard === 'password_change',
+    load: async (api) => {
+      const profile = await data(api.GET('/api/me/profile'))
+      return profile ? { password: { has_password: profile.account.has_password ?? false } } : {}
+    },
+  },
+}
+
+function valid(fields: Record<string, unknown>): PageFields {
+  const shape = BootstrapSchema.shape as Record<
+    string,
+    { safeParse: (v: unknown) => { success: boolean } }
+  >
+  return Object.fromEntries(
+    Object.entries(fields).filter(
+      ([key, value]) => value !== undefined && shape[key]?.safeParse(value).success === true,
+    ),
+  )
+}
+
+export function chatReturn(search: URLSearchParams): Bootstrap['chat_return'] {
+  const session = search.get('from_chat') ?? ''
+  return CHAT_SESSION.test(session)
+    ? { href: `/chat?session=${encodeURIComponent(session)}`, label: 'Conversation' }
+    : undefined
+}
+
+export async function pageBootstrap(
+  bootstrap: Bootstrap,
+  api: ApiClient,
+  loaded: Map<string, PageFields>,
+  pathname: string,
+  searchStr: string,
+): Promise<Bootstrap> {
+  const entry = routeEntryFor(bootstrap, pathname)
+  const wanted = Object.entries(PAGE_LOADERS).filter(
+    ([, loader]) =>
+      loader.applies(bootstrap, pathname, entry) &&
+      loader.fields.some((field) => bootstrap[field] === undefined),
+  )
+  for (const kind of loaded.keys()) {
+    if (!wanted.some(([name]) => name === kind)) loaded.delete(kind)
+  }
+  await Promise.all(
+    wanted
+      .filter(([kind]) => !loaded.has(kind))
+      .map(async ([kind, loader]) => {
+        const fields = await loader.load(api).catch(() => ({}))
+        loaded.set(kind, valid(fields))
+      }),
+  )
+  const page = Object.assign({}, ...wanted.map(([kind]) => loaded.get(kind) ?? {})) as PageFields
+  const back = bootstrap.chat_return ?? chatReturn(new URLSearchParams(searchStr))
+  return back ? { ...bootstrap, ...page, chat_return: back } : { ...bootstrap, ...page }
+}

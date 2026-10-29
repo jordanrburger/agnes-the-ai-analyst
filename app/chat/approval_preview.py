@@ -187,6 +187,7 @@ GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
 #: constants by a test so the two cannot drift: the native runner spawns
 #: the stdio ``agnes`` server, the kai engine registers the host as ``host``.
 AGNES_MCP_SERVER = "agnes"
+FOUNDATION_MCP_SERVER = "agnes-foundation"
 ENGINE_MCP_SERVER = "host"
 
 #: The ONLY tools that get a preview — exact names, no prefix stripping
@@ -209,7 +210,8 @@ def bare_tool_name(tool: str | None, *, engine: bool = False) -> str | None:
     if len(parts) != 3:
         return None
     server, name = parts[1], parts[2]
-    if server != (ENGINE_MCP_SERVER if engine else AGNES_MCP_SERVER) or "." in name or not name:
+    allowed = (ENGINE_MCP_SERVER,) if engine else (AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER)
+    if server not in allowed or "." in name or not name:
         return None
     return name
 

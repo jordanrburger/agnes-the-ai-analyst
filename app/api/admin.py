@@ -1111,6 +1111,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
+    rules[("issue_triage", "confidence_threshold")] = (float, 0.0, 1.0)
     for key, (_default, lo, hi) in COMPANY_DECISIONS_BOUNDS.items():
         rules[("company_decisions", key)] = (int, lo, hi)
     for key in ("max_open_topics_per_agent", "max_posts_per_run"):
@@ -3198,6 +3199,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    "issue_triage",
     "jira",
     "group_sources",
     # `retention` carries the opt-in retention-sweep windows
@@ -3529,6 +3531,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "email": "restart",  # conservative: the actual SMTP send path (app/auth/providers/email.py, password.py) reads SMTP_HOST/SMTP_USER/SMTP_PASSWORD straight from os.environ, never from get_value("email", ...) — a save here was not observed to change behavior at all, live or restart; "restart" is the non-overclaiming answer
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
+    "issue_triage": "live",
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -3843,7 +3846,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "float",
                     "default": 0.3,
                     "hint": (
-                        "Smallest share of the query's content words (0 to 1) a passage must match to be kept. "
+                        "Smallest match score (0 to 1) a passage must reach to be kept. Each content word of the "
+                        "query counts by how rare it is, and a word found once counts for half its weight "
+                        "(twice: two thirds), so a passage with every word once scores 0.5: keep this below 0.5. "
                         "A value outside 0 to 1 is ignored and the default is used. Only used while "
                         "knowledge_search_relevance_floor is on. Read on every search."
                     ),
@@ -4315,6 +4320,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The scheduler re-reads this every minute, so a change here, or turning the "
                 "mirror on for the first time, is retried on the new footing within about a "
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+            ),
+        },
+    },
+    "issue_triage": {
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model that assigns each new issue report a responder from the rubric. Blank: claude-sonnet-5-5 "
+                "when the AI provider is Anthropic or Vertex, falling back to the `ai:` block's model when the "
+                "provider lacks it; any other provider uses the `ai:` block's model. Read per report."
+            ),
+        },
+        "confidence_threshold": {
+            "kind": "float",
+            "default": 0.6,
+            "hint": (
+                "Between 0 and 1, default 0.6. A report whose triage confidence is below it goes to the default "
+                "responder, with the responder the model picked recorded in its history. Read per report."
             ),
         },
     },
@@ -4967,6 +4991,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "database row before giving up. The cancellation then stays requested and the sweep "
                 "retries it. Read on every call, so a save applies without a restart."
             ),
+        },
+        "execution": {
+            "kind": "object",
+            "hint": "Bounds on what an agent's owner may set in its execution profile.",
+            "fields": {
+                "max_run_minutes_ceiling": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Most minutes an agent's execution profile may set as max_run_minutes, how long one "
+                        "agent API, schedule or trigger run may take (scout_runtime). Default 30, the instance's "
+                        "existing run wait; 60 suits Scout Runs. A lower value clamps saved profiles at their "
+                        "next run. Read on every run, so a save applies without a restart."
+                    ),
+                },
+            },
         },
         "agent_run_cancel_teardown_deadline_seconds": {
             "kind": "int",
@@ -5894,6 +5934,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unused goes to the other. Read on every conversation start."
             ),
         },
+        "promotion_enabled": {
+            "kind": "bool",
+            "default": _flag_default("memory", "promotion_enabled", False),
+            "hint": (
+                "Let a note's owner suggest it for everyone: a drafted, generalised statement goes to the "
+                "organisation's reviewers and the note stays theirs. Needs corporate memory and session "
+                "analysis. Off: suggesting and drafting answer 404; a suggestion already sent can still be "
+                "withdrawn. Applies at once, no restart."
+            ),
+        },
     },
     "company_decisions": {
         "enabled": {
@@ -6002,6 +6052,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "update of a verified memory that names exactly one domain (the memory domain tagged to "
                 "the connection) and conflicts with nothing is applied; distinct-user support and "
                 "approval_policy are not consulted. Everything else still waits for a person."
+            ),
+        },
+        "settle_unproven": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Under approval_policy: auto, settle proposals whose checks show no gain: a new item the "
+                "assistant already answers right without closes as already known, and checks that fail with "
+                "and without it are drafted again once before the proposal waits for a person."
             ),
         },
         "proposal_merge": {
@@ -6226,7 +6285,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "api_version": {
             "kind": "string",
-            "default": "v1alpha",
+            "default": "v1beta",
             "hint": "Gemini Live API version the model is served on.",
         },
         "max_concurrent_calls": {
@@ -6258,6 +6317,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "Kore",
             "hint": "Voice an agent speaks with unless its own voice settings name another.",
+        },
+        "say_voice_follow_agent": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Twilio offers it for the call's language (not Czech).",
+        },
+        "transcription_language_hint": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Tell the speech recogniser which language a phone call is in so Czech is transcribed as Czech. Applies to every phone and browser voice call. Turn off if calls fail to connect.",
         },
         "enrolment_from_number": {
             "kind": "string",
@@ -6291,6 +6360,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 6000,
             "hint": "Upper bound on the characters of chat history given to the voice agent when a call starts from an open chat.",
+        },
+        "outbound": {
+            "kind": "object",
+            "hint": "Calls a workflow places with the phone.call action. Read on every call.",
+            "fields": {
+                "max_calls_per_day": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": "Most calls the instance may start in 24 hours, counting unanswered and uncertain ones.",
+                },
+                "telephony_usd_per_minute": {
+                    "kind": "float",
+                    "default": 0.15,
+                    "hint": (
+                        "Telephony allowance in US dollars per minute that a call reserves in the workflow budget "
+                        "before it is placed. The real Twilio price replaces it once Twilio reports it."
+                    ),
+                },
+            },
         },
     },
     "graph": {
@@ -6712,6 +6800,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "nothing. Needs a Postgres-backed instance."
             ),
         },
+        "table_retirement": {
+            "kind": "bool",
+            "default": _flag_default("features", "table_retirement", False),
+            "hint": (
+                "Retired tables: an admin marks a table retired with an optional successor and note; every read "
+                "of it answers that it was retired and names the successor to whoever can read it. OFF ignores "
+                "the marks and refuses setting one. Needs a Postgres-backed instance."
+            ),
+        },
         "cant_answer_reports": {
             "kind": "bool",
             "default": _flag_default("features", "cant_answer_reports", False),
@@ -7087,6 +7184,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
             ),
         },
+        "workflow_phone_calls": {
+            "kind": "bool",
+            "default": _flag_default("features", "workflow_phone_calls", False),
+            "hint": (
+                "Workflow phone calls: `phone.call` lets an agent ring a number and ask fixed questions "
+                "after a person approves the exact call. Needs agent_workflows and voice calls. OFF by default. Off: the action does not exist and no new call "
+                "is placed; calls already placed finish. Read on every call."
+            ),
+        },
         "desktop_app_download": {
             "kind": "bool",
             "default": _flag_default("features", "desktop_app_download", False),
@@ -7201,15 +7307,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "proposals that name two domains. OFF by default."
             ),
         },
-        "library_xlsm_and_visio": {
-            "kind": "bool",
-            "default": _flag_default("features", "library_xlsm_and_visio", False),
-            "hint": (
-                "Let the Library take macro-enabled Excel workbooks (.xlsm), loaded as tables with macros "
-                "never run, and Visio diagrams (.vsdx), indexed as their shape text and connections. "
-                "OFF by default: both are refused at upload."
-            ),
-        },
         "connection_agent_tool_grants": {
             "kind": "bool",
             "default": _flag_default("features", "connection_agent_tool_grants", False),
@@ -7295,6 +7392,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A report that reached the support tracker no longer waits in the admins' Needs you or the "
                 "Admin count. OFF by default. Takes effect on the next queue check."
+            ),
+        },
+        "issue_triage": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_triage", False),
+            "hint": (
+                "Issue reports wait for triage and only those assigned to the support tracker are sent there, "
+                "once an admin switches a rubric on with `agnes admin issue rubric set`. OFF by default. "
+                "Takes effect on the next report."
             ),
         },
         "issue_reply_follow_up": {
@@ -7471,6 +7577,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "lasts. OFF by default. Takes effect on the next request."
             ),
         },
+        "scout_runtime": {
+            "kind": "bool",
+            "default": _flag_default("features", "scout_runtime", False),
+            "hint": (
+                "Scout Runs in the native sandbox: a conversation or run of an agent the person owns clones and "
+                "pushes their own Personal Knowledge Repository with no credential in the sandbox, the server "
+                "holds the writer lease for the run, and an agent's max_run_minutes, up to "
+                "agents.execution.max_run_minutes_ceiling. Needs knowledge_repository and chat.provider: docker. "
+                "OFF by default. Read on every call."
+            ),
+        },
         "artifact_static_previews": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_static_previews", False),
@@ -7495,6 +7612,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
+        "artifact_knowledge_spaces": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_knowledge_spaces", False),
+            "hint": (
+                "Let agents read everything about one artifact in one call: outline, decisions, comments, "
+                "links, versions and live data queries, as the caller may see them. OFF by default. "
+                "Takes effect on the next request."
+            ),
+        },
         "data_app_query_cost": {
             "kind": "bool",
             "default": _flag_default("features", "data_app_query_cost", False),
@@ -7503,14 +7629,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "as a data_app job label on BigQuery, and show a Query cost section on the app's "
                 "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
                 "Rows written while it is off carry no slug and never appear in the report."
-            ),
-        },
-        "data_app_query_cost_usd_per_tib": {
-            "kind": "float",
-            "default": 6.25,
-            "hint": (
-                "US dollars per TiB of billed data, used to turn a data app's billed BigQuery bytes "
-                "into the estimated spend shown on its Query cost section. Read on every call."
             ),
         },
         "chat_data_overview": {
@@ -7556,6 +7674,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "themselves, their work and the people they work with; each waits for them "
                 "to save it. OFF by default. Requires corporate memory, session analysis "
                 "and chat user memory."
+            ),
+        },
+        "personal_notes_sensitive_screen": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_notes_sensitive_screen", False),
+            "hint": (
+                "Admins can screen the notes saved automatically about people for sensitive topics with "
+                "agnes admin memory notes screen, and archive the ones a model labels sensitive; owners can "
+                "restore them. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "agent_memory_capture": {
@@ -7665,7 +7792,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("mcp", "connector_ui_enabled", True),
             "hint": (
                 "Expose the user-facing MCP connector surface — /me/ai-connector, "
-                "/mcp-connect, and the MCP tab of /how-it-works#connect, plus their "
+                "/mcp-connect, and the MCP tab of /home#connect, plus their "
                 "nav/palette entries. On by default. Turn off on a VPN/intranet-only "
                 "instance whose cloud-side MCP clients can never reach the endpoint, "
                 "so users are not shown a setup path that cannot work for them. UI "
@@ -7728,6 +7855,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Agents and the connect link move behind a \u2026 menu, the setup "
                 "progress collapses to its ring. Below 1024px the rail's "
                 "mobile behaviour applies either way."
+            ),
+        },
+        "client_navigation": {
+            "kind": "bool",
+            "default": _flag_default("instance", "client_navigation", False),
+            "hint": (
+                "Off by default. On: the React app draws the app rail and the admin navigation "
+                "instead of the server. Rollout switch for client-side navigation."
             ),
         },
         # Named browse destinations — Marketplace, Data Packages, Memory and
@@ -9144,6 +9279,7 @@ class ServerConfigUpdateRequest(BaseModel):
     )
     confirm_danger: bool = Field(
         default=False,
+        strict=True,
         description=(
             "Must be true to apply changes touching auth.* or server.*, or changing one "
             "of the raw-markup instance fields listed as danger_fields on GET"
@@ -9859,6 +9995,7 @@ _MODEL_ID_FIELDS: tuple[tuple[str, str], ...] = (
     ("ai", "model"),
     ("session_analysis", "model"),
     ("corporate_memory_v2", "model"),
+    ("issue_triage", "model"),
 )
 
 
@@ -11043,6 +11180,54 @@ def _normalize_bq_source_table(req: "RegisterTableRequest") -> None:
     req.source_table = bare
 
 
+_RETIREMENT_FIELDS = ("retired", "replaced_by", "retired_note")
+_RETIRED_NOTE_MAX = 500
+
+
+def _requested_retirement(
+    table_id: str, existing: dict[str, Any], fields: dict[str, Any]
+) -> tuple[datetime | None, str | None, str | None] | None:
+    if not fields:
+        return None
+    from src.repositories import use_pg
+    from src.table_retirement import retirement_enabled
+
+    if not retirement_enabled():
+        raise HTTPException(status_code=404, detail="table_retirement_disabled")
+    retired = fields.get("retired")
+    if retired is None:
+        retired = existing.get("retired_at") is not None
+    if not retired:
+        if fields.get("replaced_by") or (fields.get("retired_note") or "").strip():
+            raise HTTPException(
+                status_code=422,
+                detail="replaced_by and retired_note only apply to a retired table: send retired: true as well",
+            )
+        return None, None, None
+    if (existing.get("source_type") or "") == "internal":
+        raise HTTPException(status_code=422, detail="an internal Agnes table cannot be retired")
+    if not use_pg():
+        raise RequiresPostgresBackend("Retiring a table")
+    successor = (fields["replaced_by"] if "replaced_by" in fields else existing.get("replaced_by")) or None
+    if successor is not None:
+        successor = successor.strip() or None
+    if successor is not None and "replaced_by" in fields:
+        if successor == table_id:
+            raise HTTPException(status_code=422, detail="replaced_by cannot name the table itself")
+        target = table_registry_repo().get(successor)
+        if not target:
+            raise HTTPException(status_code=422, detail=f"replaced_by names no registered table: '{successor}'")
+        if target.get("retired_at") is not None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"replaced_by names a table that is retired itself: '{successor}'. Name its successor instead.",
+            )
+    note = fields["retired_note"] if "retired_note" in fields else existing.get("retired_note")
+    note = (note or "").strip() or None
+    retired_at = existing.get("retired_at") or datetime.now(UTC)
+    return retired_at, successor, note
+
+
 def _requested_enforcement_mode(value: str | None, source_type: str | None) -> str | None:
     from src.source_access.modes import parse_table_mode_input
 
@@ -11813,6 +11998,25 @@ class UpdateTableRequest(BaseModel):
             "reads as each user's own Google credential. Postgres app-state only; on the DuckDB "
             "app-state backend a value other than 'inherit' answers 501."
         ),
+    )
+
+    retired: bool | None = Field(
+        default=None,
+        description=(
+            "true marks the table retired: every read of it answers that it was retired, naming "
+            "`replaced_by` to a caller who can read that table, plus `retired_note`. false clears the mark "
+            "and both fields. Needs the table_retirement switch (404 table_retirement_disabled when off). "
+            "Postgres app-state only; on the DuckDB app-state backend retiring answers 501."
+        ),
+    )
+    replaced_by: str | None = Field(
+        default=None,
+        description="Id of the registered table that replaces this one. Only on a retired table; null clears it.",
+    )
+    retired_note: str | None = Field(
+        default=None,
+        max_length=_RETIRED_NOTE_MAX,
+        description="Short note shown with the retired refusal to everyone who reads the table. null clears it.",
     )
 
     confirm_widen: bool = Field(
@@ -14605,6 +14809,8 @@ def update_table(
         # from the body instead of sending null — that's the canonical PUT shape.
         updates = request.model_dump(exclude_unset=True)
         _confirm_widen = bool(updates.pop("confirm_widen", False))
+        _retirement_updates = {k: updates.pop(k) for k in _RETIREMENT_FIELDS if k in updates}
+        _retirement = _requested_retirement(table_id, existing, _retirement_updates)
         from src.source_access.modes import TableModeChange, gate_table_change
 
         _mode_change = TableModeChange()
@@ -15049,6 +15255,9 @@ def update_table(
                 # accept it; it has its own setters
                 # (mark_semantic_draft_pending / clear_semantic_draft_pending).
                 "semantic_draft_pending_at",
+                "retired_at",
+                "replaced_by",
+                "retired_note",
             ):
                 merged.pop(_policy_key, None)
 
@@ -15190,6 +15399,10 @@ def update_table(
                     saved_by=user.get("email"),
                 )
 
+        if _retirement is not None:
+            repo.set_retirement(table_id, *_retirement)
+
+    updates.update(_retirement_updates)
     audit_repo().log(
         user_id=user.get("id"),
         action="update_table",

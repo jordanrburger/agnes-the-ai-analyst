@@ -909,7 +909,7 @@ def test_a_recovered_web_read_fails_instead_of_finishing_hollow():
     walk = _engine_walk(finished)
     plan = EffectPlan("web.fetch", "read", "safe", {}, {})
     status = walk.finish_recorded(
-        "pages", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan
+        "pages", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan, None, None
     )
     assert status.kind == "failed"
     assert [state for state, _ in finished] == ["failed"]
@@ -922,7 +922,9 @@ def test_a_recovered_write_still_carries_the_provider_reference():
     finished: list = []
     walk = _engine_walk(finished)
     plan = EffectPlan("artifact.update", "write", "keyed", {}, {})
-    walk.finish_recorded("publish", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan)
+    walk.finish_recorded(
+        "publish", {"id": "s1", "decision": {}, "step_path": "pages"}, Scope(), {"id": "inv1"}, plan, None, None
+    )
     assert finished == [("succeeded", {"ref": "urls:2"})]
 
 

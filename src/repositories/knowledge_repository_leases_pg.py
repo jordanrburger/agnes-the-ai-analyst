@@ -9,8 +9,13 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.agent_runs import TERMINAL_STATUSES
 from src.knowledge_repository.locks import advisory_key
 from src.knowledge_repository.reader import RepositoryReader
+
+SERVER_HOLDER_PREFIX = "agnes:"
+RUN_ID_PREFIX = "run_"
+_TERMINAL_RUN_SQL = ", ".join(f"'{status}'" for status in sorted(TERMINAL_STATUSES))
 
 _LEASE_COLUMNS = "holder_kind, holder_ref, holder_label, token_hash, generation, acquired_at, expires_at"
 _LOCK_TIMEOUT = "30s"
@@ -180,3 +185,35 @@ class KnowledgeRepositoryLeasesPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def extend_server_held(self, session_ids: list[str], expires_at: datetime, *, reader: RepositoryReader) -> int:
+        reader.require_lease_keeper()
+        if not session_ids:
+            return 0
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE knowledge_repository_leases SET expires_at = :exp "
+                    "WHERE holder_kind = 'agnes' AND expires_at > now() AND ("
+                    "holder_ref = ANY(:refs) OR holder_ref IN ("
+                    "SELECT 'agnes:' || id FROM agent_runs WHERE session_id = ANY(:sids) "
+                    f"AND status NOT IN ({_TERMINAL_RUN_SQL})))"
+                ),
+                {"exp": expires_at, "refs": [f"{SERVER_HOLDER_PREFIX}{sid}" for sid in session_ids], "sids": session_ids},
+            )
+        return int(result.rowcount or 0)
+
+    def clear_ended_runs(self, *, reader: RepositoryReader) -> list[str]:
+        reader.require_lease_keeper()
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "UPDATE knowledge_repository_leases l SET holder_kind = NULL, holder_ref = NULL, "
+                    "holder_label = NULL, token_hash = NULL, acquired_at = NULL, expires_at = NULL "
+                    "WHERE l.holder_kind = 'agnes' AND starts_with(l.holder_ref, :runs) AND NOT EXISTS ("
+                    "SELECT 1 FROM agent_runs r WHERE 'agnes:' || r.id = l.holder_ref "
+                    f"AND r.status NOT IN ({_TERMINAL_RUN_SQL})) RETURNING l.user_id"
+                ),
+                {"runs": f"{SERVER_HOLDER_PREFIX}{RUN_ID_PREFIX}"},
+            ).all()
+        return [str(row[0]) for row in rows]

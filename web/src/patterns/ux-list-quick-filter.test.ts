@@ -110,13 +110,21 @@ export function listsWithoutSearch(source: string): Offender[] {
   return offenders
 }
 
+const MAY_RENDER_LIST = /\bIndex(?:Page|Section)\b/
+
+let scanned: Map<string, Offender[]> | undefined
+
 function offendingFiles(): Map<string, Offender[]> {
+  if (scanned) return scanned
   const found = new Map<string, Offender[]>()
   for (const dir of SCANNED)
     for (const file of sourceFiles(join(SRC, dir))) {
-      const offenders = listsWithoutSearch(readFileSync(file, 'utf8'))
+      const source = readFileSync(file, 'utf8')
+      if (!MAY_RENDER_LIST.test(source)) continue
+      const offenders = listsWithoutSearch(source)
       if (offenders.length > 0) found.set(relative(SRC, file), offenders)
     }
+  scanned = found
   return found
 }
 
@@ -212,7 +220,7 @@ describe('list-quick-filter: web/src routes and features', () => {
           ],
     )
     expect(missing).toEqual([])
-  }, 30_000)
+  })
 
   it('no exemption outlives its need', () => {
     const offending = offendingFiles()
@@ -224,7 +232,7 @@ describe('list-quick-filter: web/src routes and features', () => {
         : [`${file}: every list in it now has a search — remove its exemption`]
     })
     expect(stale).toEqual([])
-  }, 30_000)
+  })
 
   it('every exemption is bounded or debt and gives a reason', () => {
     const bad = Object.entries(exemptions()).flatMap(([file, entry]) =>

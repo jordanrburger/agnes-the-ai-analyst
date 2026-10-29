@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -86,6 +87,18 @@ class Ctx:
     rework: ReworkRef | None = None
 
 
+PLANNED_LIMIT_BYTES = 262144
+
+
+def planned_view(plan: EffectPlan, payload_hash: str) -> dict[str, Any]:
+    envelope = {"payload": plan.payload, "destination": plan.destination}
+    text = json.dumps(envelope, ensure_ascii=False, sort_keys=True)
+    size = len(text.encode("utf-8"))
+    if size <= PLANNED_LIMIT_BYTES:
+        return envelope
+    return {"too_large": True, "bytes": size, "characters": len(text), "payload_hash": payload_hash}
+
+
 @dataclass
 class Walk:
     co: Coordinator
@@ -122,8 +135,24 @@ class Walk:
 
     def base_scope(self) -> Scope:
         run = self.run
+        context = replay_event_context(run.get("replay_context"))
+        if context is not None:
+            run_vars: dict[str, Any] = {"id": run["id"], **context, "input": self.info.input_value}
+            return Scope(bindings=self.info.binding_values, run=run_vars)
+        snapshot = replay_event_context(self.info.replay_context) if run["parent_run_id"] is not None else None
+        cutoff = parse_time(snapshot["started_at"]) if snapshot else None
+        if snapshot is not None and cutoff is not None:
+            earlier = self.repo.previous_success_at(run["artifact_id"], cutoff, run["root_run_id"])
+            run_vars = {
+                "id": run["id"],
+                "trigger_kind": run["trigger_kind"],
+                "started_at": snapshot["started_at"],
+                "previous_success": earlier.isoformat() if earlier else None,
+                "input": self.info.input_value,
+            }
+            return Scope(bindings=self.info.binding_values, run=run_vars)
         previous = self.repo.previous_success_at(run["artifact_id"], run["started_at"], run["root_run_id"])
-        run_vars: dict[str, Any] = {
+        run_vars = {
             "id": run["id"],
             "trigger_kind": run["trigger_kind"],
             "started_at": run["started_at"].isoformat() if run["started_at"] else None,
@@ -234,12 +263,15 @@ class Walk:
             and self.run["depth"] == 0
         )
 
-    def seed_step(self, name: str, sr: dict[str, Any], scope: Scope) -> Status:
+    def seed_step(self, name: str, sr: dict[str, Any], scope: Scope, body: dict[str, Any]) -> Status:
         outputs = self.seeds()
         states = self.seed_states or {}
         key = sr["invocation_key"]
         if key in outputs:
-            self.finish(sr, "succeeded", {"seeded": True, "from_run": self.run["seeded_from_run_id"]}, outputs[key])
+            decision: dict[str, Any] = {"seeded": True, "from_run": self.run["seeded_from_run_id"]}
+            if "by" in body:
+                decision |= {"dry_run": True, "source": body.get("source") or "workflow"}
+            self.finish(sr, "succeeded", decision, outputs[key])
             self.record_step(scope, name, "succeeded", outputs[key])
             return S.DONE
         if states.get(key) == "skipped":
@@ -252,7 +284,7 @@ class Walk:
         if sr["finished_at"] is not None:
             return self.replay(name, sr, scope)
         if self.seeded_before_start():
-            return self.seed_step(name, sr, scope)
+            return self.seed_step(name, sr, scope, body)
         deadline = self.step_deadline(sr)
         if deadline is not None and self.now() >= deadline:
             stopped = self.co.cancel_step(self.info, name, body, kind, sr, scope)
@@ -335,13 +367,36 @@ class Walk:
             )
             self.record_step(scope, name, "succeeded", output)
             return S.DONE
+        reported = self.replay_reported(sr, source) if self.info.replay_tree else None
         for key in keys:
-            status = self.repo.event_status(artifact, source, key, "")
-            (unchanged if status["seen"] else fresh).append(key)
+            if reported is not None:
+                seen = key in reported
+            else:
+                seen = self.repo.event_status(artifact, source, key, "")["seen"]
+            (unchanged if seen else fresh).append(key)
+            if reported is not None:
+                reported.add(key)
         output = {"keys": keys, "new": fresh, "unchanged": unchanged}
-        self.finish(sr, "succeeded", {"observed": len(keys), "dry_run": True}, output)
+        self.finish(sr, "succeeded", {"observed": len(keys), "dry_run": True, "source": source}, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
+
+    def replay_reported(self, sr: dict[str, Any], source: str) -> set[str]:
+        reported: set[str] = set()
+        artifacts = {r["id"]: r["artifact_id"] for r in self.repo.tree(self.root_id)}
+        for step in self.repo.steps_for_root(self.root_id):
+            decision = step.get("decision") or {}
+            output = step.get("output") or {}
+            if (
+                artifacts.get(step["run_id"]) == self.run["artifact_id"]
+                and step["id"] != sr["id"]
+                and step["state"] == "succeeded"
+                and decision.get("dry_run")
+                and decision.get("source") == source
+            ):
+                reported.update(output.get("new") or [])
+                reported.update(output.get("unchanged") or [])
+        return reported
 
     def do_nested(self, name: str, body: dict[str, Any], sr: dict[str, Any], scope: Scope) -> Status:
         return self.co.nested_step(self, name, body, sr, scope)
@@ -546,6 +601,14 @@ class Walk:
         tool = body.get("call") or body.get("action")
         contract = contract_registry.get_contract(tool or "")
         if contract is None:
+            held = contract_registry.in_flight_contract(tool or "")
+            if held is not None and self.repo.invocation_exists(self.root_id, self.full_key(sr)):
+                contract = held
+        if contract is None:
+            if contract_registry.REGISTRY.get(tool or "") is not None and self.repo.invocation_exists(
+                self.root_id, self.full_key(sr)
+            ):
+                return S.blocked(f"{tool} is switched off on this instance", self.co.after(S.BLOCKED_RECHECK_SECONDS))
             return self.fail_step(sr, f"{tool} has no action contract")
         pinned = (self.info.contract_fingerprints or {}).get(contract.name)
         if pinned is not None and pinned != contract.fingerprint():
@@ -587,7 +650,12 @@ class Walk:
             carried = self.carry_forward(name, ctx, sr, scope, contract, plan)
             if carried is not None:
                 return carried
-        if keys and not self.repo.invocation_exists(self.root_id, self.full_key(sr)) and self.all_notified(keys):
+        if (
+            keys
+            and not self.info.replay_tree
+            and not self.repo.invocation_exists(self.root_id, self.full_key(sr))
+            and self.all_notified(keys)
+        ):
             self.finish(sr, "skipped", {"deduped": True, "keys": keys})
             return S.DONE
         return self.dispatch(name, body, sr, scope, executor, sctx, plan, contract, keys)
@@ -626,7 +694,8 @@ class Walk:
             "business_event_key": plan.business_event_key,
         }
         output = {**produced, "simulated": True}
-        self.finish(sr, "succeeded", {"simulated": True, "receipt": receipt}, output)
+        decision = {"simulated": True, "receipt": receipt, "planned": planned_view(plan, receipt["payload_hash"])}
+        self.finish(sr, "succeeded", decision, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
 
@@ -650,6 +719,9 @@ class Walk:
         stopped = self.guard()
         if stopped is not None:
             return stopped
+        recovered = self.recover_committed(name, sr, scope, executor, sctx, plan)
+        if recovered is not None:
+            return recovered
         granted = self.verdict(getattr(executor, "authorize", None), plan, sctx)
         if isinstance(granted, Status):
             return granted
@@ -694,7 +766,9 @@ class Walk:
             if current["finished_at"] is not None:
                 return self.replay(name, current, scope)
             if state == "succeeded":
-                return self.finish_recorded(name, current, scope, invocation, plan)
+                if getattr(contract, "asynchronous", False):
+                    return self.observe_async(name, current, scope, executor, sctx, plan, contract, invocation)
+                return self.finish_recorded(name, current, scope, invocation, plan, executor, sctx)
             if state == "outcome_unknown":
                 self.repo.update_step(
                     self.root_id,
@@ -761,6 +835,56 @@ class Walk:
                 return outcome
         return S.waiting("dispatch in progress", self.co.after(S.CLAIM_CONTENTION_SECONDS))
 
+    def observe_async(
+        self,
+        name: str,
+        sr: dict[str, Any],
+        scope: Scope,
+        executor: Any,
+        sctx: StepContext,
+        plan: EffectPlan,
+        contract: contract_registry.ActionContract,
+        invocation: dict[str, Any],
+    ) -> Status:
+        observe = getattr(executor, "observe", None)
+        if observe is None:
+            return S.blocked(f"{contract.name} has no observer installed", self.co.after(S.BLOCKED_RECHECK_SECONDS))
+        try:
+            observation = observe(sctx, plan)
+        except LeaseLost:
+            raise
+        except Exception as exc:
+            if is_action_blocked(exc):
+                return S.blocked(str(exc), self.co.after(S.BLOCKED_RECHECK_SECONDS))
+            logger.warning("workflow step %s: observing the operation raised", sr["step_path"], exc_info=True)
+            return S.waiting("external", self.co.after(S.POLL_AGENT_SECONDS))
+        late = self.guard()
+        if late is not None:
+            return late
+        if observation.status == "pending":
+            decision = dict(sr["decision"] or {})
+            self.repo.update_step(
+                self.root_id,
+                sr["id"],
+                fence=self.co.fence,
+                state="running",
+                decision={**decision, "waiting": "external", "detail": dict(observation.detail or {})},
+            )
+            return S.waiting("external", observation.resume_at or self.co.after(S.POLL_AGENT_SECONDS))
+        if observation.status == "failed":
+            self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
+            return self.fail_step(sr, observation.error or "the operation failed")
+        output = dict(observation.output) if observation.output is not None else {}
+        problems = self.read_problems({}, contract, output)
+        if not problems:
+            problems = self.output_problems(dict(sctx.body), output)
+        if problems:
+            return self.fail_step(sr, "invalid output: " + "; ".join(problems[:3]))
+        self.repo.settle_pending(invocation["id"], True, fence=self.co.fence)
+        self.finish(sr, "succeeded", {"asynchronous": True, "invocation_id": invocation["id"]}, output)
+        self.record_step(scope, name, "succeeded", output)
+        return S.DONE
+
     @staticmethod
     def rework_off(sctx: StepContext, plan: EffectPlan) -> bool:
         uses = rework_rules.in_rework_branch(sctx.branch) or any(
@@ -813,8 +937,30 @@ class Walk:
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
 
+    def recover_committed(
+        self, name: str, sr: dict[str, Any], scope: Scope, executor: Any, sctx: StepContext, plan: EffectPlan
+    ) -> Status | None:
+        committed = getattr(executor, "committed_output", None)
+        if plan.effect != "write" or committed is None:
+            return None
+        key = self.full_key(sr)
+        found = next(
+            (i for i in self.repo.invocations_for_root(self.root_id) if i["invocation_key"] == key),
+            None,
+        )
+        if found is None or found["state"] != "succeeded" or not committed(sctx, plan, found["id"]):
+            return None
+        return self.finish_recorded(name, self.repo.get_step(sr["id"]) or sr, scope, found, plan, executor, sctx)
+
     def finish_recorded(
-        self, name: str, sr: dict[str, Any], scope: Scope, invocation: dict[str, Any], plan: EffectPlan
+        self,
+        name: str,
+        sr: dict[str, Any],
+        scope: Scope,
+        invocation: dict[str, Any],
+        plan: EffectPlan,
+        executor: Any,
+        sctx: StepContext,
     ) -> Status:
         receipt = next((r for r in self.repo.invocations_for_root(self.root_id) if r["id"] == invocation["id"]), None)
         provider_ref = None
@@ -827,6 +973,10 @@ class Walk:
         if plan.effect == "write" and provider_ref and "ref" not in output:
             output["ref"] = provider_ref
         output = plan.recovered(output)
+        committed = getattr(executor, "committed_output", None)
+        if plan.effect == "write" and committed is not None:
+            for key, value in (committed(sctx, plan, invocation["id"]) or {}).items():
+                output.setdefault(key, value)
         if plan.effect == "read":
             contract = contract_registry.get_contract(plan.contract_name)
             problems = self.read_problems({}, contract, output) if contract else ["the contract is gone"]
@@ -957,7 +1107,7 @@ class Walk:
         def hook(conn: Any, receipt: dict[str, Any]) -> None:
             if live and outcome in ("rejected", "accepted"):
                 settle_pending_in(conn, claimed["invocation_id"], outcome == "accepted")
-            if outcome == "accepted":
+            if outcome == "accepted" and not getattr(contract, "asynchronous", False):
                 finished_here.append(self.repo_finish_in(conn, sr["id"], number, claimed, receipt, output))
 
         receipt = self.co.dispatcher.record_result(
@@ -972,7 +1122,12 @@ class Walk:
         if any(finished_here):
             self.repo.step_spans([sr["id"]])
         if outcome == "accepted":
-            self.co.last_output[sr["id"]] = output
+            if getattr(contract, "asynchronous", False):
+                self.repo.merge_step_decision(
+                    self.root_id, sr["id"], {"asynchronous": True, "operation": output}, fence=self.co.fence
+                )
+            else:
+                self.co.last_output[sr["id"]] = output
             return None
         if outcome == "unknown":
             current = self.repo.get_step(sr["id"]) or sr
@@ -1278,6 +1433,20 @@ def evaluate_value(expression: Any, scope: Scope) -> Any:
     if isinstance(expression, str) and evaluates(expression):
         return evaluate(expression, scope)
     return resolve(expression, scope)
+
+
+def replay_event_context(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key in ("trigger_kind", "started_at", "previous_success"):
+        item = value.get(key)
+        if item is not None and not isinstance(item, str):
+            return None
+        out[key] = item
+    if out["trigger_kind"] is None:
+        return None
+    return out
 
 
 def event_keys(value: Any) -> list[str]:

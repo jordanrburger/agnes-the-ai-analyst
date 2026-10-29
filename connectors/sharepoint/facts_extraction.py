@@ -134,6 +134,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from connectors.sharepoint.document_dates import document_date
+from connectors.sharepoint.document_dates import now_iso as _now_iso
+from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
 
@@ -1825,23 +1828,6 @@ def save_state(connection_id: str, state: Dict[str, Any]) -> None:
     _state_put("facts", connection_id, state)
 
 
-def is_up_to_date(entry: Optional[Dict[str, Any]], *, sha256: str, model: str, fingerprint: str) -> bool:
-    """True when this document has already been extracted under exactly the
-    same content, model and effective prompt.
-
-    All three, not just the content hash: a prompt edit or a model change
-    is precisely when an operator expects a re-extraction, and a state file
-    keyed on content alone would silently refuse to give them one.
-    """
-    if not isinstance(entry, dict) or entry.get("status") != "done":
-        return False
-    return (
-        entry.get("extracted_sha") == sha256
-        and entry.get("model") == model
-        and entry.get("prompt_fingerprint") == fingerprint
-    )
-
-
 def reset_no_claims_ledger_entries(connection_id: str, *, dry_run: bool = False) -> Dict[str, Any]:
     """The recovery surface for TCRD-296 gap #62's HISTORICAL backlog — an
     admin/CLI action (``POST …/connections/{id}/facts/reset-no-claims``,
@@ -3056,10 +3042,6 @@ def _document_text(file_id: str) -> Tuple[List[str], str]:
 # --------------------------------------------------------------------------
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 class _Report:
     """The pass's counters. Every document this pass did NOT turn into
     facts is counted under exactly one reason — the same "nothing goes
@@ -3674,6 +3656,7 @@ def _fold_accepted_result(
             "path": work.path,
             "name": work.filename,
             "sha256": work.mapping.get("source_sha256") or work.sha256,
+            "modified": document_date(work.path, work.filename, work.mapping.get("source_modified_at")),
         },
         nodes=result.nodes,
         edges=result.edges,
@@ -3686,6 +3669,7 @@ def _fold_accepted_result(
         "status": "done",
         "doc_id": work.doc_id,
         "extracted_sha": work.sha256,
+        "document_date": document_date(work.path, work.filename, work.mapping.get("source_modified_at")),
         "model": model,
         "prompt_fingerprint": fingerprint,
         "prompt_version": PROMPT_VERSION,
@@ -3895,7 +3879,9 @@ def _plan_documents(
                 continue
 
             sha256 = str(file_row.get("sha256") or "")
-            if is_up_to_date(docs_state.get(file_id), sha256=sha256, model=model, fingerprint=fingerprint):
+            dated = document_date(path, filename, mapping.get("source_modified_at"))
+            entry = docs_state.get(file_id)
+            if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, document_date=dated):
                 report.docs_unchanged += 1
                 continue
 
@@ -6263,7 +6249,8 @@ def count_pending_documents(connection_id: str) -> int:
         if isinstance(entry, dict) and entry.get("status") in _TERMINAL_SKIP_STATUSES:
             continue
         sha256 = str(row.get("sha256") or "")
-        if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint):
+        dated = document_date(row.get("path"), row.get("filename"), row.get("source_modified_at"))
+        if is_up_to_date(entry, sha256=sha256, model=model, fingerprint=fingerprint, document_date=dated):
             continue
         pending += 1
     return pending

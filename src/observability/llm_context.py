@@ -49,12 +49,13 @@ WORKLOADS: frozenset[str] = frozenset(
         "artifacts",
         "wallet",
         "personal_agent",
+        "issue_triage",
     }
 )
 
 
 PERSONAL_PURPOSES: frozenset[str] = frozenset(
-    {"personal_signal_pass", "personal_capture_gate", "personal_capture_covered"}
+    {"personal_signal_pass", "personal_capture_gate", "personal_capture_covered", "personal_promotion_draft"}
 )
 
 PERSONAL_MEMORY_PURPOSE = "personal_memory"

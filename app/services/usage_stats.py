@@ -127,7 +127,11 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
     sessions: set = set()
     models: dict[Any, dict[str, Any]] = {}
     bases: set = set()
+    prompts = 0
     for row in rows:
+        prompts += int(row.get("prompts") or 0)
+        if row["basis"] == "prompt":
+            continue
         sessions.add((row["user_id"], row["session"]))
         if row["basis"] == "span":
             continue
@@ -172,6 +176,7 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
         **totals,
         "total": sum(totals.values()),
         "sessions": len(sessions),
+        "prompts": prompts,
         "cost_usd": round(sum(r["cost_usd"] or 0.0 for r in by_model), _COST_PLACES),
         "cost_complete": all(r["cost_usd"] is not None for r in by_model),
         "by_model": by_model,
@@ -182,6 +187,8 @@ def _fold(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def _daily(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     days: dict[str, dict[str, Any]] = {}
     for row in rows:
+        if row["basis"] == "prompt":
+            continue
         day = days.setdefault(row["day"], {"day": row["day"], **_zero(), "sessions": set()})
         _add(day, _tokens(row))
         day["sessions"].add((row["user_id"], row["session"]))

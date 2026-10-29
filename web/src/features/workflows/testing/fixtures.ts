@@ -149,7 +149,15 @@ export const READINESS_RED: WorkflowReadiness = {
   version_number: 2,
   digest: 'sha256:2',
   ready: false,
+  readiness_state: 'ready_to_activate',
   authority_epoch: 1,
+  current_activation_id: 'a-1',
+  changes: {
+    against_version: 1,
+    against_activation_id: 'a-1',
+    steps: [{ name: 'notify', change: 'changed' }],
+    other: [],
+  },
   checks: [
     {
       code: 'owner_active',
@@ -158,6 +166,7 @@ export const READINESS_RED: WorkflowReadiness = {
       message: 'the owner account is active',
       path: '',
       subject: null,
+      fix_url: '',
     },
     {
       code: 'disclosure_unacknowledged',
@@ -166,6 +175,7 @@ export const READINESS_RED: WorkflowReadiness = {
       message: 'the owner has to acknowledge that Support Desk comments reach #support-alerts',
       path: '',
       subject: 'pair-1',
+      fix_url: '',
     },
   ],
   disclosure: {
@@ -176,11 +186,17 @@ export const READINESS_RED: WorkflowReadiness = {
   },
   duration_ms: 12,
   probed_connections: 0,
+  blocking_count: 0,
+  to_confirm_count: 1,
+  probe_scope: 'local',
 }
 
 export const READINESS_PROBED: WorkflowReadiness = {
   ...READINESS_RED,
+  readiness_state: 'needs_attention',
   probed_connections: 1,
+  blocking_count: 1,
+  probe_scope: 'live',
   checks: [
     ...READINESS_RED.checks,
     {
@@ -190,6 +206,7 @@ export const READINESS_PROBED: WorkflowReadiness = {
       message: 'Slack did not answer',
       path: '',
       subject: 'Slack',
+      fix_url: '',
     },
   ],
 }

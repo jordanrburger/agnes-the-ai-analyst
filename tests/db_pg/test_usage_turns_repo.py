@@ -725,3 +725,22 @@ def test_the_haiku_long_prompt_tier_lands_only_on_a_call_that_crossed_it(repo, p
         "u3/chat-c.jsonl": [0],
         "u4/codex.jsonl": [0],
     }
+
+
+def test_a_reprocess_fills_in_the_prompts_an_older_writer_did_not_record(repo, pg_engine_with_schema):
+    repo.insert_batch([_turn(turn_uuid="t1"), _turn(turn_uuid="t2")])
+
+    result = repo.supersede_for_session_file(
+        "u1/s1.jsonl",
+        [
+            _turn(turn_uuid="t1", prompts=2, processor_version=16),
+            _turn(turn_uuid="t2", prompts=0, processor_version=16),
+        ],
+        surface="claude_code",
+        processor_version=16,
+    )
+
+    assert result["inserted"] == 0
+    assert {r["turn_uuid"]: r["prompts"] for r in repo.list_for_session_file("u1/s1.jsonl")} == {"t1": 2, "t2": 0}
+    with pg_engine_with_schema.connect() as conn:
+        assert conn.execute(sa.text("SELECT prompts FROM usage_turn_days")).scalars().all() == [2]

@@ -1,5 +1,5 @@
 import { Editor } from '@tiptap/core'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { editorExtensions } from '../extensions'
@@ -310,8 +310,8 @@ describe('the assistant panel as a chat', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'New conversation' }))
     await userEvent.click(screen.getByRole('button', { name: 'Start a new conversation' }))
-    await vi.waitFor(() => expect(chatApi.clearAssistChat).toHaveBeenCalledWith('wc'))
-    await vi.waitFor(() => expect(screen.queryByTestId('assistant-turn')).not.toBeInTheDocument())
+    await waitFor(() => expect(chatApi.clearAssistChat).toHaveBeenCalledWith('wc'))
+    await waitFor(() => expect(screen.queryByTestId('assistant-turn')).not.toBeInTheDocument())
     expect(screen.queryByRole('button', { name: 'New conversation' })).not.toBeInTheDocument()
   })
 
@@ -333,7 +333,7 @@ describe('the assistant panel as a chat', () => {
     mount(open(), vi.fn())
     expect(await screen.findByText('Could not load the conversation.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(screen.queryByText('Could not load the conversation.')).not.toBeInTheDocument(),
     )
     expect(chatApi.assistChat).toHaveBeenCalledTimes(2)
@@ -378,7 +378,7 @@ describe('the assistant panel as a chat', () => {
     await userEvent.keyboard('{Escape}')
     expect(screen.getByRole('button', { name: 'Starting' })).toBeInTheDocument()
     release({ generation: 1 })
-    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Starting' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Starting' })).toBeNull())
   })
 
   it('offers no Ask again on a stored slides or summary turn', async () => {

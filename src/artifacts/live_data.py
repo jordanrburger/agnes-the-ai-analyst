@@ -1613,7 +1613,7 @@ class LiveDataService:
             if not self._can_read(viewer, table_id):
                 from src.rbac import table_not_in_stack_message
 
-                return table_not_in_stack_message(table_id)
+                return table_not_in_stack_message(table_id, viewer)
         policies = result.get("policies") or {}
         for table_id in tables:
             if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
@@ -1660,7 +1660,7 @@ class LiveDataService:
                 if not self._can_read(viewer, table_id):
                     from src.rbac import table_not_in_stack_message
 
-                    return table_not_in_stack_message(table_id)
+                    return table_not_in_stack_message(table_id, viewer)
             for table_id in tables:
                 if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
                     return "the access policy on this data changed"
