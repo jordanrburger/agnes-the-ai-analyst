@@ -43,6 +43,8 @@ export type ShareTarget = components['schemas']['ShareTargetResponse']
 export type ShareUser = components['schemas']['ShareUser']
 export type PersonMatch = components['schemas']['ArtifactPersonMatch']
 
+const ACCESS_REQUEST_PAGE = 100
+
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
   params: { path: { artifact_id: id, number } },
@@ -97,12 +99,20 @@ export const artifactDetailApi = (api: ApiClient) => ({
         api.GET('/api/artifacts', { params: { query: { q, limit: 25, include_trashed: false } } }),
       )
     ).data,
-  accessRequests: async (id: string): Promise<AccessRequestItem[]> =>
-    (
-      await unwrap(
-        api.GET('/api/artifacts/access-requests', { params: { query: { artifact_id: id } } }),
-      )
-    ).items,
+  accessRequests: async (id: string): Promise<AccessRequestItem[]> => {
+    const all: AccessRequestItem[] = []
+    for (let offset = 0; ; offset += ACCESS_REQUEST_PAGE) {
+      const page = (
+        await unwrap(
+          api.GET('/api/artifacts/access-requests', {
+            params: { query: { artifact_id: id, limit: ACCESS_REQUEST_PAGE, offset } },
+          }),
+        )
+      ).items
+      all.push(...page)
+      if (page.length < ACCESS_REQUEST_PAGE) return all
+    }
+  },
   decideAccessRequest: (requestId: string, decision: 'approve' | 'decline') =>
     unwrap(
       api.POST('/api/artifacts/access-requests/{request_id}/decision', {
