@@ -113,6 +113,17 @@ What an agent step may and may not do:
   cancelled while the agent works, the settling follows once the agent has
   stopped. In rare cases one answer already under way when the budget is reached
   can finish and be charged at its real cost.
+  A step is counted at its bound, not at what it spent, so give each agent step
+  its own `budget: {usd: …}` (a short write-up is often 0.25 to 0.50 USD) and
+  make the workflow budget cover one pass plus every redo round: four drafts at
+  0.50 USD need 2 USD before retries. When a step sits in a rework block, the
+  readiness check is red if the budget cannot pay for sending the text back once
+  and rewriting it; it ignores `max_repeats` and retries, so it is the least you
+  need, not the whole.
+- Every readiness fix that points to a page also carries a full address
+  (`fix_url`) built from the instance's public address, so a link given in chat
+  or in the CLI opens the right page. It is empty when the instance has no public
+  address set or the page is hidden from you.
 - Its instructions are fixed at activation. If you edit the agent or the
   artifact its instructions come from, the step is blocked with a notice to
   activate the workflow again. Pausing or handing over the workflow, or

@@ -48,6 +48,11 @@ class Check:
     def public(
         self, *, admin: bool = False, owner: bool = False, manage: bool = True, settings: bool = True
     ) -> dict[str, Any]:
+        projection = (
+            self.fix.project(admin=admin, owner=owner, manage=manage, settings=settings)
+            if self.fix
+            else fixes.EMPTY_PROJECTION
+        )
         return {
             "code": self.code,
             "status": self.status,
@@ -55,11 +60,8 @@ class Check:
             "message": self.message,
             "path": self.path,
             "subject": self.subject,
-            **(
-                self.fix.project(admin=admin, owner=owner, manage=manage, settings=settings)
-                if self.fix
-                else fixes.EMPTY_PROJECTION
-            ),
+            **projection,
+            "fix_url": fixes.absolute_url(projection["fix_link"]),
         }
 
 
@@ -384,6 +386,8 @@ def _evaluate(
     if loans:
         report.pins["borrowed_agents"] = loans
     report.execution_snapshot["agents"] = _snapshot_agents(definition, agents, owner)
+    if validated.valid:
+        _redo_budget_checks(run, definition, report.execution_snapshot["agents"])
     if rework_enabled():
         report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner, loans, loaned_agents)
     if probe:
@@ -441,7 +445,7 @@ def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str,
     from decimal import Decimal, InvalidOperation
 
     from app.agent_execution_policy import get_execution_policy
-    from src.workflows.agent_steps import DEFAULT_BOUND_USD
+    from src.workflows.agent_steps import step_reservation_bound
     from src.workflows.profiles import compose_step_profile
 
     raw_cap = (definition.get("budget") or {}).get("usd")
@@ -460,11 +464,7 @@ def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str,
         if data is None:
             continue
         profile = compose_step_profile(data["profile"], body.get("profile")) or {}
-        candidates = []
-        for value in (profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd")):
-            if value is not None:
-                candidates.append(Decimal(str(value)))
-        bound = min([*candidates, ceiling]) if candidates else min(DEFAULT_BOUND_USD, ceiling)
+        bound = step_reservation_bound(profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd"), ceiling)
         if bound > cap:
             run.red(
                 "step_budget_exceeds_run",
@@ -472,6 +472,104 @@ def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str,
                 f"could not start: raise budget.usd or set a lower budget.usd on the step",
                 path=f"do.{step_name}.budget",
                 subject=step_name,
+            )
+
+
+def _agent_bounds(definition: dict[str, Any], snapshot: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    from decimal import Decimal, InvalidOperation
+
+    from app.agent_execution_policy import get_execution_policy
+    from src.workflows.agent_steps import step_reservation_bound
+
+    try:
+        ceiling = Decimal(str(get_execution_policy().run_budget_usd_ceiling))
+    except (InvalidOperation, ValueError):
+        return {}
+    bounds: dict[str, Any] = {}
+    for name, body in view.iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        resolved = snapshot.get(name)
+        if resolved is None:
+            continue
+        profile = resolved.get("profile") or {}
+        try:
+            bounds[name] = step_reservation_bound(
+                profile.get("run_budget_usd"), (body.get("budget") or {}).get("usd"), ceiling
+            )
+        except (InvalidOperation, ValueError):
+            continue
+    return bounds
+
+
+def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found: list[tuple[str, dict, Any]]) -> Any:
+    for item in steps:
+        if not isinstance(item, dict):
+            continue
+        for name, body in item.items():
+            if not isinstance(body, dict):
+                continue
+            if isinstance(body.get("rework"), dict):
+                found.append((name, body["rework"], prefix))
+            if "agent" in body:
+                prefix = None if prefix is None or name not in bounds else prefix + bounds[name]
+            if isinstance(body.get("do"), list):
+                prefix = _rework_blocks(body["do"], bounds, prefix, found)
+            for case in body.get("switch") or []:
+                if not isinstance(case, dict):
+                    continue
+                for key in ("do", "default"):
+                    if isinstance(case.get(key), list):
+                        _rework_blocks(case[key], bounds, prefix, found)
+            for branch in (body.get("fork") or {}).values():
+                if isinstance(branch, dict) and isinstance(branch.get("do"), list):
+                    _rework_blocks(branch["do"], bounds, prefix, found)
+    return prefix
+
+
+def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[str, dict[str, Any]]) -> None:
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        cap = Decimal(str((definition.get("budget") or {}).get("usd")))
+    except (InvalidOperation, ValueError):
+        return
+    bounds = _agent_bounds(definition, snapshot)
+    blocks: list[tuple[str, dict, Any]] = []
+    _rework_blocks(list(definition.get("do") or []), bounds, Decimal(0), blocks)
+    for block_name, block, prefix in blocks:
+        if prefix is None:
+            continue
+        first_round = Decimal(0)
+        first_agent: str | None = None
+        unresolved = False
+        for item in block.get("do") or []:
+            for name, body in item.items():
+                if "agent" in body:
+                    if name not in bounds:
+                        unresolved = True
+                        continue
+                    first_agent = first_agent or name
+                    first_round += bounds[name]
+            if any("approval" in body for body in item.values()):
+                break
+        if unresolved or first_agent is None:
+            continue
+        needed = prefix + first_round + bounds[first_agent]
+        if needed > cap:
+            run.red(
+                "budget_redo_unfundable",
+                f"If you send the text back, the workflow cannot afford to rewrite it: each {first_agent} sets aside "
+                f"{bounds[first_agent]} USD and the budget is {cap} USD. The check counts the steps before the "
+                f"rework block, the first round and one more run of {first_agent}; it needs at least {needed} USD "
+                f"and ignores max_repeats and retries",
+                path=f"do.{block_name}.rework",
+                subject=first_agent,
+                fix=fixes.designer_fix(
+                    f"give step {first_agent} its own budget (for example budget: {{usd: 0.5}}) or raise the "
+                    f"workflow budget to at least {needed} USD",
+                    workflow_id=run.artifact_id,
+                ),
             )
 
 

@@ -111658,6 +111658,12 @@
             "description": "Plain text saying what to do about this check.",
             "title": "Fix Text"
           },
+          "fix_url": {
+            "default": "",
+            "description": "fix_link as an absolute URL on this instance's public address; empty when the link is hidden from the caller or the public address is not configured.",
+            "title": "Fix Url",
+            "type": "string"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
