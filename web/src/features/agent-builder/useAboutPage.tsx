@@ -150,7 +150,7 @@ export function useAboutPage(
               id: 'preview',
               title: 'Preview',
               body: (
-                <div className="tw:flex tw:h-[28rem] tw:flex-col">
+                <div className="tw:flex tw:flex-col" style={{ height: 448 }}>
                   <PreviewPane
                     controller={preview.controller}
                     brand={name}
