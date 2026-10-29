@@ -1033,7 +1033,9 @@ missing or does not match. A feature-branch image, a local `docker build` and an
   that `pip` finds a wheel there; the lock overrides that cap with
   `cryptography>=50.0.2` (`[tool.uv] override-dependencies`), so neither tree
   takes the locked version and both are resolved again here, the Apple Silicon
-  tree getting the newest arm64 wheel. An empty list is the goal; a package
+  tree getting the newest arm64 wheel. The per-platform `uv pip compile` and
+  `uv pip install` run with `--no-config`, because the repository's override
+  would otherwise demand a 50.x release that has no Intel wheel. An empty list is the goal; a package
   missing a wheel that is not listed fails the build.
 - `arm64/` and `x86_64/` are complete interpreter trees, byte-compiled with
   `--invalidation-mode unchecked-hash`, each with an `agnes-app-bundle.json`
