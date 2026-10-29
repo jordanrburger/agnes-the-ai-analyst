@@ -1102,6 +1102,11 @@ async def delete_collection(
     the uploaded files; soft-delete of the collection is treated as hard-delete
     for the derived rows).
     """
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail="collection_not_owned")
+
     row = file_corpora_repo().get(collection_id)
     if not row or not (is_unrestricted_admin(user) or can_user_access_collection(user, collection_id)):
         raise HTTPException(status_code=404, detail="collection_not_found")

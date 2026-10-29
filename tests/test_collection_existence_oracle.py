@@ -100,3 +100,21 @@ def test_reader_who_is_not_owner_keeps_403(seeded_app, method):
     )
     assert resp.status_code == 403
     assert resp.json()["detail"] == "collection_not_owned"
+
+
+def test_restricted_principal_delete_cannot_tell_missing_from_existing(seeded_app):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.api.collections import delete_collection
+    from app.auth.session_principal import SessionPrincipal
+
+    col, _ = _admin_collection_with_file(seeded_app)
+    principal = SessionPrincipal("chat_oracle", ["analyst1"], ["analyst@test.com"], {"collection": frozenset()})
+    answers = []
+    for cid in (col["id"], _MISSING_ID):
+        with pytest.raises(HTTPException) as err:
+            asyncio.run(delete_collection(collection_id=cid, user=principal))
+        answers.append((err.value.status_code, err.value.detail))
+    assert answers[0] == answers[1]
