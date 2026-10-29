@@ -12,9 +12,8 @@ Grant-key grammar (validated on write by ``app/api/agent_tool_approvals.py``):
 
 - ``tool:<tool_registry.tool_id>`` — one passthrough tool;
 - ``source:<mcp_sources.id>`` — every passthrough tool of that source;
-- ``agnes:<tool_name>`` — an Agnes MCP tool that can raise a card on the
-  runtime (a tool the runtime never asks about is not approvable). One key
-  covers the tool under every server that serves it.
+- ``agnes:<foundation_tool_name>`` — an Agnes foundation MCP tool that is not
+  already read-only (a read-only one never raises a card).
 
 An approval only skips the *card*. It never bypasses ``check_mutating``,
 ``tool_grants``, the agent's connection scope or the file-hook ``deny`` —
@@ -23,14 +22,10 @@ the forward seam still enforces every one of those.
 Sandbox-facing names:
 
 - native runner: the stdio ``agnes`` MCP server, so ``mcp__agnes__<tool>``
-  for a stdio tool and ``mcp__agnes__<source_name>.<exposed_name>`` for a
-  passthrough tool (``cli/mcp/_dynamic_passthrough.py``); and, while
-  ``chat.foundation_mcp_enabled`` is on, the HTTP ``agnes-foundation`` server,
-  so ``mcp__agnes-foundation__<tool>`` for a foundation tool or a passthrough
-  tool by its bare ``exposed_name``. A name that is a foundation tool (even a
-  read-only or unapproved one) is that tool and never a passthrough. Only these
-  two servers are ever considered — a plugin's own MCP server exposing a
-  same-named tool must not inherit an approval meant for the Agnes one.
+  for a foundation tool and ``mcp__agnes__<source_name>.<exposed_name>`` for a
+  passthrough tool (``cli/mcp/_dynamic_passthrough.py``). Only the ``agnes``
+  server is ever considered — a plugin's own MCP server exposing a same-named
+  tool must not inherit an approval meant for the Agnes one.
 - kai engine: ``/api/kai/mcp`` exposes the raw ``exposed_name`` (and the
   foundation tools by name) under the one server the engine's sandbox
   registers for the host (``HOST_MCP_SERVER_NAME = "host"`` in
@@ -111,9 +106,7 @@ def approvable_agnes_tool_names(engine: bool = False) -> frozenset[str]:
       engine asks only for a tool whose ``readOnlyHint`` is not true.
 
     Any failure to enumerate a surface is the empty set — nothing is
-    approvable, so every card falls through to the unattended deny. The native
-    ``agnes-foundation`` server has its own set,
-    :func:`approvable_native_foundation_tool_names`.
+    approvable, so every card falls through to the unattended deny.
     """
     try:
         if engine:
@@ -133,12 +126,6 @@ def approvable_agnes_tool_names(engine: bool = False) -> frozenset[str]:
 
 @functools.lru_cache(maxsize=1)
 def approvable_native_foundation_tool_names() -> frozenset[str]:
-    """Foundation tools the native runner's gate asks about when they are
-    called through the ``agnes-foundation`` server: every foundation tool
-    outside ``_READ_ONLY_FOUNDATION_MCP_TOOLS`` and outside the posting tools
-    the gate lets through. Whether the server is registered at all
-    (``foundation_mcp_enabled``) is deliberately not part of this cached set.
-    """
     try:
         from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
         from app.chat.runner import _POSTING_TOOLS, _READ_ONLY_FOUNDATION_MCP_TOOLS
@@ -206,8 +193,7 @@ def tool_approval_keys_for_frame(tool_name: Any, agent_id: str | None, *, engine
     than one thing.
 
     ``engine`` selects the kai engine's naming (``mcp__host__<name>``);
-    otherwise only the native ``mcp__agnes__…`` and ``mcp__agnes-foundation__…``
-    shapes count. The server
+    otherwise only the native ``mcp__agnes__…`` shapes count. The server
     segment is always checked, so a same-named tool on another MCP server
     never inherits an approval.
     """
