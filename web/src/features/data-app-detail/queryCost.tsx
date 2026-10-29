@@ -35,6 +35,7 @@ function bytesLabel(n: number): string {
 }
 
 function durationLabel(ms: number): string {
+  if (ms > 0 && ms < 50) return `${Math.round(ms)} ms`
   const seconds = ms / 1000
   if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`
   if (seconds < 3600) return `${(seconds / 60).toFixed(1)} min`

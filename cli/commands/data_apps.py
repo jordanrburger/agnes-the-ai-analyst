@@ -1042,6 +1042,8 @@ class QueryCostPeriod(str, Enum):
 
 
 def _duration_label(ms: int) -> str:
+    if 0 < ms < 50:
+        return f"{ms} ms"
     seconds = ms / 1000
     if seconds < 60:
         return f"{seconds:.1f} s"
