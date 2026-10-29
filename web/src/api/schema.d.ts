@@ -28942,7 +28942,7 @@ export interface paths {
         put?: never;
         /**
          * Draft Agent Memory Promotion
-         * @description Draft a generalised statement from an active note, for its owner to edit before suggesting it for everyone.
+         * @description Draft a generalised statement from an active or waiting note for its owner to edit and suggest for everyone.
          *
          *     `statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never
          *     offered in its place. Needs an interactive sign-in and the `memory_promotion` switch.
@@ -56949,6 +56949,13 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** MemoryOrganizationStatement */
+        MemoryOrganizationStatement: {
+            /** Item Id */
+            item_id: string;
+            /** Statement */
+            statement: string;
+        };
         /** MemoryOverviewEntry */
         MemoryOverviewEntry: {
             /** Color */
@@ -56999,6 +57006,14 @@ export interface components {
             reason?: string | null;
             /** Statement */
             statement?: string | null;
+        };
+        /** MemoryPromotionDraftRequest */
+        MemoryPromotionDraftRequest: {
+            /**
+             * Content
+             * @description The owner's edited text of a waiting note; the draft is made from it instead of the stored note.
+             */
+            content?: string | null;
         };
         /** MemoryProposalDecisionIn */
         MemoryProposalDecisionIn: {
@@ -57602,6 +57617,7 @@ export interface components {
             id: string;
             /** In Budget */
             in_budget?: boolean | null;
+            organization_statement?: components["schemas"]["MemoryOrganizationStatement"] | null;
             /** Origin */
             origin?: string | null;
             promotion?: components["schemas"]["MemoryPromotion"] | null;
@@ -134988,7 +135004,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MemoryPromotionDraftRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
