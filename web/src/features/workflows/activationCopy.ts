@@ -50,6 +50,7 @@ export function activationConsequences(
     lines.push(
       "If the workflow's webhook is turned on in Settings, anything that calls it will start this version.",
     )
-  if (typeof trigger.schedule === 'string') lines.push('Future scheduled runs will use this version.')
+  if (typeof trigger.schedule === 'string')
+    lines.push('Future scheduled runs will use this version.')
   return lines
 }

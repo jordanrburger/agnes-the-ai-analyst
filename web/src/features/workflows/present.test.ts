@@ -349,13 +349,21 @@ const RUNS_2 =
   'Runs of version 2 that are still going stop at their next step and are marked Failed (the activation was replaced); what they already did stays.'
 
 describe.each([
-  ['nothing active, schedule', null, SCHEDULED, null, ['Future scheduled runs will use this version.']],
+  [
+    'nothing active, schedule',
+    null,
+    SCHEDULED,
+    null,
+    ['Future scheduled runs will use this version.'],
+  ],
   [
     'nothing active, webhook',
     null,
     HOOKED,
     null,
-    ["If the workflow's webhook is turned on in Settings, anything that calls it will start this version."],
+    [
+      "If the workflow's webhook is turned on in Settings, anything that calls it will start this version.",
+    ],
   ],
   ['nothing active, form', null, { trigger: { form: {} } }, null, []],
   [
@@ -376,7 +384,13 @@ describe.each([
     SCHEDULED,
     [RUNS_2, 'The schedule of version 2 will no longer start runs.'],
   ],
-  ['active schedule kept', 2, SCHEDULED, SCHEDULED, [RUNS_2, 'Future scheduled runs will use this version.']],
+  [
+    'active schedule kept',
+    2,
+    SCHEDULED,
+    SCHEDULED,
+    [RUNS_2, 'Future scheduled runs will use this version.'],
+  ],
 ])('activationConsequences: %s', (_name, active, target, was, expected) => {
   it('lists only what applies', () => {
     expect(activationConsequences(active, target, was)).toEqual(expected)
