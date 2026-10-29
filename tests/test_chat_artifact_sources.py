@@ -138,6 +138,9 @@ def test_only_the_agnes_and_kai_host_servers_can_name_an_artifact_tool():
     assert [u.role for u in artifact_uses([_tool("mcp__host__artifact_read", {"artifact_id": "art1"}, ok)])] == [
         ROLE_READ
     ]
+    foundation = _tool("mcp__agnes-foundation__artifact_read", {"artifact_id": "art1"}, ok)
+    assert [u.role for u in artifact_uses([foundation])] == [ROLE_READ]
+    assert artifact_uses([_tool("mcp__agnes-foundation__src.artifact_read", {"artifact_id": "art1"}, ok)]) == []
 
 
 def test_a_metadata_read_is_not_a_use():
