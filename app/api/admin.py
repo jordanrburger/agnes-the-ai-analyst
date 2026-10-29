@@ -6257,7 +6257,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "api_version": {
             "kind": "string",
-            "default": "v1alpha",
+            "default": "v1beta",
             "hint": "Gemini Live API version the model is served on.",
         },
         "max_concurrent_calls": {
@@ -7645,6 +7645,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "themselves, their work and the people they work with; each waits for them "
                 "to save it. OFF by default. Requires corporate memory, session analysis "
                 "and chat user memory."
+            ),
+        },
+        "personal_notes_sensitive_screen": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_notes_sensitive_screen", False),
+            "hint": (
+                "Admins can screen the notes saved automatically about people for sensitive topics with "
+                "agnes admin memory notes screen, and archive the ones a model labels sensitive; owners can "
+                "restore them. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "agent_memory_capture": {

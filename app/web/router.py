@@ -4972,8 +4972,11 @@ async def marketplace_listing(
     return RedirectResponse(url=target, status_code=302)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/marketplace/flea/{entity_id}", response_class=HTMLResponse)
-async def marketplace_flea_detail(
+def marketplace_flea_detail(
     request: Request,
     entity_id: str,
     from_source: str | None = Query(None, alias="from"),
@@ -5132,6 +5135,11 @@ async def marketplace_flea_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}",
     response_class=HTMLResponse,
 )
@@ -5162,6 +5170,11 @@ async def marketplace_curated_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}/skill/{{skill_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}/skill/{skill_name}",
     response_class=HTMLResponse,
 )
@@ -5188,6 +5201,11 @@ async def marketplace_curated_skill_detail(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/curated/{{marketplace_id}}/{{plugin_name}}/agent/{{agent_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get(
     "/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}",
     response_class=HTMLResponse,
@@ -5216,10 +5234,15 @@ async def marketplace_curated_agent_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}/skill/{{skill_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/flea/{entity_id}/skill/{skill_name}",
     response_class=HTMLResponse,
 )
-async def marketplace_flea_skill_detail(
+def marketplace_flea_skill_detail(
     request: Request,
     entity_id: str,
     skill_name: str,
@@ -5268,10 +5291,15 @@ async def marketplace_flea_skill_detail(
 
 
 @router.get(
+    f"{LEGACY_MIRROR_PREFIX}/marketplace/flea/{{entity_id}}/agent/{{agent_name}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+@router.get(
     "/marketplace/flea/{entity_id}/agent/{agent_name}",
     response_class=HTMLResponse,
 )
-async def marketplace_flea_agent_detail(
+def marketplace_flea_agent_detail(
     request: Request,
     entity_id: str,
     agent_name: str,
