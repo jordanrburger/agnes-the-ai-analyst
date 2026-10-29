@@ -81,7 +81,7 @@ export function WebhooksSection({ client, apiClient, artifact, trashed }: Webhoo
           Nothing yet — send changes to a URL or to your agent below.
         </p>
       ) : (
-        <div className="tw:flex tw:flex-col tw:divide-y tw:divide-border">
+        <div className="tw:flex tw:flex-col tw:gap-2">
           {hooks.map((hook) => (
             <WebhookRow
               key={hook.id}
