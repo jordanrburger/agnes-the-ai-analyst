@@ -174,6 +174,8 @@ export function ChatAgentChip({
 
 export function ChatThreadHeader({
   title,
+  onTitleClick,
+  openTitleLabel,
   chip,
   badges,
   sub,
@@ -182,6 +184,8 @@ export function ChatThreadHeader({
   menuLabel = 'More actions',
 }: {
   title: string
+  onTitleClick?: () => void
+  openTitleLabel?: string
   chip: ReactNode
   badges?: ReactNode
   sub?: ReactNode
@@ -193,7 +197,18 @@ export function ChatThreadHeader({
     <header className="chat-thread-header">
       <div className="chat-thread-header__who">
         <h1 className="chat-thread-header__title" title={title}>
-          {title}
+          {onTitleClick ? (
+            <button
+              type="button"
+              className="chat-thread-header__title-button"
+              aria-label={openTitleLabel}
+              onClick={onTitleClick}
+            >
+              {title}
+            </button>
+          ) : (
+            title
+          )}
         </h1>
         {chip}
         {badges}

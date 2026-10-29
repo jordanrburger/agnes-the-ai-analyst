@@ -15,6 +15,7 @@ import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './a
 import type { SendFeedback } from './AnswerFooter'
 import { AgentPane } from './AgentPane'
 import { AgentPanelButton } from './AgentPanelButton'
+import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
 import { CitationPanel } from './CitationPanel'
@@ -408,8 +409,13 @@ export const ChatPage = ({
   })
   const agentId = row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id ?? undefined
   const agentRef = pickerAgent?.slug ?? agentId ?? null
-  const panelAgent =
-    agentId && !isDefault && !row?.agent_deleted && !isArtifactBound(row) ? agentId : null
+  const panelAgent = resolvePanelAgent({
+    threadAgentId: agentId,
+    embeddedAgentId: embeddedProfile?.id,
+    isDefault,
+    agentDeleted: row?.agent_deleted === true,
+    artifactBound: isArtifactBound(row),
+  })
   const conversationAgent = panelAgent && !isTopic && threadKnown ? agentRef : null
   const parentPanel = useAgentPage(embeddedAgent !== null && window.parent !== window)
   const panelInParent = embeddedAgent !== null && window.parent !== window
@@ -1006,13 +1012,13 @@ export const ChatPage = ({
       ) : (
         <ChatLayout
           sideOpen={
-            chatId !== null &&
-            (sidePane.isOpen('artifact') ||
-              sidePane.isOpen('files') ||
-              (sidePane.isOpen('deck') && deckPane.target !== null) ||
-              (sidePane.isOpen('citation') && citationPane.claim !== null) ||
-              (sidePane.isOpen('app') && appPreview.state !== null) ||
-              (sidePane.isOpen('agent') && panelAgent !== null))
+            (sidePane.isOpen('agent') && panelAgent !== null) ||
+            (chatId !== null &&
+              (sidePane.isOpen('artifact') ||
+                sidePane.isOpen('files') ||
+                (sidePane.isOpen('deck') && deckPane.target !== null) ||
+                (sidePane.isOpen('citation') && citationPane.claim !== null) ||
+                (sidePane.isOpen('app') && appPreview.state !== null)))
           }
           side={
             <>
@@ -1062,6 +1068,7 @@ export const ChatPage = ({
                 memoryOff={memory.headerOff}
                 presence={<CoPresence participants={participants.participants} />}
                 menu={menu}
+                titleOpensAgent={embeddedAgent !== null}
                 onOpenAgent={
                   panelAgent
                     ? panelInParent
@@ -1071,9 +1078,9 @@ export const ChatPage = ({
                 }
                 status={panelInParent ? pageStatus : undefined}
                 secondaryAction={
-                  chatId ? (
+                  chatId || panelAgent ? (
                     <>
-                      {panelInParent && panelAgent && (
+                      {chatId && panelInParent && panelAgent && (
                         <ConversationHistory
                           agentId={panelAgent}
                           currentId={chatId}
@@ -1093,22 +1100,26 @@ export const ChatPage = ({
                           }
                         />
                       )}
-                      <FilesButton
-                        count={files.count}
-                        open={sidePane.isOpen('files')}
-                        onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
-                      />
-                      <Button
-                        variant="invisible"
-                        size="small"
-                        aria-label="Copy transcript"
-                        onClick={() =>
-                          void copyTranscript(client, chatId, title, agent.label, newestFirst)
-                        }
-                      >
-                        <Copy aria-hidden />
-                        <span className="chat-thread-header__label">Copy transcript</span>
-                      </Button>
+                      {chatId && (
+                        <>
+                          <FilesButton
+                            count={files.count}
+                            open={sidePane.isOpen('files')}
+                            onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                          />
+                          <Button
+                            variant="invisible"
+                            size="small"
+                            aria-label="Copy transcript"
+                            onClick={() =>
+                              void copyTranscript(client, chatId, title, agent.label, newestFirst)
+                            }
+                          >
+                            <Copy aria-hidden />
+                            <span className="chat-thread-header__label">Copy transcript</span>
+                          </Button>
+                        </>
+                      )}
                     </>
                   ) : undefined
                 }

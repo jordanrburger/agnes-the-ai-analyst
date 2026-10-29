@@ -495,6 +495,7 @@ def disclosure_twiml(row: dict[str, Any], base: str, token: str, language: str) 
         {"token": token},
         apology_text(language),
         _say_language(language),
+        pinned_voice(row)[0],
     )
 
 
@@ -700,13 +701,14 @@ def on_opening(correlation: str, params: dict[str, str], stage: str = "") -> str
     if stage != ANSWER_STAGE:
         spoken = (HELLO_PROBE[language], disclosure_of(row)) if silent else (disclosure_of(row),)
         action = f"{public_base()}{OPENING_PATH}?oc={correlation}&stage={ANSWER_STAGE}"
-        return twiml_say_then_listen(spoken, action, _say_language(language))
+        return twiml_say_then_listen(spoken, action, _say_language(language), pinned_voice(row)[0])
     return twiml_say_then_stream(
         (),
         _ws_base(public_base()) + STREAM_PATH,
         {"token": token, "heard": heard, "answer": answer, "silent": "true" if silent else "false"},
         apology_text(language),
         _say_language(language),
+        pinned_voice(row)[0],
     )
 
 
