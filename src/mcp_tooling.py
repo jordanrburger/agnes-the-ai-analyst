@@ -453,7 +453,7 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "title", "name")
+                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "section", "title", "name")
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -464,6 +464,16 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
     elif isinstance(payload.get("text"), str) and payload["text"]:
         protected["text"] = fence_untrusted(payload["text"])
     return protected
+
+
+def fence_knowledge_text(text: str) -> str:
+    from src.artifacts.agent_access import fence_untrusted
+
+    return f"{KNOWLEDGE_CONTENT_NOTICE}\n{fence_untrusted(text)}"
+
+
+def mark_knowledge_json(payload: dict) -> dict:
+    return {**payload, "untrusted": True, "notice": KNOWLEDGE_CONTENT_NOTICE}
 
 
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
