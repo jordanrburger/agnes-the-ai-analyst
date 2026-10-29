@@ -306,6 +306,7 @@ export const ChatPage = ({
     viewerEmail: viewer.email,
     newestFirst: threadKnown ? newestFirst : null,
     embeddedAgent,
+    agentConversations,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
