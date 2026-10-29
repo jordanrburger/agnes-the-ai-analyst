@@ -14719,7 +14719,8 @@ def register_foundation_tools(
     ) -> dict:
         """Check whether a workflow can be activated: local checks plus bounded live checks of its connections.
 
-        Owner and active deputies. Costs no model tokens. Every red or unknown check blocks activation.
+        Owner and active deputies. Costs no model tokens. Every red or unknown check blocks activation,
+        except a disclosure the owner still has to acknowledge, which the activation asks for.
 
         Args:
             artifact_id:  The workflow's artifact id, share id, or reader link.
@@ -14727,7 +14728,14 @@ def register_foundation_tools(
             probe:        Also check the connections live (default true).
             acknowledged: pair_id of each disclosure the owner acknowledges, as listed in ``disclosure``.
 
-        Returns ``{"ready", "version_number", "digest", "authority_epoch", "current_activation_id",
+        Summarise the result with ``readiness_state``, never ``ready``: ``active_ok`` (this is the active version,
+        its authority is current and all performed readiness checks pass), ``ready_to_activate`` (nothing blocks
+        activating this version; disclosures may still need confirming, or the activation needs renewing) or
+        ``needs_attention`` (a check blocks activation). ``ready`` only says whether activating now would need
+        no new acknowledgement.
+
+        Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
+        "current_activation_id",
         "changes": {"against_version", "against_activation_id", "steps": [{"name", "change"}], "other"},
         "checks": [{"code", "status", "kind", "message", "path", "subject"}], "disclosure", "duration_ms",
         "probed_connections"}``. ``changes`` lists the steps added, removed or changed against the active
