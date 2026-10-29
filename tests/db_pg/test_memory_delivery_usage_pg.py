@@ -32,10 +32,7 @@ def _session(chat_id="chat-1", *, agent_id=None, co=False):
 def _rows(chat_id="chat-1"):
     from src.repositories import memory_item_usage_repo
 
-    return [
-        (r["kind"], r["item_id"], r["revision"])
-        for r in memory_item_usage_repo().list_for_thread("chat", chat_id, reader=MemoryReader.organisation())
-    ]
+    return [(r["kind"], r["item_id"], r["revision"]) for r in memory_item_usage_repo().list_for_thread("chat", chat_id, reader=MemoryReader.organisation())]
 
 
 def test_a_plain_session_records_its_delivered_items_once(world):

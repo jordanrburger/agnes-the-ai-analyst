@@ -53,9 +53,7 @@ def _capture(repo, thread="c1", end=T0, rows=None):
 
 
 def _pending(repo):
-    return repo.unconsumed_conversations(
-        prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
-    )
+    return repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
 
 
 def _consume(repo, conversation):
@@ -78,19 +76,9 @@ def test_a_new_capture_is_unconsumed_until_marked(repo):
 
 def test_an_empty_capture_is_still_offered_once(repo):
     _capture(repo, rows=[])
+    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
     assert (
-        len(
-            repo.unconsumed_conversations(
-                prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
-            )
-        )
-        == 1
-    )
-    assert (
-        repo.signals_for_conversation(
-            source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
-        )
-        == []
+        repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()) == []
     )
 
 
@@ -98,13 +86,9 @@ def test_a_newer_capture_makes_the_conversation_eligible_again(repo):
     _capture(repo)
     _consume(repo, _pending(repo)[0])
     _capture(repo, end=T0 + timedelta(minutes=5), rows=[_row(0), _row(1, "Fiscal year starts in July.")])
-    pending = repo.unconsumed_conversations(
-        prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
-    )
+    pending = repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())
     assert [p["thread_id"] for p in pending] == ["c1"]
-    signals = repo.signals_for_conversation(
-        source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
-    )
+    signals = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
     assert [s["signal_ordinal"] for s in signals] == [0, 1]
 
 
@@ -161,25 +145,13 @@ def test_pending_captures_are_not_offered(repo):
         knowledge_signals=[],
         max_attempts=3,
     )
-    assert (
-        repo.unconsumed_conversations(
-            prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
-        )
-        == []
-    )
+    assert repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
 
 
 def test_the_limit_is_respected(repo):
     for i in range(3):
         _capture(repo, thread=f"c{i}")
-    assert (
-        len(
-            repo.unconsumed_conversations(
-                prompt_version=SIGNALS_PROMPT_VERSION, limit=2, reader=MemoryReader.organisation()
-            )
-        )
-        == 2
-    )
+    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=2, reader=MemoryReader.organisation())) == 2
 
 
 def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_new_ones(repo):
@@ -188,16 +160,12 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
     gap = {**_row(1, "Nobody knows where churn is defined."), "signal_kind": "knowledge_missing", "subject": "churn"}
     _capture(repo, rows=[taught, gap])
     [conversation] = _pending(repo)
-    first, second = repo.signals_for_conversation(
-        source="chat", thread_id="c1", prompt_version=old, reader=MemoryReader.organisation()
-    )
+    first, second = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=old, reader=MemoryReader.organisation())
     gap_unconsumed_elsewhere = {**gap, "signal_ordinal": 0}
     repo.replace_for_conversation(
         source="chat", thread_id="c3", conversation_end=T0, prompt_version=old, rows=[gap_unconsumed_elsewhere]
     )
-    [c3_gap] = repo.signals_for_conversation(
-        source="chat", thread_id="c3", prompt_version=old, reader=MemoryReader.organisation()
-    )
+    [c3_gap] = repo.signals_for_conversation(source="chat", thread_id="c3", prompt_version=old, reader=MemoryReader.organisation())
     assert repo.mark_consumed(
         source="chat",
         thread_id="c1",
@@ -211,21 +179,15 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
     repo.replace_for_conversation(
         source="chat", thread_id="c1", conversation_end=T0, prompt_version=new, rows=[reworded, fresh]
     )
-    rows = {
-        r["subject"]: r for r in repo.list_signals(prompt_version=new, limit=10, reader=MemoryReader.organisation())
-    }
+    rows = {r["subject"]: r for r in repo.list_signals(prompt_version=new, limit=10, reader=MemoryReader.organisation())}
     assert rows["  Definition   of BENCH "]["consumed_by_proposal_id"] == "prop_bench"
     assert rows["  Definition   of BENCH "]["consumed_at"] is not None
     assert rows["fiscal year"]["consumed_at"] is None
     assert rows["  Definition   of BENCH "]["created_at"] == first["created_at"]
     [offered] = repo.unconsumed_conversations(prompt_version=new, limit=10, reader=MemoryReader.organisation())
-    remaining = repo.signals_for_conversation(
-        source="chat", thread_id="c1", prompt_version=new, reader=MemoryReader.organisation()
-    )
+    remaining = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=new, reader=MemoryReader.organisation())
     assert [s["subject"] for s in remaining] == ["fiscal year"]
-    assert [
-        r["thread_id"] for r in repo.list_signals(prompt_version=old, limit=10, reader=MemoryReader.organisation())
-    ] == ["c3"]
+    assert [r["thread_id"] for r in repo.list_signals(prompt_version=old, limit=10, reader=MemoryReader.organisation())] == ["c3"]
 
     repo.replace_for_conversation(
         source="chat", thread_id="c2", conversation_end=T0, prompt_version=old, rows=[_row(0)]
@@ -235,18 +197,13 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
     repo.replace_for_conversation(
         source="chat", thread_id="c2", conversation_end=T0, prompt_version=new, rows=[_row(0)]
     )
-    assert [
-        p["thread_id"]
-        for p in repo.unconsumed_conversations(prompt_version=new, limit=10, reader=MemoryReader.organisation())
-    ] == ["c1"]
+    assert [p["thread_id"] for p in repo.unconsumed_conversations(prompt_version=new, limit=10, reader=MemoryReader.organisation())] == ["c1"]
     assert offered["thread_id"] == "c1"
 
     repo.replace_for_conversation(
         source="chat", thread_id="c3", conversation_end=T0, prompt_version=new, rows=[{**gap, "subject": "Churn"}]
     )
-    [c3_new] = repo.signals_for_conversation(
-        source="chat", thread_id="c3", prompt_version=new, reader=MemoryReader.organisation()
-    )
+    [c3_new] = repo.signals_for_conversation(source="chat", thread_id="c3", prompt_version=new, reader=MemoryReader.organisation())
     assert c3_new["created_at"] == c3_gap["created_at"]
 
     for thread, old_end, new_end in (("c4", T0, T0 + timedelta(minutes=5)), ("c5", None, None)):
@@ -259,12 +216,7 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
         repo.replace_for_conversation(
             source="chat", thread_id=thread, conversation_end=new_end, prompt_version=new, rows=[corrected]
         )
-    offered_now = {
-        p["thread_id"]
-        for p in repo.unconsumed_conversations(prompt_version=new, limit=10, reader=MemoryReader.organisation())
-    }
+    offered_now = {p["thread_id"] for p in repo.unconsumed_conversations(prompt_version=new, limit=10, reader=MemoryReader.organisation())}
     assert offered_now == {"c1", "c3", "c4"}
-    [c4_corrected] = repo.signals_for_conversation(
-        source="chat", thread_id="c4", prompt_version=new, reader=MemoryReader.organisation()
-    )
+    [c4_corrected] = repo.signals_for_conversation(source="chat", thread_id="c4", prompt_version=new, reader=MemoryReader.organisation())
     assert c4_corrected["consumed_at"] is None

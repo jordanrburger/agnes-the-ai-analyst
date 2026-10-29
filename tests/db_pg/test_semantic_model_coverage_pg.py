@@ -28,6 +28,7 @@ def pg_state(pg_engine_at_head, tmp_path, monkeypatch):
     """Postgres app-state backend, migrated to head, repos routed to it."""
     import importlib
 
+
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
@@ -726,8 +727,7 @@ class TestTheCli:
         _connection("conn-a", source_type="bigquery", name="Warehouse")
 
         assert (
-            cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code
-            == 0
+            cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code == 0
         )
         again = cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"])
         assert again.exit_code == 1

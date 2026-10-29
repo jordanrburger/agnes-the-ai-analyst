@@ -238,19 +238,9 @@ def test_the_version_filter_and_field_only_exist_while_the_switch_is_on(
 
     def fake(**kwargs):
         seen.append(kwargs["definition_version"])
-        return [
-            {
-                "id": "r1",
-                "artifact_id": wf["artifact_id"],
-                "activation_id": "a",
-                "mode": "live",
-                "state": "succeeded",
-                "trigger_kind": "manual",
-                "owner_user_id": "u",
-                "definition_version": 3,
-                "created_at": "2026-10-27T08:00:00Z",
-            }
-        ]
+        return [{"id": "r1", "artifact_id": wf["artifact_id"], "activation_id": "a", "mode": "live",
+                 "state": "succeeded", "trigger_kind": "manual", "owner_user_id": "u", "definition_version": 3,
+                 "created_at": "2026-10-27T08:00:00Z"}]
 
     monkeypatch.setattr("app.api.workflow_runs.engine_runs.list_runs", fake)
     on = c.get(f"{path}?definition_version=3", headers=owner).json()["data"][0]

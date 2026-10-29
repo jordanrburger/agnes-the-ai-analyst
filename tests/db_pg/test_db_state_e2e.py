@@ -9,7 +9,6 @@ db_state_migrator.main() completes:
   5. Factory routes new requests to PG (verified by reading users back)
   6. DuckDB backup file written to /data/state/backups/
 """
-
 from __future__ import annotations
 
 import json
@@ -37,7 +36,9 @@ def test_full_duckdb_to_side_car_migration(tmp_path, pg_engine, monkeypatch):
     duck_path.parent.mkdir(parents=True)
     conn = duckdb.connect(str(duck_path))
     _ensure_schema(conn)
-    conn.execute("INSERT INTO users (id, email, name) VALUES ('u1', 'alice@x', 'Alice')")
+    conn.execute(
+        "INSERT INTO users (id, email, name) VALUES ('u1', 'alice@x', 'Alice')"
+    )
     conn.close()
 
     # Mark current overlay as the SIDE_CAR_IN_PROGRESS state — matches what
@@ -96,7 +97,9 @@ def test_full_duckdb_to_side_car_migration(tmp_path, pg_engine, monkeypatch):
 
     repo = users_repo()
     # PG-backed repo class name ends in PgRepository — confirm routing.
-    assert "Pg" in type(repo).__name__, f"factory returned non-PG repo: {type(repo).__name__}"
+    assert "Pg" in type(repo).__name__, (
+        f"factory returned non-PG repo: {type(repo).__name__}"
+    )
 
     fetched = repo.get_by_id("u1")
     assert fetched is not None
@@ -107,6 +110,8 @@ def test_full_duckdb_to_side_car_migration(tmp_path, pg_engine, monkeypatch):
     import sqlalchemy as sa
 
     with pg_engine.connect() as raw:
-        row = raw.execute(sa.text("SELECT email FROM users WHERE id = 'u1'")).fetchone()
+        row = raw.execute(
+            sa.text("SELECT email FROM users WHERE id = 'u1'")
+        ).fetchone()
     assert row is not None
     assert row[0] == "alice@x"

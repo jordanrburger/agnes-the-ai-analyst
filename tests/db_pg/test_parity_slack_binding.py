@@ -19,7 +19,6 @@ caller passes ``None`` (mirroring ``chat_repo._conn`` / ``_get_db`` on PG) and
 ``binding`` falls back to the dedicated ``operational.duckdb`` file. These
 tests replicate that per-backend conn source.
 """
-
 from __future__ import annotations
 
 import pytest
@@ -67,7 +66,8 @@ def test_issue_redeem_lookup_round_trip_both_backends(_env):
     # The binding must persist in the active backend and resolve back.
     bound = users_repo().get_by_slack_user_id("U_PARITY")
     assert bound is not None, (
-        f"[{_env}] slack_user_id binding did not persist in the active backend — redeem wrote to the wrong store."
+        f"[{_env}] slack_user_id binding did not persist in the active backend "
+        f"— redeem wrote to the wrong store."
     )
     assert bound["email"] == "slack@example.com"
     assert lookup_user_email(SimpleNamespace(_conn=conn), "U_PARITY") == "slack@example.com"

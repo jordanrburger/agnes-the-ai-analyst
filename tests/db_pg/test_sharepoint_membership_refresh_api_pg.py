@@ -118,10 +118,7 @@ def test_self_refresh_is_refused_without_a_linked_identity_or_outside_the_docume
     monkeypatch.setattr(read_model, "current", lambda: "document")
     unlinked = client.post("/api/me/sharepoint-access/membership-refresh", headers=_auth(env["admin_token"]))
     assert unlinked.status_code == 409 and unlinked.json()["detail"]["error"] == "no_linked_entra_identity"
-    assert (
-        client.post("/api/me/sharepoint-access/membership-refresh", headers=_auth(env["analyst_token"])).status_code
-        == 202
-    )
+    assert client.post("/api/me/sharepoint-access/membership-refresh", headers=_auth(env["analyst_token"])).status_code == 202
 
 
 def test_sign_in_queues_a_refresh_only_when_the_snapshot_is_missing_or_stale(env, document_mode):
@@ -156,3 +153,4 @@ def test_sign_in_keeps_the_retry_backoff_after_a_failed_first_attempt(env, docum
         )
     on_identity_bound("analyst1", entra_provider_type())
     assert _users_part_jobs() == []
+

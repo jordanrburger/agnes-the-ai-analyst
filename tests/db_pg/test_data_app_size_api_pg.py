@@ -159,7 +159,9 @@ def test_patch_no_longer_takes_raw_limits(env, field, value):
 
 
 def test_create_without_size_is_allowed_for_an_author(env):
-    r = env["client"].post("/api/data-apps", json={"slug": "plain", "name": "P"}, headers=_auth(env["owner_token"]))
+    r = env["client"].post(
+        "/api/data-apps", json={"slug": "plain", "name": "P"}, headers=_auth(env["owner_token"])
+    )
     assert r.status_code == 201, r.text
     assert _get(env, "owner", "plain").json()["size"] == "small"
 
@@ -202,13 +204,7 @@ def test_admin_create_with_size(env):
 def test_linked_create_refuses_size(env):
     r = env["client"].post(
         "/api/data-apps",
-        json={
-            "slug": "lnk",
-            "name": "L",
-            "repo_mode": "linked",
-            "external_url": "https://example.com/x",
-            "size": "large",
-        },
+        json={"slug": "lnk", "name": "L", "repo_mode": "linked", "external_url": "https://example.com/x", "size": "large"},
         headers=_auth(env["admin_token"]),
     )
     assert r.status_code == 400

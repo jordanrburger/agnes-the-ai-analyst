@@ -210,7 +210,9 @@ def test_a_blank_key_cannot_be_matched_by_a_blank_ref(repo):
     _filed(repo, title="never filed")
     blank = _filed(repo, title="blank key")
     with repo._engine.begin() as conn:
-        conn.execute(sa.text("UPDATE issue_reports SET external_key = '' WHERE id = :id"), {"id": blank["id"]})
+        conn.execute(
+            sa.text("UPDATE issue_reports SET external_key = '' WHERE id = :id"), {"id": blank["id"]}
+        )
 
     assert repo.get("") is None
     assert repo.get("   ") is None
@@ -327,7 +329,9 @@ def test_no_ref_form_costs_a_scan_of_every_report(repo):
     )
     with repo._engine.connect() as conn:
         for ref in ("iss_bulk_10000", "BULK-9999", "bulk-9999", "iss_nope", "NOPE-1"):
-            plan = "\n".join(r[0] for r in conn.execute(sa.text("EXPLAIN " + statement), {"ref": ref}).fetchall())
+            plan = "\n".join(
+                r[0] for r in conn.execute(sa.text("EXPLAIN " + statement), {"ref": ref}).fetchall()
+            )
             assert "Seq Scan on issue_reports" not in plan, f"{ref} scans every report:\n{plan}"
             # "No Seq Scan" alone is too weak, and I had it too weak: an index
             # whose expression does NOT match the query still satisfies the

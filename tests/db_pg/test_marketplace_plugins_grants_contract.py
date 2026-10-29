@@ -500,7 +500,8 @@ class TestAdminDisabled:
         assert row.get("admin_disabled") is False
         served = [r["name"] for r in repos["plugins"].list_granted_for_groups([g["id"]])]
         assert served == ["sys-plug"], (
-            "re-enabling did not restore the grant's reach; the disable had side effects it should not have"
+            "re-enabling did not restore the grant's reach; the disable had "
+            "side effects it should not have"
         )
 
     def test_disabled_plugin_excluded_from_all_listing_paths(self, repos):
@@ -755,7 +756,9 @@ class TestClearSyncError:
         reg.clear_sync_error("bundled-2")
 
         row = reg.get("bundled-2")
-        assert row["last_synced_at"] is None, "clear_sync_error must not stamp a sync that never ran"
+        assert row["last_synced_at"] is None, (
+            "clear_sync_error must not stamp a sync that never ran"
+        )
         assert row["last_commit_sha"] is None
 
 
@@ -788,7 +791,8 @@ class TestLegacySystemFlag:
 
         keys = set(repos["plugins"].list_legacy_system_keys())
         assert keys == {("mp-legacy", "flagged")}, (
-            "a disabled-and-flagged plugin reached NOBODY, so converting it would widen access by one plugin"
+            "a disabled-and-flagged plugin reached NOBODY, so converting it would "
+            "widen access by one plugin"
         )
 
         cleared = repos["plugins"].clear_legacy_system_flags()

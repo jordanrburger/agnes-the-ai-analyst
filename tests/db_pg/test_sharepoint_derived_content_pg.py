@@ -157,11 +157,7 @@ def test_auto_apply_waits_for_the_chat_marks_and_the_item_carries_their_files(wo
     _mark_turn("teach-2", "t2", [])
     assert auto_apply_if_allowed(proposal["id"]) is not None
     assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "applied"
-    [item] = [
-        i
-        for i in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation())
-        if i.get("proposal_id") == proposal["id"]
-    ]
+    [item] = [i for i in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation()) if i.get("proposal_id") == proposal["id"]]
     assert item["statement"] == TAUGHT
     files = dependencies.files_for(SubjectKind.MEMORY_REVISION, [memory_revision_subject_id(item)])
     assert files == FileSet(frozenset({SP_FILE}))
@@ -181,10 +177,7 @@ def test_collection_mode_auto_applies_as_today_with_unknown_marks(world, monkeyp
     _teach("teach-2", "fin2")
     _improve(decisions)
     _check(_executor(), DraftingExtractor())
-    assert (
-        improvement_proposals_repo().get(_the_proposal()["id"], reader=MemoryReader.organisation())["status"]
-        == "applied"
-    )
+    assert improvement_proposals_repo().get(_the_proposal()["id"], reader=MemoryReader.organisation())["status"] == "applied"
 
 
 def test_an_agent_note_carries_its_session_files_and_the_owner_view_follows_them(pg_env, monkeypatch):

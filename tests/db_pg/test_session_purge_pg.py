@@ -334,10 +334,7 @@ def _seed_signal(source: str, thread_id: str) -> None:
 
 
 def _signal_threads() -> set[tuple[str, str]]:
-    return {
-        (row["source"], row["thread_id"])
-        for row in memory_signals_repo().list_signals(limit=50, reader=MemoryReader.organisation())
-    }
+    return {(row["source"], row["thread_id"]) for row in memory_signals_repo().list_signals(limit=50, reader=MemoryReader.organisation())}
 
 
 def test_purging_a_chat_takes_its_memory_signals(store):

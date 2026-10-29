@@ -333,10 +333,7 @@ def test_a_conversation_read_at_the_personal_prompt_version_is_still_swept(stack
     monkeypatch.setattr(worker, "capture_memory_signals", _down)
     assert worker.run_session_facets({})["processed"] == 1
     with engine.connect() as conn:
-        assert (
-            conn.execute(sa.text("SELECT prompt_version FROM session_facets")).scalar_one()
-            == PERSONAL_SIGNALS_PROMPT_VERSION
-        )
+        assert conn.execute(sa.text("SELECT prompt_version FROM session_facets")).scalar_one() == PERSONAL_SIGNALS_PROMPT_VERSION
 
     monkeypatch.setattr(worker, "capture_memory_signals", real_capture)
     monkeypatch.setattr(capture, "UNCAPTURED_GRACE", timedelta(0))

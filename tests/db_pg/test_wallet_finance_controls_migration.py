@@ -73,7 +73,11 @@ def test_upgrade_from_0187_adds_columns(pg_engine):
         assert names <= set(columns), (table, names - set(columns))
         assert all(columns[name]["nullable"] for name in names), table
     for table, names in NEW_COLUMNS.items():
-        assert not [fk for fk in sa.inspect(pg_engine).get_foreign_keys(table) if fk["constrained_columns"][0] in names]
+        assert not [
+            fk
+            for fk in sa.inspect(pg_engine).get_foreign_keys(table)
+            if fk["constrained_columns"][0] in names
+        ]
 
     journal = _columns(pg_engine, "wallet_journal")
     assert journal["recorded_at"]["nullable"] is False

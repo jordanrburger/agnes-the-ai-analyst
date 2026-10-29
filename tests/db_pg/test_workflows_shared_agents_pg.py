@@ -438,13 +438,8 @@ def test_the_copy_is_managed_the_borrower_cannot_change_it_and_a_tampered_copy_s
         lambda: repo.set_scope(clone_id, []),
         lambda: agent_action_policy_repo().replace(clone_id, {}, OWNER),
         lambda: agent_execution_profiles_repo().upsert(
-            clone_id,
-            sandbox_template=None,
-            egress_allow=[],
-            max_turns=1,
-            tool_timeout_s=None,
-            run_budget_usd=None,
-            updated_by=OWNER,
+            clone_id, sandbox_template=None, egress_allow=[], max_turns=1, tool_timeout_s=None,
+            run_budget_usd=None, updated_by=OWNER,
         ),
         lambda: agent_pauses_repo().pause(clone_id, OWNER),
         lambda: resource_grants_repo().create("g", "agent", clone_id),
@@ -520,12 +515,7 @@ def rework_on(monkeypatch):
 
 
 def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(rework_on, lent_run):  # noqa: F811
-    from src.repositories import (
-        agent_runs_repo,
-        workflow_activations_repo,
-        workflow_approvals_repo,
-        workflow_dispatch_repo,
-    )
+    from src.repositories import agent_runs_repo, workflow_activations_repo, workflow_approvals_repo, workflow_dispatch_repo
 
     pin = _pins(lent_run)["cos"]
     approvers = workflow_activations_repo().get(lent_run["activation_id"])["execution_snapshot"]["approvers"]

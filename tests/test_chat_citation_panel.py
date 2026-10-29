@@ -735,7 +735,27 @@ _AMBIGUOUS_DOCUMENT = {
 }
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # ── leaving the panel, and coming back ──────────────────────────────────────
+
+
 
 
 def test_the_back_target_survives_a_request_with_no_query_params():
@@ -768,4 +788,10 @@ def test_the_back_target_is_built_from_an_id_and_never_from_a_url():
         assert _chat_return(_Req({"from_chat": hostile})) is None, f"{hostile!r} must not reach a Back link"
 
 
+
+
 # ── the wiring in chat.js ───────────────────────────────────────────────────
+
+
+
+

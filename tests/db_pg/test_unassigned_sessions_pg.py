@@ -29,9 +29,7 @@ def seeded(pg_engine_with_schema, tmp_path, monkeypatch):
         "input_tokens": 5,
     }
     repo = usage_repo()
-    repo.upsert_summary(
-        {**base, "session_file": "u1/a.jsonl", "session_id": "a", "username": "a@x"}, processor_version=1
-    )
+    repo.upsert_summary({**base, "session_file": "u1/a.jsonl", "session_id": "a", "username": "a@x"}, processor_version=1)
     repo.upsert_summary(
         {
             **base,

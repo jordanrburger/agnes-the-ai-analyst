@@ -38,11 +38,11 @@ def _enqueue(env, key, kind, payload):
     return _rows(env, "SELECT id FROM wallet_notices WHERE dedupe_key = :k", k=key)[0]["id"]
 
 
+
 def _run_with_chain_at(env, now):
     chain = env["chain"]
     chain.add_block(chain.finalized + 1, timestamp=int(now.timestamp()))
     _run(env, now=now)
-
 
 def test_purchase_notice_resolves_itself_when_the_purchase_leaves_signed(env):
     _run(env)

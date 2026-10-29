@@ -10,7 +10,6 @@ silently never fired. The fix resolves it through the repo factory
 These tests seed a VIEW and a BASE TABLE through the factory and assert
 ``_view_targets_in`` returns only the view's id — on DuckDB AND Postgres.
 """
-
 from __future__ import annotations
 
 import pytest

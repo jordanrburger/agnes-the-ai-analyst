@@ -67,9 +67,7 @@ def _pending(agent):
     return notes(agent, status="pending")
 
 
-def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_honours_dismissal_and_off(
-    world, monkeypatch
-):
+def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_honours_dismissal_and_off(world, monkeypatch):
     import app.api.agent_memory as agent_memory
     from app.api.agents_admin import _record_personal_decline
     from src.corporate_memory import personal_capture
@@ -80,11 +78,7 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     from tests._notebook import reader_of
 
     set_personal_mode("u1", "propose")
-    _store(
-        "t1",
-        "Jana Novak, the user's manager, wants the weekly report on Mondays.",
-        "The user works on the pricing team.",
-    )
+    _store("t1", "Jana Novak, the user's manager, wants the weekly report on Mondays.", "The user works on the pricing team.")
     assert route_personal("u1") == {"written": 2, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
     notes = _pending(world)
     assert {note["origin"] for note in notes} == {"observed"}
@@ -92,11 +86,7 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
 
     _store("t1", "Jana Novak, the user's manager, wants the weekly report on Mondays.")
     assert route_personal("u1")["written"] == 0
-    _store(
-        "t1b",
-        "Jana Novak, the user's manager, wants the weekly report on Mondays.",
-        "the user WORKS on  the pricing team.",
-    )
+    _store("t1b", "Jana Novak, the user's manager, wants the weekly report on Mondays.", "the user WORKS on  the pricing team.")
     assert route_personal("u1")["duplicate"] == 2
 
     real_cfg = agent_memory.current_memory_config()
@@ -184,11 +174,7 @@ def test_a_reworded_statement_the_conversation_already_remembered_is_not_noted_a
     _store("c1", reworded, new, source="chat")
     model = stub_extractor(answer)
     assert route_personal("u1", extractor=model) == {
-        "written": 1,
-        "duplicate": 1,
-        "declined": 0,
-        "refused": 0,
-        "deferred": 0,
+        "written": 1, "duplicate": 1, "declined": 0, "refused": 0, "deferred": 0
     }
     assert sorted(note["content"] for note in notebook(world)) == sorted([remembered, new])
     with pg_engine.connect() as conn:
@@ -257,24 +243,10 @@ def test_only_a_conversation_the_person_typed_is_read_for_personal_notes(world, 
 
     def record(thread_id, source="chat"):
         return ConversationRecord(
-            source=source,
-            thread_id=thread_id,
-            conversation_start=END,
-            conversation_end=END,
-            transcript="",
-            messages=(),
-            turn_count=1,
-            message_count=2,
-            tool_call_count=0,
-            tool_names=(),
-            tool_error_count=0,
-            last_run_status=None,
-            error_types=(),
-            explicit_feedback_rating=None,
-            total_tokens=0,
-            total_cost=None,
-            primary_model=None,
-            user_id="u1",
+            source=source, thread_id=thread_id, conversation_start=END, conversation_end=END, transcript="",
+            messages=(), turn_count=1, message_count=2, tool_call_count=0, tool_names=(), tool_error_count=0,
+            last_run_status=None, error_types=(), explicit_feedback_rating=None, total_tokens=0,
+            total_cost=None, primary_model=None, user_id="u1",
         )
 
     sessions = chat_session_repo()
@@ -307,22 +279,11 @@ def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
     from src.session_analysis.signals import KnowledgeSignalRef
 
-    statements = {
-        "user_taught": "The user only reads EMEA numbers.",
-        "user_stated_self": "The user leads the EMEA desk.",
-    }
+    statements = {"user_taught": "The user only reads EMEA numbers.", "user_stated_self": "The user leads the EMEA desk."}
 
     def draft(ordinal, ref, owner=None):
         return MemorySignalDraft(
-            ordinal,
-            ref.kind,
-            ref.subject,
-            statements[ref.subject],
-            "q q q",
-            ref.turn_ids,
-            "personal",
-            (),
-            (),
+            ordinal, ref.kind, ref.subject, statements[ref.subject], "q q q", ref.turn_ids, "personal", (), (),
             owner_user_id=owner,
         )
 
@@ -342,24 +303,10 @@ def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and
     def capture_as(thread_id, owner):
         monkeypatch.setattr(capture, "personal_owner", lambda record, *, arrived_at: owner)
         record = ConversationRecord(
-            source="chat",
-            thread_id=thread_id,
-            conversation_start=END,
-            conversation_end=END,
-            transcript="",
-            messages=(),
-            turn_count=1,
-            message_count=2,
-            tool_call_count=0,
-            tool_names=(),
-            tool_error_count=0,
-            last_run_status=None,
-            error_types=(),
-            explicit_feedback_rating=None,
-            total_tokens=0,
-            total_cost=None,
-            primary_model=None,
-            user_id="u1",
+            source="chat", thread_id=thread_id, conversation_start=END, conversation_end=END, transcript="",
+            messages=(), turn_count=1, message_count=2, tool_call_count=0, tool_names=(), tool_error_count=0,
+            last_run_status=None, error_types=(), explicit_feedback_rating=None, total_tokens=0,
+            total_cost=None, primary_model=None, user_id="u1",
         )
         capture.capture_signals(record, refs, None, prompt_version=SIGNALS_PROMPT_VERSION, model="m")
         with pg_engine.connect() as conn:
@@ -367,10 +314,7 @@ def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and
                 sa.text("SELECT knowledge_signals FROM memory_signal_captures WHERE thread_id = :t"), {"t": thread_id}
             ).scalar_one()
         organisation = memory_signals_repo().signals_for_conversation(
-            source="chat",
-            thread_id=thread_id,
-            prompt_version=SIGNALS_PROMPT_VERSION,
-            reader=MemoryReader.organisation(),
+            source="chat", thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
         )
         entries = json.loads(ledger) if isinstance(ledger, str) else ledger
         return [(entry["kind"], entry["outcome"], "subject" in entry) for entry in entries], organisation

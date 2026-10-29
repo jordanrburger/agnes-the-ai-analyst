@@ -831,9 +831,7 @@ def test_conversation_delivery_rolls_back_whole_and_redelivers_once(world, pg_en
 
     monkeypatch.setattr(conversation, "post", crash_after_post)
     assert delivery.deliver(outbox["id"]) == {"deferred": "conversation_unavailable"}
-    stored = rows(pg_engine, "SELECT inbox_state, target_session_id, target_client_msg_id FROM personal_agent_outbox")[
-        0
-    ]
+    stored = rows(pg_engine, "SELECT inbox_state, target_session_id, target_client_msg_id FROM personal_agent_outbox")[0]
     assert stored["inbox_state"] == "pending"
     assert stored["target_client_msg_id"] == f"personal_agent:{outbox['id']}"
     assert _conversation_posts(pg_engine) == []

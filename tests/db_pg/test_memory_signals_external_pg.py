@@ -203,9 +203,7 @@ def test_evidence_carries_the_upstream_approval(pg_engine_with_schema, monkeypat
         columns = {
             r[0]
             for r in conn.execute(
-                sa.text(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'improvement_proposal_evidence'"
-                )
+                sa.text("SELECT column_name FROM information_schema.columns WHERE table_name = 'improvement_proposal_evidence'")
             )
         }
     assert {"approved_upstream", "withdrawn_at"} <= columns
@@ -233,10 +231,7 @@ def test_withdrawn_external_lists_only_this_connections_withdrawn_rows(repo):
     assert repo.withdrawn_external(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == [withdrawn]
     assert _upsert(repo, external_id="n1") == "restored"
     assert repo.withdrawn_external(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == []
-    assert [
-        r["thread_id"]
-        for r in repo.withdrawn_external(source=SOURCE, source_ref="conn2", reader=MemoryReader.organisation())
-    ] == ["conn2/n1"]
+    assert [r["thread_id"] for r in repo.withdrawn_external(source=SOURCE, source_ref="conn2", reader=MemoryReader.organisation())] == ["conn2/n1"]
 
 
 def test_external_thread_id_is_the_connection_then_the_note():

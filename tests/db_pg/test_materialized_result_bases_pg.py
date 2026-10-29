@@ -46,3 +46,4 @@ def test_the_record_goes_with_its_registry_row(repo, pg_engine_at_head):
         conn.execute(sa.text("DELETE FROM table_registry WHERE id = 'bq.ops.mat'"))
 
     assert repo.get("bq.ops.mat") is None
+

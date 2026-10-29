@@ -160,7 +160,6 @@ def fake_kmeans(monkeypatch):
     monkeypatch.setattr(worker, "kmeans_fit", _fit)
     return _fit
 
-
 @pytest.fixture(autouse=True)
 def _reset_degradation(monkeypatch):
     """``worker._DEGRADATION`` is a module global, not per-test state.
@@ -544,7 +543,6 @@ def test_last_degradation_from_jobs_reads_the_real_persisted_marker(pg_app):
 
     assert worker.last_degradation_from_jobs() is None
 
-
 def test_degradation_marker_survives_the_retry_window(pg_app):
     """A requeued failure still reports as degraded.
 
@@ -568,14 +566,14 @@ def test_degradation_marker_survives_the_retry_window(pg_app):
                 {"s": status, "e": marker, "i": job_id},
             )
         got = worker.last_degradation_from_jobs()
-        assert (got is not None) is expected, (
-            f"status={status!r} should {'report' if expected else 'clear'} degradation"
-        )
+        assert (got is not None) is expected, f"status={status!r} should {'report' if expected else 'clear'} degradation"
         with get_engine().begin() as conn:
             conn.execute(sa_text("DELETE FROM jobs WHERE id=:i"), {"i": job_id})
 
 
-def test_a_facet_losing_its_text_loses_its_topic_membership_too(pg_app, clustering_on, fake_embedder, seed_facets):
+def test_a_facet_losing_its_text_loses_its_topic_membership_too(
+    pg_app, clustering_on, fake_embedder, seed_facets
+):
     """Retracting an embedding must retract the assignment with it.
 
     Topic sizes are counted LIVE from assignment rows, so an embedding
@@ -612,7 +610,8 @@ def test_a_facet_losing_its_text_loses_its_topic_membership_too(pg_app, clusteri
     worker.run_assign({})
 
     assert repo.drift_for(run_id)["total"] == before - 1, (
-        "a conversation with no clusterable text must lose its topic membership, not just its embedding"
+        "a conversation with no clusterable text must lose its topic membership, "
+        "not just its embedding"
     )
 
 
@@ -820,7 +819,8 @@ def test_an_assignment_is_stamped_before_its_vector_is_read(
     with get_engine().connect() as conn:
         assigned_at = conn.execute(
             sa_text(
-                "SELECT assigned_at FROM session_topic_assignments WHERE run_id=:r AND source='chat' AND thread_id='t3'"
+                "SELECT assigned_at FROM session_topic_assignments "
+                "WHERE run_id=:r AND source='chat' AND thread_id='t3'"
             ),
             {"r": run_id},
         ).scalar_one()
@@ -828,5 +828,6 @@ def test_an_assignment_is_stamped_before_its_vector_is_read(
         assigned_at = assigned_at.replace(tzinfo=UTC)
 
     assert assigned_at < read_at["at"], (
-        "the assignment stamp must predate the vector read, or a concurrent re-embed in between can never be repaired"
+        "the assignment stamp must predate the vector read, or a concurrent re-embed "
+        "in between can never be repaired"
     )

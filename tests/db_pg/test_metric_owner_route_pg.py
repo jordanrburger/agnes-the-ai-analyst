@@ -150,10 +150,7 @@ def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     )
     detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).json()
     summary = detail["evidence_summary"]
-    assert (detail["evidence_conversations"], detail["evidence_people"]) == (
-        summary["conversations"],
-        summary["people"],
-    )
+    assert (detail["evidence_conversations"], detail["evidence_people"]) == (summary["conversations"], summary["people"])
     assert (summary["conversations"], summary["people"], detail["evidence_added_by"]) == (1, 2, [])
     admin_detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["admin"]).json()
     assert admin_detail["evidence_added_by"] == ["Owner B"]
@@ -209,7 +206,9 @@ def test_owner_counts_and_search_never_reach_a_finding_the_owner_may_not_open(ow
     with repo._engine.begin() as conn:
         for row_id in (narrowed, other_metric):
             conn.execute(
-                sa.text("UPDATE improvement_proposals SET payload = payload || CAST(:patch AS jsonb) WHERE id = :id"),
+                sa.text(
+                    "UPDATE improvement_proposals SET payload = payload || CAST(:patch AS jsonb) WHERE id = :id"
+                ),
                 {"patch": '{"metric_id": "%s"}' % METRIC_A, "id": row_id},
             )
 
@@ -307,12 +306,7 @@ def _gap(kind="fix", metric_id=METRIC_A, **payload):
     return improvement_proposals_repo().create(
         action="create",
         subject="Client deck uses a placeholder logo",
-        payload={
-            "statement": "The client deck still uses a placeholder logo.",
-            "gap_kind": kind,
-            "metric_id": metric_id,
-            **payload,
-        },
+        payload={"statement": "The client deck still uses a placeholder logo.", "gap_kind": kind, "metric_id": metric_id, **payload},
         target_kind="source_gap",
         created_by="improvement-agent",
         evidence=[
@@ -351,8 +345,6 @@ def test_a_fix_gap_on_an_owned_metric_goes_to_its_owner_and_never_into_memory(ow
     assert c.get(f"/api/memory/proposals/{fix}", headers=owners["owner_b"]).status_code == 403
     promoted = c.post(f"/api/memory/proposals/{fix}/promotion", json={"to": "memory"}, headers=owners["admin"])
     assert (promoted.status_code, promoted.json()["detail"]["error"]) == (422, "fix_gap_not_knowledge")
-    dismissed = c.patch(
-        f"/api/memory/proposals/{fix}", json={"decision": "reject", "note": "logo replaced"}, headers=owners["owner_a"]
-    )
+    dismissed = c.patch(f"/api/memory/proposals/{fix}", json={"decision": "reject", "note": "logo replaced"}, headers=owners["owner_a"])
     assert dismissed.status_code == 200, dismissed.text
     assert dismissed.json()["proposal"]["status"] == "rejected"

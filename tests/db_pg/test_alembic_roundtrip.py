@@ -11,7 +11,6 @@ fire RED on three common, dangerous mistakes:
 Per the parent plan, this is the discipline that retires the
 ``system.duckdb.pre-migrate`` snapshot dance.
 """
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -66,7 +65,8 @@ def test_full_chain_roundtrip(pg_engine):
     # (the version tracker itself). Snapshot excludes it.
     inspector = sa.inspect(pg_engine)
     leftover = [
-        t for t in inspector.get_table_names(schema="public") if t != "alembic_version" and not t.startswith("pg_")
+        t for t in inspector.get_table_names(schema="public")
+        if t != "alembic_version" and not t.startswith("pg_")
     ]
     assert leftover == [], f"downgrade base left tables: {leftover}"
 
@@ -141,8 +141,12 @@ def test_pairwise_roundtrip(pg_engine):
             )
 
     if aborted_at is not None:
-        failures.append(f"walk aborted at {aborted_at}; later pairs were not checked")
-    assert not failures, "pairwise round-trip failures:\n" + "\n".join(f"  - {f}" for f in failures)
+        failures.append(
+            f"walk aborted at {aborted_at}; later pairs were not checked"
+        )
+    assert not failures, "pairwise round-trip failures:\n" + "\n".join(
+        f"  - {f}" for f in failures
+    )
     assert sorted(covered) == sorted(pairs.items()), (
         "the linear walk did not cover exactly the pairs the pairing rule defines"
     )
@@ -206,7 +210,7 @@ def test_no_model_migration_drift(pg_engine):
         "model vs migration drift detected:\n"
         + "\n".join(f"  - {d}" for d in diff_real)
         + "\nFix: either run `alembic revision --autogenerate -m '...'` or "
-        "update src/db_pg.py to match the migration."
+          "update src/db_pg.py to match the migration."
     )
 
 

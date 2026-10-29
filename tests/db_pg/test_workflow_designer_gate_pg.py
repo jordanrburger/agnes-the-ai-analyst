@@ -63,7 +63,6 @@ def test_only_an_editor_of_a_live_workflow_gets_a_designer_while_the_switch_is_o
     state_backend, seeded_app_both, switch
 ):
     from app.chat.workflow_designer import require_designer_access
-
     c, owner, wf = _world(seeded_app_both)
     me = _user("analyst@test.com")
     assert require_designer_access(wf, me)["id"] == wf

@@ -41,7 +41,9 @@ def test_patching_suggest_writes_one_confirmed_signal_and_one_audit_row(suggest_
     assert resp.json()["status"] == "suggested"
     with get_engine().connect() as conn:
         signals = conn.execute(sa.text("SELECT id, user_id, confirmed_by_user FROM memory_signals")).fetchall()
-        audit = conn.execute(sa.text("SELECT params FROM audit_log WHERE action = 'agent.memory.suggest'")).fetchall()
+        audit = conn.execute(
+            sa.text("SELECT params FROM audit_log WHERE action = 'agent.memory.suggest'")
+        ).fetchall()
     assert len(signals) == 1
     assert signals[0].confirmed_by_user is True and signals[0].user_id == "admin1"
     assert len(audit) == 1

@@ -28,9 +28,7 @@ def repos(pg_engine_at_head, monkeypatch):
     sent: list[tuple[str, dict, dict]] = []
     from app import notifications
 
-    monkeypatch.setattr(
-        notifications, "publish_notification", lambda user, payload, **kw: sent.append((user, payload, kw))
-    )
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: sent.append((user, payload, kw)))
     return runs, sent
 
 

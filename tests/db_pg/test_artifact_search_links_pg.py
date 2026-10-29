@@ -435,9 +435,7 @@ def test_decision_only_match_snippet_is_centred_and_highlighted(state_backend, s
 def test_body_snippet_is_a_short_window_with_the_match_near_the_start(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    body = "The mascot for the launch campaign is the quokka and everyone agreed on that " + " ".join(
-        f"filler{n}" for n in range(200)
-    )
+    body = "The mascot for the launch campaign is the quokka and everyone agreed on that " + " ".join(f"filler{n}" for n in range(200))
     art = _create(c, me, "Launch", body, summary="Launch plan")
     run_index_job({"artifact_id": art["id"]})
     rows = _search(c, me, "quokka")

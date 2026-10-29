@@ -258,7 +258,9 @@ def test_user_deletion_and_a_sign_in_flight_take_their_locks_in_one_order(people
     row = _reserve_as(people, wallet, mandate, merchant)
     holder = people._engine.connect()
     tx = holder.begin()
-    holder.execute(sa.text("SELECT 1 FROM user_group_members WHERE user_id = 'u2' AND group_id = 'g1' FOR SHARE")).all()
+    holder.execute(
+        sa.text("SELECT 1 FROM user_group_members WHERE user_id = 'u2' AND group_id = 'g1' FOR SHARE")
+    ).all()
     errors: list[BaseException] = []
 
     def delete() -> None:

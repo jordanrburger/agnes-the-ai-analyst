@@ -24,7 +24,6 @@ it may not drop one the DuckDB caller relies on).
 Intentional, documented asymmetries live in ``ALLOWED_METHOD_GAPS`` /
 ``ALLOWED_PARAM_GAPS`` — add to them only with a one-line justification.
 """
-
 from __future__ import annotations
 
 import ast

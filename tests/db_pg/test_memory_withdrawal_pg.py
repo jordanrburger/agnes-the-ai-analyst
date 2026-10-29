@@ -277,10 +277,7 @@ def test_restoring_by_statement_leaves_evidence_for_other_text_withdrawn(store):
         source=KAI, thread_id="conn1/n1", statement="  our fiscal YEAR starts in   july. "
     )
     assert restored == [proposal["id"]]
-    state = {
-        e["statement"]: e["withdrawn_at"]
-        for e in proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"]
-    }
+    state = {e["statement"]: e["withdrawn_at"] for e in proposals.get(proposal["id"], reader=MemoryReader.organisation())["evidence"]}
     assert state["Our fiscal year starts in July."] is None
     assert state["Our fiscal year starts on 1 July."] is not None
     assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["support_distinct_users"] == 1
@@ -309,12 +306,7 @@ def test_only_proposals_triggered_by_one_note_alone_are_open_withdrawal_proposal
 
     def found(thread_id, statement=None):
         return proposals.open_withdrawal_proposals(
-            source=KAI,
-            thread_id=thread_id,
-            created_by=IMPROVEMENT_AGENT_ACTOR,
-            statement=statement,
-            reader=MemoryReader.organisation(),
-        )
+            source=KAI, thread_id=thread_id, created_by=IMPROVEMENT_AGENT_ACTOR, statement=statement, reader=MemoryReader.organisation())
 
     assert both not in found("conn1/n1")
     assert both not in found("conn1/n2")
@@ -384,10 +376,7 @@ def test_a_signal_re_teaching_a_withdrawn_fact_does_not_support_its_retirement(s
     _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_kai_evidence()])
     (retire_id,) = withdraw_evidence([_kai_signal()])["retire_proposals"]
     before = proposals.get(retire_id, reader=MemoryReader.organisation())
-    assert (
-        proposals.open_proposal_with_statement("our fiscal year starts in july.", reader=MemoryReader.organisation())
-        is None
-    )
+    assert proposals.open_proposal_with_statement("our fiscal year starts in july.", reader=MemoryReader.organisation()) is None
     memory_signals_repo().record_direct(
         origin="explicit_capture",
         source="chat",
@@ -425,29 +414,17 @@ def test_withdrawal_evidence_does_not_mark_a_statement_handled(store):
         subject="fiscal year",
         payload=_payload("Our fiscal year starts in July."),
         target_id="mem_x",
-        evidence=[
-            {
-                "evidence_kind": "withdrawal",
-                "source": KAI,
-                "thread_id": "conn1/n3",
-                "statement": "Our fiscal year starts in July.",
-            }
-        ],
+        evidence=[{"evidence_kind": "withdrawal", "source": KAI, "thread_id": "conn1/n3", "statement": "Our fiscal year starts in July."}],
     )
     assert proposals.handled_statements(source=KAI, thread_id="conn1/n3", reader=MemoryReader.organisation()) == set()
-    assert (
-        proposals.open_proposal_with_statement("our fiscal year starts in july.", reader=MemoryReader.organisation())
-        is None
-    )
+    assert proposals.open_proposal_with_statement("our fiscal year starts in july.", reader=MemoryReader.organisation()) is None
 
 
 def test_no_revert_is_opened_when_the_supported_text_is_already_current(store):
     from src.corporate_memory.withdrawal import withdraw_evidence
 
     proposals, items = store
-    item = _approve(
-        proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_chat_evidence()]
-    )
+    item = _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_chat_evidence()])
     _approve(
         proposals,
         action="update",
@@ -508,10 +485,7 @@ def test_a_revision_without_a_proposal_counts_as_live_support(store):
     result = withdraw_evidence([_kai_signal()])
     assert result["retire_proposals"] == []
     (update_id,) = result["update_proposals"]
-    assert (
-        proposals.get(update_id, reader=MemoryReader.organisation())["payload"]["statement"]
-        == "Our fiscal year starts in July."
-    )
+    assert proposals.get(update_id, reader=MemoryReader.organisation())["payload"]["statement"] == "Our fiscal year starts in July."
     assert items.get("mem_legacy", reader=MemoryReader.organisation())["status"] == "active"
 
 
@@ -653,10 +627,7 @@ def test_a_prompt_bump_keeps_rejected_and_source_gap_proposals_where_they_are(st
 
     _read([_signal_row(0, "churn source", gap_v4, kind="source_gap")], version=SIGNALS_PROMPT_VERSION)
 
-    rejected_after, gap_after = (
-        proposals.get(rejected["id"], reader=MemoryReader.organisation()),
-        proposals.get(gap["id"], reader=MemoryReader.organisation()),
-    )
+    rejected_after, gap_after = proposals.get(rejected["id"], reader=MemoryReader.organisation()), proposals.get(gap["id"], reader=MemoryReader.organisation())
     assert rejected_after["status"] == "rejected"
     assert rejected_after["evidence"][0]["withdrawn_at"] is not None
     assert (gap_after["target_kind"], gap_after["status"]) == ("source_gap", gap["status"])

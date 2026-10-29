@@ -297,7 +297,6 @@ def test_the_inbox_item_is_written_before_a_failing_email_and_quotes_nothing(env
     delivery["state"]["email_ok"] = False
     with pytest.raises(RuntimeError):
         run_mention_delivery({"mention_id": mention_id})
-
     def mentions():
         return [r for r in notifications_inbox_repo().list_for_user("bob1") if r["kind"] == "artifact_mention"]
 
@@ -416,11 +415,9 @@ def test_search_finds_an_eligible_person_behind_many_ineligible_matches(env):
         json={"users": [{"email": "zzz-reader@test.com", "level": "read"}]},
         headers=env["owner"],
     )
-    found = (
-        env["c"]
-        .get(f"/api/artifacts/{env['id']}/comments/mentionable", params={"q": "zed"}, headers=env["owner"])
-        .json()["data"]
-    )
+    found = env["c"].get(
+        f"/api/artifacts/{env['id']}/comments/mentionable", params={"q": "zed"}, headers=env["owner"]
+    ).json()["data"]
     assert [p["user_id"] for p in found] == ["zzz-reader"]
 
 

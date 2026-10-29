@@ -310,10 +310,7 @@ def test_an_evaluating_or_applied_proposal_cannot_be_requeued(client, admin_head
     refused = client.post(f"/api/memory/proposals/{evaluating_proposal['id']}/evaluations", headers=admin_headers)
     assert refused.status_code == 409
     assert refused.json()["detail"] == {"error": "proposal_not_reevaluable"}
-    assert (
-        improvement_proposals_repo().get(evaluating_proposal["id"], reader=MemoryReader.organisation())["status"]
-        == "evaluating"
-    )
+    assert improvement_proposals_repo().get(evaluating_proposal["id"], reader=MemoryReader.organisation())["status"] == "evaluating"
     applied = _propose(statement="Applied one.")
     decide(applied["id"], decision="approve", actor_id="admin1")
     refused = client.post(f"/api/memory/proposals/{applied['id']}/evaluations", headers=admin_headers)
@@ -335,10 +332,7 @@ def test_a_person_without_review_rights_gets_403(client, analyst_headers, unveri
     ]
     assert [r.status_code for r in responses] == [403, 403, 403]
     assert {json.dumps(r.json()["detail"]) for r in responses} == {json.dumps({"error": "not_a_curator"})}
-    assert (
-        improvement_proposals_repo().get(unverified_proposal["id"], reader=MemoryReader.organisation())["status"]
-        == "unverified"
-    )
+    assert improvement_proposals_repo().get(unverified_proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
 
 
 @pytest.mark.pg_only
@@ -352,9 +346,7 @@ def test_the_proposal_shows_its_latest_verification(client, admin_headers, evalu
     assert (verification["runs_per_arm"], verification["margin"]) == (3, pytest.approx(0.2))
     assert verification["cost_usd"] == pytest.approx(0.1)
     assert verification["started_at"] and verification["finished_at"]
-    counts = [
-        verification[k] for k in ("baseline_passes", "baseline_attempts", "candidate_passes", "candidate_attempts")
-    ]
+    counts = [verification[k] for k in ("baseline_passes", "baseline_attempts", "candidate_passes", "candidate_attempts")]
     assert counts == [0, 3, 3, 3]
     assert verification["worse_checks"] == []
     fresh = _propose(statement="Never checked.")
@@ -414,9 +406,7 @@ def test_a_check_the_budget_stopped_gives_no_verdict_and_marks_its_answers_parti
     stored = checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation())
     assert latest["verdict"] == unfinished_verdict(stored, answers=ANSWERS_PARTIAL)
     runs = checks.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
-    arms = {
-        r["arm"]: summarise_run(r, checks.attempts_for_run(r["id"], reader=MemoryReader.organisation())) for r in runs
-    }
+    arms = {r["arm"]: summarise_run(r, checks.attempts_for_run(r["id"], reader=MemoryReader.organisation())) for r in runs}
     assert latest["verdict"] != verdict_text("proposal", arms["candidate"], arms["baseline"], margin=0.2)
     assert {a["outcome"] for a in latest["answers"]} == {partial_outcome_text(s) for s in arms.values()}
 

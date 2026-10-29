@@ -7,7 +7,6 @@ produces the same observable outcomes given the same inputs".
 Full DuckDB-parity contract tests can be added later by parametrizing
 across both impls (see ``test_audit_contract.py`` for the pattern).
 """
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,7 +23,6 @@ def rbac_engine(pg_engine_at_head, monkeypatch):
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
-
     db_pg.dispose()
     return db_pg.get_engine()
 
@@ -32,7 +30,6 @@ def rbac_engine(pg_engine_at_head, monkeypatch):
 # ---------------------------------------------------------------------------
 # users
 # ---------------------------------------------------------------------------
-
 
 def test_users_create_get_by_id_and_email(rbac_engine):
     from src.repositories.users_pg import UsersPgRepository
@@ -96,7 +93,6 @@ def test_users_delete_cascades_memberships(rbac_engine):
 # user_groups
 # ---------------------------------------------------------------------------
 
-
 def test_user_groups_create_and_get(rbac_engine):
     from src.repositories.user_groups_pg import UserGroupsPgRepository
 
@@ -149,7 +145,6 @@ def test_user_groups_ensure_idempotent(rbac_engine):
 # ---------------------------------------------------------------------------
 # user_group_members
 # ---------------------------------------------------------------------------
-
 
 def test_user_group_members_add_remove_idempotent(rbac_engine):
     from src.repositories.user_group_members_pg import UserGroupMembersPgRepository
@@ -220,13 +215,14 @@ def test_user_group_members_replace_google_sync(rbac_engine):
     members.replace_google_sync_groups("u1", [g_b["id"]])
 
     user_groups = set(members.list_groups_for_user("u1"))
-    assert user_groups == {g_admin["id"], g_b["id"]}, f"admin row must survive sync; got {user_groups}"
+    assert user_groups == {g_admin["id"], g_b["id"]}, (
+        f"admin row must survive sync; got {user_groups}"
+    )
 
 
 # ---------------------------------------------------------------------------
 # resource_grants
 # ---------------------------------------------------------------------------
-
 
 def test_resource_grants_create_and_has_grant(rbac_engine):
     import sqlalchemy as sa
@@ -238,7 +234,9 @@ def test_resource_grants_create_and_has_grant(rbac_engine):
 
     # Seed table_registry row so the per-type FK is satisfied.
     with rbac_engine.begin() as conn:
-        conn.execute(sa.text("INSERT INTO table_registry (id, name) VALUES ('bq.dataset.events', 'events')"))
+        conn.execute(sa.text(
+            "INSERT INTO table_registry (id, name) VALUES ('bq.dataset.events', 'events')"
+        ))
 
     g = groups.create(name="g1")
     grant_id = grants.create(
@@ -301,3 +299,5 @@ def test_resource_grants_list_for_groups_filters_by_groups(rbac_engine):
     rows = grants.list_for_groups([g1["id"], g2["id"]])
     rids = {r["resource_id"] for r in rows}
     assert rids == {"r1", "r2"}
+
+

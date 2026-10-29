@@ -102,9 +102,7 @@ def _buy(env, user="owner1", agent="ag_a", amount=USD, settle=True, sign=True, u
 
 def _backdate(env, purchase, when):
     with env["repo"]._engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE wallet_purchases SET reserved_at = :w WHERE id = :i"), {"w": when, "i": purchase["id"]}
-        )
+        conn.execute(sa.text("UPDATE wallet_purchases SET reserved_at = :w WHERE id = :i"), {"w": when, "i": purchase["id"]})
 
 
 def _token_headers(typ: str, surface: str, agent_id: str | None = None) -> dict:
@@ -112,9 +110,7 @@ def _token_headers(typ: str, surface: str, agent_id: str | None = None) -> dict:
 
     token_id = str(uuid.uuid4())
     extra = {"agent_id": agent_id} if agent_id else None
-    token = create_access_token(
-        user_id="owner1", email="owner@test.com", token_id=token_id, typ=typ, extra_claims=extra
-    )
+    token = create_access_token(user_id="owner1", email="owner@test.com", token_id=token_id, typ=typ, extra_claims=extra)
     access_token_repo().create(
         id=token_id,
         user_id="owner1",

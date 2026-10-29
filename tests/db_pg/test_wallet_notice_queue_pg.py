@@ -545,9 +545,7 @@ def test_overview_hides_only_the_callers_muted_kinds(env, settings_client):
     assert {topup, merchant, action} <= {n["id"] for n in log}
 
 
-def test_muted_recipient_is_recorded_so_a_later_retry_after_unmute_does_not_send(
-    env, mail, settings_client, monkeypatch
-):
+def test_muted_recipient_is_recorded_so_a_later_retry_after_unmute_does_not_send(env, mail, settings_client, monkeypatch):
     reader = _reader(env)
     _mute(settings_client, reader, ["wallet.topup"])
     notice_id = _notice(env, "t3", "wallet.topup", {"amount_atomic": USD})

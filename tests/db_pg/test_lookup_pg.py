@@ -1,7 +1,6 @@
 """Postgres-side smoke + invariant tests for the lookup cluster:
 view_ownership, column_metadata, bq_metadata_cache, user_sync_settings.
 """
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,7 +15,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def lookup_engine(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
-
     db_pg.dispose()
     return db_pg.get_engine()
 
@@ -24,7 +22,6 @@ def lookup_engine(pg_engine_at_head, monkeypatch):
 # ---------------------------------------------------------------------------
 # view_ownership
 # ---------------------------------------------------------------------------
-
 
 def test_view_ownership_claim_and_collision(lookup_engine):
     from src.repositories.view_ownership_pg import ViewOwnershipPgRepository
@@ -68,7 +65,6 @@ def test_view_ownership_reconcile(lookup_engine):
 # column_metadata
 # ---------------------------------------------------------------------------
 
-
 def test_column_metadata_save_and_get(lookup_engine):
     from src.repositories.column_metadata_pg import ColumnMetadataPgRepository
 
@@ -107,7 +103,6 @@ def test_column_metadata_delete_idempotent(lookup_engine):
 # bq_metadata_cache
 # ---------------------------------------------------------------------------
 
-
 def test_bq_metadata_upsert_and_mark_error(lookup_engine):
     from src.repositories.bq_metadata_cache_pg import BqMetadataCachePgRepository
 
@@ -141,11 +136,7 @@ def test_bq_metadata_delete(lookup_engine):
 
     repo = BqMetadataCachePgRepository(lookup_engine)
     repo.upsert_success(
-        "ds.t",
-        rows=1,
-        size_bytes=1,
-        partition_by=None,
-        clustered_by=None,
+        "ds.t", rows=1, size_bytes=1, partition_by=None, clustered_by=None,
     )
     repo.delete("ds.t")
     assert repo.get("ds.t") is None
@@ -154,7 +145,6 @@ def test_bq_metadata_delete(lookup_engine):
 # ---------------------------------------------------------------------------
 # user_sync_settings
 # ---------------------------------------------------------------------------
-
 
 def test_sync_settings_set_and_is_enabled(lookup_engine):
     from src.repositories.sync_settings_pg import SyncSettingsPgRepository

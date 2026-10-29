@@ -89,7 +89,9 @@ def _index_kinds(conn) -> set[str]:
     this migration — ``((author_kind)::text = 'reporter'::text)`` before, an
     ``= ANY (ARRAY[...])`` after. The literals are the stable thing.
     """
-    indexdef = conn.execute(sa.text("SELECT indexdef FROM pg_indexes WHERE indexname = :n"), {"n": _INDEX}).scalar_one()
+    indexdef = conn.execute(
+        sa.text("SELECT indexdef FROM pg_indexes WHERE indexname = :n"), {"n": _INDEX}
+    ).scalar_one()
     predicate = indexdef[indexdef.index(" WHERE ") :]
     return set(re.findall(r"'([a-z_]+)'", predicate))
 

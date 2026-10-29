@@ -32,7 +32,9 @@ def _insert_signal(conn, signal_id, origin, **extra):
         **extra,
     }
     conn.execute(
-        sa.text(f"INSERT INTO memory_signals ({', '.join(columns)}) VALUES ({', '.join(':' + c for c in columns)})"),
+        sa.text(
+            f"INSERT INTO memory_signals ({', '.join(columns)}) VALUES ({', '.join(':' + c for c in columns)})"
+        ),
         columns,
     )
 

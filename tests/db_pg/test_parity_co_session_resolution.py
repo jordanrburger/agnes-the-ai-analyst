@@ -13,7 +13,6 @@ participant identities through the factory too.
 These tests seed a co-session via the factory and assert the resolver returns
 the live principal on DuckDB AND Postgres (``state_backend`` runs each twice).
 """
-
 from __future__ import annotations
 
 import pytest
@@ -51,7 +50,9 @@ def _seed_co_session() -> str:
 
     users_repo().create(id="ua", email="a@example.com", name="A")
     users_repo().create(id="ub", email="b@example.com", name="B")
-    s0 = chat_session_repo().create_session(user_email="a@example.com", surface=Surface.WEB)
+    s0 = chat_session_repo().create_session(
+        user_email="a@example.com", surface=Surface.WEB
+    )
     s1 = chat_session_participants_repo().fork_session_as_co_session(
         s0.id,
         owner_email="a@example.com",
@@ -85,7 +86,9 @@ def test_single_user_token_against_co_session_fails_closed_both_backends(_env):
     from app.auth.pat_resolver import resolve_token_to_user
 
     co_id = _seed_co_session()
-    tok = create_access_token("ua", "a@example.com", extra_claims={"chat_session_id": co_id})
+    tok = create_access_token(
+        "ua", "a@example.com", extra_claims={"chat_session_id": co_id}
+    )
     subj, reason = resolve_token_to_user(None, tok)
 
     assert subj is None

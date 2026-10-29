@@ -8,7 +8,6 @@ Each factory function returns a ready-to-use repository instance —
 caller does not pass a connection or engine. The factory pulls the
 right one from the singleton in src.db / src.db_pg.
 """
-
 from __future__ import annotations
 
 import os
@@ -62,7 +61,6 @@ _FACTORY_NAMES = (
 def test_factory_exports_every_repo_function():
     """Public contract: one factory per repository class."""
     import src.repositories as r
-
     for name in _FACTORY_NAMES:
         assert hasattr(r, name), f"src.repositories.{name} missing"
 
@@ -74,14 +72,12 @@ def test_factory_picks_duckdb_when_url_unset(tmp_path, monkeypatch):
 
     # Force a fresh DuckDB
     from src.db import close_system_db
-
     close_system_db()
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     (tmp_path / "state").mkdir(exist_ok=True)
 
     import importlib
     import src.repositories
-
     importlib.reload(src.repositories)
 
     repo = src.repositories.users_repo()
@@ -103,12 +99,10 @@ def test_factory_picks_pg_when_url_set(pg_engine, monkeypatch):
     migrate_to_head(cfg)
 
     import src.db_pg as db_pg
-
     db_pg.dispose()
 
     import importlib
     import src.repositories
-
     importlib.reload(src.repositories)
 
     repo = src.repositories.users_repo()
@@ -126,7 +120,6 @@ def test_factory_audit_repo_works_on_both_backends(pg_engine, tmp_path, monkeypa
     # --- DuckDB path ---
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
     from src.db import close_system_db
-
     close_system_db()
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "duck"))
     (tmp_path / "duck" / "state").mkdir(parents=True, exist_ok=True)
@@ -150,7 +143,6 @@ def test_factory_audit_repo_works_on_both_backends(pg_engine, tmp_path, monkeypa
     migrate_to_head(cfg)
 
     import src.db_pg as db_pg
-
     db_pg.dispose()
     importlib.reload(src.repositories)
 

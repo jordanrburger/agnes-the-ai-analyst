@@ -189,9 +189,7 @@ def test_owner_creates_and_pushes_and_admin_sees_only_counts(world):
 def test_a_push_breaking_a_repository_rule_is_refused_and_writes_nothing(world, files, ref, code):
     _create(world, world.tokens.owner)
     world.client.put(
-        "/api/me/knowledge-repository/local-only-paths",
-        json={"paths": ["trading/"]},
-        headers=_bearer(world.tokens.owner),
+        "/api/me/knowledge-repository/local-only-paths", json={"paths": ["trading/"]}, headers=_bearer(world.tokens.owner)
     ).raise_for_status()
     base = _commit(world.work, {"notes/start.md": "start"}, "base")
     assert b"ok refs/heads/main" in _push(world, world.tokens.owner, ZERO, base).content
@@ -221,9 +219,7 @@ def test_a_protected_file_added_and_deleted_within_one_push_is_refused(world):
 def test_a_pack_carrying_an_unreferenced_object_is_refused(world):
     _create(world, world.tokens.owner)
     head = _commit(world.work, {"notes/a.md": "a"}, "a")
-    hidden = (
-        _git(world.work, "hash-object", "-w", "--stdin", stdin=b"a Local-Only file nothing points to").decode().strip()
-    )
+    hidden = _git(world.work, "hash-object", "-w", "--stdin", stdin=b"a Local-Only file nothing points to").decode().strip()
 
     response = _push(world, world.tokens.owner, ZERO, head, extra=hidden)
 

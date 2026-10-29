@@ -1,7 +1,6 @@
 """Postgres-side tests for the telemetry + observability cluster:
 session_processor_state, observability_views, usage.
 """
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -17,7 +16,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def tel_engine(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
-
     db_pg.dispose()
     return db_pg.get_engine()
 
@@ -25,7 +23,6 @@ def tel_engine(pg_engine_at_head, monkeypatch):
 # ---------------------------------------------------------------------------
 # session_processor_state
 # ---------------------------------------------------------------------------
-
 
 def test_session_processor_mark_and_is_processed(tel_engine):
     from src.repositories.session_processor_state_pg import (
@@ -57,7 +54,6 @@ def test_session_processor_upsert(tel_engine):
 # ---------------------------------------------------------------------------
 # observability_views
 # ---------------------------------------------------------------------------
-
 
 def test_obs_views_create_list_delete(tel_engine):
     from src.repositories.observability_views_pg import ObservabilityViewsPgRepository
@@ -92,7 +88,6 @@ def test_obs_views_create_upserts_on_name(tel_engine):
 # usage
 # ---------------------------------------------------------------------------
 
-
 def test_usage_upsert_events_dedupes_by_id(tel_engine):
     from src.repositories.usage_pg import UsagePgRepository
 
@@ -100,23 +95,13 @@ def test_usage_upsert_events_dedupes_by_id(tel_engine):
     now = datetime.now(timezone.utc)
     rows = [
         {
-            "id": "e1",
-            "session_id": "s1",
-            "session_file": "f1",
-            "username": "u",
-            "event_type": "tool_call",
-            "tool_name": "Read",
-            "source": "claude",
+            "id": "e1", "session_id": "s1", "session_file": "f1", "username": "u",
+            "event_type": "tool_call", "tool_name": "Read", "source": "claude",
             "occurred_at": now,
         },
         {
-            "id": "e2",
-            "session_id": "s1",
-            "session_file": "f1",
-            "username": "u",
-            "event_type": "tool_call",
-            "tool_name": "Edit",
-            "source": "claude",
+            "id": "e2", "session_id": "s1", "session_file": "f1", "username": "u",
+            "event_type": "tool_call", "tool_name": "Edit", "source": "claude",
             "occurred_at": now,
         },
     ]
@@ -125,7 +110,6 @@ def test_usage_upsert_events_dedupes_by_id(tel_engine):
     repo.upsert_events(rows, processor_version=1)
 
     import sqlalchemy as sa
-
     with tel_engine.connect() as conn:
         count = conn.execute(sa.text("SELECT COUNT(*) FROM usage_events")).scalar()
     assert count == 2
@@ -136,18 +120,14 @@ def test_usage_upsert_summary_overwrites(tel_engine):
 
     repo = UsagePgRepository(tel_engine)
     summary = {
-        "session_file": "f1",
-        "session_id": "s1",
-        "username": "u",
-        "user_messages": 5,
-        "tool_calls": 10,
+        "session_file": "f1", "session_id": "s1", "username": "u",
+        "user_messages": 5, "tool_calls": 10,
     }
     repo.upsert_summary(summary, processor_version=1)
     summary["user_messages"] = 7
     repo.upsert_summary(summary, processor_version=2)
 
     import sqlalchemy as sa
-
     with tel_engine.connect() as conn:
         row = conn.execute(
             sa.text("SELECT user_messages, processor_version FROM usage_session_summary WHERE session_file = 'f1'")
@@ -164,13 +144,8 @@ def test_usage_purge_for_session(tel_engine):
     repo.upsert_events(
         [
             {
-                "id": "e1",
-                "session_id": "s1",
-                "session_file": "f1",
-                "username": "u",
-                "event_type": "x",
-                "source": "x",
-                "occurred_at": now,
+                "id": "e1", "session_id": "s1", "session_file": "f1", "username": "u",
+                "event_type": "x", "source": "x", "occurred_at": now,
             }
         ],
         processor_version=1,
@@ -187,7 +162,6 @@ def test_usage_purge_for_session(tel_engine):
 # summary_query_telemetry (#410) — PG mirror of the DuckDB aggregation.
 # ---------------------------------------------------------------------------
 
-
 def _ins_audit(conn, *, action, resource, bytes_scanned, ts):
     import json
     import uuid as _uuid
@@ -199,7 +173,8 @@ def _ins_audit(conn, *, action, resource, bytes_scanned, ts):
             """INSERT INTO audit_log (id, timestamp, user_id, action, resource, params, result)
                VALUES (:id, :ts, 'u1', :action, :resource, CAST(:params AS JSONB), 'success')"""
         ),
-        {"id": str(_uuid.uuid4()), "ts": ts, "action": action, "resource": resource, "params": json.dumps(params)},
+        {"id": str(_uuid.uuid4()), "ts": ts, "action": action,
+         "resource": resource, "params": json.dumps(params)},
     )
 
 
@@ -211,46 +186,36 @@ def test_summary_query_telemetry_pg(tel_engine):
     now = datetime.now(timezone.utc)
     with tel_engine.begin() as conn:
         # orders: remote x3 (100/200/300), local x1
-        _ins_audit(
-            conn, action="query.remote", resource="table:kbc.orders", bytes_scanned=100, ts=now - timedelta(hours=1)
-        )
-        _ins_audit(
-            conn, action="query.remote", resource="table:kbc.orders", bytes_scanned=200, ts=now - timedelta(hours=2)
-        )
-        _ins_audit(
-            conn, action="query.remote", resource="table:kbc.orders", bytes_scanned=300, ts=now - timedelta(hours=3)
-        )
-        _ins_audit(
-            conn, action="query.local", resource="table:kbc.orders", bytes_scanned=None, ts=now - timedelta(hours=4)
-        )
+        _ins_audit(conn, action="query.remote", resource="table:kbc.orders",
+                   bytes_scanned=100, ts=now - timedelta(hours=1))
+        _ins_audit(conn, action="query.remote", resource="table:kbc.orders",
+                   bytes_scanned=200, ts=now - timedelta(hours=2))
+        _ins_audit(conn, action="query.remote", resource="table:kbc.orders",
+                   bytes_scanned=300, ts=now - timedelta(hours=3))
+        _ins_audit(conn, action="query.local", resource="table:kbc.orders",
+                   bytes_scanned=None, ts=now - timedelta(hours=4))
         # sessions: remote x1 (50), local x1
-        _ins_audit(
-            conn, action="query.remote", resource="table:kbc.sessions", bytes_scanned=50, ts=now - timedelta(hours=5)
-        )
-        _ins_audit(
-            conn, action="query.local", resource="table:kbc.sessions", bytes_scanned=None, ts=now - timedelta(hours=6)
-        )
+        _ins_audit(conn, action="query.remote", resource="table:kbc.sessions",
+                   bytes_scanned=50, ts=now - timedelta(hours=5))
+        _ins_audit(conn, action="query.local", resource="table:kbc.sessions",
+                   bytes_scanned=None, ts=now - timedelta(hours=6))
         # adhoc local — totals only, not per-table ranking
-        _ins_audit(conn, action="query.local", resource="adhoc", bytes_scanned=None, ts=now - timedelta(hours=7))
+        _ins_audit(conn, action="query.local", resource="adhoc",
+                   bytes_scanned=None, ts=now - timedelta(hours=7))
         # snapshot.create on orders (resource carries :as: suffix), bytes 1000
-        _ins_audit(
-            conn,
-            action="snapshot.create",
-            resource="table:kbc.orders:as:o_recent",
-            bytes_scanned=1000,
-            ts=now - timedelta(hours=1),
-        )
+        _ins_audit(conn, action="snapshot.create",
+                   resource="table:kbc.orders:as:o_recent",
+                   bytes_scanned=1000, ts=now - timedelta(hours=1))
         # out-of-window row — excluded by the 7d cutoff
-        _ins_audit(
-            conn, action="query.remote", resource="table:kbc.old", bytes_scanned=999, ts=now - timedelta(days=40)
-        )
+        _ins_audit(conn, action="query.remote", resource="table:kbc.old",
+                   bytes_scanned=999, ts=now - timedelta(days=40))
 
     repo = UsagePgRepository(tel_engine)
     out = repo.summary_query_telemetry(now - timedelta(days=7))
 
     by_id = {t["table_id"]: t for t in out["top_tables"]}
     assert out["top_tables"][0]["table_id"] == "kbc.orders"
-    assert by_id["kbc.orders"]["queries"] == 5  # 3 remote + 1 local + 1 snapshot
+    assert by_id["kbc.orders"]["queries"] == 5      # 3 remote + 1 local + 1 snapshot
     assert by_id["kbc.orders"]["scan_bytes"] == 1600
     assert by_id["kbc.orders"]["remote"] == 3
     assert by_id["kbc.orders"]["local"] == 1
@@ -276,9 +241,8 @@ def test_summary_query_telemetry_empty_window_pg(tel_engine):
 
     now = datetime.now(timezone.utc)
     with tel_engine.begin() as conn:
-        _ins_audit(
-            conn, action="query.remote", resource="table:kbc.old", bytes_scanned=999, ts=now - timedelta(days=40)
-        )
+        _ins_audit(conn, action="query.remote", resource="table:kbc.old",
+                   bytes_scanned=999, ts=now - timedelta(days=40))
 
     out = UsagePgRepository(tel_engine).summary_query_telemetry(now - timedelta(days=7))
     assert out["top_tables"] == []

@@ -361,9 +361,7 @@ def test_tampered_state_is_refused_and_flow_survives(pg):
 @pytest.mark.pg_only
 def test_replayed_state_is_refused(pg):
     state = _state_of(_start(pg))
-    assert (
-        _callback(pg, {"code": "c", "state": state}).headers["location"] == "/settings/connections?connected=bigquery"
-    )
+    assert _callback(pg, {"code": "c", "state": state}).headers["location"] == "/settings/connections?connected=bigquery"
     assert _err(_callback(pg, {"code": "c2", "state": state})) == "flow_consumed"
     assert len(pg["google"].exchanges) == 1
     _assert_one_refusal(pg, "flow_consumed", "analyst1")

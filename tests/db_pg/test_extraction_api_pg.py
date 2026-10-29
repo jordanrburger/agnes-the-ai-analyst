@@ -977,9 +977,9 @@ def test_fleet_total_does_not_deduplicate_two_genuinely_different_runs(tmp_path,
 
     from src.llm_pricing import aggregate_cost_usd
 
-    expected_total = aggregate_cost_usd(
-        model="claude-haiku-4-5", input_tokens=1000, output_tokens=100
-    ) + aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=2000, output_tokens=200)
+    expected_total = aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=1000, output_tokens=100) + aggregate_cost_usd(
+        model="claude-haiku-4-5", input_tokens=2000, output_tokens=200
+    )
     assert body["totals"]["estimated_cost_usd"] == pytest.approx(expected_total, abs=1e-4)
 
 

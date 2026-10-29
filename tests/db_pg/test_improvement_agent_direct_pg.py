@@ -337,7 +337,4 @@ def test_a_confirmed_capture_is_decided_afresh_after_its_thread_evidence_was_rej
     assert new_id != rejected_id
     assert proposals.get(new_id, reader=MemoryReader.organisation())["payload"]["reopens_proposal_id"] == rejected_id
     assert _consumed_proposal(signals, confirmed["id"]) == new_id
-    assert [
-        (e["thread_id"], e["confirmed_by_user"])
-        for e in proposals.get(new_id, reader=MemoryReader.organisation())["evidence"]
-    ] == [("s1", True)]
+    assert [(e["thread_id"], e["confirmed_by_user"]) for e in proposals.get(new_id, reader=MemoryReader.organisation())["evidence"]] == [("s1", True)]

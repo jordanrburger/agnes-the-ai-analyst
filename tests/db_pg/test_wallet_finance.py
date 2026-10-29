@@ -538,9 +538,7 @@ def test_resume_scan_needs_a_reason(env):
 def test_resume_scan_of_a_retired_wallet_by_id(env):
     env["repo"].create_wallet("0x" + "ef" * 20, "base-sepolia", ASSET)
     _halt(env)
-    r = env["client"].post(
-        f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"], "reason": "checked"}
-    )
+    r = env["client"].post(f"{API}/resume-scan", headers=env["fin"], json={"wallet_id": env["wallet"]["id"], "reason": "checked"})
     assert r.status_code == 200, r.text
     assert r.json()["after"]["status"] == "retired"
     assert env["repo"].get_wallet(env["wallet"]["id"])["scan_halted_reason"] is None

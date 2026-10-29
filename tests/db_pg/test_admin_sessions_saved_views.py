@@ -326,3 +326,4 @@ class TestTheCapHoldsUnderConcurrentSaves:
 
         assert sum(results) == 1, f"both saves took the last slot: {results}"
         assert len(store.list_for_user(user)) == MAX_VIEWS_PER_USER
+

@@ -115,7 +115,6 @@ def test_going_public_with_a_password_never_leaves_the_link_open(state_backend, 
     body = locked.json()
     assert body["visibility"] == "public" and body["has_password"] is True and body["password_active"] is True
 
-
 @pytest.mark.pg_only
 def test_version_submit_promote_and_diff(state_backend, seeded_app_both):
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])

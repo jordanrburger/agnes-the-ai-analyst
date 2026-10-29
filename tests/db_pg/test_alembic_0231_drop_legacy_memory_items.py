@@ -69,11 +69,7 @@ def test_0231_keeps_an_imported_item_a_reviewer_has_since_revised(pg_engine):
     command.upgrade(cfg, _THIS)
 
     with pg_engine.connect() as conn:
-        revisions = (
-            conn.execute(
-                sa.text("SELECT revision FROM memory_item_revisions WHERE item_id = 'kv_reviewed' ORDER BY revision")
-            )
-            .scalars()
-            .all()
-        )
+        revisions = conn.execute(
+            sa.text("SELECT revision FROM memory_item_revisions WHERE item_id = 'kv_reviewed' ORDER BY revision")
+        ).scalars().all()
     assert revisions == [1, 2]

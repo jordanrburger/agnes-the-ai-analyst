@@ -487,12 +487,8 @@ def test_list_submitters_one_row_per_submitter(store_repos):
     repos, _, _ = store_repos
     subs = repos["submissions"]
     subs.create(submitter_id="u1", submitter_email=None, type="skill", name="a", version="1", status="approved")
-    subs.create(
-        submitter_id="u2", submitter_email="ana@example.com", type="skill", name="b", version="1", status="approved"
-    )
-    subs.create(
-        submitter_id="u2", submitter_email="zed@example.com", type="agent", name="c", version="1", status="approved"
-    )
+    subs.create(submitter_id="u2", submitter_email="ana@example.com", type="skill", name="b", version="1", status="approved")
+    subs.create(submitter_id="u2", submitter_email="zed@example.com", type="agent", name="c", version="1", status="approved")
     rows = [(r["submitter_id"], r["submitter_email"]) for r in subs.list_submitters()]
     assert rows == [("u1", None), ("u2", "zed@example.com")]
 

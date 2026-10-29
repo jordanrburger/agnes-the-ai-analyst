@@ -18,14 +18,9 @@ def _delivery(proposal, arm="candidate"):
     from src.corporate_memory.delivery import DeliveryAudience, memory_items_rows_for
     from src.corporate_memory.overlay import CheckDelivery, build_overlay
 
-    overlay = (
-        build_overlay([proposal], memory_items_rows_for([proposal.get("target_id")])) if arm == "candidate" else None
-    )
+    overlay = build_overlay([proposal], memory_items_rows_for([proposal.get("target_id")])) if arm == "candidate" else None
     return CheckDelivery(
-        session_id="s1",
-        arm=arm,
-        audience=DeliveryAudience(reader=MemoryReader.member(()), domain_ids=None),
-        overlay=overlay,
+        session_id="s1", arm=arm, audience=DeliveryAudience(reader=MemoryReader.member(()), domain_ids=None), overlay=overlay
     )
 
 
@@ -34,9 +29,7 @@ def _open_update(world, target_id, statement):
 
     proposals = improvement_proposals_repo()
     created = proposals.create(
-        action="update",
-        subject="bench",
-        target_id=target_id,
+        action="update", subject="bench", target_id=target_id,
         payload={"title": "Bench", "statement": statement, "domain_ids": ["md_company"], "scope": "all"},
     )
     proposals.claim_for_evaluation(limit=10)
@@ -66,10 +59,7 @@ def test_a_retire_check_sees_neither_statement(world):
     repo = improvement_proposals_repo()
     created = repo.create(action="retire", subject="bench", target_id=item_id, payload={"domain_ids": ["md_company"]})
     repo.claim_for_evaluation(limit=10)
-    files = render_memory_rule_files(
-        "memory-check-runner@system.local",
-        delivery=_delivery(repo.get(created["id"], reader=MemoryReader.organisation())),
-    )
+    files = render_memory_rule_files("memory-check-runner@system.local", delivery=_delivery(repo.get(created["id"], reader=MemoryReader.organisation())))
     assert "BENCH-OLD" not in "\n".join((files or {}).values())
 
 

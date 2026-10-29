@@ -123,7 +123,9 @@ def test_cutover_from_a_pre_0206_source_carries_a_null_tier_as_available(pg_engi
             conn.execute(sa.text("ALTER TABLE resource_grants ALTER COLUMN requirement DROP DEFAULT"))
             conn.execute(sa.text("ALTER TABLE resource_grants ALTER COLUMN requirement DROP NOT NULL"))
             conn.execute(
-                sa.text("INSERT INTO user_groups (id, name, is_system, created_by) VALUES ('g1', 'Team', FALSE, 'a')")
+                sa.text(
+                    "INSERT INTO user_groups (id, name, is_system, created_by) VALUES ('g1', 'Team', FALSE, 'a')"
+                )
             )
             conn.execute(
                 sa.text(

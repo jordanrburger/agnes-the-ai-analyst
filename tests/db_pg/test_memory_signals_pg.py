@@ -65,9 +65,7 @@ def test_a_newer_state_replaces_the_set_and_drops_a_vanished_lesson(pg_engine, m
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "active customer"), _row(1, "fiscal year")])
     assert _replace(repo, [_row(0, "active customer v2")], end=T0 + timedelta(minutes=5)) is True
-    assert [r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())] == [
-        "active customer v2"
-    ]
+    assert [r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())] == ["active customer v2"]
 
 
 def test_a_newer_prompt_version_supersedes_the_older_versions_signals(pg_engine, monkeypatch):
@@ -75,9 +73,7 @@ def test_a_newer_prompt_version_supersedes_the_older_versions_signals(pg_engine,
     _replace(repo, [_row(0, "from version 2")], version=2)
     _replace(repo, [_row(0, "other conversation")], version=2, thread="c2")
     assert _replace(repo, [_row(0, "from version 3")], version=3) is True
-    assert {
-        (r["thread_id"], r["subject"]) for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())
-    } == {
+    assert {(r["thread_id"], r["subject"]) for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())} == {
         ("c1", "from version 3"),
         ("c2", "other conversation"),
     }
@@ -87,29 +83,21 @@ def test_an_older_prompt_version_never_removes_a_newer_versions_signals(pg_engin
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "from version 3")], version=3)
     assert _replace(repo, [_row(0, "from version 2")], version=2) is True
-    assert {r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())} == {
-        "from version 3",
-        "from version 2",
-    }
+    assert {r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())} == {"from version 3", "from version 2"}
 
 
 def test_a_newer_prompt_version_never_removes_an_older_versions_later_conversation_state(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "v2 of the later state")], end=T0 + timedelta(minutes=5), version=2)
     assert _replace(repo, [_row(0, "v3 of the earlier state")], end=T0, version=3) is True
-    assert {r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())} == {
-        "v2 of the later state",
-        "v3 of the earlier state",
-    }
+    assert {r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())} == {"v2 of the later state", "v3 of the earlier state"}
 
 
 def test_listing_and_counts_can_be_limited_to_one_prompt_version(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "old", kind="knowledge_missing")], version=2, thread="c2")
     _replace(repo, [_row(0, "new", kind="source_gap")], version=3)
-    assert [
-        r["subject"] for r in repo.list_signals(limit=10, prompt_version=3, reader=MemoryReader.organisation())
-    ] == ["new"]
+    assert [r["subject"] for r in repo.list_signals(limit=10, prompt_version=3, reader=MemoryReader.organisation())] == ["new"]
     assert repo.counts_by_kind(prompt_version=3, reader=MemoryReader.organisation()) == {"source_gap": 1}
     assert repo.counts_by_kind(reader=MemoryReader.organisation()) == {"source_gap": 1, "knowledge_missing": 1}
 
@@ -153,14 +141,8 @@ def test_other_conversations_are_untouched(pg_engine, monkeypatch):
 def test_list_filters_by_kind_and_counts_by_kind(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "a"), _row(1, "b", kind="user_corrected"), _row(2, "c", kind="knowledge_missing")])
-    assert [
-        r["subject"] for r in repo.list_signals(limit=10, kind="user_corrected", reader=MemoryReader.organisation())
-    ] == ["b"]
-    assert repo.counts_by_kind(reader=MemoryReader.organisation()) == {
-        "user_taught": 1,
-        "user_corrected": 1,
-        "knowledge_missing": 1,
-    }
+    assert [r["subject"] for r in repo.list_signals(limit=10, kind="user_corrected", reader=MemoryReader.organisation())] == ["b"]
+    assert repo.counts_by_kind(reader=MemoryReader.organisation()) == {"user_taught": 1, "user_corrected": 1, "knowledge_missing": 1}
 
 
 def test_list_respects_the_limit(pg_engine, monkeypatch):
@@ -204,9 +186,7 @@ def test_an_incomplete_capture_is_pending_with_its_references(pg_engine, monkeyp
     _replace(repo, [_row(0, "kept")])
     assert _incomplete(repo, end=T0 + timedelta(minutes=5)) == "pending"
     assert [r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())] == ["kept"]
-    pending = repo.pending_captures(
-        source="chat", prompt_version=2, thread_ids=["c1", "other"], reader=MemoryReader.organisation()
-    )
+    pending = repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1", "other"], reader=MemoryReader.organisation())
     assert pending == {"c1": (T0 + timedelta(minutes=5), REFS)}
 
 
@@ -214,20 +194,14 @@ def test_repeated_incomplete_captures_are_abandoned_after_the_cap(pg_engine, mon
     repo = _make_repo(pg_engine, monkeypatch)
     assert _incomplete(repo, max_attempts=2) == "pending"
     assert _incomplete(repo, max_attempts=2) == "abandoned"
-    assert (
-        repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"], reader=MemoryReader.organisation())
-        == {}
-    )
+    assert repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"], reader=MemoryReader.organisation()) == {}
 
 
 def test_a_successful_retry_completes_the_capture(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     _incomplete(repo)
     assert _replace(repo, [_row(0, "recovered")]) is True
-    assert (
-        repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"], reader=MemoryReader.organisation())
-        == {}
-    )
+    assert repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"], reader=MemoryReader.organisation()) == {}
     assert [r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())] == ["recovered"]
 
 
@@ -235,10 +209,7 @@ def test_an_incomplete_capture_of_an_older_state_is_ignored(pg_engine, monkeypat
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "current")], end=T0 + timedelta(minutes=5))
     assert _incomplete(repo, end=T0) is None
-    assert (
-        repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"], reader=MemoryReader.organisation())
-        == {}
-    )
+    assert repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"], reader=MemoryReader.organisation()) == {}
 
 
 def test_deleting_threads_removes_signals_and_capture_state(pg_engine, monkeypatch):
@@ -248,20 +219,14 @@ def test_deleting_threads_removes_signals_and_capture_state(pg_engine, monkeypat
     _incomplete(repo, thread="c3")
     assert repo.delete_threads([("chat", "c1"), ("chat", "c3"), ("analyst", "c2")]) == 2
     assert [r["thread_id"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())] == ["c2"]
-    assert (
-        repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c3"], reader=MemoryReader.organisation())
-        == {}
-    )
+    assert repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c3"], reader=MemoryReader.organisation()) == {}
 
 
 def test_a_failed_capture_never_reopens_a_completed_capture_of_the_same_state(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     _replace(repo, [_row(0, "done")])
     assert _incomplete(repo) is None
-    assert (
-        repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"], reader=MemoryReader.organisation())
-        == {}
-    )
+    assert repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"], reader=MemoryReader.organisation()) == {}
     assert [r["subject"] for r in repo.list_signals(limit=10, reader=MemoryReader.organisation())] == ["done"]
 
 
@@ -290,37 +255,24 @@ def test_a_personal_signal_and_a_decline_are_invisible_to_every_organisation_rea
     repo.record_personal_decline(owner_user_id="u1", content_hash="h1")
     repo.record_personal_decline(owner_user_id="u1", content_hash="h1")
 
-    assert [
-        r["subject"]
-        for r in repo.signals_for_conversation(
-            source="chat", thread_id="c1", prompt_version=4, reader=MemoryReader.organisation()
-        )
-    ] == ["active customer"]
-    assert {
-        r["subject"]
-        for r in repo.list_signals(limit=10, prompt_version=4, include_direct=True, reader=MemoryReader.organisation())
-    } == {"active customer"}
-    assert repo.counts_by_kind(prompt_version=4, include_direct=True, reader=MemoryReader.organisation()) == {
-        "user_taught": 1
+    assert [r["subject"] for r in repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=4, reader=MemoryReader.organisation())] == [
+        "active customer"
+    ]
+    assert {r["subject"] for r in repo.list_signals(limit=10, prompt_version=4, include_direct=True, reader=MemoryReader.organisation())} == {
+        "active customer"
     }
+    assert repo.counts_by_kind(prompt_version=4, include_direct=True, reader=MemoryReader.organisation()) == {"user_taught": 1}
     assert repo.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
-    assert [
-        r["subject"]
-        for r in repo.personal_signals_for_conversation(
-            source="chat", thread_id="c1", reader=MemoryReader.personal_router("u1")
-        )
-    ] == ["user's manager"]
-    assert (
-        repo.personal_signals_for_conversation(source="chat", thread_id="c1", reader=MemoryReader.personal_router("u2"))
-        == []
-    )
-    assert (
-        repo.personal_declined(owner_user_id="u1", content_hash="h1", reader=MemoryReader.personal_router("u1")) is True
-    )
-    assert (
-        repo.personal_declined(owner_user_id="u2", content_hash="h1", reader=MemoryReader.personal_router("u2"))
-        is False
-    )
+    assert [r["subject"] for r in repo.personal_signals_for_conversation(
+        source="chat", thread_id="c1", reader=MemoryReader.personal_router("u1")
+    )] == [
+        "user's manager"
+    ]
+    assert repo.personal_signals_for_conversation(
+        source="chat", thread_id="c1", reader=MemoryReader.personal_router("u2")
+    ) == []
+    assert repo.personal_declined(owner_user_id="u1", content_hash="h1", reader=MemoryReader.personal_router("u1")) is True
+    assert repo.personal_declined(owner_user_id="u2", content_hash="h1", reader=MemoryReader.personal_router("u2")) is False
 
 
 def test_erasing_a_person_removes_their_personal_signals_and_declines_only(pg_engine, monkeypatch):
@@ -332,30 +284,17 @@ def test_erasing_a_person_removes_their_personal_signals_and_declines_only(pg_en
         repo.record_personal_decline(owner_user_id=owner, content_hash=f"h-{owner}")
 
     assert repo.delete_personal_for_owner("u1") == 2
-    assert (
-        repo.personal_declined(owner_user_id="u1", content_hash="h-u1", reader=MemoryReader.personal_router("u1"))
-        is False
-    )
-    assert (
-        repo.personal_declined(owner_user_id="u2", content_hash="h-u2", reader=MemoryReader.personal_router("u2"))
-        is True
-    )
-    assert (
-        repo.personal_signals_for_conversation(source="chat", thread_id="c1", reader=MemoryReader.personal_router("u1"))
-        == []
-    )
-    assert [
-        r["owner_user_id"]
-        for r in repo.personal_signals_for_conversation(
-            source="chat", thread_id="c1", reader=MemoryReader.personal_router("u2")
-        )
-    ] == ["u2"]
-    assert [
-        r["subject"]
-        for r in repo.signals_for_conversation(
-            source="chat", thread_id="c1", prompt_version=4, reader=MemoryReader.organisation()
-        )
-    ] == ["active customer"]
+    assert repo.personal_declined(owner_user_id="u1", content_hash="h-u1", reader=MemoryReader.personal_router("u1")) is False
+    assert repo.personal_declined(owner_user_id="u2", content_hash="h-u2", reader=MemoryReader.personal_router("u2")) is True
+    assert repo.personal_signals_for_conversation(
+        source="chat", thread_id="c1", reader=MemoryReader.personal_router("u1")
+    ) == []
+    assert [r["owner_user_id"] for r in repo.personal_signals_for_conversation(
+        source="chat", thread_id="c1", reader=MemoryReader.personal_router("u2")
+    )] == ["u2"]
+    assert [r["subject"] for r in repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=4, reader=MemoryReader.organisation())] == [
+        "active customer"
+    ]
 
 
 def test_agent_signals_and_declines_are_invisible_to_the_organisation_but_a_promoted_one_is_not(pg_engine, monkeypatch):
@@ -371,37 +310,24 @@ def test_agent_signals_and_declines_are_invisible_to_the_organisation_but_a_prom
         repo.record_agent_signals(source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[reread])
         == 0
     )
-    assert [
-        r["user_id"]
-        for r in repo.unconsumed_agent_signals(
-            agent_id="agent_7", since=T0 - timedelta(days=1), reader=MemoryReader.agent_router("agent_7")
-        )
-    ] == ["u2"]
+    assert [r["user_id"] for r in repo.unconsumed_agent_signals(
+        agent_id="agent_7", since=T0 - timedelta(days=1), reader=MemoryReader.agent_router("agent_7")
+    )] == [
+        "u2"
+    ]
     repo.record_agent_decline(agent_id="agent_7", content_hash="h-other")
     repo.record_agent_decline(agent_id="agent_7", content_hash="h-other")
 
-    assert {
-        r["subject"]
-        for r in repo.list_signals(limit=10, prompt_version=4, include_direct=True, reader=MemoryReader.organisation())
-    } == {"active customer"}
-    assert repo.counts_by_kind(prompt_version=4, include_direct=True, reader=MemoryReader.organisation()) == {
-        "user_taught": 1
+    assert {r["subject"] for r in repo.list_signals(limit=10, prompt_version=4, include_direct=True, reader=MemoryReader.organisation())} == {
+        "active customer"
     }
+    assert repo.counts_by_kind(prompt_version=4, include_direct=True, reader=MemoryReader.organisation()) == {"user_taught": 1}
     assert repo.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
-    assert [
-        r["subject"]
-        for r in repo.unconsumed_agent_signals(
-            agent_id="agent_7", since=T0 - timedelta(days=1), reader=MemoryReader.agent_router("agent_7")
-        )
-    ] == ["definition of churn"]
-    assert (
-        repo.agent_declined(agent_id="agent_7", content_hash="h-other", reader=MemoryReader.agent_router("agent_7"))
-        is True
-    )
-    assert (
-        repo.agent_declined(agent_id="agent_8", content_hash="h-other", reader=MemoryReader.agent_router("agent_8"))
-        is False
-    )
+    assert [r["subject"] for r in repo.unconsumed_agent_signals(agent_id="agent_7", since=T0 - timedelta(days=1), reader=MemoryReader.agent_router("agent_7"))] == [
+        "definition of churn"
+    ]
+    assert repo.agent_declined(agent_id="agent_7", content_hash="h-other", reader=MemoryReader.agent_router("agent_7")) is True
+    assert repo.agent_declined(agent_id="agent_8", content_hash="h-other", reader=MemoryReader.agent_router("agent_8")) is False
 
     promoted = repo.record_direct(
         origin="explicit_capture",

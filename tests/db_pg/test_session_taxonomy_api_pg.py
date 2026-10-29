@@ -162,9 +162,7 @@ def test_the_agent_tool_never_returns_one_persons_conversation_text(world, monke
     raw = client.get(ROOT, headers=admin).json()["nodes"]
     assert "refund requests" in {n["name"] for n in raw}
     named = next(n for n in raw if n["level"] == "topic" and n["named_at"])
-    client.post(
-        f"{ROOT}/nodes/{named['id']}/rename", json={"name": "Chasing invoices", "description": "D."}, headers=admin
-    )
+    client.post(f"{ROOT}/nodes/{named['id']}/rename", json={"name": "Chasing invoices", "description": "D."}, headers=admin)
     app, real_client = world["client"].app, httpx.AsyncClient
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda *a, **k: real_client(transport=httpx.ASGITransport(app=app), base_url="http://t")

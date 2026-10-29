@@ -203,42 +203,22 @@ def _topic_world(groups):
     for threads in groups.values():
         for thread in threads:
             session_facets_repo().upsert(
-                {
-                    "source": "chat",
-                    "thread_id": thread,
-                    "extracted_at": now,
-                    "model": "m",
-                    "prompt_version": 1,
-                    "task_label": "x",
-                    "conversation_end": now,
-                }
+                {"source": "chat", "thread_id": thread, "extracted_at": now, "model": "m", "prompt_version": 1,
+                 "task_label": "x", "conversation_end": now}
             )
     topics = session_topics_repo()
     topics.start_run("run-1", created_at=now, random_seed=1, n_init=1, embedding_model="m", embedding_version=1)
     topics.complete_run(
         "run-1",
         topics=[
-            {
-                "topic_id": t,
-                "size": len(threads),
-                "centroid": centroids[t],
-                "mean_distance": 0.1,
-                "medoid_source": "chat",
-                "medoid_thread_id": threads[0],
-                "provisional_name": f"topic {t}",
-                "is_misc": False,
-            }
+            {"topic_id": t, "size": len(threads), "centroid": centroids[t], "mean_distance": 0.1,
+             "medoid_source": "chat", "medoid_thread_id": threads[0], "provisional_name": f"topic {t}",
+             "is_misc": False}
             for t, threads in groups.items()
         ],
         assignments=[
-            {
-                "source": "chat",
-                "thread_id": thread,
-                "topic_id": t,
-                "distance": 0.1,
-                "assigned_by": "fit",
-                "assigned_at": now,
-            }
+            {"source": "chat", "thread_id": thread, "topic_id": t, "distance": 0.1, "assigned_by": "fit",
+             "assigned_at": now}
             for t, threads in groups.items()
             for thread in threads
         ],
@@ -365,10 +345,7 @@ def test_a_group_carries_its_owning_domain(open_world):
     memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
     _signal(open_world, "Which revenue measure is official?", "u1", "c1", 30)
     (question,) = list_open_questions(include_decided=False, limit=50)
-    assert (
-        set_open_question_domain(question.question_id, domain_id="md_finance", actor_id="admin1").domain_id
-        == "md_finance"
-    )
+    assert set_open_question_domain(question.question_id, domain_id="md_finance", actor_id="admin1").domain_id == "md_finance"
     with pytest.raises(OpenQuestionError) as unknown:
         set_open_question_domain(question.question_id, domain_id="md_missing", actor_id="admin1")
     assert unknown.value.code == "unknown_domain"
@@ -406,14 +383,14 @@ def test_merging_closed_groups_follows_the_latest_decision_not_an_older_reopenin
     dismiss_open_question(older.question_id, actor_id="admin1", note=None)
     _signal(open_world, "Which revenue measure is official?", "u2", "c2", 0)
     _signal(open_world, "Is booked revenue the headline figure?", "u3", "c3", 0)
-    newer = next(q for q in list_open_questions(include_decided=False, limit=50) if q.question_id != older.question_id)
+    newer = next(
+        q for q in list_open_questions(include_decided=False, limit=50) if q.question_id != older.question_id
+    )
     dismiss_open_question(newer.question_id, actor_id="admin1", note=None)
     assert [q.question_id for q in list_open_questions(include_decided=False, limit=50)] == [older.question_id]
 
     with open_world.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE memory_open_questions SET decided_at = now() + interval '1 minute' WHERE question_id = :q"),
-            {"q": newer.question_id},
-        )
+        conn.execute(sa.text("UPDATE memory_open_questions SET decided_at = now() + interval '1 minute' "
+                             "WHERE question_id = :q"), {"q": newer.question_id})
     merge_open_questions([older.question_id, newer.question_id], actor_id="admin1")
     assert list_open_questions(include_decided=False, limit=50) == []

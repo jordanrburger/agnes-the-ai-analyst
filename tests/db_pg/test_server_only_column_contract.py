@@ -8,7 +8,6 @@ Asserts the column exists and defaults to ``false`` on BOTH backends:
 Both repos round-trip the flag through ``register()`` → ``get()`` with
 identical observable behavior.
 """
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -40,7 +39,8 @@ def test_server_only_column_exists_and_defaults_false_duckdb(tmp_path):
         cols = {
             row[0]
             for row in conn.execute(
-                "SELECT column_name FROM information_schema.columns WHERE table_name = 'table_registry'"
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'table_registry'"
             ).fetchall()
         }
         assert "server_only" in cols, "DuckDB table_registry missing server_only"
@@ -53,11 +53,8 @@ def test_server_only_column_exists_and_defaults_false_duckdb(tmp_path):
 
         # Explicit server_only=true round-trips.
         repo.register(
-            id="t_so",
-            name="t_so",
-            source_type="keboola",
-            query_mode="local",
-            server_only=True,
+            id="t_so", name="t_so", source_type="keboola",
+            query_mode="local", server_only=True,
         )
         assert bool(repo.get("t_so")["server_only"]) is True
     finally:
@@ -68,7 +65,6 @@ def test_server_only_column_exists_and_defaults_false_pg(pg_engine_at_head):
     repo = _make_pg_repo(pg_engine_at_head)
 
     import sqlalchemy as sa
-
     inspector = sa.inspect(pg_engine_at_head)
     cols = {c["name"] for c in inspector.get_columns("table_registry")}
     assert "server_only" in cols, "Postgres table_registry missing server_only"
@@ -79,10 +75,7 @@ def test_server_only_column_exists_and_defaults_false_pg(pg_engine_at_head):
     assert bool(row["server_only"]) is False
 
     repo.register(
-        id="t_so",
-        name="t_so",
-        source_type="keboola",
-        query_mode="local",
-        server_only=True,
+        id="t_so", name="t_so", source_type="keboola",
+        query_mode="local", server_only=True,
     )
     assert bool(repo.get("t_so")["server_only"]) is True

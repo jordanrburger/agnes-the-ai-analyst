@@ -13,7 +13,6 @@ row lands in whichever backend is active, then drives the endpoint via
 Discriminator: duck PASS + pg FAIL => backend-split bug at that endpoint.
 duck FAIL => the test itself is wrong (fix before trusting pg).
 """
-
 from __future__ import annotations
 
 
@@ -23,7 +22,6 @@ def _auth(seeded_app_both, who="admin"):
 
 def _seed_recipe(slug="admin-probe", title="Admin Probe", status="prod"):
     from src.repositories import recipes_repo
-
     return recipes_repo().create(
         slug=slug,
         title=title,
@@ -41,16 +39,18 @@ def _seed_recipe(slug="admin-probe", title="Admin Probe", status="prod"):
 # GET /api/admin/recipes — admin list (returns a bare list)
 # ---------------------------------------------------------------------------
 
-
 def test_admin_list_reflects_seeded_recipe(seeded_app_both):
     rid = _seed_recipe(slug="admin-list-probe", title="Admin List Probe")
-    r = seeded_app_both["client"].get("/api/admin/recipes", headers=_auth(seeded_app_both))
+    r = seeded_app_both["client"].get(
+        "/api/admin/recipes", headers=_auth(seeded_app_both)
+    )
     assert r.status_code == 200, r.text
     rows = r.json()
     assert isinstance(rows, list), r.json()
     ids = {x.get("id") for x in rows}
     assert rid in ids, (
-        f"[{seeded_app_both['backend']}] seeded recipe {rid} missing from GET /api/admin/recipes: {r.json()}"
+        f"[{seeded_app_both['backend']}] seeded recipe {rid} missing from "
+        f"GET /api/admin/recipes: {r.json()}"
     )
 
 
@@ -59,10 +59,12 @@ def test_admin_list_reflects_seeded_recipe(seeded_app_both):
 # Admin detail returns drafts too (status='draft'), unlike the public route.
 # ---------------------------------------------------------------------------
 
-
 def test_admin_get_by_id_reflects_seeded_recipe(seeded_app_both):
-    rid = _seed_recipe(slug="admin-detail-probe", title="Admin Detail Probe", status="draft")
-    r = seeded_app_both["client"].get(f"/api/admin/recipes/{rid}", headers=_auth(seeded_app_both))
+    rid = _seed_recipe(slug="admin-detail-probe", title="Admin Detail Probe",
+                       status="draft")
+    r = seeded_app_both["client"].get(
+        f"/api/admin/recipes/{rid}", headers=_auth(seeded_app_both)
+    )
     assert r.status_code == 200, (
         f"[{seeded_app_both['backend']}] GET /api/admin/recipes/{rid} returned "
         f"{r.status_code} for a recipe seeded through the factory: {r.text}"
@@ -79,7 +81,6 @@ def test_admin_get_by_id_reflects_seeded_recipe(seeded_app_both):
 # write uses the raw conn but is best-effort (won't fail the request).
 # ---------------------------------------------------------------------------
 
-
 def test_admin_update_roundtrip(seeded_app_both):
     rid = _seed_recipe(slug="admin-update-probe", title="Before Title")
     r = seeded_app_both["client"].put(
@@ -88,13 +89,16 @@ def test_admin_update_roundtrip(seeded_app_both):
         json={"title": "After Title"},
     )
     assert r.status_code == 200, (
-        f"[{seeded_app_both['backend']}] PUT /api/admin/recipes/{rid} returned {r.status_code}: {r.text}"
+        f"[{seeded_app_both['backend']}] PUT /api/admin/recipes/{rid} returned "
+        f"{r.status_code}: {r.text}"
     )
     assert r.json().get("title") == "After Title", r.json()
 
     # Re-read via the admin detail endpoint to confirm persistence on the
     # active backend.
-    r2 = seeded_app_both["client"].get(f"/api/admin/recipes/{rid}", headers=_auth(seeded_app_both))
+    r2 = seeded_app_both["client"].get(
+        f"/api/admin/recipes/{rid}", headers=_auth(seeded_app_both)
+    )
     assert r2.status_code == 200, r2.text
     assert r2.json().get("title") == "After Title", r2.json()
 
@@ -105,17 +109,22 @@ def test_admin_update_roundtrip(seeded_app_both):
 # the admin list (list() filters deleted_at IS NULL).
 # ---------------------------------------------------------------------------
 
-
 def test_admin_delete_roundtrip(seeded_app_both):
     rid = _seed_recipe(slug="admin-delete-probe", title="Delete Probe")
-    r = seeded_app_both["client"].delete(f"/api/admin/recipes/{rid}", headers=_auth(seeded_app_both))
+    r = seeded_app_both["client"].delete(
+        f"/api/admin/recipes/{rid}", headers=_auth(seeded_app_both)
+    )
     assert r.status_code == 204, (
-        f"[{seeded_app_both['backend']}] DELETE /api/admin/recipes/{rid} returned {r.status_code}: {r.text}"
+        f"[{seeded_app_both['backend']}] DELETE /api/admin/recipes/{rid} returned "
+        f"{r.status_code}: {r.text}"
     )
     # Soft-deleted: gone from admin list.
-    r2 = seeded_app_both["client"].get("/api/admin/recipes", headers=_auth(seeded_app_both))
+    r2 = seeded_app_both["client"].get(
+        "/api/admin/recipes", headers=_auth(seeded_app_both)
+    )
     assert r2.status_code == 200, r2.text
     ids = {x.get("id") for x in r2.json()}
     assert rid not in ids, (
-        f"[{seeded_app_both['backend']}] recipe {rid} still in admin list after soft delete: {r2.json()}"
+        f"[{seeded_app_both['backend']}] recipe {rid} still in admin list "
+        f"after soft delete: {r2.json()}"
     )

@@ -66,9 +66,7 @@ def _live_schedule(pg_engine_at_head, sid="sch_1", *, agent="ag_1"):
     from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
 
     _live_agent(pg_engine_at_head, agent)
-    AgentSchedulesPgRepository(pg_engine_at_head).create(
-        id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p"
-    )
+    AgentSchedulesPgRepository(pg_engine_at_head).create(id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p")
     return sid
 
 
@@ -609,11 +607,7 @@ class TestNewestAskingRunPerSchedule:
         import sqlalchemy as sa
 
         with pg_engine_at_head.begin() as c:
-            c.execute(
-                sa.text(
-                    "INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"
-                )
-            )
+            c.execute(sa.text("INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"))
             for sid in ("s_old", "s_burst"):
                 c.execute(
                     sa.text(
@@ -1056,9 +1050,7 @@ class TestMergingAnOutcome:
 class TestRunReport:
     def test_close_stores_the_report(self, repo):
         _open(repo, "run_1")
-        repo.close_run(
-            "run_1", "succeeded", summary="Two tables changed.", report_kind="findings", headline="Two tables"
-        )
+        repo.close_run("run_1", "succeeded", summary="Two tables changed.", report_kind="findings", headline="Two tables")
         row = repo.get("run_1")
         assert (row["report_kind"], row["headline"]) == ("findings", "Two tables")
 

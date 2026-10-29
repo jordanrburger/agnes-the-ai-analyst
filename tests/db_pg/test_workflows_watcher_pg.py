@@ -429,9 +429,7 @@ def test_a_run_that_started_before_the_reset_does_not_count(svc, pg_engine, monk
     _count_runs(activation, 3)
     with pg_engine.begin() as conn:
         conn.execute(sa.text("UPDATE workflow_runs SET created_at = created_at - interval '1 hour'"))
-        conn.execute(
-            sa.text("UPDATE workflows SET failure_streak_reset_at = CURRENT_TIMESTAMP - interval '30 minutes'")
-        )
+        conn.execute(sa.text("UPDATE workflows SET failure_streak_reset_at = CURRENT_TIMESTAMP - interval '30 minutes'"))
     monkeypatch.setattr(watcher, "check_streak", original)
     assert watcher.check_streak(saved["artifact_id"]) is False
     assert watcher.sweep(datetime.now(UTC))["paused"] == 0
@@ -537,7 +535,9 @@ def _fail_for(monkeypatch, user, should_fail):
     monkeypatch.setattr(cls, "add", flaky)
 
 
-def test_a_batch_that_keeps_failing_for_one_recipient_does_not_block_newer_batches(svc, pg_engine, model, monkeypatch):
+def test_a_batch_that_keeps_failing_for_one_recipient_does_not_block_newer_batches(
+    svc, pg_engine, model, monkeypatch
+):
     from src.repositories import workflow_authority_repo
 
     saved, activation = _workflow(svc)
@@ -571,9 +571,7 @@ def test_a_recipient_who_loses_eligibility_between_attempts_still_gets_the_rest(
     assert len(_inbox(pg_engine, OTHER)) == 1
     with pg_engine.begin() as conn:
         conn.execute(
-            sa.text(
-                "UPDATE workflow_deputies SET ends_at = CURRENT_TIMESTAMP - interval '1 minute' WHERE artifact_id = :a"
-            ),
+            sa.text("UPDATE workflow_deputies SET ends_at = CURRENT_TIMESTAMP - interval '1 minute' WHERE artifact_id = :a"),
             {"a": workflows_[0]},
         )
     assert "pending" not in watcher.run_watch_job({"owner_user_id": OWNER})
@@ -587,9 +585,7 @@ def test_a_repeated_delivery_stores_one_row_and_publishes_once(svc, pg_engine, m
 
     published = []
     monkeypatch.setattr(
-        notifications,
-        "coordination",
-        lambda: SimpleNamespace(publish=lambda channel, message: published.append(channel)),
+        notifications, "coordination", lambda: SimpleNamespace(publish=lambda channel, message: published.append(channel))
     )
     payload = {"kind": "workflow_watch", "title": "t", "body": "b", "event_key": "workflow-watch:dup:1"}
     assert deliver(OWNER, payload) is True
@@ -603,9 +599,7 @@ def _live_log(monkeypatch):
 
     published = []
     monkeypatch.setattr(
-        notifications,
-        "coordination",
-        lambda: SimpleNamespace(publish=lambda channel, message: published.append(channel)),
+        notifications, "coordination", lambda: SimpleNamespace(publish=lambda channel, message: published.append(channel))
     )
     return published
 
@@ -617,12 +611,10 @@ def test_a_deputy_named_again_with_the_same_end_date_is_told_again(svc, pg_engin
     saved, _ = _workflow(svc)
     ends = datetime.now(UTC) + timedelta(days=2)
     for _ in range(2):
-        operators.set_deputy(owner_user_id=OWNER, artifact_id=saved["artifact_id"], deputy_user_id=OTHER, ends_at=ends)
-    named = [
-        n
-        for n in _rows(pg_engine, "SELECT * FROM notifications WHERE user_id = :u", u=OTHER)
-        if n["kind"] == "workflow_deputy_named"
-    ]
+        operators.set_deputy(
+            owner_user_id=OWNER, artifact_id=saved["artifact_id"], deputy_user_id=OTHER, ends_at=ends
+        )
+    named = [n for n in _rows(pg_engine, "SELECT * FROM notifications WHERE user_id = :u", u=OTHER) if n["kind"] == "workflow_deputy_named"]
     assert len(named) == 2 and len(published) == 2
 
 
@@ -634,12 +626,7 @@ def test_a_workflow_handed_back_and_forth_tells_the_new_owner_every_time(svc, pg
     aid = saved["artifact_id"]
     for giver, taker in ((OWNER, OTHER), (OTHER, OWNER), (OWNER, OTHER)):
         handover.hand_over(user_id=giver, artifact_id=aid, new_owner_user_id=taker)
-    told = [
-        n
-        for n in _rows(
-            pg_engine, "SELECT * FROM notifications WHERE kind = 'workflow_handover' AND user_id = :u", u=OTHER
-        )
-    ]
+    told = [n for n in _rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'workflow_handover' AND user_id = :u", u=OTHER)]
     assert len(told) == 2
     assert len(published) == 3
 
@@ -724,9 +711,7 @@ def test_a_draft_may_not_change_a_call_step_or_its_approval(svc, pg_engine, mode
         _mutate_call(hostile, change)
         assert hostile != head
         model.replies = [
-            _reply(
-                {"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": hostile}}
-            )
+            _reply({"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": hostile}})
         ]
         watcher.run_watch_job({"owner_user_id": OWNER})
         assert model.calls
@@ -1015,9 +1000,7 @@ def test_a_second_draft_for_the_same_workflow_is_announced_too(svc, pg_engine, m
         better = json.loads(json.dumps(head))
         better["do"][0]["assess"]["task"] = task
         replies.append(
-            _reply(
-                {"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": better}}
-            )
+            _reply({"explanations": {}, "draft": {"artifact_id": saved["artifact_id"], "note": "n", "definition": better}})
         )
     model.replies = replies
     assert watcher.run_watch_job({"owner_user_id": OWNER})["pending"] is True

@@ -388,7 +388,9 @@ def _access_notices(repo):
     return [n for n in repo.list_notices(limit=200) if n["kind"].startswith("access.")]
 
 
-def test_low_balance_notice_goes_to_the_manager_and_still_to_wallet_grant_holders(repo, access_repo, world, account):
+def test_low_balance_notice_goes_to_the_manager_and_still_to_wallet_grant_holders(
+    repo, access_repo, world, account
+):
     access, cred = _bought(repo, access_repo, account)
     _split_identities(access_repo, access)
     _age_balance(access_repo, cred["id"])

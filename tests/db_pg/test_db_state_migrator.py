@@ -4,7 +4,6 @@ JobWriter unit tests live in ``tests/test_db_state_migrator.py`` because
 they don't need a Postgres instance. This module covers steps that
 require a real PG target — currently just ``alembic_upgrade_head``.
 """
-
 from __future__ import annotations
 
 
@@ -16,7 +15,6 @@ def test_alembic_upgrade_head_runs(tmp_path, pg_engine):
 
     # Verify alembic_version row exists with head revision
     import sqlalchemy as sa
-
     with pg_engine.connect() as conn:
         row = conn.execute(sa.text("SELECT version_num FROM alembic_version")).fetchone()
     assert row is not None
@@ -31,20 +29,22 @@ def test_copy_duckdb_to_pg_full_cycle(tmp_path, pg_engine):
     duck_path = tmp_path / "system.duckdb"
     conn = duckdb.connect(str(duck_path))
     _ensure_schema(conn)
-    conn.execute("INSERT INTO users (id, email, name) VALUES ('u1', 'alice@example.com', 'Alice')")
+    conn.execute(
+        "INSERT INTO users (id, email, name) VALUES ('u1', 'alice@example.com', 'Alice')"
+    )
     conn.close()
 
     from scripts.db_state_migrator import alembic_upgrade_head, copy_duckdb_to_pg
-
     alembic_upgrade_head(str(pg_engine.url))
 
     summary = copy_duckdb_to_pg(duck_path, str(pg_engine.url))
     assert summary["rows_total"] >= 1
 
     import sqlalchemy as sa
-
     with pg_engine.connect() as conn:
-        row = conn.execute(sa.text("SELECT email FROM users WHERE id = :id"), {"id": "u1"}).fetchone()
+        row = conn.execute(
+            sa.text("SELECT email FROM users WHERE id = :id"), {"id": "u1"}
+        ).fetchone()
     assert row[0] == "alice@example.com"
 
 
@@ -136,11 +136,9 @@ def test_main_duckdb_to_side_car_end_to_end(tmp_path, pg_engine, monkeypatch):
     overlay = tmp_path / "instance.yaml"
     monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", overlay)
     from src.db_state_machine import BackendState, write_backend_state, read_backend_state
-
     write_backend_state(BackendState.SIDE_CAR_IN_PROGRESS)
 
     from scripts.db_state_migrator import main
-
     rc = main(
         job_id="job-test-1",
         to="side_car",
@@ -189,7 +187,9 @@ def test_copy_pg_to_pg_idempotent_same_url(tmp_path, pg_engine):
 
     # Seed a row in source so we have something non-trivial to copy.
     with pg_engine.begin() as conn:
-        conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A')"))
+        conn.execute(sa.text(
+            "INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A')"
+        ))
 
     summary = copy_pg_to_pg(url, url)
     assert summary["tables_migrated"] > 0
@@ -231,7 +231,6 @@ def test_main_to_cloud_requires_source_url(tmp_path, monkeypatch):
     # main() catches the exception and writes failed status; rc=1.
     assert rc == 1
     import json
-
     job = json.loads((tmp_path / "db-jobs" / "job-cloud-1.json").read_text())
     assert job["status"] == "failed"
     assert "source-url" in job["error"]["message"].lower()
@@ -307,7 +306,6 @@ def test_main_writes_duckdb_backup_before_copy(tmp_path, pg_engine, monkeypatch)
     # exists on disk.
     def boom(*a, **kw):
         raise RuntimeError("simulated mid-copy crash")
-
     monkeypatch.setattr("scripts.db_state_migrator.copy_duckdb_to_pg", boom)
 
     rc = main(
@@ -379,7 +377,9 @@ def test_cancel_sentinel_during_data_copy_step(tmp_path, pg_engine, monkeypatch)
     assert job["status"] == "cancelled", f"unexpected status: {job['status']}"
     # The cancel must be observed at the verify boundary (first check after
     # copy returns), NOT inside data_copy itself.
-    assert job["error"]["step"] == "verify", f"expected cancel at verify step, got: {job['error']['step']}"
+    assert job["error"]["step"] == "verify", (
+        f"expected cancel at verify step, got: {job['error']['step']}"
+    )
 
 
 def test_bounded_engine_fails_fast_on_unreachable(tmp_path):
@@ -388,7 +388,6 @@ def test_bounded_engine_fails_fast_on_unreachable(tmp_path):
     plenty of headroom over the 10s connect_timeout."""
     import time, pytest, sqlalchemy as sa
     from scripts.db_state_migrator import _bounded_engine
-
     eng = _bounded_engine("postgresql+psycopg://x:y@10.255.255.1:5432/nope")
     t0 = time.monotonic()
     with pytest.raises((sa.exc.OperationalError, sa.exc.DBAPIError)):
@@ -401,7 +400,6 @@ def test_bounded_engine_fails_fast_on_unreachable(tmp_path):
 # ---------------------------------------------------------------------------
 # Phase 7.5 — Hung-migrator statement_timeout contract
 # ---------------------------------------------------------------------------
-
 
 def test_bounded_engine_carries_statement_timeout(pg_engine):
     """Phase 7.5 — _bounded_engine must set PG-side statement_timeout
@@ -446,14 +444,14 @@ def test_bounded_engine_carries_statement_timeout(pg_engine):
         return int(v)
 
     assert parse_ms(raw) == 300_000, (
-        f"statement_timeout {raw!r} != 5 min (300_000 ms) — _bounded_engine is not enforcing the query time-cap"
+        f"statement_timeout {raw!r} != 5 min (300_000 ms) — "
+        "_bounded_engine is not enforcing the query time-cap"
     )
 
 
 # ---------------------------------------------------------------------------
 # Phase 7.2 — DuckDB → CLOUD direct end-to-end
 # ---------------------------------------------------------------------------
-
 
 def test_main_duckdb_to_cloud_end_to_end(tmp_path, pg_engine, monkeypatch):
     """Phase 7.2 — direct DuckDB → CLOUD path.
@@ -486,7 +484,6 @@ def test_main_duckdb_to_cloud_end_to_end(tmp_path, pg_engine, monkeypatch):
     monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", overlay)
 
     from src.db_state_machine import BackendState, write_backend_state, read_backend_state
-
     write_backend_state(BackendState.CLOUD_IN_PROGRESS)
 
     rc = main(
@@ -510,7 +507,9 @@ def test_main_duckdb_to_cloud_end_to_end(tmp_path, pg_engine, monkeypatch):
 
     # Data copied across.
     with pg_engine.connect() as conn:
-        row = conn.execute(sa.text("SELECT email FROM users WHERE id = :id"), {"id": "u1"}).fetchone()
+        row = conn.execute(
+            sa.text("SELECT email FROM users WHERE id = :id"), {"id": "u1"}
+        ).fetchone()
     assert row is not None
     assert row[0] == "a@x"
 
@@ -524,7 +523,6 @@ def test_main_duckdb_to_cloud_end_to_end(tmp_path, pg_engine, monkeypatch):
 # ---------------------------------------------------------------------------
 # Phase 7.3 — CLOUD → SIDE_CAR DR rollback (smoke variant)
 # ---------------------------------------------------------------------------
-
 
 def test_main_cloud_to_side_car_dr_rollback_smoke(tmp_path, pg_engine, monkeypatch):
     """Phase 7.3 — CLOUD → SIDE_CAR DR rollback.
@@ -548,7 +546,9 @@ def test_main_cloud_to_side_car_dr_rollback_smoke(tmp_path, pg_engine, monkeypat
     # Set up: source PG fully migrated + has a row, treated as 'cloud'.
     alembic_upgrade_head(str(pg_engine.url))
     with pg_engine.begin() as conn:
-        conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u-dr', 'dr@example.com', 'DR')"))
+        conn.execute(sa.text(
+            "INSERT INTO users (id, email, name) VALUES ('u-dr', 'dr@example.com', 'DR')"
+        ))
 
     jobs_dir = tmp_path / "db-jobs"
     backups_dir = tmp_path / "backups"
@@ -556,7 +556,6 @@ def test_main_cloud_to_side_car_dr_rollback_smoke(tmp_path, pg_engine, monkeypat
     monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", overlay)
 
     from src.db_state_machine import BackendState, write_backend_state, read_backend_state
-
     # The API endpoint writes SIDE_CAR_IN_PROGRESS before spawning the migrator.
     write_backend_state(BackendState.SIDE_CAR_IN_PROGRESS, url=str(pg_engine.url))
 
@@ -583,7 +582,9 @@ def test_main_cloud_to_side_car_dr_rollback_smoke(tmp_path, pg_engine, monkeypat
 
     # User row still present (idempotent copy).
     with pg_engine.connect() as conn:
-        row = conn.execute(sa.text("SELECT email FROM users WHERE id = :id"), {"id": "u-dr"}).fetchone()
+        row = conn.execute(
+            sa.text("SELECT email FROM users WHERE id = :id"), {"id": "u-dr"}
+        ).fetchone()
     assert row is not None
     assert row[0] == "dr@example.com"
 
@@ -615,7 +616,9 @@ def test_verify_row_counts_opens_duckdb_read_only(tmp_path, pg_engine):
     verify_row_counts(duck_path, str(pg_engine.url))
 
     # Read-only opens do NOT create a .wal sidecar.
-    assert not wal_path.exists(), "verify_row_counts must open DuckDB read-only; .wal file appeared"
+    assert not wal_path.exists(), (
+        "verify_row_counts must open DuckDB read-only; .wal file appeared"
+    )
 
 
 def test_migrator_subprocess_watchdog_fires_end_to_end(tmp_path):
@@ -717,22 +720,12 @@ def test_copy_pg_to_pg_preserves_array_and_jsonb_round_trip(tmp_path, pg_engine)
                 "        :dm, :sy, :s, :src)"
             ),
             {
-                "id": "metric-d2",
-                "n": "mrr",
-                "dn": "MRR",
-                "c": "finance",
-                "d": "monthly recurring revenue",
-                "t": "sum",
-                "u": "USD",
-                "g": "monthly",
-                "tn": "facts.subs",
-                "tb": ["facts.subs"],
-                "e": "sum(mrr)",
-                "tc": "ts",
-                "dm": metric_dimensions,
-                "sy": metric_synonyms,
-                "s": "SELECT 1",
-                "src": "manual",
+                "id": "metric-d2", "n": "mrr", "dn": "MRR", "c": "finance",
+                "d": "monthly recurring revenue", "t": "sum", "u": "USD",
+                "g": "monthly", "tn": "facts.subs", "tb": ["facts.subs"],
+                "e": "sum(mrr)", "tc": "ts",
+                "dm": metric_dimensions, "sy": metric_synonyms,
+                "s": "SELECT 1", "src": "manual",
             },
         )
 
@@ -748,7 +741,9 @@ def test_copy_pg_to_pg_preserves_array_and_jsonb_round_trip(tmp_path, pg_engine)
             {"id": "audit-d2"},
         ).fetchone()
         metric_row = conn.execute(
-            sa.text("SELECT dimensions, synonyms FROM metric_definitions WHERE id = :id"),
+            sa.text(
+                "SELECT dimensions, synonyms FROM metric_definitions WHERE id = :id"
+            ),
             {"id": "metric-d2"},
         ).fetchone()
 
@@ -768,7 +763,6 @@ def test_copy_pg_to_pg_preserves_array_and_jsonb_round_trip(tmp_path, pg_engine)
 # ---------------------------------------------------------------------------
 # Phase 7.6 — Host-reboot recovery (unit-level, no bash harness)
 # ---------------------------------------------------------------------------
-
 
 def test_stuck_running_recovery_via_stale_heartbeat(tmp_path):
     """Phase 7.6 — host-reboot simulation.
@@ -962,7 +956,9 @@ def test_side_car_to_cloud_backup_failure_is_hard_fail(tmp_path, pg_engine, monk
     def boom(*a, **kw):
         raise RuntimeError("pg_dump connection refused")
 
-    monkeypatch.setattr("scripts.db_state_migrator.backup_sidecar_pg", boom)
+    monkeypatch.setattr(
+        "scripts.db_state_migrator.backup_sidecar_pg", boom
+    )
     # Isolate state-machine overlay so the test doesn't touch /data.
     monkeypatch.setattr(
         "src.db_state_machine._OVERLAY_PATH",
@@ -1043,7 +1039,9 @@ def test_pre_copy_scrubs_audit_log_pii(tmp_path, pg_engine):
     # Source DuckDB is now scrubbed in place — the backup taken from
     # this file will not leak the secret either.
     duck_ro = duckdb.connect(str(duck_path), read_only=True)
-    rows = duck_ro.execute("SELECT id, params, params_before FROM audit_log ORDER BY id").fetchall()
+    rows = duck_ro.execute(
+        "SELECT id, params, params_before FROM audit_log ORDER BY id"
+    ).fetchall()
     duck_ro.close()
     by_id = {rid: (p, pb) for rid, p, pb in rows}
 
@@ -1059,7 +1057,9 @@ def test_pre_copy_scrubs_audit_log_pii(tmp_path, pg_engine):
 
     # Target PG mirrors the scrubbed source.
     with pg_engine.connect() as c:
-        pg_rows = c.execute(sa.text("SELECT id, params, params_before FROM audit_log ORDER BY id")).fetchall()
+        pg_rows = c.execute(
+            sa.text("SELECT id, params, params_before FROM audit_log ORDER BY id")
+        ).fetchall()
     for rid, p, pb in pg_rows:
         blob = (str(p) + str(pb)).lower()
         if rid == "a2":
@@ -1069,7 +1069,9 @@ def test_pre_copy_scrubs_audit_log_pii(tmp_path, pg_engine):
         assert "eyjhbGciOiJIUzI1NiJ9".lower() not in blob
 
 
-def test_main_side_car_backup_artifact_is_pii_scrubbed(tmp_path, pg_engine, monkeypatch):
+def test_main_side_car_backup_artifact_is_pii_scrubbed(
+    tmp_path, pg_engine, monkeypatch
+):
     """H7 — the pre-flip ``.duckdb.gz`` backup must NOT retain audit PII.
 
     ``main()`` scrubs the source before ``backup_duckdb`` on the side_car
@@ -1100,7 +1102,6 @@ def test_main_side_car_backup_artifact_is_pii_scrubbed(tmp_path, pg_engine, monk
     overlay = tmp_path / "instance.yaml"
     monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", overlay)
     from src.db_state_machine import BackendState, write_backend_state
-
     write_backend_state(BackendState.SIDE_CAR_IN_PROGRESS)
 
     backups_dir = tmp_path / "backups"
@@ -1121,9 +1122,13 @@ def test_main_side_car_backup_artifact_is_pii_scrubbed(tmp_path, pg_engine, monk
     with gzip.open(backups[0], "rb") as fi, open(restored, "wb") as fo:
         shutil.copyfileobj(fi, fo)
     rconn = duckdb.connect(str(restored), read_only=True)
-    blob = str(rconn.execute("SELECT params, params_before FROM audit_log").fetchall()).lower()
+    blob = str(
+        rconn.execute("SELECT params, params_before FROM audit_log").fetchall()
+    ).lower()
     rconn.close()
-    assert "secret123" not in blob, "backup artifact must not retain the scrubbed audit secret"
+    assert (
+        "secret123" not in blob
+    ), "backup artifact must not retain the scrubbed audit secret"
 
 
 def test_scrub_audit_log_pii_missing_table_is_noop(tmp_path):
@@ -1211,7 +1216,9 @@ def test_verify_pg_row_counts_includes_content_drift_check(tmp_path, pg_engine):
 
     # Seed users so the row counts match on both sides (same URL).
     with pg_engine.begin() as conn:
-        conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A')"))
+        conn.execute(sa.text(
+            "INSERT INTO users (id, email, name) VALUES ('u1', 'a@x', 'A')"
+        ))
 
     original_hash = migrator._content_hash_sample
     call_count = {"n": 0}
@@ -1231,7 +1238,8 @@ def test_verify_pg_row_counts_includes_content_drift_check(tmp_path, pg_engine):
 
     content_drift = [d for d in diffs if d.get("kind") == "content_drift"]
     assert content_drift, (
-        f"verify_pg_row_counts must produce a content_drift diff when _content_hash_sample disagrees; got diffs={diffs}"
+        f"verify_pg_row_counts must produce a content_drift diff when "
+        f"_content_hash_sample disagrees; got diffs={diffs}"
     )
     assert any(d["table"] == "users" for d in content_drift)
 
@@ -1257,7 +1265,10 @@ def test_copy_pg_to_pg_streams_without_full_materialize(tmp_path, pg_engine):
         # Bulk insert via executemany — faster than 1500 separate executes.
         conn.execute(
             sa.text("INSERT INTO users (id, email, name) VALUES (:i, :e, :n)"),
-            [{"i": f"u{i:04d}", "e": f"u{i}@x.com", "n": f"User {i}"} for i in range(1500)],
+            [
+                {"i": f"u{i:04d}", "e": f"u{i}@x.com", "n": f"User {i}"}
+                for i in range(1500)
+            ],
         )
 
     original_all = sa.engine.Result.all
@@ -1315,7 +1326,9 @@ def test_copy_duckdb_to_pg_retry_replaces_stale_rows(tmp_path, pg_engine):
     # First attempt copies the 'old' row.
     copy_duckdb_to_pg(duck_path, str(pg_engine.url))
     with pg_engine.connect() as c:
-        assert c.execute(sa.text("SELECT email FROM users WHERE id = 'u1'")).scalar() == "old@x"
+        assert c.execute(
+            sa.text("SELECT email FROM users WHERE id = 'u1'")
+        ).scalar() == "old@x"
 
     # The source is edited between attempts (user changed their email + name).
     conn = duckdb.connect(str(duck_path))
@@ -1327,7 +1340,9 @@ def test_copy_duckdb_to_pg_retry_replaces_stale_rows(tmp_path, pg_engine):
     assert s2["target_rows_reset"] >= 1  # discarded the prior attempt's rows
 
     with pg_engine.connect() as c:
-        row = c.execute(sa.text("SELECT email, name FROM users WHERE id = 'u1'")).fetchone()
+        row = c.execute(
+            sa.text("SELECT email, name FROM users WHERE id = 'u1'")
+        ).fetchone()
     # Without the truncate, ON CONFLICT DO NOTHING would keep ('old@x','Old').
     assert tuple(row) == ("new@x", "New")
 
@@ -1394,7 +1409,9 @@ def test_main_checkpoints_duckdb_before_backup(tmp_path, pg_engine, monkeypatch)
     conn.close()
 
     order: list[str] = []
-    monkeypatch.setattr(m, "checkpoint_duckdb", lambda p: (order.append("checkpoint"), True)[1])
+    monkeypatch.setattr(
+        m, "checkpoint_duckdb", lambda p: (order.append("checkpoint"), True)[1]
+    )
     orig_backup = m.backup_duckdb
 
     def spy_backup(path, backups_dir):
@@ -1406,7 +1423,6 @@ def test_main_checkpoints_duckdb_before_backup(tmp_path, pg_engine, monkeypatch)
     overlay = tmp_path / "instance.yaml"
     monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", overlay)
     from src.db_state_machine import BackendState, write_backend_state
-
     write_backend_state(BackendState.SIDE_CAR_IN_PROGRESS)
 
     rc = m.main(
@@ -1444,10 +1460,15 @@ def test_checkpoint_duckdb_failure_is_nonfatal(tmp_path, monkeypatch, caplog):
 
     with caplog.at_level(logging.WARNING, logger="scripts.db_state_migrator"):
         assert checkpoint_duckdb(duck_path) is False
-    assert any("CHECKPOINT before backup/copy failed" in r.getMessage() for r in caplog.records)
+    assert any(
+        "CHECKPOINT before backup/copy failed" in r.getMessage()
+        for r in caplog.records
+    )
 
 
-def test_main_checkpoints_duckdb_before_direct_cloud_copy(tmp_path, pg_engine, monkeypatch):
+def test_main_checkpoints_duckdb_before_direct_cloud_copy(
+    tmp_path, pg_engine, monkeypatch
+):
     """B2 — the direct DuckDB→CLOUD path has no backup step, so pin the
     checkpoint against the *copy* instead: CHECKPOINT must run before the
     source is read. Guards against a regression that moves the checkpoint
@@ -1457,7 +1478,9 @@ def test_main_checkpoints_duckdb_before_direct_cloud_copy(tmp_path, pg_engine, m
     import scripts.db_state_migrator as m
 
     order: list[str] = []
-    monkeypatch.setattr(m, "checkpoint_duckdb", lambda p: (order.append("checkpoint"), True)[1])
+    monkeypatch.setattr(
+        m, "checkpoint_duckdb", lambda p: (order.append("checkpoint"), True)[1]
+    )
 
     def spy_copy(duckdb_path, target_url, writer=None):
         order.append("copy")
@@ -1475,7 +1498,6 @@ def test_main_checkpoints_duckdb_before_direct_cloud_copy(tmp_path, pg_engine, m
     overlay = tmp_path / "instance.yaml"
     monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", overlay)
     from src.db_state_machine import BackendState, write_backend_state
-
     write_backend_state(BackendState.CLOUD_IN_PROGRESS)
 
     duck_path = tmp_path / "system.duckdb"

@@ -9,7 +9,6 @@ Follows the pattern established in ``test_memory_domains_contract.py``
 standalone (no bridge table), audit-only stamping of
 ``created_domain_id`` is a plain scalar with no FK.
 """
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -23,7 +22,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
 # ---------------------------------------------------------------------------
-
 
 def _make_duckdb_repo(tmp_path):
     from src.db import _ensure_schema
@@ -39,14 +37,12 @@ def _make_duckdb_repo(tmp_path):
 def _make_pg_repo(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
-
     db_pg.dispose()
     db_pg.get_engine()
 
     from src.repositories.memory_domain_suggestions_pg import (
         MemoryDomainSuggestionsPgRepository,
     )
-
     return MemoryDomainSuggestionsPgRepository(db_pg.get_engine()), None
 
 
@@ -68,7 +64,6 @@ def repo(request, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # contract tests — same calls, same answers from both engines
 # ---------------------------------------------------------------------------
-
 
 def test_create_then_get(repo):
     sid = repo.create(
@@ -96,10 +91,7 @@ def test_count_pending(repo):
 
 def test_resolve_to_approved(repo):
     sid = repo.create(
-        name="X",
-        description=None,
-        rationale=None,
-        created_by="u",
+        name="X", description=None, rationale=None, created_by="u",
     )
     ok = repo.resolve(
         sid,

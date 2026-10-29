@@ -21,7 +21,6 @@ for a package whose creator IS an admin. v113 removed the derivation entirely in
 favour of the stored ``publisher_kind`` column, so the discriminator below now
 proves that column survives the round trip through each backend's repo instead.
 """
-
 from __future__ import annotations
 
 
@@ -32,7 +31,6 @@ def _auth(seeded_app_both, who="admin"):
 def _seed_pkg(slug="parity-probe", name="Parity Probe", created_by="admin1", **kw):
     """Seed a data package through the factory and return its id."""
     from src.repositories import data_packages_repo
-
     return data_packages_repo().create(
         name=name,
         slug=slug,
@@ -50,10 +48,11 @@ def _seed_pkg(slug="parity-probe", name="Parity Probe", created_by="admin1", **k
 # GET "" — list reflects the seeded package
 # ---------------------------------------------------------------------------
 
-
 def test_list_reflects_seeded_package(seeded_app_both):
     pkg_id = _seed_pkg()
-    r = seeded_app_both["client"].get("/api/admin/data-packages", headers=_auth(seeded_app_both))
+    r = seeded_app_both["client"].get(
+        "/api/admin/data-packages", headers=_auth(seeded_app_both)
+    )
     assert r.status_code == 200, r.text
     ids = {row.get("id") for row in r.json()}
     slugs = {row.get("slug") for row in r.json()}
@@ -66,10 +65,11 @@ def test_list_reflects_seeded_package(seeded_app_both):
 # GET "/{pkg_id}" — detail reflects the seeded package
 # ---------------------------------------------------------------------------
 
-
 def test_detail_reflects_seeded_package(seeded_app_both):
     pkg_id = _seed_pkg(slug="parity-detail", name="Parity Detail")
-    r = seeded_app_both["client"].get(f"/api/admin/data-packages/{pkg_id}", headers=_auth(seeded_app_both))
+    r = seeded_app_both["client"].get(
+        f"/api/admin/data-packages/{pkg_id}", headers=_auth(seeded_app_both)
+    )
     assert r.status_code == 200, (
         f"[{seeded_app_both['backend']}] detail returned {r.status_code} "
         f"for a package seeded through the factory: {r.text}"
@@ -84,17 +84,22 @@ def test_detail_reflects_seeded_package(seeded_app_both):
 # POST "" — create round-trips back through GET on the same backend
 # ---------------------------------------------------------------------------
 
-
 def test_create_then_get_roundtrips(seeded_app_both):
     r = seeded_app_both["client"].post(
         "/api/admin/data-packages",
         headers=_auth(seeded_app_both),
         json={"name": "Created Via API", "slug": "created-via-api"},
     )
-    assert r.status_code == 201, f"[{seeded_app_both['backend']}] create returned {r.status_code}: {r.text}"
+    assert r.status_code == 201, (
+        f"[{seeded_app_both['backend']}] create returned {r.status_code}: {r.text}"
+    )
     new_id = r.json()["id"]
-    g = seeded_app_both["client"].get(f"/api/admin/data-packages/{new_id}", headers=_auth(seeded_app_both))
-    assert g.status_code == 200, f"[{seeded_app_both['backend']}] GET after create returned {g.status_code}: {g.text}"
+    g = seeded_app_both["client"].get(
+        f"/api/admin/data-packages/{new_id}", headers=_auth(seeded_app_both)
+    )
+    assert g.status_code == 200, (
+        f"[{seeded_app_both['backend']}] GET after create returned {g.status_code}: {g.text}"
+    )
     assert g.json().get("slug") == "created-via-api", g.json()
 
 
@@ -116,7 +121,9 @@ def test_publisher_kind_surfaces_through_the_api_on_both_backends(seeded_app_bot
         created_by="admin@test.com",
         publisher_kind="organization",
     )
-    r = seeded_app_both["client"].get(f"/api/admin/data-packages/{pkg_id}", headers=_auth(seeded_app_both))
+    r = seeded_app_both["client"].get(
+        f"/api/admin/data-packages/{pkg_id}", headers=_auth(seeded_app_both)
+    )
     assert r.status_code == 200, r.text
     body = r.json()
     assert body.get("publisher_kind") == "organization", (
@@ -134,6 +141,8 @@ def test_new_badge_still_derived_on_both_backends(seeded_app_both):
     """`new` is a function of the clock, so it stays derived — the v113 change
     removed one badge, not the mechanism."""
     pkg_id = _seed_pkg(slug="new-probe", name="New Probe", created_by="admin@test.com")
-    r = seeded_app_both["client"].get(f"/api/admin/data-packages/{pkg_id}", headers=_auth(seeded_app_both))
+    r = seeded_app_both["client"].get(
+        f"/api/admin/data-packages/{pkg_id}", headers=_auth(seeded_app_both)
+    )
     assert r.status_code == 200, r.text
     assert "new" in (r.json().get("badges") or []), f"[{seeded_app_both['backend']}] lost the 'new' badge"

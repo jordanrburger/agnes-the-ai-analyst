@@ -125,12 +125,7 @@ def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance
     engine, queued = instance
     note = _remember("Our fiscal year starts in July.")
     assert _signals(engine) == 0
-    suggest_memory_note(
-        note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")),
-        user_id="u1",
-        content=None,
-        cfg=ChatConfig(),
-    )
+    suggest_memory_note(note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")), user_id="u1", content=None, cfg=ChatConfig())
     assert queued == [1]
     result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
     [proposal_id] = result["proposal_ids"]
@@ -166,12 +161,7 @@ def test_two_facts_in_one_turn_are_two_signals_and_two_proposals(instance, monke
     engine, _ = instance
     for content in ("Our fiscal year starts in July.", "Test orders never count as revenue."):
         note = _remember(content)
-        suggest_memory_note(
-            note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")),
-            user_id="u1",
-            content=None,
-            cfg=ChatConfig(),
-        )
+        suggest_memory_note(note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")), user_id="u1", content=None, cfg=ChatConfig())
     assert _signals(engine) == 2
     result = _run_fast_path(
         monkeypatch, _create("Our fiscal year starts in July."), _create("Test orders never count as revenue.")

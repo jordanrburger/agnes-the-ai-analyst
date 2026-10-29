@@ -238,9 +238,7 @@ def test_library_detail_files_pagination_is_cache_hit_no_graph_statements(tmp_pa
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get(
-            "/library/col_detail_cache/facts?files_page=2", headers={"Authorization": f"Bearer {admin_token}"}
-        )
+        resp = client.get("/library/col_detail_cache/facts?files_page=2", headers={"Authorization": f"Bearer {admin_token}"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text

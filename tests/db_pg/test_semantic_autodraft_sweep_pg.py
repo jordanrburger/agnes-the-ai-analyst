@@ -67,7 +67,9 @@ def fake_chat_manager():
     set_current_chat_manager(None)
 
 
-def _patch_run_one_shot(monkeypatch, *, raise_cap_for=(), apply_for=(), raise_error_for=(), timeout_for=(), calls=None):
+def _patch_run_one_shot(
+    monkeypatch, *, raise_cap_for=(), apply_for=(), raise_error_for=(), timeout_for=(), calls=None
+):
     """Mock ``app.chat.headless.run_one_shot`` — the sweep endpoint imports
     it locally per-request, so patching the module attribute (not any
     importer's copy) is the correct seam, mirroring
@@ -544,7 +546,9 @@ class TestTimedOutSession:
     duplicate pending suggestion per tick.
     """
 
-    def test_a_timed_out_session_keeps_its_stamp(self, state_backend, seeded_app_both, fake_chat_manager, monkeypatch):
+    def test_a_timed_out_session_keeps_its_stamp(
+        self, state_backend, seeded_app_both, fake_chat_manager, monkeypatch
+    ):
         _skip_unless_pg(state_backend)
         from src.repositories import table_registry_repo
 

@@ -44,7 +44,10 @@ def _seed_table_registry_pg(engine) -> None:
     with engine.begin() as conn:
         for tid, name, conn_id in _SEED_TABLES:
             conn.execute(
-                sa.text("INSERT INTO table_registry (id, name, connection_id) VALUES (:id, :name, :connection_id)"),
+                sa.text(
+                    "INSERT INTO table_registry (id, name, connection_id) "
+                    "VALUES (:id, :name, :connection_id)"
+                ),
                 {"id": tid, "name": name, "connection_id": conn_id},
             )
 

@@ -42,7 +42,10 @@ def db(pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE IF EXISTS resource_grants, user_group_members, user_groups, users"))
         conn.execute(
-            sa.text("CREATE TABLE users (id VARCHAR PRIMARY KEY, email VARCHAR, kind VARCHAR NOT NULL DEFAULT 'human')")
+            sa.text(
+                "CREATE TABLE users (id VARCHAR PRIMARY KEY, email VARCHAR, "
+                "kind VARCHAR NOT NULL DEFAULT 'human')"
+            )
         )
         conn.execute(sa.text("CREATE TABLE user_groups (id VARCHAR PRIMARY KEY, name VARCHAR UNIQUE NOT NULL)"))
         conn.execute(
@@ -332,17 +335,13 @@ def test_a_run_is_actually_written_to_the_audit_log(seeded_app_both):
     reported = r.json()
 
     with get_engine().connect() as conn:
-        row = (
-            conn.execute(
-                sa.text(
-                    "SELECT user_id, action, result, params FROM audit_log "
-                    "WHERE action = 'resource_grant.everyone_scope_reconciled' "
-                    "ORDER BY timestamp DESC LIMIT 1"
-                )
+        row = conn.execute(
+            sa.text(
+                "SELECT user_id, action, result, params FROM audit_log "
+                "WHERE action = 'resource_grant.everyone_scope_reconciled' "
+                "ORDER BY timestamp DESC LIMIT 1"
             )
-            .mappings()
-            .first()
-        )
+        ).mappings().first()
 
     assert row is not None, (
         "no audit_log row for resource_grant.everyone_scope_reconciled — the write is being "

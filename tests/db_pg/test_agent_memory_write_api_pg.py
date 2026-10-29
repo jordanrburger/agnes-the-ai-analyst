@@ -118,6 +118,7 @@ def test_off_mode_returns_403(env):
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "memory_writes_disabled"
 
+
     assert notes(env["off_agent"]) == []
 
 
@@ -131,6 +132,7 @@ def test_propose_mode_returns_201_pending_and_not_active(env):
     body = r.json()
     assert body["status"] == "pending"
     assert body["id"]
+
 
     pending = notes(env["propose_agent"], status="pending")
     assert len(pending) == 1
@@ -151,6 +153,7 @@ def test_auto_mode_returns_201_active_and_in_list_active(env):
     body = r.json()
     assert body["status"] == "active"
     assert body["id"]
+
 
     active = notes(env["auto_agent"], status="active")
     assert len(active) == 1
@@ -260,6 +263,7 @@ def test_c2_broker_claim_for_different_agent_same_owner_returns_403_and_leaves_t
     )
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "session_mismatch"
+
 
     assert notes(env["off_agent"]) == []
     # A's own notebook is untouched too — the call never targeted it either.
@@ -591,7 +595,9 @@ def _write(agent, session, **kw):
     from app.api.agent_memory import write_memory
     from app.chat.config import ChatConfig
 
-    return write_memory(user_id="owner1", agent=agent, session=session, session_id=session.id, cfg=ChatConfig(), **kw)
+    return write_memory(
+        user_id="owner1", agent=agent, session=session, session_id=session.id, cfg=ChatConfig(), **kw
+    )
 
 
 def test_write_memory_creates_a_pending_note_and_reports_no_replacement(env):
@@ -673,10 +679,7 @@ def test_write_memory_keeps_repository_and_private_notes_with_their_owner(env, r
         ({"content": "Vendor X gets 8%.", "private_source": True}, "private_source_note"),
         ({"content": "Vendor X gets 8%.", "private_source": True, "scope": "organization"}, "private_source_note"),
         ({"content": "Vendor X gets 9%.", "replaces": "pinned"}, "private_source_note"),
-        (
-            {"content": "Vendor X gets 8%.", "source_kind": "personal_repo", "scope": "organization"},
-            "repository_derived_note",
-        ),
+        ({"content": "Vendor X gets 8%.", "source_kind": "personal_repo", "scope": "organization"}, "repository_derived_note"),
     ):
         with pytest.raises(MemoryWriteRefused) as exc:
             _write(agent, session, **kwargs)
@@ -776,11 +779,7 @@ def test_write_memory_for_the_organization_is_refused_and_audited(env, monkeypat
     with pytest.raises(MemoryWriteRefused) as exc:
         _write(agent, session, content="Everyone reports in litres.", scope="organization")
 
-    assert (exc.value.status_code, exc.value.code, bool(exc.value.hint)) == (
-        501,
-        "organization_scope_unavailable",
-        True,
-    )
+    assert (exc.value.status_code, exc.value.code, bool(exc.value.hint)) == (501, "organization_scope_unavailable", True)
     assert notes(agent["id"]) == []
     rows, _ = audit_repo().query(action="agent.memory.write", limit=50)
     assert any(row["result"] == "denied:organization_scope_unavailable" for row in rows)
