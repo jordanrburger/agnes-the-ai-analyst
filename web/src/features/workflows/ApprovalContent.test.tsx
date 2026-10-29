@@ -1,7 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ApprovalDetail } from './ApprovalDecision'
-import { actionLabel, approvalTitle, escapeHidden, hasHiddenChars, originPath } from './approvalContent'
+import {
+  actionLabel,
+  approvalTitle,
+  escapeHidden,
+  hasHiddenChars,
+  originPath,
+} from './approvalContent'
 import { APPROVAL } from './testing/fixtures'
 import type { WorkflowApproval } from './types'
 
