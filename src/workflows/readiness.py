@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any, Literal
+from urllib.parse import quote
 
 from src.service_accounts import is_person
 from src.workflows import contracts as contract_registry
@@ -967,6 +968,87 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
         else:
             _connection_red(run, result, ref, fixes.steps_for_provider(definition, key), owner_id=owner, subject=key)
     return sources
+
+
+def _reactivate_fix(artifact_id: str, version: int | None, text: str, others: str) -> fixes.Fix:
+    link = f"/workflows/{quote(artifact_id, safe='')}?activate={version}" if version is not None else None
+    return fixes.Fix(text=text, actor="owner", link=link, owner_only=True, others_text=others)
+
+
+def _rebind_fix(artifact_id: str, provider: str) -> fixes.Fix:
+    what = f"point the {provider} binding at an existing connection, then activate this version again"
+    return fixes.Fix(
+        text=f"In the workflow designer, {what}. This blocked run keeps its old connection and ends as replaced",
+        actor="owner",
+        link=fixes.DESIGNER.format(wf=quote(artifact_id, safe="")),
+        designer=True,
+        manage_ask_text=fixes.ask_owner_to_change(what),
+    )
+
+
+def pinned_connection_problems(
+    artifact_id: str, definition: dict[str, Any], owner: str, activation: dict[str, Any]
+) -> list[Check]:
+    run = _Run(artifact_id, datetime.now(UTC))
+    pins = activation.get("pins") or {}
+    version = activation.get("version_number")
+    pinned = pins.get("connections") or {}
+    lent: dict[str, list[dict[str, Any]]] = {}
+    for consent in pins.get("consents") or []:
+        lent.setdefault(rights.norm_connection(consent["connection"]), []).append(consent)
+    for provider in sorted({rights.norm_connection(name) for name in view.owner_connections(definition)}):
+        if provider not in pinned:
+            run.red(
+                "connection_not_pinned",
+                f"this version was activated without a {provider} connection",
+                subject=provider,
+                fix=_reactivate_fix(
+                    artifact_id,
+                    version,
+                    f"Activate this version again to pin the {provider} connection",
+                    f"The owner has to activate this version again to pin the {provider} connection",
+                ),
+            )
+    for provider, source_id in sorted(pinned.items()):
+        steps = fixes.steps_for_provider(definition, provider)
+        for consent in lent.get(provider) or [None]:
+            subject = consent["person_user_id"] if consent else owner
+            result = rights.source_rights(subject, source_id, provider)
+            if result.ok:
+                continue
+            if result.code == "connection_unknown":
+                if any(
+                    c.code == "connection_pin_gone" and c.message.startswith(f"the {provider} ") for c in run.checks
+                ):
+                    continue
+                bound = isinstance(((definition.get("bindings") or {}).get(provider) or {}).get("connection"), str)
+                run.red(
+                    "connection_pin_gone",
+                    f"the {provider} connection this version was activated with no longer exists",
+                    subject=provider,
+                    fix=_rebind_fix(artifact_id, provider)
+                    if bound
+                    else _reactivate_fix(
+                        artifact_id,
+                        version,
+                        f"Set up a {provider} connection, then activate this version again. "
+                        "This blocked run keeps its old connection and ends as replaced; start a new run afterwards",
+                        f"The owner has to set up a {provider} connection and activate this version again",
+                    ),
+                )
+                continue
+            _connection_red(
+                run,
+                result,
+                provider,
+                fixes.steps_for_provider(definition, provider, _lender_covers(consent["operations"]))
+                if consent
+                else steps,
+                owner_id=owner,
+                subject=person_name(subject) if consent else provider,
+                person_label=person_name(subject) if consent else None,
+            )
+    return run.checks
 
 
 def _parse_expiry(value: Any) -> datetime | None:

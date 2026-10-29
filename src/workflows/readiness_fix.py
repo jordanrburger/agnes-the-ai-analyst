@@ -340,6 +340,8 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "nested_missing": _designer("name a workflow that exists"),
     "nested_other_owner": _designer("nest only your own workflows"),
     "nested_cycle": _designer("remove the cycle or flatten the nesting"),
+    "connection_not_pinned": Rule("Activate this version again to pin the connection", "owner"),
+    "connection_pin_gone": Rule("Set up a connection, then activate this version again", "owner"),
     "nested_not_active": Rule("Activate the nested workflow at the pinned version first", "owner"),
     "nested_not_ready": Rule("Fix the nested workflow named above first", "owner"),
     "probe_limit": _designer("split the workflow so it uses fewer connections"),

@@ -418,10 +418,16 @@ def test_a_connection_is_the_binding_named_after_the_provider_and_nothing_fuzzy(
     by_name = _ctx(running, bindings={"linear": {"kind": "connection", "value": "Linear"}})
     assert common.find_connection(by_id, "linear")["id"] == "linear-id"
     assert common.find_connection(by_name, "linear")["id"] == "linear-id"
-    with pytest.raises(ActionBlocked):
-        common.find_connection(
-            _ctx(running, bindings={"tracker": {"kind": "connection", "value": "linear-id"}}), "linear"
-        )
+    assert common.find_connection(_ctx(running, bindings={}), "linear")["id"] == "linear-id"
+    unrelated = _ctx(running, bindings={"tracker": {"kind": "connection", "value": "other"}})
+    assert common.find_connection(unrelated, "linear")["id"] == "linear-id"
+    elsewhere = _ctx(running, bindings={"linear": {"kind": "connection", "value": "other"}})
+    assert common.find_connection(elsewhere, "linear")["id"] == "other"
+    sources["linear-id"]["enabled"] = False
+    with pytest.raises(ActionBlocked) as off:
+        common.find_connection(_ctx(running, bindings={}), "linear")
+    assert off.value.code == "connection_disabled"
+    sources["linear-id"]["enabled"] = True
     sources["loud"] = {"id": "loud", "name": "LINEAR", "enabled": True}
     with pytest.raises(ActionBlocked):
         common.find_connection(_ctx(running, bindings={"linear": {"kind": "connection", "value": "linear"}}), "linear")
