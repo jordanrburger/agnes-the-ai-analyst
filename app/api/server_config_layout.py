@@ -3556,6 +3556,30 @@ FIELDS: dict[str, _Field] = {
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
     },
+    "ai.tiers": {
+        "label": "Model tiers",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "The model behind each tier: light, standard and heavy. An unset tier keeps "
+        "today's default. Used while Route AI calls by task is on.",
+    },
+    "ai.routes": {
+        "label": "Model routes",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Which tier or model each kind of AI work uses. Key a workload, or "
+        "workload/purpose; the value is a tier or a model id. Used while Route AI calls by task is on.",
+    },
+    "ai.cascades": {
+        "label": "Model cascades",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "For a route key, the tier or model that reruns a call once when its "
+        "structured answer fails a check.",
+    },
     "auth.providers": {
         "label": "How people sign in",
         "area": "access",
