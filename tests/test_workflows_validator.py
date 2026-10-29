@@ -708,6 +708,26 @@ def test_the_published_schema_admits_the_bare_manual_trigger():
     assert list(validator.iter_errors(raw)) != []
 
 
+def test_the_published_schema_refuses_what_the_validator_refuses():
+    from jsonschema import Draft202012Validator
+
+    from src.workflows.dsl import workflow_json_schema
+
+    validator = Draft202012Validator(workflow_json_schema())
+    assert list(validator.iter_errors(_base())) == []
+    raw = _base()
+    _notify(raw)["checks"] = [{"validate": "false"}]
+    assert list(validator.iter_errors(raw)) != []
+    raw = _base()
+    _notify(raw)["approval"] = []
+    assert list(validator.iter_errors(raw)) != []
+    raw = _base()
+    raw["do"].append(
+        {"again": {"for": {"in": "$a.output.x", "while": "true", "max_iterations": 2, "do": [{"i": {"by": "$a"}}]}}}
+    )
+    assert list(validator.iter_errors(raw)) != []
+
+
 def test_a_connection_binding_a_call_step_needs_is_not_reported_unused():
     raw = _base()
     raw["bindings"]["linear"] = {"connection": "x"}

@@ -1670,3 +1670,68 @@ def test_the_run_console_lists_a_steps_start_before_its_end_at_the_same_moment()
     events, _ = console._activity(tree, steps, invocations, [], [])
     kinds = [e["kind"] for e in events]
     assert kinds.index("cancel_requested") < kinds.index("receipt_event") < kinds.index("step_finished")
+
+
+def _loop_with_in_and_while(definition):
+    definition["do"][1]["each"]["for"]["while"] = "false"
+
+
+def _read_with_checks(definition):
+    definition["do"][0]["read"]["checks"] = [{"validate": "false"}]
+
+
+@pytest.mark.parametrize(
+    ("tamper", "failed_step", "fragment"),
+    [
+        (_read_with_checks, "read", "does not run checks"),
+        (_loop_with_in_and_while, "each", "both 'in' and 'while'"),
+    ],
+)
+def test_an_active_definition_with_a_form_the_validator_now_refuses_fails_closed(
+    svc, monkeypatch, tamper, failed_step, fragment
+):
+    from src.repositories.workflow_engine_pg import WorkflowEnginePgRepository
+
+    definition = """
+workflow: legacy-demo
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+  channel: {slack_channel: "#alerts"}
+  project: {linear_project: "Desk"}
+do:
+  - read:
+      call: linear.read_comments
+      input: {project: $bindings.project}
+      output_schema: {comments: [{id: string, text: string}]}
+  - each:
+      for:
+        in: $read.output.comments
+        max_iterations: 2
+        do:
+          - notify:
+              call: slack.post_message
+              input: {channel: $bindings.channel, text: "x"}
+              approval: none
+"""
+    _, activation = _save(svc, definition)
+    original = WorkflowEnginePgRepository.definition_for
+
+    def tampered(self, activation_id):
+        row = original(self, activation_id)
+        if row is not None:
+            import copy
+
+            row["definition"] = copy.deepcopy(row["definition"])
+            tamper(row["definition"])
+        return row
+
+    monkeypatch.setattr(WorkflowEnginePgRepository, "definition_for", tampered)
+    root = _root(activation)
+    scripted = Scripted(outputs={"read": READ_OUT, "notify": {}})
+    assert _drive(root, scripted).state == "failed"
+    steps = _steps(root)
+    assert steps[failed_step]["state"] == "failed"
+    assert fragment in steps[failed_step]["decision"]["error"]
+    assert [c for c in scripted.calls if c[1] == "notify"] == []
