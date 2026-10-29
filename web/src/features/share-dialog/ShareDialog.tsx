@@ -34,8 +34,9 @@ import {
 } from './model'
 import { StateView } from '../../patterns/StateView'
 import { CopyValue } from '../../patterns/CopyValue'
-import { LinkSection, OpenedBy, PeopleSection } from './ArtifactAccess'
+import { AccessPicker, LinkSection, OpenedBy, PersonRows } from './ArtifactAccess'
 import {
+  addPerson,
   peopleChanged,
   missingEmail,
   peopleOf,
@@ -465,7 +466,7 @@ export function ShareDialog({
                   Try again
                 </Button>
               </div>
-            ) : noGroups ? (
+            ) : noGroups && !artifactMode ? (
               <p className="tw:m-0 tw:text-sm" style={{ color: C.textSecondary }}>
                 You're not in any groups yet, so there's nobody to share with. Ask an admin to add
                 you to a group.
@@ -483,53 +484,69 @@ export function ShareDialog({
                     ))}
                   </div>
                 )}
-                <label
-                  htmlFor="share-dialog-search"
-                  className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
-                  style={{ color: C.textSecondary }}
-                >
-                  Add a group
-                </label>
-                <Combobox<ShareGroup>
-                  key={pickerKey}
-                  id="share-dialog-search"
-                  prefix={<Search aria-hidden size={16} />}
-                  placeholder="Search groups, or Everyone"
-                  items={options}
-                  value={null}
-                  allowClear={false}
-                  filter={null}
-                  itemToStringLabel={(g) => (g.is_everyone ? 'Everyone' : g.name)}
-                  isItemEqualToValue={(a, b) => a.id === b.id}
-                  itemToIcon={() => <Users aria-hidden size={14} />}
-                  itemToLabel={(g) =>
-                    g.is_everyone ? (
-                      <span className="tw:flex tw:flex-col">
-                        <span>Everyone</span>
-                        <span className="tw:text-xs" style={{ color: C.textMuted }}>
-                          Every account, including people who join later
-                        </span>
-                      </span>
-                    ) : (
-                      g.name
-                    )
-                  }
-                  empty={
-                    query.trim()
-                      ? `No group matches “${query.trim()}”.`
-                      : 'Every group you can share with is already listed.'
-                  }
-                  onQueryChange={setQuery}
-                  onValueChange={(g) => {
-                    if (!g) return
-                    setModel((m) => (m ? addGroup(m, g.id) : m))
-                    setQuery('')
-                    setPickerKey((k) => k + 1)
-                  }}
-                />
+                {artifactMode ? (
+                  <AccessPicker
+                    api={api}
+                    people={people}
+                    groups={options}
+                    query={query}
+                    onQueryChange={setQuery}
+                    onPickGroup={(g) => setModel((m) => (m ? addGroup(m, g.id) : m))}
+                    onPickPerson={(hit) => setPeople((list) => addPerson(list, hit))}
+                  />
+                ) : (
+                  <>
+                    <label
+                      htmlFor="share-dialog-search"
+                      className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
+                      style={{ color: C.textSecondary }}
+                    >
+                      Add a group
+                    </label>
+                    <Combobox<ShareGroup>
+                      key={pickerKey}
+                      id="share-dialog-search"
+                      prefix={<Search aria-hidden size={16} />}
+                      placeholder="Search groups, or Everyone"
+                      items={options}
+                      value={null}
+                      allowClear={false}
+                      filter={null}
+                      itemToStringLabel={(g) => (g.is_everyone ? 'Everyone' : g.name)}
+                      isItemEqualToValue={(a, b) => a.id === b.id}
+                      itemToIcon={() => <Users aria-hidden size={14} />}
+                      itemToLabel={(g) =>
+                        g.is_everyone ? (
+                          <span className="tw:flex tw:flex-col">
+                            <span>Everyone</span>
+                            <span className="tw:text-xs" style={{ color: C.textMuted }}>
+                              Every account, including people who join later
+                            </span>
+                          </span>
+                        ) : (
+                          g.name
+                        )
+                      }
+                      empty={
+                        query.trim()
+                          ? `No group matches “${query.trim()}”.`
+                          : 'Every group you can share with is already listed.'
+                      }
+                      onQueryChange={setQuery}
+                      onValueChange={(g) => {
+                        if (!g) return
+                        setModel((m) => (m ? addGroup(m, g.id) : m))
+                        setQuery('')
+                        setPickerKey((k) => k + 1)
+                      }}
+                    />
+                  </>
+                )}
                 {!request.isAdmin && (
                   <p className="tw:mb-0 tw:text-xs" style={{ color: C.textMuted, marginTop: 6 }}>
-                    You can share with groups you're in. Need another team? Ask an admin.
+                    {artifactMode
+                      ? "You can add anyone by name, and groups you're in. Need another team? Ask an admin."
+                      : "You can share with groups you're in. Need another team? Ask an admin."}
                   </p>
                 )}
 
@@ -538,7 +555,7 @@ export function ShareDialog({
                     className="tw:m-0 tw:text-xs tw:font-semibold"
                     style={{ color: C.textSecondary }}
                   >
-                    Who can {verb} it
+                    {artifactMode ? 'Who has access' : `Who can ${verb} it`}
                   </h3>
                   {count && (
                     <span className="tw:text-xs" style={{ color: C.textMuted }}>
@@ -562,8 +579,8 @@ export function ShareDialog({
                         </strong>
                         <span className="tw:text-sm" style={{ color: C.textSecondary }}>
                           {model.approval
-                            ? 'Add a group above. An admin reviews each new group before its members can use it.'
-                            : 'Add a group above to share it.'}
+                            ? `Add ${artifactMode ? 'people or a group' : 'a group'} above. An admin reviews each new group before its members can use it.`
+                            : `Add ${artifactMode ? 'people or a group' : 'a group'} above to share it.`}
                         </span>
                       </li>
                     )}
@@ -578,8 +595,8 @@ export function ShareDialog({
                       }}
                     />
                   ))}
+                  {artifactMode && <PersonRows people={people} onChange={setPeople} />}
                 </ul>
-                {artifactMode && <PeopleSection api={api} people={people} onChange={setPeople} />}
                 {artifactMode && (
                   <LinkSection
                     reach={reach}

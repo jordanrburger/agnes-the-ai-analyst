@@ -69,7 +69,7 @@ export function reachChoices(instance: string | null | undefined, publicLinks: b
       value: 'public',
       title: SHARING_LABEL.public,
       description:
-        'Anyone who has the link, no sign-in needed. Add a password from the page’s ⋯ menu.',
+        'Anyone who has the link, no sign-in needed. You can add a password from ⋯ on the artifact.',
     })
   return choices
 }

@@ -25,7 +25,12 @@ beforeEach(() => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)
     if (req.method === 'GET' && pathname === '/api/sharing/groups')
-      return json([{ id: 'g_fin', name: 'Finance', is_everyone: false }])
+      return json([
+        { id: 'g_fin', name: 'Finance', is_everyone: false },
+        { id: 'g_ops', name: 'Operations', is_everyone: false },
+      ])
+    if (req.method === 'GET' && pathname === '/api/artifacts/people')
+      return json({ data: [{ user_id: 'u2', email: 'oskar@example.com', name: 'Oskar' }] })
     if (req.method === 'GET' && pathname === '/api/sharing/artifact/p1')
       return json({
         resource_type: 'artifact',
@@ -75,11 +80,17 @@ function mount() {
 }
 
 describe('ShareDialog for an artifact', () => {
-  it('shows people, who can open the link, the link and who opened it', async () => {
+  it('shows who has access, general access, the link and who opened it', async () => {
+    const user = userEvent.setup()
     mount()
     expect(await screen.findByText('Ann')).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: /^Everyone/ })).toBeChecked()
-    expect(screen.queryByRole('radio', { name: /Public link/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Who has access')).toBeInTheDocument()
+    const general = screen.getByRole('combobox', { name: 'General access' })
+    expect(general).toHaveTextContent(/^Everyone/)
+    await user.click(general)
+    expect(screen.queryByRole('option', { name: /Public link/ })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.getByLabelText('Add people or groups')).toBeInTheDocument()
     expect(screen.getByText('https://reader.example/p/x')).toBeInTheDocument()
     expect(await screen.findByText('Tom Berg')).toBeInTheDocument()
   })
@@ -88,7 +99,8 @@ describe('ShareDialog for an artifact', () => {
     const user = userEvent.setup()
     const { onSaved } = mount()
     await user.click(await screen.findByRole('button', { name: 'Remove Ann' }))
-    await user.click(screen.getByRole('radio', { name: /Only the people and groups/ }))
+    await user.click(screen.getByRole('combobox', { name: 'General access' }))
+    await user.click(await screen.findByRole('option', { name: /Only the people and groups/ }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSaved).toHaveBeenCalled())
     expect(calls[0]).toMatchObject({
@@ -100,6 +112,25 @@ describe('ShareDialog for an artifact', () => {
       method: 'PATCH',
       path: '/api/artifacts/p1',
       body: { instance_audience: 'shared' },
+    })
+  })
+
+  it('finds groups and people in one field and adds both before one Save', async () => {
+    const user = userEvent.setup()
+    const { onSaved } = mount()
+    const field = await screen.findByLabelText('Add people or groups')
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: /Operations/ }))
+    await user.type(screen.getByLabelText('Add people or groups'), 'Os')
+    await user.click(await screen.findByRole('option', { name: /Oskar/ }))
+    expect(screen.getByText('Oskar')).toBeInTheDocument()
+    expect(calls).toEqual([])
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(calls[0]).toMatchObject({
+      method: 'PUT',
+      path: '/api/sharing/artifact/p1',
+      body: { group_ids: ['g_fin', 'g_ops'] },
     })
   })
 })

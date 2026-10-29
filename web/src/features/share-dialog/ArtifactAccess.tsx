@@ -1,5 +1,5 @@
-import { Button, Combobox, Label, RadioGroup, Select } from '@keboola/design'
-import { Search, User } from '@keboola/design/icons'
+import { Button, Combobox, Label, Select } from '@keboola/design'
+import { Search, User, Users } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -13,7 +13,7 @@ import {
   type Reach,
   type Reader,
 } from './artifactReach'
-import { LEVELS } from './model'
+import { LEVELS, type ShareGroup } from './model'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -24,21 +24,11 @@ const C = {
 
 const HEADING = 'tw:m-0 tw:mb-1.5 tw:text-xs tw:font-semibold'
 
-export function PeopleSection({
-  api,
-  people,
-  onChange,
-}: {
-  api: ApiClient
-  people: Person[]
-  onChange: (next: Person[]) => void
-}) {
-  const [query, setQuery] = useState('')
+export function usePeopleSearch(api: ApiClient, people: Person[], query: string) {
   const [debounced, setDebounced] = useState('')
-  const [pickerKey, setPickerKey] = useState(0)
   useEffect(() => {
-    const t = window.setTimeout(() => setDebounced(query.trim()), 250)
-    return () => window.clearTimeout(t)
+    const timer = window.setTimeout(() => setDebounced(query.trim()), 250)
+    return () => window.clearTimeout(timer)
   }, [query])
   const hits = useQuery({
     queryKey: ['share-dialog', 'people', debounced],
@@ -53,102 +43,172 @@ export function PeopleSection({
     staleTime: 30_000,
   })
   const listed = new Set(people.map((p) => p.id))
-  const options = (hits.data ?? []).filter((h) => !listed.has(h.user_id))
+  return {
+    debounced,
+    searching: debounced.length >= 2 && hits.isPending,
+    options: (hits.data ?? []).filter((h) => !listed.has(h.user_id)),
+  }
+}
+
+export type AccessPick =
+  | { kind: 'group'; id: string; group: ShareGroup }
+  | { kind: 'person'; id: string; person: PersonHit }
+
+export function AccessPicker({
+  api,
+  people,
+  groups,
+  query,
+  onQueryChange,
+  onPickGroup,
+  onPickPerson,
+}: {
+  api: ApiClient
+  people: Person[]
+  groups: ShareGroup[]
+  query: string
+  onQueryChange: (next: string) => void
+  onPickGroup: (group: ShareGroup) => void
+  onPickPerson: (person: PersonHit) => void
+}) {
+  const [pickerKey, setPickerKey] = useState(0)
+  const search = usePeopleSearch(api, people, query)
+  const items: AccessPick[] = [
+    ...groups.map((g) => ({ kind: 'group' as const, id: `g:${g.id}`, group: g })),
+    ...search.options.map((p) => ({ kind: 'person' as const, id: `p:${p.user_id}`, person: p })),
+  ]
+  const typed = query.trim()
   return (
-    <div className="tw:mt-5">
+    <>
       <Label
-        htmlFor="share-dialog-people"
+        htmlFor="share-dialog-search"
         className={`${HEADING} tw:block`}
         style={{ color: C.textSecondary }}
       >
-        People
+        Add people or groups
       </Label>
-      <Combobox<PersonHit>
+      <Combobox<AccessPick>
         key={pickerKey}
-        id="share-dialog-people"
+        id="share-dialog-search"
         prefix={<Search aria-hidden size={16} />}
-        placeholder="Add a person by name or email"
-        items={options}
+        placeholder="Name, email or group"
+        items={items}
         value={null}
         allowClear={false}
         filter={null}
-        itemToStringLabel={(p) => p.name || p.email}
-        isItemEqualToValue={(a, b) => a.user_id === b.user_id}
-        itemToIcon={() => <User aria-hidden size={14} />}
-        itemToLabel={(p) => (
-          <span className="tw:flex tw:flex-col">
-            <span>{p.name || p.email}</span>
-            {p.name && (
-              <span className="tw:text-xs" style={{ color: C.textMuted }}>
+        itemToStringLabel={(i) =>
+          i.kind === 'group'
+            ? i.group.is_everyone
+              ? 'Everyone'
+              : i.group.name
+            : i.person.name || i.person.email
+        }
+        isItemEqualToValue={(a, b) => a.id === b.id}
+        itemToIcon={(i) =>
+          i.kind === 'group' ? <Users aria-hidden size={14} /> : <User aria-hidden size={14} />
+        }
+        itemToLabel={(i) =>
+          i.kind === 'group' ? (
+            i.group.is_everyone ? (
+              <span className="tw:flex tw:flex-col">
+                <span>Everyone</span>
+                <span className="tw:text-xs" style={{ color: C.textMuted }}>
+                  Every account, including people who join later
+                </span>
+              </span>
+            ) : (
+              <span className="tw:flex tw:flex-col">
+                <span>{i.group.name}</span>
+                <span className="tw:text-xs" style={{ color: C.textMuted }}>
+                  Group
+                </span>
+              </span>
+            )
+          ) : (
+            <span className="tw:flex tw:flex-col">
+              <span>{i.person.name || i.person.email}</span>
+              {i.person.name && (
+                <span className="tw:text-xs" style={{ color: C.textMuted }}>
+                  {i.person.email}
+                </span>
+              )}
+            </span>
+          )
+        }
+        empty={
+          search.searching
+            ? 'Searching…'
+            : typed.length >= 2
+              ? `No person or group matches “${typed}”.`
+              : 'Type a name or email to find a person.'
+        }
+        onQueryChange={onQueryChange}
+        onValueChange={(pick) => {
+          if (!pick) return
+          if (pick.kind === 'group') onPickGroup(pick.group)
+          else onPickPerson(pick.person)
+          onQueryChange('')
+          setPickerKey((k) => k + 1)
+        }}
+      />
+    </>
+  )
+}
+
+export function PersonRows({
+  people,
+  onChange,
+}: {
+  people: Person[]
+  onChange: (next: Person[]) => void
+}) {
+  return (
+    <>
+      {people.map((p) => (
+        <li
+          key={p.id}
+          className="tw:grid tw:items-center tw:gap-x-3 tw:py-1.5"
+          style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto' }}
+        >
+          <span
+            aria-hidden
+            className="tw:flex tw:size-8 tw:items-center tw:justify-center tw:rounded-full tw:text-xs tw:font-semibold"
+            style={{ background: C.sunken, color: C.textSecondary }}
+          >
+            {(p.name || p.email).slice(0, 1).toUpperCase()}
+          </span>
+          <span className="tw:flex tw:min-w-0 tw:flex-col">
+            <span className="tw:truncate tw:text-sm tw:font-semibold" style={{ color: C.text }}>
+              {p.name}
+            </span>
+            {p.name !== p.email && (
+              <span className="tw:truncate tw:text-xs" style={{ color: C.textSecondary }}>
                 {p.email}
               </span>
             )}
           </span>
-        )}
-        empty={
-          debounced.length < 2
-            ? 'Type at least two letters.'
-            : hits.isPending
-              ? 'Searching…'
-              : `Nobody matches “${debounced}”.`
-        }
-        onQueryChange={setQuery}
-        onValueChange={(hit) => {
-          if (!hit) return
-          onChange(addPerson(people, hit))
-          setQuery('')
-          setPickerKey((k) => k + 1)
-        }}
-      />
-      {people.length > 0 && (
-        <ul className="tw:m-0 tw:mt-2 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
-          {people.map((p) => (
-            <li
-              key={p.id}
-              className="tw:grid tw:items-center tw:gap-x-3 tw:py-1.5"
-              style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto' }}
+          <span className="tw:flex tw:items-center tw:gap-1">
+            <Select
+              aria-label={`Access for ${p.name}`}
+              items={LEVELS.map(([value, label]) => ({ value, label }))}
+              value={p.level}
+              onValueChange={(v) =>
+                v && onChange(people.map((x) => (x.id === p.id ? { ...x, level: v } : x)))
+              }
+            />
+            <Button
+              type="button"
+              size="small"
+              variant="invisible"
+              aria-label={`Remove ${p.name}`}
+              onClick={() => onChange(people.filter((x) => x.id !== p.id))}
             >
-              <span
-                aria-hidden
-                className="tw:flex tw:size-8 tw:items-center tw:justify-center tw:rounded-full tw:text-xs tw:font-semibold"
-                style={{ background: C.sunken, color: C.textSecondary }}
-              >
-                {(p.name || p.email).slice(0, 1).toUpperCase()}
-              </span>
-              <span className="tw:flex tw:min-w-0 tw:flex-col">
-                <span className="tw:truncate tw:text-sm tw:font-semibold" style={{ color: C.text }}>
-                  {p.name}
-                </span>
-                {p.name !== p.email && (
-                  <span className="tw:truncate tw:text-xs" style={{ color: C.textSecondary }}>
-                    {p.email}
-                  </span>
-                )}
-              </span>
-              <span className="tw:flex tw:items-center tw:gap-1">
-                <Select
-                  aria-label={`Access for ${p.name}`}
-                  items={LEVELS.map(([value, label]) => ({ value, label }))}
-                  value={p.level}
-                  onValueChange={(v) =>
-                    v && onChange(people.map((x) => (x.id === p.id ? { ...x, level: v } : x)))
-                  }
-                />
-                <Button
-                  type="button"
-                  size="small"
-                  variant="invisible"
-                  aria-label={`Remove ${p.name}`}
-                  onClick={() => onChange(people.filter((x) => x.id !== p.id))}
-                >
-                  Remove
-                </Button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+              Remove
+            </Button>
+          </span>
+        </li>
+      ))}
+    </>
   )
 }
 
@@ -166,23 +226,27 @@ export function LinkSection({
   linkUrl?: string | null
 }) {
   const choices = reachChoices(instance, publicLinks || reach === 'public')
+  const chosen = choices.find((c) => c.value === reach) ?? choices[0]
   return (
     <div className="tw:mt-5 tw:flex tw:flex-col tw:gap-2">
-      <p id="share-dialog-link" className={HEADING} style={{ color: C.textSecondary }}>
-        Who can open the link
-      </p>
-      <RadioGroup<Reach>
-        variant="radio-block"
-        aria-labelledby="share-dialog-link"
-        value={reach}
-        onValueChange={onChange}
+      <Label
+        htmlFor="share-dialog-link"
+        className={`${HEADING} tw:block`}
+        style={{ color: C.textSecondary }}
       >
-        {choices.map((c) => (
-          <RadioGroup.Item key={c.value} value={c.value} description={c.description}>
-            {c.title}
-          </RadioGroup.Item>
-        ))}
-      </RadioGroup>
+        General access
+      </Label>
+      <Select
+        id="share-dialog-link"
+        items={choices.map((c) => ({ value: c.value, label: c.title }))}
+        value={reach}
+        onValueChange={(v) => v && onChange(v as Reach)}
+      />
+      {chosen && (
+        <p className="tw:m-0 tw:text-xs" style={{ color: C.textMuted }}>
+          {chosen.description}
+        </p>
+      )}
       {linkUrl && <CopyValue label="Link" value={linkUrl} />}
     </div>
   )
@@ -210,7 +274,7 @@ export function OpenedBy({ api, artifactId }: { api: ApiClient; artifactId: stri
       </p>
       {readers.length === 0 ? (
         <p className="tw:m-0 tw:text-xs" style={{ color: C.textMuted }}>
-          Nobody yet, or opens aren’t recorded. Turn recording on under Settings → Access analytics.
+          Nobody yet, or opens aren’t recorded. Turn recording on in Settings → Activity.
         </p>
       ) : (
         <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">

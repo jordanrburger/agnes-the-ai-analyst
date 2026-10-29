@@ -29,3 +29,5 @@
   index (General, Comments, Reader view, Live data, Activity, Automations, Ownership) and shows one section at
   a time; the reader menu's items sit behind Customize. The "Unpublished in the editor" band on Artifacts is
   one line until you show its list.
+  Sharing an artifact uses one field for people and groups, one "Who has access" list, and "General access" as
+  one choice; changes still save together with Save, so a group share that needs approval is one request.
