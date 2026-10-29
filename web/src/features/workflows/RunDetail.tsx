@@ -15,6 +15,7 @@ import {
   type CollapsibleListItem,
   type Fact,
 } from '../../patterns'
+import { formatSize } from '../../patterns/fileSize'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { DestinationView, SentView } from './ApprovalContent'
@@ -122,23 +123,35 @@ export function InvocationFacts({ invocation }: { invocation: RunInvocation }) {
   )
 }
 
+const PLANNED_NOTE =
+  'Nothing was sent. Live runs still check permissions, approvals and duplicate sends, and use their own message ids and versions.'
+
 function PlannedInTest({ planned }: { planned: PlannedTestAction }) {
   if (planned.kind === 'too_large') {
     return (
-      <Note tone="neutral" heading="Planned in this test">
-        Too large to keep{planned.bytes === null ? '' : ` (${planned.bytes} bytes)`}.
-        {planned.hash ? ` The hash of the planned action is ${planned.hash}.` : ''} Nothing was
-        sent.
+      <Note
+        tone="neutral"
+        heading="Planned in this test"
+        details={
+          planned.hash
+            ? {
+                summary: 'Show technical details',
+                body: <span>{`The hash of the planned action is ${planned.hash}.`}</span>,
+              }
+            : undefined
+        }
+      >
+        {`Too large to show${planned.bytes === null ? '' : ` (${formatSize(planned.bytes)})`}. ${PLANNED_NOTE}`}
       </Note>
     )
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <Note tone="neutral" heading="Planned in this test">
-        Nothing was sent. Live runs still check permissions, approvals and duplicate sends, and use
-        their own message ids and versions.
+        {PLANNED_NOTE}
       </Note>
       <DestinationView destination={planned.content.destination} />
+      <h4 className="tw:m-0 tw:text-sm tw:font-semibold">What this test would have sent</h4>
       <SentView content={planned.content} label="What this test would have sent" />
     </div>
   )
@@ -173,7 +186,7 @@ function StepDetail({
           {error}
         </Note>
       )}
-      {simulated && (
+      {simulated && !planned && (
         <Note tone="neutral" heading="Simulated receipt">
           Nothing was sent
           {simulated.contract ? ` for ${simulated.contract}` : ''}. A test run only pretends to

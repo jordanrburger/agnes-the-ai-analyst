@@ -167,8 +167,9 @@ export type PlannedTestAction =
   | { kind: 'too_large'; bytes: number | null; hash: string | null }
 
 export function plannedAction(step: Pick<RunStep, 'decision'>): PlannedTestAction | null {
-  const planned = step.decision?.planned as Record<string, unknown> | undefined
-  if (!planned || typeof planned !== 'object') return null
+  const raw: unknown = step.decision?.planned
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const planned = raw as Record<string, unknown>
   if (planned.too_large === true) {
     return {
       kind: 'too_large',
