@@ -108,7 +108,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from connectors.sharepoint import graph_client
+from connectors.sharepoint import fork_guard, graph_client
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -4463,7 +4463,7 @@ class _ConvertProcessPool:
             daemon=True,
             name=f"sp-convert-{slot}",
         )
-        proc.start()
+        fork_guard.start_process(proc)
         child_conn.close()  # the parent only ever uses its own end
         self._procs[slot] = proc
         self._conns[slot] = parent_conn
@@ -4477,7 +4477,7 @@ class _ConvertProcessPool:
             daemon=True,
             name=f"sp-convert-{slot}-spare",
         )
-        proc.start()
+        fork_guard.start_process(proc)
         child_conn.close()
         self._spare_procs[slot].append(proc)
         self._spare_conns[slot].append(parent_conn)
