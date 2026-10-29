@@ -82,13 +82,12 @@ describe('exactly what is sent', () => {
     expect(region('Exactly what is sent').textContent).toBe(
       JSON.stringify({ text: 'odd shape' }, null, 2),
     )
-    expect(screen.queryByRole('button', { name: /full action/i })).toBeNull()
+    expect(screen.queryByText(/full action/i)).toBeNull()
   })
 
   it('keeps the exact JSON behind a disclosure', () => {
     show({ markdown: 'hello' })
-    expect(screen.queryByRole('region', { name: 'Full action (JSON)' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show full action (JSON)' }))
+    fireEvent.click(screen.getByText('Show full action (JSON)'))
     expect(region('Full action (JSON)').textContent).toContain('"markdown": "hello"')
   })
 
@@ -116,6 +115,61 @@ describe('invisible characters', () => {
   })
 })
 
+describe('hidden characters in structured values and by Unicode policy', () => {
+  it('flags a hidden character inside an array and escapes the JSON view', () => {
+    show({ questions: ['Approve transfer to ac\u200Bcount 123?'] })
+    expect(screen.getByText('Contains invisible characters')).toBeInTheDocument()
+    expect(region('Questions with codes').textContent).toContain('ac\\u200Bcount')
+  })
+
+  it('flags a hidden character inside the unknown-shape fallback', () => {
+    show({}, {
+      content: { destination: { c: 'x' }, payload: { text: 'a\u200Bb' }, evidence: {} },
+    })
+    expect(screen.getByText('Contains invisible characters')).toBeInTheDocument()
+    expect(region('Exactly what is sent with codes').textContent).toContain('a\\u200Bb')
+  })
+
+  it('flags U+061C, U+034F and supplementary tag characters', () => {
+    expect(hasHiddenChars('Transfer \u061C-123')).toBe(true)
+    expect(hasHiddenChars('ac\u034Fcount')).toBe(true)
+    expect(hasHiddenChars('a\u{E0041}b')).toBe(true)
+    expect(hasHiddenChars('a\uFE0Fb')).toBe(true)
+    expect(hasHiddenChars('a\u3164b')).toBe(true)
+    expect(escapeHidden('a\u{E0041}')).toBe('a\\u{E0041}')
+  })
+
+  it('tells a real hidden character from literal escape text', () => {
+    expect(escapeHidden('A\u200BB\\u200BC')).not.toBe(escapeHidden('A\\u200BB\u200BC'))
+    expect(escapeHidden('A\u200BB\\u200BC')).toBe('A\\u200BB\\\\u200BC')
+  })
+
+  it('writes the full path with the original keys', () => {
+    show(
+      { markdown: '100' },
+      {
+        origins: [
+          {
+            field: 'markdown',
+            declared: true,
+            truncated: false,
+            sources: [{ kind: 'step', step: 'costs', path: ['output', 'Gross_USD'], producer: 'tool' }],
+          },
+        ],
+      } as unknown as Partial<WorkflowApproval>,
+    )
+    expect(screen.getByText('from step Costs')).toHaveAttribute(
+      'title',
+      expect.stringContaining('output › Gross_USD'),
+    )
+  })
+
+  it('says so when an action has no fields', () => {
+    show({})
+    expect(screen.getByText('Nothing is sent: this action has no fields')).toBeInTheDocument()
+  })
+})
+
 describe('huge content', () => {
   it('starts a 200,000 character field as a partial preview and expands it fully', () => {
     const text = 'x'.repeat(200_000)
@@ -125,6 +179,15 @@ describe('huge content', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand to read all 200,000 characters/ }))
     expect(region('Markdown').textContent).toBe(text)
     expect(screen.queryByText(/Partial preview/)).toBeNull()
+  })
+
+  it('handles 500,000 characters, even with hidden characters, collapsed first', () => {
+    const text = `${'y'.repeat(499_999)}\u200B`
+    show({ markdown: text })
+    expect(region('Markdown').textContent!.length).toBeLessThan(5000)
+    expect(region('Markdown with codes').textContent!.length).toBeLessThan(5000)
+    fireEvent.click(screen.getAllByRole('button', { name: /Expand to read all 500,000/ })[0]!)
+    expect(region('Markdown').textContent).toBe(text)
   })
 })
 

@@ -26,34 +26,32 @@ export function approvalTitle(
   return step ? `${humanize(step)} · ${action}` : action
 }
 
-function isHidden(code: number): boolean {
-  return (
-    (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
-    code === 0x7f ||
-    code === 0xad ||
-    code === 0x180e ||
-    (code >= 0x200b && code <= 0x200f) ||
-    (code >= 0x202a && code <= 0x202e) ||
-    (code >= 0x2060 && code <= 0x2064) ||
-    (code >= 0x2066 && code <= 0x2069) ||
-    code === 0xfeff
-  )
-}
+const HIDDEN =
+  /(?![\t\n\r])[\p{Cf}\p{Cc}\u034F\u180E\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0\u2800]/u
+const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu')
 
 export function hasHiddenChars(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    if (isHidden(text.charCodeAt(i))) return true
+  return HIDDEN.test(text)
+}
+
+export function hasHiddenDeep(value: unknown): boolean {
+  if (typeof value === 'string') return hasHiddenChars(value)
+  if (Array.isArray(value)) return value.some(hasHiddenDeep)
+  if (isObj(value)) {
+    return Object.entries(value).some(([key, v]) => hasHiddenChars(key) || hasHiddenDeep(v))
   }
   return false
 }
 
-export function escapeHidden(text: string): string {
-  let out = ''
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i)
-    out += isHidden(code) ? `\\u${code.toString(16).toUpperCase().padStart(4, '0')}` : text[i]
-  }
-  return out
+function codeOf(char: string): string {
+  const code = char.codePointAt(0) ?? 0
+  const hex = code.toString(16).toUpperCase()
+  return code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`
+}
+
+export function escapeHidden(text: string, backslashes = true): string {
+  const marked = backslashes ? text.replace(/\\/g, '\\\\') : text
+  return marked.replace(HIDDEN_ALL, codeOf)
 }
 
 export function isPlainLine(text: string): boolean {
@@ -75,4 +73,15 @@ export function envelopeInput(payload: unknown): [string, unknown][] | null {
 
 export function prettyJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? 'null'
+}
+
+export function originPath(source: {
+  kind: string
+  step?: string | null
+  path?: readonly string[] | null
+}): string {
+  const path = source.path ?? []
+  if (path.length === 0 || (path.length === 1 && path[0] === 'output')) return ''
+  const where = source.kind === 'step' ? `step ${source.step ?? ''}` : source.kind
+  return `${where}: ${path.join(' › ')}`
 }
