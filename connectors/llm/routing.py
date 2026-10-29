@@ -175,12 +175,31 @@ def resolve_route(
             )
     if legacy:
         return RouteDecision(legacy, None, "legacy")
-    if enabled:
-        tier = _canonical_tier(default_tier) if default_tier else None
-        if tier:
-            return RouteDecision(resolve_tier(tier, ai_config) or DEFAULT_MODEL, None, f"default_tier:{tier}")
+    tier = _canonical_tier(default_tier) if default_tier else None
+    if tier:
+        model = resolve_tier(tier, ai_config) if enabled else MODEL_TIERS[_TIER_FALLBACK_KEYS[tier]]
+        return RouteDecision(model or DEFAULT_MODEL, None, f"default_tier:{tier}")
 
     configured = _clean((ai_config or {}).get("model"))
     if configured:
         return RouteDecision(configured, None, "ai.model")
     return RouteDecision(DEFAULT_MODEL, None, "default")
+
+
+def route_model(
+    workload: str,
+    purpose: str | None = None,
+    *,
+    legacy_model: str | None = None,
+    default_tier: str | None = None,
+) -> str:
+    from .factory import _load_ai_config_or_none
+
+    return resolve_route(
+        workload,
+        purpose,
+        ai_config=_load_ai_config_or_none(),
+        legacy_model=legacy_model,
+        default_tier=default_tier,
+        enabled=routing_enabled(),
+    ).model

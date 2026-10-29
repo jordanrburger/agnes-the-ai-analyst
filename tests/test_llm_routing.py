@@ -77,6 +77,16 @@ def test_switch_off_keeps_legacy_and_ignores_default_tier():
     assert d.model == "L"
 
 
+def test_switch_off_default_tier_uses_model_tiers_only():
+    d = resolve_route(
+        "auto_title",
+        ai_config={"model": "m", "tiers": {"light": "x"}},
+        default_tier="light",
+        enabled=False,
+    )
+    assert (d.model, d.source) == (MODEL_TIERS["haiku"], "default_tier:light")
+
+
 def test_routing_enabled_is_false_when_the_switch_cannot_be_read():
     with patch("app.switches.switch_value", side_effect=RuntimeError("boom")):
         assert routing_enabled() is False

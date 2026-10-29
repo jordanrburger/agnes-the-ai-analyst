@@ -1052,7 +1052,8 @@ def _model() -> str:
     ``corporate_memory.extraction.model`` then ``extraction.model``, tier
     names resolved by the shared factory — defaulting to Haiku.
     """
-    from src.anonymization_ner import default_model
+    from connectors.llm.routing import route_model
+    from src.anonymization_ner import legacy_default_model
 
     raw = ""
     try:
@@ -1063,11 +1064,13 @@ def _model() -> str:
             raw = value.strip()
     except Exception:  # noqa: BLE001 — no config package/instance.yaml is fine
         raw = ""
-    if not raw:
-        return default_model()
-    from connectors.llm.factory import resolve_model_tier
+    if raw:
+        from connectors.llm.factory import resolve_model_tier
 
-    return resolve_model_tier(raw)
+        legacy = resolve_model_tier(raw)
+    else:
+        legacy = legacy_default_model()
+    return route_model("extraction", legacy_model=legacy)
 
 
 #: ``extraction.facts.retry_mode`` values (cost-levers task, retry lever).

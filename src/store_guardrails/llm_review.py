@@ -27,6 +27,7 @@ from connectors.llm.exceptions import (
     LLMError,
 )
 from connectors.llm.factory import MODEL_TIERS, create_vertex_extractor, vertex_config_or_none
+from connectors.llm.routing import route_model
 from src.observability import llm_context
 
 from .content_check import component_descriptions
@@ -154,6 +155,8 @@ def _review_once(
     purpose: str,
     label: str,
 ) -> dict[str, Any]:
+    requested_model = model
+    model = route_model("store_guardrails", purpose, legacy_model=model)
     try:
         # Constructed inside the error boundary: the SDK import is deferred
         # to first use, so client construction is a failure point too — an
@@ -246,7 +249,7 @@ def _review_once(
     if large:
         verdict["coverage"] = coverage
         verdict["review_rules"] = REVIEW_RULES_GATES
-        verdict["review_model"] = model
+        verdict["review_model"] = requested_model
         verdict["blocked_by"] = blocking_gates(verdict)
     return verdict
 

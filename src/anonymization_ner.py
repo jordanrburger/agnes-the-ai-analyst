@@ -470,6 +470,14 @@ def parse_entities(reply: str, chunk: str) -> tuple[list[Any], int]:
 
 
 def default_model() -> str:
+    if self_hosted_endpoint() is not None:
+        return legacy_default_model()
+    from connectors.llm.routing import route_model
+
+    return route_model("anonymization", "ner_detect", legacy_model=legacy_default_model())
+
+
+def legacy_default_model() -> str:
     """Resolve the detector's model from instance config.
 
     A configured self-hosted endpoint wins outright and its model id is used

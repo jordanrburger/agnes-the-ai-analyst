@@ -252,3 +252,111 @@ def test_approver_is_priced_on_the_model_that_runs(enabled, expected):
     with patch("connectors.llm.routing.routing_enabled", return_value=enabled):
         assert approver_route_model({}, ai) == expected
     assert approver_model({}, ai) == MODEL
+
+
+GUARDRAIL_MODEL = "claude-sonnet-5"
+
+
+def _recorded(monkeypatch):
+    seen = []
+
+    class Recorder:
+        def __init__(self, *args, **kwargs):
+            seen.append(kwargs.get("model"))
+            raise RuntimeError("stop")
+
+    return seen, Recorder
+
+
+def _auto_title_model(monkeypatch):
+    from app.chat import auto_title
+
+    seen = []
+
+    def build(model, *_args, **_kwargs):
+        seen.append(model)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr("src.llm_client_select.build_messages_client", build)
+    auto_title._generate_title_sync("hello", api_key="k")
+    return seen[0]
+
+
+def _llm_review_model(monkeypatch):
+    from src.store_guardrails import llm_review
+
+    seen, recorder = _recorded(monkeypatch)
+    monkeypatch.setattr(llm_review, "AnthropicExtractor", recorder)
+    verdict = llm_review._review_once(
+        "payload",
+        coverage={},
+        large=False,
+        api_key="k",
+        model=GUARDRAIL_MODEL,
+        purpose="llm_review",
+        label="x",
+    )
+    return seen[0], verdict["reviewed_by_model"]
+
+
+def _craft_review_model(monkeypatch):
+    from src.store_guardrails import craft_review
+
+    seen, recorder = _recorded(monkeypatch)
+    monkeypatch.setattr(craft_review, "AnthropicExtractor", recorder)
+    with pytest.raises(craft_review.CraftUnavailable):
+        craft_review._craft_review_or_raise({}, "md", [], api_key="k", model=GUARDRAIL_MODEL)
+    return seen[0]
+
+
+def _scan_ocr_model(_monkeypatch):
+    from src.ingest.scan_ocr import default_model
+
+    return default_model()
+
+
+def _vision_model(_monkeypatch):
+    from src.ingest.vision import _model
+
+    return _model()
+
+
+def _anonymization_model(_monkeypatch):
+    from src.anonymization_ner import default_model
+
+    return default_model()
+
+
+def _facts_model(_monkeypatch):
+    from connectors.sharepoint.facts_extraction import _model
+
+    return _model()
+
+
+DIRECT_SDK_SITES = [
+    (_auto_title_model, MODEL),
+    (_llm_review_model, (GUARDRAIL_MODEL, GUARDRAIL_MODEL)),
+    (_craft_review_model, GUARDRAIL_MODEL),
+    (_scan_ocr_model, "claude-haiku-4-5"),
+    (_vision_model, MODEL),
+    (_anonymization_model, "claude-haiku-4-5"),
+    (_facts_model, "claude-haiku-4-5"),
+]
+
+
+@pytest.mark.parametrize(("resolve", "expected"), DIRECT_SDK_SITES)
+def test_direct_sdk_sites_resolve_as_before(resolve, expected, instance_config, monkeypatch):
+    monkeypatch.delenv("AGNES_VISION_MODEL", raising=False)
+    routes = {
+        name: "claude-opus-5-5"
+        for name in ("auto_title", "store_guardrails", "ocr", "vision", "anonymization", "extraction")
+    }
+    instance_config(ai=_ai(routes=routes, tiers={"light": "claude-haiku-5-5"}))
+    with patch("connectors.llm.routing.routing_enabled", return_value=False):
+        assert resolve(monkeypatch) == expected
+
+
+def test_auto_title_follows_light_tier(instance_config, monkeypatch):
+    instance_config(ai=_ai(tiers={"light": "claude-haiku-5-5"}))
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        assert _auto_title_model(monkeypatch) == "claude-haiku-5-5"
