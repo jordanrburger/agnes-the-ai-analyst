@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from typing import Any
 
@@ -213,106 +212,41 @@ def pick_copy_id(spec: AgentSpec, borrower_user_id: str, artifact_id: str) -> st
 
 
 def materialize(spec: AgentSpec, borrower_user_id: str, clone_id: str, conn: Any) -> dict[str, Any] | None:
-    import sqlalchemy as sa
+    from src.repositories import workflow_borrowed_copies_repo
 
-    from src.agent_instruction_history import record_revision_on
-
+    repo = workflow_borrowed_copies_repo()
     revision = None
-    exists = conn.execute(sa.text("SELECT 1 FROM agents WHERE id = :id"), {"id": clone_id}).first()
-    if exists is None:
-        now = datetime.now(UTC)
-        inserted = conn.execute(
-            sa.text(
-                "INSERT INTO agents (id, owner_user_id, name, slug, description, system_prompt, model, "
-                "plugins_mode, connections_mode, tables_mode, memory_mode, memory_write_mode, is_default, "
-                "graph_mode, runtime, role, tone, greeting, knowledge, plugins, surfaces, status, "
-                "created_at, updated_at) VALUES (:id, :owner, :name, :slug, :description, :prompt, :model, "
-                "'all', 'all', 'all', 'all', 'propose', FALSE, 'all', 'sandbox', '', 'concise', '', '[]', "
-                "'[]', '{}', 'ready', :now, :now) ON CONFLICT DO NOTHING"
-            ),
-            {
-                "id": clone_id,
-                "owner": borrower_user_id,
-                "name": f"{spec.name} (borrowed)",
-                "slug": slug_for(clone_id),
-                "description": "A copy of a lent agent, made when the workflow was activated.",
-                "prompt": spec.instructions or None,
-                "model": spec.model,
-                "now": now,
-            },
+    if not repo.exists(conn, clone_id):
+        _created, revision = repo.create_copy(
+            conn,
+            agent_id=clone_id,
+            owner_user_id=borrower_user_id,
+            name=f"{spec.name} (borrowed)",
+            slug=slug_for(clone_id),
+            description="A copy of a lent agent, made when the workflow was activated.",
+            system_prompt=spec.instructions or None,
+            model=spec.model,
+            policy=spec.policy,
+            profile=spec.profile,
         )
-        if inserted.rowcount:
-            revision = record_revision_on(conn, clone_id, None, spec.instructions or None, None)
-            for tool_id, constraints in sorted(spec.policy.items()):
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO agent_action_tools (agent_id, tool_id, arg_constraints, set_by) "
-                        "VALUES (:a, :t, CAST(:c AS jsonb), :by) ON CONFLICT (agent_id, tool_id) DO UPDATE "
-                        "SET arg_constraints = EXCLUDED.arg_constraints, set_by = EXCLUDED.set_by"
-                    ),
-                    {"a": clone_id, "t": tool_id, "c": json.dumps(constraints, sort_keys=True), "by": borrower_user_id},
-                )
-            if spec.profile:
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO agent_execution_profiles (agent_id, sandbox_template, egress_allow, "
-                        "max_turns, tool_timeout_s, run_budget_usd, updated_by, updated_at) VALUES "
-                        "(:a, :t, :e, :m, :to, :b, :u, CURRENT_TIMESTAMP) ON CONFLICT (agent_id) DO UPDATE SET "
-                        "sandbox_template = EXCLUDED.sandbox_template, egress_allow = EXCLUDED.egress_allow, "
-                        "max_turns = EXCLUDED.max_turns, tool_timeout_s = EXCLUDED.tool_timeout_s, "
-                        "run_budget_usd = EXCLUDED.run_budget_usd, updated_by = EXCLUDED.updated_by, "
-                        "updated_at = CURRENT_TIMESTAMP"
-                    ),
-                    {
-                        "a": clone_id,
-                        "t": spec.profile["sandbox_template"],
-                        "e": json.dumps(list(spec.profile["egress_allow"])),
-                        "m": spec.profile["max_turns"],
-                        "to": spec.profile["tool_timeout_s"],
-                        "b": spec.profile["run_budget_usd"],
-                        "u": borrower_user_id,
-                    },
-                )
     problem = copy_problem(conn, clone_id, spec.copy_digest(), borrower_user_id)
     if problem:
         raise SpecRefused(problem)
     return revision
 
 
-_PROFILE_COLUMNS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
-
-
 def copy_problem(conn: Any, agent_id: str, expected_digest: str, borrower_user_id: str) -> str | None:
-    import sqlalchemy as sa
+    from src.repositories import workflow_borrowed_copies_repo
 
-    row = (
-        conn.execute(
-            sa.text("SELECT system_prompt, model, status, deleted_at, owner_user_id FROM agents WHERE id = :a"),
-            {"a": agent_id},
-        )
-        .mappings()
-        .first()
-    )
+    row = workflow_borrowed_copies_repo().read_copy(conn, agent_id)
     if row is None or row["deleted_at"] is not None or row["owner_user_id"] != borrower_user_id:
         return "the borrowed copy of the agent is gone; activate the workflow again"
     if str(row["status"] or "draft") != "ready":
         return "the borrowed copy of the agent is not ready"
-    if conn.execute(sa.text("SELECT 1 FROM agent_pauses WHERE agent_id = :a"), {"a": agent_id}).first():
+    if row["paused"]:
         return "the borrowed copy of the agent is paused"
-    policy = {
-        tool: (constraints if isinstance(constraints, dict) else {})
-        for tool, constraints in conn.execute(
-            sa.text("SELECT tool_id, arg_constraints FROM agent_action_tools WHERE agent_id = :a"), {"a": agent_id}
-        )
-    }
-    profile_row = conn.execute(
-        sa.text(f"SELECT {', '.join(_PROFILE_COLUMNS)} FROM agent_execution_profiles WHERE agent_id = :a"),
-        {"a": agent_id},
-    ).first()
-    profile = (
-        _profile_fields(dict(zip(_PROFILE_COLUMNS, profile_row, strict=True))) if profile_row is not None else None
-    )
-    if copy_digest(row["system_prompt"] or None, row["model"], policy, profile) != expected_digest:
+    profile = _profile_fields(row["profile"]) if row["profile"] is not None else None
+    if copy_digest(row["system_prompt"] or None, row["model"], row["policy"], profile) != expected_digest:
         return "the borrowed copy of the agent was changed after the workflow was activated; activate it again"
     return None
 
