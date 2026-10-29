@@ -262,6 +262,94 @@ def test_a_whole_value_reference_to_a_number_or_list_is_refused_for_text():
     assert "input_reference_type" in _codes(_comment_workflow("$count.output.columns"))
 
 
+def _refused(raw: dict, ctx: ValidationContext | None = None) -> bool:
+    return "input_reference_type" in _codes(raw, ctx)
+
+
+def test_an_optional_input_is_refused_only_when_the_reference_cannot_be_absent():
+    raw = _comment_workflow("ok")
+    raw["bindings"]["docs"] = {"collection": "col_abc"}
+    search = {"call": "agnes.search_collection", "input": {"collection": "$bindings.docs", "query": "terms"}}
+    raw["do"].insert(1, {"kb": search})
+    search["input"]["top_k"] = "$count.output"
+    assert _refused(raw)
+    search["input"]["top_k"] = "$count.output.rows.0"
+    assert not _refused(raw)
+    raw["do"][2]["post"]["input"]["body"] = "$count.output.rows.0"
+    assert not _refused(raw)
+    raw["do"][2]["post"]["input"]["body"] = "$count.output.columns"
+    assert _refused(raw)
+
+
+def test_a_loop_variable_carries_the_item_type_of_the_list():
+    raw = _comment_workflow("ok")
+    raw["bindings"]["reviewer"] = {"agent": "analyst"}
+    raw["do"] = [
+        {
+            "scan": {
+                "agent": "$bindings.reviewer",
+                "task": "list",
+                "output_schema": {"comments": [{"id": "string", "text": "string"}]},
+            }
+        },
+        {
+            "each": {
+                "for": {
+                    "in": "$scan.output.comments",
+                    "as": "comment",
+                    "max_iterations": 5,
+                    "do": [
+                        {
+                            "post": {
+                                "call": "linear.create_comment",
+                                "input": {"body": "$comment", "issue": "$bindings.result_issue"},
+                                "approval": "none",
+                            }
+                        }
+                    ],
+                }
+            }
+        },
+    ]
+    assert _refused(raw)
+    raw["do"][1]["each"]["for"]["do"][0]["post"]["input"]["body"] = "$comment.text"
+    assert not _refused(raw)
+
+
+def test_a_union_type_is_refused_only_when_every_alternative_is_incompatible(monkeypatch):
+    import dataclasses
+
+    real = contracts.get_contract
+
+    def patched(name):
+        found = real(name)
+        if name == "agnes.query" and found is not None:
+            return dataclasses.replace(found, output_schema=contracts._PHONE_RESULT)
+        return found
+
+    monkeypatch.setattr(contracts, "get_contract", patched)
+    assert _refused(_comment_workflow("$count.output.duration_s"))
+    assert not _refused(_comment_workflow("$count.output.reason"))
+    assert not _refused(_comment_workflow("$count.output.summary"))
+
+
+def test_a_form_field_type_is_checked_through_run_input():
+    raw = _comment_workflow("$run.input.count")
+    raw["trigger"] = {"form": {"fields": {"count": "integer", "note": "string"}}}
+    assert _refused(raw)
+    raw["do"][1]["post"]["input"]["body"] = "$run.input.note"
+    assert not _refused(raw)
+
+
+def test_a_nested_workflow_without_an_output_schema_is_an_object():
+    raw = _comment_workflow("$child.output")
+    raw["do"].insert(1, {"child": {"workflow": "art_child", "digest": "sha256:" + "a" * 64}})
+    ctx = ValidationContext(
+        resolve_workflow=_resolver({"art_child": _child("u1")}), owner_user_id="u1", artifact_id="root"
+    )
+    assert _refused(raw, ctx)
+
+
 def _yaml_codes(text: str) -> list[str]:
     return [i.code for i in validate_definition(parse_definition_text(text)).errors]
 
