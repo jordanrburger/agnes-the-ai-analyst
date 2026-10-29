@@ -10546,6 +10546,19 @@ When an agent grant for a named group takes effect (an approved share request, a
 - /api/v1/agents/{agent_id}/scope
 - /api/v1/agents/{agent_id}/tokens
 
+### `/api/v1/agent-builder/page-context` — what the agent builder page offers
+
+- /api/v1/agent-builder/page-context
+
+`GET /api/v1/agent-builder/page-context[?template=<id>]` returns what the
+`/agents/build` page needs beyond the agent itself, for the signed-in caller:
+`viewer` (admin, whether web chat is on and whether the caller may use it),
+`knowledge` (the data packages, memory domains and collections the caller can
+attach), `attached_names` (names of items attached to the caller's agents they
+can no longer reach), `template_prefill` for `?template=`, `attention_by_agent`,
+the builder `switches`, the `wallet` allowance, the `daily_limit` spend readout
+and the `voice` state. It is the caller's own context, so it is not audited.
+
 ### `/api/v1/agents/{agent_id}/memories` — memory management (V1c Task 5)
 
 Owner-facing inspect/approve/archive/delete over an agent's private memory notebook — the management counterpart to the "remember" tool (`POST /api/v1/sessions/{id}/memories`, above). The notes are memory items in a person's scope (`user:<id>`, a default agent's notebook) or an agent's (`agent:<id>` for every caller, `agent:<id>/user:<caller>` for one caller). `GET` admits the owner, who sees every note of the notebook, and an admin, who sees only a named agent's shared notes (`agent:<id>`) and gets `404 agent_not_found` on someone else's default agent, exactly like any other non-owner; `PATCH`/`DELETE` require ownership (403 `agent_not_owned` for an admin on someone else's agent, 404 for anyone else). Every route 404s `agent_not_found` for a non-owner/non-admin caller, and `memory_not_found` for a memory id that doesn't exist or belongs to a different agent than the path. Postgres-only: on the DuckDB app-state backend every route answers `501 requires_postgres_backend`. `DELETE` erases the note for good, with its history and the personal signals linked to it.
