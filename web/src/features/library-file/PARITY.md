@@ -21,7 +21,7 @@ routes `library_file_detail` / `library_file_graph_section`. `[x]` = covered by 
 - [x] Open in source when the source link is known — `#lfd-source-btn` (decided: in the ⋯ menu, D22)
 - [x] Publish for html/htm/md/markdown when artifacts are on — `#lfd-publish-btn` (decided: ⋯ menu, D22)
 - [x] Ask Agnes → `/chat?q=Tell me what is in {file} from the {collection} collection.` — `detail.ask_agnes` (decided: ⋯ menu, D22)
-- [x] Delete file for owner/admin on a collection no source manages — `data-delete-file` (decided: ⋯ menu as on the twin's redesign path, `ConfirmAction`)
+- [x] Delete file for callers who may edit the collection (`can_edit`) on a collection no source manages — `data-delete-file` (decided: ⋯ menu as on the twin's redesign path, `ConfirmAction`)
 
 ## Publish dialog
 

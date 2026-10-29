@@ -200,7 +200,7 @@ def get_collection_file_page(
         source_url=state.get("file_source_url"),
         visibility=state["file_visibility"],
         can_share=bool(state["can_share"]),
-        can_delete=bool(state["can_manage"]) and not state.get("source_managed_by"),
+        can_delete=bool(state["can_edit"]) and not state.get("source_managed_by"),
         publishable=bool(state["artifacts_enabled"]) and (row.get("file_type") or "").lower() in PUBLISHABLE_TYPES,
         public_links=state.get("artifact_public_links") is not False,
         graph_available=state.get("facts_lazy_url") is not None,
