@@ -51,11 +51,9 @@ from app.auth.dependencies import (
     is_local_dev_mode,
     require_session_token,
 )
-from app.auth.password_state import has_password
 from app.auth.provider_registry import provider_allowed
 from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
-from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     feature_enabled_with_legacy,
     get_agent_profiles_enabled,
@@ -81,7 +79,7 @@ from app.instance_config import (
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
-from app.web.feature_off import feature_off, off_payload
+from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.rail_model import client_navigation_enabled, rail_model
@@ -89,7 +87,6 @@ from app.web.router import (
     _artifacts_enabled,
     _artifacts_nav_enabled,
     _build_context,
-    _chat_pin_to_home_enabled,
     _company_decisions_available,
     _data_apps_nav_enabled,
     _detail_back,
@@ -99,9 +96,6 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
-    _voice_enabled,
-    _voice_page_state,
-    _web_journey_metrics_enabled,
     _workflows_available,
     access_view_target,
     instance_initialized,
@@ -1593,7 +1587,36 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
     if route.app_screen:
         entry["app_screen"] = True
+    for key in ("guard", "access", "entity", "redirect"):
+        if getattr(route, key):
+            entry[key] = getattr(route, key)
     return entry
+
+
+def _flag(name: str, check: Callable[[], bool]) -> bool:
+    try:
+        return bool(check())
+    except Exception:
+        log.exception("bootstrap flag %s failed", name)
+        return False
+
+
+def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[str, Any]:
+    guards = {name: _flag(name, check) for name, check in GUARDS.items()}
+    guards.update(
+        {
+            name: request is not None and _flag(name, lambda check=check: check(request, user))
+            for name, check in REQUEST_GUARDS.items()
+        }
+    )
+    access = {
+        name: isinstance(user, dict) and _flag(name, lambda check=check: check(user)) for name, check in ACCESS.items()
+    }
+    flags: dict[str, Any] = {"guards": guards, "not_found": sorted(NOT_FOUND_GUARDS), "access": access}
+    if look_next(request):
+        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name, user))}
+        flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
+    return flags
 
 
 def _safe_support_link(href: str | None) -> str | None:
@@ -1665,11 +1688,11 @@ def build_bootstrap(
     routes: list[SpaRoute],
     siblings: Mapping[str, list[str]] | None = None,
     can_chat: bool = False,
-    chat_return: Mapping[str, str] | None = None,
     request: Request | None = None,
     nav: Mapping[str, Any] | None = None,
     off_page: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    raw_user = user
     user = user or {}
     uid = user.get("id")
     bootstrap: dict[str, Any] = {
@@ -1690,6 +1713,7 @@ def build_bootstrap(
         },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
+        "flags": client_flags(request, raw_user),
     }
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
@@ -1704,27 +1728,6 @@ def build_bootstrap(
         bootstrap["nav"] = dict(nav)
     if off_page:
         bootstrap["feature_off"] = dict(off_page)
-    if chat_return:
-        bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
-    if uid is not None and route.path.startswith("/settings/"):
-        bootstrap["settings"] = _settings_flags(request, user)
-    if route.guard in ("artifacts", "artifact_web_editor", "chat"):
-        bootstrap["artifacts"] = _artifact_settings()
-    if route.path == "/dashboard":
-        bootstrap["home"] = _home_features()
-    if (route.path == "/me/personal-agent" or route.guard == "chat") and conversations_enabled():
-        bootstrap["agent_conversations"] = True
-    if route.path == "/me/personal-agent" and _standing_instructions_enabled():
-        bootstrap["standing_instructions"] = True
-    if route.guard == "chat" and _web_journey_metrics_enabled():
-        bootstrap["web_journey_metrics"] = True
-    if route.guard == "chat" and uid is not None:
-        bootstrap["user_memory"] = _chat_user_memory(user)
-    if route.guard == "chat":
-        bootstrap["chat_media_upload"] = _chat_media_upload()
-        if uid is not None and _chat_pin_to_home_enabled() and not _is_view_as(user):
-            bootstrap["chat_pin_to_home"] = True
-        bootstrap["voice"] = _voice_page_state() if _voice_enabled() else {"available": False, "ready": False}
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1735,10 +1738,6 @@ def build_bootstrap(
         bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
-    if route.path.startswith("/admin/improvement") and uid is not None:
-        bootstrap["memory_review"] = _memory_review_roles(user)
-    if route.guard == "password_change" and uid is not None:
-        bootstrap["password"] = {"has_password": has_password(str(uid))}
     if request is not None and _framed(request):
         bootstrap["framed"] = True
     return bootstrap
@@ -1940,7 +1939,6 @@ def render_shell(
                 routes,
                 siblings,
                 can_chat=bool(ctx.get("can_chat")),
-                chat_return=ctx.get("chat_return"),
                 request=request,
                 off_page=off_page,
                 nav=nav,
