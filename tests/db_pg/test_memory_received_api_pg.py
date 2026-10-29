@@ -183,11 +183,12 @@ def test_only_a_decision_owners_report_keeps_their_words_when_the_model_rewords_
 
     resource_grants_repo().create(world.groups["Finance"], "decision_domain", "md_company", assigned_by="admin1")
     note = "The returns window is fourteen days."
+    long_note = " ".join(["The returns window is fourteen days for every order and every store."] * 4)
     reworded = "Customers may return items within fourteen days of purchase, not thirty."
-    for person in ("fin1", "sales1"):
-        item_id = world.approve(f"The returns window is thirty days ({person}).", domains=["md_company"], title="returns")
+    for n, (person, text) in enumerate((("fin1", note), ("sales1", note), ("fin1", long_note))):
+        item_id = world.approve(f"The returns window is thirty days ({n}).", domains=["md_company"], title="returns")
         response = world.client.post(
-            f"/api/memory/received/{item_id}/reports", json={"note": note}, headers=world.headers(person)
+            f"/api/memory/received/{item_id}/reports", json={"note": text}, headers=world.headers(person)
         )
         assert response.status_code == 202, response.text
         run_improvement(
@@ -199,8 +200,9 @@ def test_only_a_decision_owners_report_keeps_their_words_when_the_model_rewords_
         for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
         if p["status"] != "applied"
     ]
-    assert sorted((p["payload"]["statement"], str(statement_author(p))) for p in proposals) == [
-        (reworded, "None"),
+    assert sorted((p["payload"]["statement"], statement_author(p) or "") for p in proposals) == [
+        (reworded, ""),
+        (reworded, ""),
         (note, "fin1"),
     ]
 

@@ -262,7 +262,10 @@ A contradiction drawn from a person's own confirmed words (a confirmed Memory
 Note, an item report or an open-question answer; any signal
 `conflict_owner.signal_author` credits) carries that statement word for word
 when that person could settle it through the owner path, whatever wording the
-model chose (`_Run._in_owner_words`). The model still picks the action, target,
+model chose (`_Run._in_owner_words`). A statement that does not fit the
+statement limits below, or that needed contact details masked, is not their
+words word for word, so it keeps the model's wording and the owner path stays
+closed. The model still picks the action, target,
 domains and title. Without this, a model that rephrased a Decision Owner's
 correction closed the owner path, which counts only the words the owner
 confirmed. Anyone else's statement keeps the model's wording, so two people

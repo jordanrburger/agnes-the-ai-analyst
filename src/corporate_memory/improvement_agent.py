@@ -17,7 +17,6 @@ from src.corporate_memory.conflict_owner import (
     conflict_owner,
     could_settle,
     is_conflict,
-    signal_author,
     statement_author,
 )
 from src.corporate_memory.improvement_decision import (
@@ -338,9 +337,9 @@ class _Run:
             self.stats["held_findings"] += 1
 
     def _in_owner_words(self, decision: Decision, signal: dict) -> Decision:
-        author = signal_author(signal)
-        statement = redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS))
-        if author is None or not statement or decision.fallback or decision.statement_kind != STATEMENT_RULE:
+        statement = within_ceiling(redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)))
+        author = authored_by(signal, statement)
+        if author is None or decision.fallback or decision.statement_kind != STATEMENT_RULE:
             return decision
         if decision.action != RESOLVE_CONFLICT and not decision.conflict_item_ids:
             return decision
@@ -355,7 +354,7 @@ class _Run:
                 "conflict_item_ids": list(decision.conflict_item_ids),
             },
         }
-        return replace(decision, statement=statement) if could_settle(author, candidate) else decision
+        return replace(decision, statement=statement) if could_settle(author["user_id"], candidate) else decision
 
     def _withholds_owner_path(self, proposal_id: str, signal: dict) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
