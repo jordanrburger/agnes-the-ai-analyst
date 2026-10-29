@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import dataclass
+from typing import Any
+
+from src.workflows.actions.errors import ActionBlocked
+
+CALL_TIMEOUT_SECONDS = 60
+TRANSPORT_GRACE_SECONDS = 5
+MAX_IN_FLIGHT_CALLS = 8
+
+_pool_lock = threading.Lock()
+_pool: ThreadPoolExecutor | None = None
+
+
+def _call_pool() -> ThreadPoolExecutor:
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                _pool = ThreadPoolExecutor(max_workers=MAX_IN_FLIGHT_CALLS, thread_name_prefix="workflow-mcp")
+    return _pool
+
+
+class NotSent(Exception):
+    pass
+
+
+class UpstreamError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class McpReply:
+    data: Any
+    text: str
+    is_error: bool
+    error_text: str | None
+    digest: str
+
+
+def _call(
+    source: dict[str, Any],
+    tool: str,
+    arguments: dict[str, Any],
+    subject_user_id: str | None,
+    recheck: Callable[[], None] | None = None,
+) -> Any:
+    from connectors.mcp.client import call_tool_async
+
+    extra: dict[str, Any] = {}
+    if recheck is not None:
+
+        async def before_call() -> None:
+            recheck()
+
+        extra["before_call"] = before_call
+    return asyncio.run(
+        asyncio.wait_for(
+            call_tool_async(source, tool, arguments, caller_user_id=subject_user_id, **extra),
+            timeout=CALL_TIMEOUT_SECONDS + TRANSPORT_GRACE_SECONDS,
+        )
+    )
+
+
+def _diagnosis(exc: BaseException) -> str:
+    diag = getattr(exc, "mcp_diagnosis", None)
+    if diag is None:
+        return type(exc).__name__
+    parts = [str(getattr(diag, "error_class", None) or type(exc).__name__)]
+    status = getattr(diag, "http_status", None)
+    if status:
+        parts.append(f"HTTP {status}")
+    message = getattr(diag, "message", None)
+    text = ", ".join(parts)
+    return f"{text}: {message}" if message else text
+
+
+def call_connected_tool(
+    source: dict[str, Any],
+    tool: str,
+    arguments: dict[str, Any],
+    *,
+    subject_user_id: str | None,
+    recheck: Callable[[], None] | None = None,
+) -> McpReply:
+    from connectors.mcp.client import PerUserCredentialUnavailable, ReaderCredentialRequired
+
+    call_args: tuple[Any, ...] = (source, tool, arguments, subject_user_id)
+    if recheck is not None:
+        call_args += (recheck,)
+    future = _call_pool().submit(_call, *call_args)
+    failure: str | None = None
+    not_sent = False
+    timed_out = False
+    busy = False
+    result: Any = None
+    try:
+        result = future.result(timeout=CALL_TIMEOUT_SECONDS)
+    except ActionBlocked:
+        raise
+    except (PerUserCredentialUnavailable, ReaderCredentialRequired):
+        not_sent = True
+    except FutureTimeout:
+        if future.cancel():
+            not_sent = True
+            busy = True
+        else:
+            timed_out = True
+    except Exception as exc:  # noqa: BLE001
+        failure = _diagnosis(exc)
+    if busy:
+        raise NotSent("the connector is busy, so the call was not sent")
+    if not_sent:
+        raise NotSent(f"no usable credential for {source.get('name') or source.get('id')}")
+    if timed_out:
+        raise TimeoutError(f"{tool} did not answer within {CALL_TIMEOUT_SECONDS} seconds")
+    if failure is not None:
+        raise UpstreamError(f"the connected source failed: {failure}")
+    text = getattr(result, "text", "") or ""
+    data = getattr(result, "data", None)
+    body = json.dumps(data, sort_keys=True, default=str) if data is not None else text
+    return McpReply(
+        data=data,
+        text=text,
+        is_error=bool(getattr(result, "is_error", False)),
+        error_text=getattr(result, "error_text", None),
+        digest="sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest(),
+    )
+
+
+def first_value(item: Any, *names: str) -> Any:
+    if not isinstance(item, dict):
+        return None
+    for name in names:
+        if item.get(name) not in (None, ""):
+            return item[name]
+    return None
+
+
+def strict_list(data: Any, *keys: str) -> list[Any] | None:
+    if isinstance(data, list):
+        return data
+    if not isinstance(data, dict) or data.get("error") or data.get("errors"):
+        return None
+    for key in (*keys, "nodes", "items", "results", "data"):
+        value = data.get(key)
+        if isinstance(value, list):
+            return value
+        if isinstance(value, dict):
+            inner = strict_list(value, *keys)
+            if inner is not None:
+                return inner
+    return None
+
+
+def as_list(data: Any, *keys: str) -> list[Any]:
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in (*keys, "nodes", "items", "results", "data"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return value
+            if isinstance(value, dict):
+                inner = as_list(value, *keys)
+                if inner:
+                    return inner
+    return []
+
+
+def text_of(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for name in ("name", "title", "type"):
+            if isinstance(value.get(name), str):
+                return value[name]
+    return None

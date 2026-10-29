@@ -35,6 +35,8 @@ from scripts.dev.impacted_tests import (
     REPO_WIDE_GATES,
     SELECTION_RULES,
     SMOKE_TESTS,
+    guards_selects,
+    guards_tests,
     impacted_rules,
     is_test_path,
     rule_tests,
@@ -56,6 +58,8 @@ FAST_LANE_RECORDED_BUDGET_SECONDS = 400.0
 FAST_LANE_MIN_SHARE = 0.30
 
 SMOKE_LANE_RECORDED_BUDGET_SECONDS = 400.0
+
+GUARDS_LANE_RECORDED_BUDGET_SECONDS = 300.0
 
 
 class TestFastLanePartition:
@@ -221,6 +225,27 @@ class TestSmokeLane:
         config = _LaneConfig("smoke", tmp_path)
         assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_other.py", config) is True
         assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_smoke.py", config) is None
+
+
+class TestGuardsLane:
+    def test_every_entry_names_a_test_that_exists(self):
+        entries = (REPO_ROOT / "scripts" / "dev" / "guards_lane.txt").read_text(encoding="utf-8").split()
+        missing = [entry for entry in entries if not (REPO_ROOT / entry.split("::", 1)[0]).is_file()]
+        assert not missing
+        assert guards_tests(REPO_ROOT) == entries
+
+    def test_the_guards_lane_fits_its_recorded_budget(self):
+        entries = guards_tests(REPO_ROOT)
+        durations = load_recorded_durations(REPO_ROOT / ".test_durations")
+        cost = sum(seconds for nodeid, seconds in durations.items() if guards_selects(entries, nodeid))
+        assert cost < GUARDS_LANE_RECORDED_BUDGET_SECONDS
+
+    def test_a_node_id_entry_selects_only_its_own_tests(self):
+        entries = ["tests/test_a.py", "tests/test_b.py::TestKept"]
+        assert guards_selects(entries, "tests/test_a.py::test_x[1]")
+        assert guards_selects(entries, "tests/test_b.py::TestKept::test_y")
+        assert not guards_selects(entries, "tests/test_b.py::TestKeptNot::test_y")
+        assert not guards_selects(entries, "tests/test_b.py::TestOther::test_y")
 
 
 class TestImpactedSelection:
@@ -410,6 +435,7 @@ class TestBroadLocalRunIsRefused:
         "lane,args,impacted,options",
         [
             pytest.param("smoke", ["tests/", "connectors/"], None, {}, id="smoke-lane"),
+            pytest.param("guards", ["tests/", "connectors/"], None, {}, id="guards-lane"),
             pytest.param(
                 "impacted", ["tests/", "connectors/"], (["tests/test_x.py"], "1 file"), {}, id="impacted-that-targets"
             ),

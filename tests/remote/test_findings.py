@@ -16,9 +16,7 @@ from tests.remote._findings import (
     create_group,
     feature_flag,
     grant,
-    js_function_body,
     overlay_value,
-    script_sources,
     set_overlay_value,
     wait_until,
 )
@@ -185,15 +183,13 @@ def test_access_policy_on_collection_table_serves_schema(admin, seeder, remote_c
 def test_package_editor_access_summary_follows_grants(admin, seeded_tables):
     page = admin.get(f"/admin/data-packages/{seeded_tables.granted_package_id}/edit")
     assert page.status_code == 200, f"W2B-02 setup: package editor; {brief(page)}"
-    script = next((src for src in script_sources(page.text) if "package_drawer" in src), None)
-    assert script, "W2B-02 setup: the package editor loads no package_drawer.js"
-    source = admin.get(urlsplit(urljoin(admin.base_url + "/", script)).path)
-    assert source.status_code == 200, f"W2B-02 setup: package_drawer.js; {brief(source)}"
-    bodies = [js_function_body(source.text, name) or "" for name in ("paintGrantRows", "hydrateGrants")]
-    assert any(bodies), "W2B-02 setup: package_drawer.js has neither paintGrantRows nor hydrateGrants"
-    assert any("syncAccessSummary" in body for body in bodies), (
-        "W2B-02: loading the existing grants ticks the group rows but never refreshes the Access summary, "
-        "so a granted package reads 'Nobody until you add a group'"
+    grants = admin.get("/api/admin/grants", params={"resource_type": "data_package"})
+    assert grants.status_code == 200, f"W2B-02 setup: /api/admin/grants; {brief(grants)}"
+    body = json_or_none(grants)
+    rows = body if isinstance(body, list) else (body or {}).get("grants") or []
+    assert any(r.get("resource_id") == seeded_tables.granted_package_id for r in rows if isinstance(r, dict)), (
+        "W2B-02: the package editor reads its groups from /api/admin/grants, and the granted package has none there, "
+        "so its Access summary reads 'Nobody until you add a group'"
     )
 
 
@@ -235,8 +231,8 @@ def test_library_search_finds_tables_by_name(analyst_a, seeded_tables):
         if isinstance(row, dict)
     ]
     kinds = sorted({str(r.get("kind")) for r in rows})
-    tables = [r for r in rows if "table" in str(r.get("kind")) or r.get("id") == seeded_tables.granted]
-    assert tables, f"W2B-19: library search for a table's name must list the table, got only kinds={kinds}"
+    packages = [r for r in rows if r.get("id") == seeded_tables.granted_package_id]
+    assert packages, f"W2B-19: library search for a table's name must list its data package, got only kinds={kinds}"
 
 
 def test_catalog_description_names_no_internal_id(analyst_a, seeded_tables):

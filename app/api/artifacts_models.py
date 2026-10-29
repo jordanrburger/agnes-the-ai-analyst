@@ -224,6 +224,15 @@ class ArtifactListItem(ArtifactDetail):
         ),
     )
     created_by_agent_name: str | None = Field(default=None, description="Name of the agent that created it, if any.")
+    verifiable_numbers: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "How many queries of the current version are bound to an approved metric or a certified query. "
+            "A count of bound queries, not of metrics or numbers; it does not say the numbers are currently "
+            "verified. An artifact with at least one is a report. Always 0 while metric governance is off."
+        ),
+    )
     capabilities: ArtifactCapabilities | None = Field(
         default=None, description="What the caller may do with this row, so a client never has to guess."
     )
@@ -502,6 +511,13 @@ class ArtifactDataQuery(_Out):
     last_error: str | None = None
     last_attempt_at: str | None = None
     sql: str | None = Field(default=None, description="Editors only.")
+    parameters: list[dict[str, Any]] | None = Field(
+        default=None,
+        description=(
+            "Reader parameters a sql entry declares (name, type, default, min, max, allowed), with relative dates "
+            "resolved for today; run the entry with your own values through `POST .../data/{name}/runs` `params`."
+        ),
+    )
 
 
 class ArtifactVerification(_Out):
@@ -650,6 +666,15 @@ class ArtifactFilteredRunRequest(BaseModel):
         default=None,
         description="{from, to} ISO dates (UTC, half-open) or {last_days}; must lie within the entry's own range.",
     )
+    params: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "
+            '"YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min '
+            "and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their "
+            "defaults, and the defaults alone are the published result (GET .../data/{name})."
+        ),
+    )
 
 
 class ArtifactFilteredRun(_Out):
@@ -665,7 +690,10 @@ class ArtifactFilteredRun(_Out):
     computed_at: str | None = None
     expires_at: str | None = None
     result_id: str | None = None
-    filters: dict[str, Any] | None = Field(default=None, description="The effective filters and resolved time range.")
+    filters: dict[str, Any] | None = Field(
+        default=None,
+        description="The effective filters and resolved time range, or the resolved parameters (`params`).",
+    )
     error: str | None = None
     verification: ArtifactVerification | None = None
     verification_detail: ArtifactVerificationDetail | None = None
@@ -922,6 +950,7 @@ class DesignSystemOut(_Out):
     description: str | None = None
     owner_user_id: str | None = None
     owner_email: str | None = None
+    owner_name: str | None = None
     guide_url: str | None = Field(
         default=None, description="Rendered style guide on the reader host; null when no reader host is configured."
     )
@@ -938,7 +967,19 @@ class DesignSystemOut(_Out):
     font_links: list[str] | None = Field(
         default=None,
         description="Stylesheets that load the head version's fonts, as URLs the app can link: "
-        "Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+        "only Agnes's bundled font stylesheet; external font links are never emitted.",
+    )
+
+
+class DesignSystemResolved(_Out):
+    ref: str = Field(description="The canonical, immutable reference: the design system's id and a version number.")
+    name: str
+    version: int
+    head_version: int | None = None
+    page_fonts: dict[str, str] = Field(
+        default_factory=dict,
+        description="Bundled font families the page takes from this version, by role (heading, body); a role the "
+        "design system does not name in a bundled family is absent and the page uses its default.",
     )
 
 
@@ -1027,3 +1068,135 @@ class ArtifactContextEdge(_Out):
 class ArtifactContextResponse(_Out):
     nodes: list[ArtifactContextNode]
     edges: list[ArtifactContextEdge]
+
+
+class ArtifactKnowledgeArtifact(_Out):
+    id: str
+    share_id: str | None = None
+    title: str | None = None
+    status: str | None = None
+    visibility: str | None = None
+    head_mode: str | None = None
+    head_version: int | None = None
+    latest_version: int | None = Field(
+        default=None, description="The newest live version, which differs from head_version while the head is pinned."
+    )
+    head_summary: str | None = None
+    head_keywords: list[str]
+    design_system_ref: str | None = None
+    content_system_ref: str | None = None
+    writing_style_ref: str | None = None
+    data_mode: str
+    updated_at: Stamp | None = None
+    url: str | None = None
+
+
+class ArtifactKnowledgeHeading(_Out):
+    level: int
+    text: str
+    offset: int = Field(description="Character offset where the heading starts in the text artifact_read returns.")
+
+
+class ArtifactKnowledgeOutline(_Out):
+    version: int | None = None
+    representation: str | None = None
+    total_chars: int
+    error: str | None = None
+    headings: list[ArtifactKnowledgeHeading]
+
+
+class ArtifactKnowledgeDecision(_Out):
+    id: str
+    title: str | None = None
+    outcome: str | None = None
+    statement: str | None = None
+    statement_truncated: bool
+    decided_by_name: str | None = None
+    decided_at: Stamp | None = None
+    version_number: int | None = None
+
+
+class ArtifactKnowledgeDecisions(_Out):
+    current: list[ArtifactKnowledgeDecision]
+    superseded_count: int
+
+
+class ArtifactKnowledgeComment(_Out):
+    id: str
+    status: str | None = None
+    kind: str | None = None
+    origin: str | None = None
+    author_name: str | None = None
+    version_number: int | None = None
+    addressed_in_version: int | None = None
+    quote: str | None = None
+    title: str | None = None
+    body: str | None = None
+    body_truncated: bool
+    reply_count: int
+    created_at: Stamp | None = None
+    url: str | None = None
+
+
+class ArtifactKnowledgeComments(_Out):
+    scope: str | None = Field(default=None, description="all, or own when the caller sees only their own comments.")
+    counts: ArtifactCommentCounts | None = None
+    open: list[ArtifactKnowledgeComment]
+    recent: list[ArtifactKnowledgeComment]
+
+
+class ArtifactKnowledgeVersion(_Out):
+    number: int
+    title: str | None = None
+    note: str | None = None
+    author_user_id: str | None = None
+    author_agent_id: str | None = None
+    base_version: int | None = None
+    finalized_at: Stamp | None = None
+
+
+class ArtifactKnowledgeVersions(_Out):
+    total: int
+    data: list[ArtifactKnowledgeVersion]
+
+
+class ArtifactKnowledgeQuery(_Out):
+    name: str
+    description: str | None = None
+    refreshed_at: str | None = None
+    stale_seconds: int | None = None
+    row_count: int | None = None
+    last_error: str | None = None
+    sql: str | None = Field(default=None, description="Editors only.")
+
+
+class ArtifactKnowledgeLiveData(_Out):
+    mode: str
+    error: str | None = None
+    queries: list[ArtifactKnowledgeQuery]
+
+
+class ArtifactKnowledgeOmitted(_Out):
+    section: str
+    count: int
+    reason: str = Field(description="budget, cap, truncated or superseded.")
+    mcp: str = Field(description="The MCP call that reads what was left out.")
+    cli: str = Field(description="The CLI command that reads what was left out.")
+
+
+class ArtifactKnowledgeAsOf(_Out):
+    head_version: int | None = None
+    generated_at: str
+
+
+class ArtifactKnowledgeResponse(_Out):
+    artifact: ArtifactKnowledgeArtifact
+    outline: ArtifactKnowledgeOutline
+    decisions: ArtifactKnowledgeDecisions
+    comments: ArtifactKnowledgeComments
+    links: ArtifactLinksResponse
+    versions: ArtifactKnowledgeVersions
+    live_data: ArtifactKnowledgeLiveData | None = None
+    omitted: list[ArtifactKnowledgeOmitted]
+    as_of: ArtifactKnowledgeAsOf
+    max_chars: int

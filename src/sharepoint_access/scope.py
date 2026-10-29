@@ -385,6 +385,11 @@ class ReadScope:
         withheld = self._text_withheld_clause("rs_i.corpus_id")
         if self.sp_active:
             return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+        return self.chunks_in_readable_collections(alias)
+
+    def chunks_in_readable_collections(self, alias: str) -> Sql:
+        collection = self._collection_clause("rs_i.corpus_id")
+        withheld = self._text_withheld_clause("rs_i.corpus_id")
         where = _and(collection.text, withheld.text)
         if where == "TRUE":
             return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
@@ -513,6 +518,28 @@ class ReadScope:
             f" WHERE {alias}_m.fact_id = {fact_expr} AND {membership.text})"
             f" OR EXISTS (SELECT 1 FROM claims {alias} WHERE {alias}.fact_id = {fact_expr} AND {audience.text}))",
             merge_params(membership, audience),
+        )
+
+    def edge_endpoint_evidence(self, alias: str, *, all_evidence: bool, candidates: str | None = None) -> Sql:
+        rule = self.claim_visible("ec")
+        source = (
+            "claims ec JOIN edges e ON e.id = ec.edge_id CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS ends(subject_id)"
+            if candidates is None
+            else f"{candidates} ends JOIN edges e ON (e.src = ends.subject_id OR e.dst = ends.subject_id)"
+            " JOIN claims ec ON ec.edge_id = e.id"
+        )
+        flags = (
+            f"bool_or({rule.text}) AS any_readable, bool_and({rule.text}) AS all_readable"
+            if all_evidence
+            else "TRUE AS any_readable, TRUE AS all_readable"
+        )
+        return Sql(
+            f"(SELECT ends.subject_id, {flags} FROM {source}"
+            f" WHERE {_and('TRUE' if all_evidence else rule.text, 'ec.edge_id IS NOT NULL')}"
+            " AND NOT EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = 'edge'"
+            " AND co.subject_id = e.id AND co.verdict IN ('wrong', 'restricted'))"
+            f" GROUP BY ends.subject_id) AS {alias}",
+            dict(rule.params),
         )
 
     def audience_claims_visible(self, alias: str) -> Sql:

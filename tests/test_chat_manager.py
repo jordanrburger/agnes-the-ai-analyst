@@ -1968,6 +1968,61 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
+async def _run_turn(manager: ChatManager, frames: list[dict]):
+    s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+    live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+    await manager.send_user_message(s.id, "hello")
+    pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+    for frame in frames:
+        live.handle.emit(frame)
+    await _wait_until(lambda: not live.turn_in_flight)
+    pump_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await pump_task
+    return [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+
+
+_FAILED = {"type": "error", "kind": "engine_error", "message": "engine turn failed: 503"}
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        pytest.param([_FAILED, {"type": "done"}], id="no-answer"),
+        pytest.param([_FAILED, {"type": "assistant_message", "content": ""}, {"type": "done"}], id="blank-answer"),
+    ],
+)
+def test_a_failed_turn_keeps_its_error_for_the_next_visit(manager: ChatManager, frames: list[dict]):
+    async def _run():
+        rows = await _run_turn(manager, frames)
+        assert len(rows) == 1
+        assert rows[0].content == ""
+        marker = rows[0].tool_calls[0]
+        assert marker == {
+            "interrupted": True,
+            "reason": "turn_failed",
+            "error_kind": "engine_error",
+            "error_message": "engine turn failed: 503",
+        }
+
+    asyncio.run(_run())
+
+
+def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager):
+    async def _run():
+        rows = await _run_turn(
+            manager,
+            [
+                {"type": "error", "kind": "engine_error", "message": "late failure"},
+                {"type": "assistant_message", "content": "Half an answer"},
+                {"type": "done"},
+            ],
+        )
+        assert [r.content for r in rows] == ["Half an answer"]
+
+    asyncio.run(_run())
+
+
 def _paused_turn_frames(answer: str) -> list[dict]:
     return [
         {"type": "token", "text": answer},
@@ -6886,8 +6941,10 @@ def test_install_runner_retires_pending_questions(manager: ChatManager):
         ws = FakeWS()
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
         live.pending_questions["ques-9"] = {"type": "question_request", "request_id": "ques-9"}
+        live.approvals_shadowed = True
         await manager._install_runner(live, FakeHandle())
         assert live.pending_questions == {}
+        assert live.approvals_shadowed is False
         resolved = [f for f in ws.sent if f.get("type") == "question_resolved"]
         assert resolved and resolved[0]["request_id"] == "ques-9"
         assert resolved[0]["decision"] == "cancelled"

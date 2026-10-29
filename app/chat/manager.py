@@ -73,7 +73,13 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import hash_args, write_audit
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
-from app.chat.config import ChatConfig, concurrency_cap_for, foundation_mcp_enabled, sandbox_rails_url
+from app.chat.config import (
+    ChatConfig,
+    concurrency_cap_for,
+    daily_spend_cap_for,
+    foundation_mcp_enabled,
+    sandbox_rails_url,
+)
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -85,7 +91,7 @@ from app.chat.message_parts import (
 )
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
-from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, ChatProfile
+from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
@@ -104,6 +110,9 @@ from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labe
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
+from app.chat.workflow_designer import check_session as check_designer_session
+from app.chat.workflow_designer import resolve_session as resolve_designer_session
+from app.chat.workflow_designer import is_designer_session
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
@@ -112,7 +121,7 @@ from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
-from src.llm_pricing import cost_usd
+from src.llm_pricing import aggregate_cost_usd
 from src.observability import otel as _otel
 from src.product_events import emit as product_events
 from src.product_events.schema import client_kind_for_surface
@@ -252,6 +261,25 @@ _ARTIFACT_STATE_RECHECK_S = 0.25
 # interval (app/coordination/leases.py) — a single missed reaper tick must
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
+TURN_FAILED_REASON = "turn_failed"
+_UNPERSISTED_TURN_ERRORS = frozenset(
+    {
+        "human_input_timeout",
+        "delivery_failed",
+        "agent_access",
+        "companion_access",
+        "job_session_busy",
+        "session_plugins_changed",
+    }
+)
+
+
+def _is_budget_refusal(kind: str) -> bool:
+    from app.api.broker_agent_policy import BUDGET_REFUSAL_CODES
+
+    return kind in BUDGET_REFUSAL_CODES
+
+
 _ASSISTANT_MESSAGE_FIELDS = (
     "content",
     "tool_calls",
@@ -635,7 +663,7 @@ def runner_model(agent_id: str | None) -> str:
     from app.instance_config import get_value
     from src.repositories import agents_repo
 
-    agent = agents_repo().get_by_id(agent_id) if agent_id else None
+    agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
     if agent and agent.get("deleted_at") is None:
         pinned = agent.get("model")
         if isinstance(pinned, str) and pinned.strip():
@@ -1102,6 +1130,7 @@ class LiveSession:
     #: approvals (``app/chat/tool_approvals.py``); set from the session row
     #: at every construction site, never from client input.
     agent_id: str | None = None
+    approvals_shadowed: bool = False
     #: The session row's ``profile`` slug, carried here so the seams that
     #: only hold a LiveSession (delegation, unattended approvals, the
     #: delivery boundary) can tell an ``artifact-companion`` apart without
@@ -1240,6 +1269,7 @@ class LiveSession:
     turn_opened_at: float | None = None
     turn_is_first: bool = False
     turn_first_token_observed: bool = False
+    turn_first_token_ms: int | None = None
     turn_model_start_seconds: float | None = None
     turn_outcome: str | None = None
     turn_last_assistant: dict | None = None
@@ -1643,6 +1673,7 @@ class ChatManager:
         # which bounds worst-case memory instead of chasing full
         # eviction-time safety with no clean way to prove it.
         self._session_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+        self._reclaim_lock = asyncio.Lock()
         # TEAG-214 Devin finding ("Concurrent resumes exceed conversation
         # cap"): _enforce_concurrency_cap_on_resume's own check-then-act was
         # racy across two DIFFERENT chat_ids of the same user — a per-chat_id
@@ -1760,8 +1791,8 @@ class ChatManager:
         """
         return daily_token_totals(self._repo, user_email)
 
+    @staticmethod
     def _record_daily_tokens(
-        self,
         user_email: str,
         tokens_in: int | None,
         tokens_out: int | None,
@@ -1788,7 +1819,7 @@ class ChatManager:
         tout = tokens_out or 0
         if not tin and not tout:
             return
-        key_in, key_out = self._daily_token_keys(user_email)
+        key_in, key_out = ChatManager._daily_token_keys(user_email)
         try:
             if tin:
                 coordination().incr(key_in, amount=tin, ttl_s=_DAILY_TOKENS_TTL_SEC)
@@ -2041,6 +2072,7 @@ class ChatManager:
         live.turn_is_first = live.turns_opened == 0
         live.turns_opened += 1
         live.turn_first_token_observed = False
+        live.turn_first_token_ms = None
         live.turn_model_start_seconds = None
 
     def _observe_turn_start_latency(self, live: LiveSession, frame: dict, arrived: float) -> None:
@@ -2060,6 +2092,7 @@ class ChatManager:
             _metrics.record_chat_model_start(engine, surface, turn, elapsed)
             return
         live.turn_first_token_observed = True
+        live.turn_first_token_ms = int(elapsed * 1000)
         _metrics.record_chat_first_token(engine, surface, turn, elapsed)
         logger.info(
             "chat turn start latency",
@@ -2200,7 +2233,7 @@ class ChatManager:
                     "cache_creation_tokens": int(frame.get("cache_creation_tokens") or 0),
                 }
                 cost = round(
-                    cost_usd(
+                    aggregate_cost_usd(
                         model=frame.get("model"),
                         input_tokens=usage["input_tokens"],
                         output_tokens=usage["output_tokens"],
@@ -3076,6 +3109,9 @@ class ChatManager:
             await asyncio.to_thread(assert_email_may_use, user_email, agent_id)
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
+        from src.workflows.agent_claims import assert_managed_session_allowed
+
+        assert_managed_session_allowed(agent_id, profile_context_json)
         self._refuse_if_shutting_down("create a session")
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
         if surface == Surface.SLACK_DM and slack_channel_id:
@@ -3111,8 +3147,10 @@ class ChatManager:
         # under the SAME per-user lock the resume path checks-and-reserves
         # under, or the two could still race each other the same way two
         # concurrent resumes used to (see _enforce_concurrency_cap_on_resume).
+        from app.chat.tool_runtime import running_session_ids
+
         async with self._get_cap_lock(user_email):
-            active_ids = self._cap_counted_ids(open_ids)
+            active_ids = self._cap_counted_ids(open_ids | running_session_ids(user_email))
             active = len(active_ids)
             # Resolved per create, not read off the boot config — an admin who
             # raises the cap in /admin/server-config must not have to restart the
@@ -3462,13 +3500,15 @@ class ChatManager:
         so it is included here while a local PAUSED one is not — both uses err
         toward safety for sessions we cannot see the state of.
         """
+        from app.chat.tool_runtime import running_session_ids
+
         live = dict(self._live)
         open_ids = {
             chat_id
             for chat_id, s in live.items()
             if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
             and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
-        }
+        } | running_session_ids(user_email)
         try:
             open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=live)
         except Exception:
@@ -3498,6 +3538,9 @@ class ChatManager:
     def cap_counted_session_ids(self, user_email: str) -> set[str]:
         open_ids, _ = self._open_session_ids(user_email)
         return self._cap_counted_ids(open_ids)
+
+    def cap_lock(self, user_email: str) -> asyncio.Lock:
+        return self._get_cap_lock(user_email)
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
@@ -4035,7 +4078,7 @@ class ChatManager:
         self._refuse_if_shutting_down("attach to a session")
 
         live = self._live.get(chat_id)
-        if live is not None and _artifact_bound(live) and live.state != SessionState.DEAD:
+        if live is not None and _turn_gated(live) and live.state != SessionState.DEAD:
             # A reconnect to a live companion re-checks the binding (B6):
             # revoked access, a moved pin or a flipped switch must not be
             # bridged by a socket that simply reattaches.
@@ -4144,7 +4187,7 @@ class ChatManager:
             stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
 
-    def _load_agent_row(self, agent_id: str | None) -> dict | None:
+    def _load_agent_row(self, agent_id: str | None, session: Any = None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
         resolution (Task 7). Returns ``None`` on a missing id, a missing
         row, or any repo error — a lookup failure must never block a chat
@@ -4152,10 +4195,13 @@ class ChatManager:
         profile behavior and no scope snapshot is recorded."""
         if not agent_id:
             return None
+        from src.workflows.agent_claims import assert_session_may_use_agent
+
+        assert_session_may_use_agent(session)
         try:
             from src.repositories import agents_repo
 
-            return agents_repo().get_by_id(agent_id)
+            return agents_repo().get_by_id(agent_id, include_managed=True)
         except Exception:
             logger.exception("agent row lookup failed for agent_id=%s — spawn continues without it", agent_id)
             return None
@@ -4251,6 +4297,13 @@ class ChatManager:
         ``None`` for any other session. Raises :class:`CompanionRefused`
         (audited): a reconnect/resume of a companion whose binding no longer
         holds is refused rather than handed a runner (B6)."""
+        if is_designer_session(session):
+            try:
+                await asyncio.to_thread(check_designer_session, session)
+            except CompanionRefused as refused:
+                self._audit_companion_denied(session, refused.reason, stage=stage)
+                raise
+            return None
         if not is_artifact_bound(session):
             return None
         try:
@@ -4283,8 +4336,14 @@ class ChatManager:
     def _action_claude_md(self, session: ChatSession) -> str:
         from src.voice.instructions import resolve_agent_instructions
 
-        agent_row = self._load_agent_row(session.agent_id)
-        text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
+        from src.workflows.agent_claims import claim_from_session
+
+        step_claim = claim_from_session(session)
+        if step_claim is not None:
+            text = (step_claim.instructions or "").strip()
+        else:
+            agent_row = self._load_agent_row(session.agent_id, session)
+            text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
         if not text:
             return ACTION_MODE_CLAUDE_MD
         return f"{ACTION_MODE_CLAUDE_MD}\n# Agent instructions\n\n{text}\n"
@@ -4300,6 +4359,17 @@ class ChatManager:
         ends recovery or propagates."""
         if is_action_mode_session(session):
             session_dir = await asyncio.to_thread(self._prepare_action_session_dir, session)
+            live.session_dir = session_dir
+            return session_dir
+        if is_designer_session(session):
+            try:
+                designer_prof = await asyncio.to_thread(resolve_designer_session, session)
+            except CompanionRefused as refused:
+                self._audit_companion_denied(session, refused.reason, stage=stage)
+                raise
+            session_dir = self._workdir_mgr.prepare_session_dir(
+                session.user_email, live.chat_id, profile=designer_prof
+            )
             live.session_dir = session_dir
             return session_dir
         if not is_artifact_bound(session):
@@ -4323,9 +4393,11 @@ class ChatManager:
         spawned, the runner is replaced first — same artifact, same version,
         same pin id, fresh persona — and THIS turn reaches the new one.
         """
-        if not _artifact_bound(live):
+        if not _turn_gated(live):
             return
         resolution = await self._companion_gate(live.chat_id, sender or live.user_email, live, stage="delivery")
+        if resolution is None:
+            return
         if live.companion_fingerprint is None:
             live.companion_fingerprint = resolution.pin_fingerprint
             return
@@ -4473,7 +4545,7 @@ class ChatManager:
         """
 
         chat_id = session.id
-        agent_row = self._load_agent_row(session.agent_id)
+        agent_row = self._load_agent_row(session.agent_id, session)
         companion: CompanionResolution | None = None
         channel_seat = bool(getattr(session, "channel_thread_id", None))
         if session.is_co_session:
@@ -4915,6 +4987,8 @@ class ChatManager:
         outcome = live.turn_outcome
         last_assistant = live.turn_last_assistant or {}
         sender_email = live.turn_sender_email
+        first_token_ms = live.turn_first_token_ms
+        live.turn_first_token_ms = None
         live.turn_outcome = None
         live.turn_last_assistant = None
         live.turn_sender_email = None
@@ -4934,10 +5008,12 @@ class ChatManager:
             duration_ms=duration_ms,
             client_kind=client_kind_for_surface(surface),
             source_ref=("chat_turn", turn_id),
+            upsert=True,
             attrs={
                 "outcome": outcome,
                 "chat_surface": surface,
                 "turn_id": turn_id,
+                "first_token_ms": first_token_ms,
                 "tokens_in": last_assistant.get("tokens_in"),
                 "tokens_out": last_assistant.get("tokens_out"),
                 "model": last_assistant.get("model"),
@@ -5470,12 +5546,18 @@ class ChatManager:
         agent_row = None
         if is_artifact_bound(session):
             companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
+        elif is_designer_session(session):
+            try:
+                companion_prof = await asyncio.to_thread(resolve_designer_session, session)
+            except CompanionRefused as refused:
+                self._audit_companion_denied(session, refused.reason, stage="resume")
+                raise
         elif (
             not session.is_co_session
             and not is_action_mode_session(session)
             and getattr(self._provider, "provides_own_credentials", False) is not True
         ):
-            agent_row = self._load_agent_row(session.agent_id)
+            agent_row = self._load_agent_row(session.agent_id, session)
             companion_prof = self._resolve_native_persona(session, agent_row)
         if await self._durable.prepare(session.id) is not None:
             refreshed = self._repo.get_session(session.id)
@@ -6231,7 +6313,7 @@ class ChatManager:
             "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
-            "AGNES_DAILY_BUDGET_USD": str(self._config.daily_anthropic_spend_usd),
+            "AGNES_DAILY_BUDGET_USD": str(daily_spend_cap_for(self._config, session.user_email)),
             "AGNES_PER_TOOL_CALL_SECONDS": str(self._config.per_tool_call_seconds),
             "AGNES_TOOL_CALLS_PER_TURN": str(self._config.tool_calls_per_turn_budget),
             # ApprovalGate window for a pending approval_request (runner
@@ -6328,7 +6410,13 @@ class ChatManager:
         if agent_id:
             from app import agent_execution_policy as _exec_policy
 
-            exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
+            from src.workflows.agent_claims import claim_from_session
+
+            step_claim = claim_from_session(session)
+            if step_claim is not None:
+                exec_profile = step_claim.profile
+            else:
+                exec_profile = await asyncio.to_thread(_exec_policy.load_effective_profile, agent_id)
             env.update(_exec_policy.runner_env_overrides(exec_profile))
             sandbox_template = (exec_profile or {}).get("sandbox_template")
             # Git broker (§D): tells the runner to route `https://github.com/`
@@ -6637,6 +6725,8 @@ class ChatManager:
                                 exc_info=True,
                             )
                 continue
+            if frame.get("type") == "approval_request" and frame.pop("shadowed", None):
+                live.approvals_shadowed = True
             if frame.get("type") in ("tool_call", "approval_request"):
                 # A secret argument (a link password) is blanked on EVERY
                 # frame that carries the call's arguments, before anything
@@ -7058,6 +7148,21 @@ class ChatManager:
                         {"interrupted": True, "reason": interrupted_reason},
                         *(frame.get("tool_calls") or []),
                     ]
+                elif (
+                    live.turn_error_kind
+                    and live.turn_error_kind not in _UNPERSISTED_TURN_ERRORS
+                    and (not str(frame.get("content") or "").strip() or _is_budget_refusal(live.turn_error_kind))
+                ):
+                    interrupted_reason = TURN_FAILED_REASON
+                    frame["tool_calls"] = [
+                        {
+                            "interrupted": True,
+                            "reason": TURN_FAILED_REASON,
+                            "error_kind": live.turn_error_kind,
+                            "error_message": live.turn_error_message or live.turn_error_kind,
+                        },
+                        *(frame.get("tool_calls") or []),
+                    ]
                 # Broker-observed usage: drain once per turn, hydrate a
                 # usage-less frame BEFORE persist so chat_messages, the
                 # daily counters and usage_turns all see one set of numbers.
@@ -7144,6 +7249,7 @@ class ChatManager:
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
                 finished_turn_id = _executing_turn_id(live)
+                await self._persist_turn_failure(live, finished_turn_id)
                 answered_turn = bool(live.turns_undone)
                 self._capture_bound_turn_end(live, finished_turn_id)
                 self._record_turn_completion(live, finished_turn_id, frame.get("completion"), answered_turn)
@@ -7192,6 +7298,7 @@ class ChatManager:
                 self._open_tool_span(live, frame)
             elif ftype == "tool_result":
                 self._close_tool_span(live, frame)
+                await self._note_step_runner_refusal(live, frame)
                 self._audit_tool_call_finished(live, frame, arrived)
             if ftype in _STATUS_FRAME_TYPES:
                 # One publish point for the whole frame taxonomy, AFTER every
@@ -7238,6 +7345,18 @@ class ChatManager:
             )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
+
+    async def _note_step_runner_refusal(self, live: LiveSession, frame: dict) -> None:
+        from src.agent_action_policy import is_workflow_step_session
+        from src.workflows.agent_claims import note_step_refusal
+
+        if not frame.get("is_error") or not is_workflow_step_session(live):
+            return
+        pending = live.pending_tool_audits.get(str(frame.get("tool_use_id") or ""))
+        tool = str(pending[2].get("tool") or "") if pending else ""
+        if tool.startswith("mcp__agnes__"):
+            return
+        await asyncio.to_thread(note_step_refusal, live.chat_id, "runner_confinement", tool or None)
 
     def _audit_tool_call_finished(self, live: LiveSession, frame: dict, arrived: float) -> None:
         """Write the paired ``chat.tool_call`` row for a ``tool_result``,
@@ -8610,6 +8729,7 @@ class ChatManager:
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
         live.prompt_free_approvals.clear()
+        live.approvals_shadowed = False
         for request_id in retired:
             await self._broadcast(
                 live,
@@ -8650,7 +8770,7 @@ class ChatManager:
     async def _companion_continuation_allowed(self, live: LiveSession, sender_email: str | None) -> bool:
         """Whether an affirmative approval / question answer may continue a
         companion turn (B5c) — always True for any other session."""
-        if not _artifact_bound(live):
+        if not _turn_gated(live):
             return True
         try:
             await self._companion_gate(live.chat_id, sender_email or live.user_email, live, stage="continuation")
@@ -8746,6 +8866,8 @@ class ChatManager:
         """
         if not live.agent_id or frame.get("plan") or is_action_mode_session(live):
             return False
+        if is_designer_session(live) and not await self._designer_still_allowed(live):
+            return False
         if is_artifact_profile(live.profile):
             # B4: a companion's writes always show a card — and so do an
             # artifact Discuss conversation's, bound or not (#2983, PM
@@ -8757,6 +8879,8 @@ class ChatManager:
             return False
         tool = frame.get("tool")
         if not isinstance(tool, str) or not tool or tool.rsplit("__", 1)[-1] == "ExitPlanMode":
+            return False
+        if live.approvals_shadowed:
             return False
         from app.chat import tool_approvals
 
@@ -8785,6 +8909,19 @@ class ChatManager:
             },
         )
         await self._deliver_local_approval(live, request_id, "allow")
+        return True
+
+    async def _designer_still_allowed(self, live: LiveSession) -> bool:
+        try:
+            session = self._repo.get_session(live.chat_id)
+            if session is None:
+                return False
+            await asyncio.to_thread(check_designer_session, session)
+        except CompanionRefused:
+            return False
+        except Exception:
+            logger.warning("designer approval gate failed for %s; not auto-allowing", live.chat_id, exc_info=True)
+            return False
         return True
 
     async def _artifact_states(self, live: LiveSession) -> list[tuple[str, str, str]]:
@@ -8966,7 +9103,7 @@ class ChatManager:
             return True
         if not request_id or live.handle is None:
             return False
-        if admission.kind == "allow_read":
+        if admission.kind == "allow_read" and not live.approvals_shadowed:
             live.prompt_free_approvals.add(request_id)
             if not await self._deliver_local_approval(live, request_id, "allow"):
                 live.prompt_free_approvals.discard(request_id)
@@ -8976,7 +9113,7 @@ class ChatManager:
 
     async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
         request_id = str(frame.get("request_id") or "")
-        if is_action_mode_session(live):
+        if is_action_mode_session(live) or live.approvals_shadowed:
             return False
         if not request_id or live.handle is None or frame.get("plan"):
             return False
@@ -9418,19 +9555,33 @@ class ChatManager:
                 "message": f"Agent '{target_slug}' has exhausted its monthly token budget; continuing without it.",
             }
 
+        from app.chat import tool_runtime
+
+        in_process = await asyncio.to_thread(tool_runtime.in_process_agent, target["id"])
         try:
             # The child's depth is written on its row at creation, before it
             # is ever attached, so every later rebuild of it — this process
             # or another, after a restart or a takeover — reads it back.
-            child = await self.create_session(
-                user_email=caller_email,
-                surface=Surface.API,
-                agent_id=target["id"],
-                delegation_depth=live.delegation_depth + 1,
-                origin=await asyncio.to_thread(inherited_origin, chat_id),
-                delegated_from=chat_id,
-                private=child_private,
-            )
+            if in_process is not None:
+                child = await asyncio.to_thread(
+                    tool_runtime.open_session,
+                    user_email=caller_email,
+                    agent=in_process,
+                    origin=await asyncio.to_thread(inherited_origin, chat_id),
+                    delegation_depth=live.delegation_depth + 1,
+                    delegated_from=chat_id,
+                    private=child_private,
+                )
+            else:
+                child = await self.create_session(
+                    user_email=caller_email,
+                    surface=Surface.API,
+                    agent_id=target["id"],
+                    delegation_depth=live.delegation_depth + 1,
+                    origin=await asyncio.to_thread(inherited_origin, chat_id),
+                    delegated_from=chat_id,
+                    private=child_private,
+                )
         except ConcurrencyCapHit:
             return {
                 "status": "degraded",
@@ -9440,19 +9591,40 @@ class ChatManager:
                 "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
             }
 
-        from app.chat.headless import HeadlessSink, _wait_for_sink
+        failure: dict | None = None
+        if in_process is not None:
+            try:
+                delegated = await tool_runtime.run_one_shot(
+                    user_email=caller_email,
+                    agent=in_process,
+                    prompt=message,
+                    timeout_s=_DELEGATION_TIMEOUT_S,
+                    session=child,
+                )
+            except ConcurrencyCapHit:
+                return {
+                    "status": "degraded",
+                    "reason": "concurrency_cap",
+                    "agent_slug": target_slug,
+                    "answer": None,
+                    "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
+                }
+            answer, timed_out, failure = delegated["answer"], delegated["timed_out"], delegated["error"]
+        else:
+            from app.chat.headless import HeadlessSink, _wait_for_sink
 
-        sink = HeadlessSink()
-        await self.attach(child.id, sink, is_primary=True)
-        await self.send_user_message(child.id, message, sender_email=caller_email)
-        timed_out = await _wait_for_sink(
-            self,
-            child.id,
-            sink,
-            _DELEGATION_TIMEOUT_S,
-            agent_id=target["id"],
-            owner_user_id=caller_user_id,
-        )
+            sink = HeadlessSink()
+            await self.attach(child.id, sink, is_primary=True)
+            await self.send_user_message(child.id, message, sender_email=caller_email)
+            timed_out = await _wait_for_sink(
+                self,
+                child.id,
+                sink,
+                _DELEGATION_TIMEOUT_S,
+                agent_id=target["id"],
+                owner_user_id=caller_user_id,
+            )
+            answer = sink.answer
 
         try:
             await turn_record.fold_child(_executing_turn_id(live), child.id)
@@ -9465,7 +9637,6 @@ class ChatManager:
                 "child_session_id": child.id,
                 "message": f"Agent '{target_slug}' answered, but its sources could not be recorded; continuing without it.",
             }
-        answer = sink.answer
         if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
             write_audit(
                 user_email=caller_email,
@@ -9504,6 +9675,15 @@ class ChatManager:
                 "answer": None,
                 "child_session_id": child.id,
                 "message": f"Agent '{target_slug}' did not answer in time.",
+            }
+        if failure is not None and not answer:
+            return {
+                "status": "degraded",
+                "reason": str(failure.get("kind") or "turn_failed"),
+                "agent_slug": target_slug,
+                "answer": None,
+                "child_session_id": child.id,
+                "message": f"Agent '{target_slug}' could not finish: {failure.get('message')}",
             }
         return {
             "status": "ok",
@@ -10151,7 +10331,7 @@ class ChatManager:
         # conversation cap" — see _enforce_concurrency_cap_on_resume).
         try:
             await self._require_current_session_plugins(live)
-            if _artifact_bound(live):
+            if _turn_gated(live):
                 # B5a: a companion turn is refused BEFORE it is persisted when
                 # the reader may no longer hold it (access, switch, chat_enabled,
                 # pin, version) or the sender is not the session's owner.
@@ -10242,7 +10422,7 @@ class ChatManager:
                     action="chat.user_message",
                     details={"session_id": chat_id, "chars": len(text)},
                 )
-                _record_message_sent(chat_id, live.surface, sender, message_id, len(text))
+                _record_message_sent(chat_id, live.surface, sender, message_id, len(text), turn_id)
                 self._emit_chat_message_event(chat_id=chat_id, surface=live.surface, sender=sender)
                 # The persisted user row's id goes onto the turn record (spec 3.2);
                 # the forwarded (produce_inbound_user_message) path threads the
@@ -10602,7 +10782,9 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
-    async def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
+    async def _persist_interrupted_message(
+        self, live: LiveSession, *, reason: str, content: str, marker: dict[str, str] | None = None
+    ) -> bool:
         """Persist one assistant row for a turn that did not end normally:
         ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the
         ordered ``parts`` of whatever tool calls the turn had already made
@@ -10625,7 +10807,7 @@ class ChatManager:
         persist and leave the turn with none at all.
         """
         parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
-        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
+        tool_calls: list[dict] = [{"interrupted": True, "reason": reason, **(marker or {})}]
         if parts:
             tool_calls.extend(parts_to_tool_calls(parts) or [])
         try:
@@ -10656,6 +10838,24 @@ class ChatManager:
             logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
             return False
         return stored
+
+    async def _persist_turn_failure(self, live: LiveSession, turn_id: str | None) -> None:
+        kind = live.turn_error_kind
+        if (
+            not kind
+            or kind in _UNPERSISTED_TURN_ERRORS
+            or not live.turn_in_flight
+            or live.turn_last_assistant is not None
+            or live.turn_interrupted_notice_persisted
+            or self._agent_job_turns.get(live.chat_id, turn_id) is not None
+        ):
+            return
+        await self._persist_interrupted_message(
+            live,
+            reason=TURN_FAILED_REASON,
+            content="",
+            marker={"error_kind": kind, "error_message": live.turn_error_message or kind},
+        )
 
     async def _save_crashed_lifetime(self, live: LiveSession) -> None:
         if not live.turn_in_flight and not live.turn_buffer:
@@ -11310,6 +11510,10 @@ class ChatManager:
 
         Returns True when a slot was actually freed. Never raises.
         """
+        async with self._reclaim_lock:
+            return await self._reclaim_oldest_paused_sandbox()
+
+    async def _reclaim_oldest_paused_sandbox(self) -> bool:
         try:
             paused = self._repo.list_paused_sessions(paused_before=datetime.now(UTC))
         except Exception:
@@ -11728,6 +11932,9 @@ class ChatManager:
 # webhooks that land on an api replica anyway, not the primary route.
 
 
+record_daily_tokens = ChatManager._record_daily_tokens
+
+
 def daily_token_totals(repo: ChatRepository, user_email: str) -> tuple[int, int]:
     """Module-level implementation behind ``ChatManager._daily_token_totals``
     — see that method's docstring for the counter/TTL/FLUSHALL story."""
@@ -11875,6 +12082,9 @@ _COMPANION_REFUSAL_COPY = {
         "The instructions for this artifact's chat changed — start a new conversation to continue."
     ),
     "companion_sender_mismatch": "Only the reader who opened this conversation can continue it.",
+    "feature_disabled": "Workflows are turned off on this instance, so this conversation is closed.",
+    "workflow_trashed": "This workflow is in the trash, so this conversation is closed.",
+    "workflow_editor_required": "You no longer have edit access to this workflow, so this conversation is closed.",
 }
 
 
@@ -11889,6 +12099,10 @@ def companion_refusal_frame(reason: str) -> dict[str, str]:
         "reason": reason,
         "message": companion_refusal_message(reason),
     }
+
+
+def _turn_gated(live: Any) -> bool:
+    return _artifact_bound(live) or getattr(live, "profile", None) == WORKFLOW_DESIGNER_SLUG
 
 
 def _artifact_bound(live: Any) -> bool:
@@ -11939,9 +12153,15 @@ async def enforce_profile_access(
     # `produce_inbound_user_message` reads it two lines before calling here.
     # Only the validation (artifact, version, agent reads) goes off-loop.
     session = repo.get_session(chat_id)
-    if not is_artifact_bound(session):
+    if is_designer_session(session):
+        try:
+            await asyncio.to_thread(check_designer_session, session, sender)
+            return None
+        except CompanionRefused as refused:
+            reason = refused.reason
+    elif not is_artifact_bound(session):
         return None
-    if sender != session.user_email:
+    elif sender != session.user_email:
         reason = "companion_sender_mismatch"
     else:
         try:
@@ -11997,7 +12217,7 @@ def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
     # ChatManager._record_daily_tokens), priced here at the plain input rate
     # rather than 1.25x: the counter keeps one in-bucket, so the small
     # under-price is stated rather than hidden.
-    return cost_usd(
+    return aggregate_cost_usd(
         model=None,
         input_tokens=tokens_in,
         output_tokens=tokens_out,
@@ -12040,17 +12260,16 @@ async def enforce_sender_limits(
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
-    if config.daily_anthropic_spend_usd > 0:
+    spend_cap = daily_spend_cap_for(config, sender)
+    if spend_cap > 0:
         spent_usd = daily_spend_usd(repo, sender)
-        if spent_usd >= config.daily_anthropic_spend_usd:
+        if spent_usd >= spend_cap:
             if on_limit is not None:
                 await on_limit(
                     {
                         "type": "error",
                         "kind": "daily_budget",
-                        "message": (
-                            f"Daily spend cap of ${config.daily_anthropic_spend_usd:.2f} reached. Try again tomorrow."
-                        ),
+                        "message": f"Daily spend cap of ${spend_cap:.2f} reached. Try again tomorrow.",
                     }
                 )
             raise RuntimeError("daily_budget_exhausted")
@@ -12143,7 +12362,9 @@ def emit_chat_message_event(*, chat_id: str, surface: str, sender: str) -> None:
         logger.warning("usage_events emit failed for chat.message (session %s)", chat_id)
 
 
-def _record_message_sent(chat_id: str, surface: Any, sender: str, message_id: Any, chars: int) -> None:
+def _record_message_sent(
+    chat_id: str, surface: Any, sender: str, message_id: Any, chars: int, turn_id: str | None
+) -> None:
     if message_id is None:
         return
     surface_name = str(getattr(surface, "value", surface) or "")
@@ -12153,7 +12374,7 @@ def _record_message_sent(chat_id: str, surface: Any, sender: str, message_id: An
         object_id=chat_id,
         client_kind=client_kind_for_surface(surface_name),
         source_ref=("chat_message", str(message_id)),
-        attrs={"chat_surface": surface_name, "chars": chars},
+        attrs={"chat_surface": surface_name, "chars": chars, "turn_id": turn_id},
     )
 
 
@@ -12491,7 +12712,7 @@ async def produce_inbound_user_message(
             action="chat.user_message",
             details={"session_id": chat_id, "chars": len(text)},
         )
-        _record_message_sent(chat_id, session.surface, sender, message_id, len(text))
+        _record_message_sent(chat_id, session.surface, sender, message_id, len(text), turn_id)
         emit_chat_message_event(
             chat_id=chat_id,
             surface=getattr(session.surface, "value", str(session.surface)),

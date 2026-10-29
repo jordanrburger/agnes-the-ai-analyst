@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.agents_admin import _load_agent
-from app.auth.access import is_user_admin, require_agent_profiles_enabled
+from app.auth.access import is_user_admin, require_agent_profiles_enabled, require_voice_calls_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat
+from app.auth.super_admin import admin_reaches_item
 from src.repositories import agent_voice_extensions_repo, agent_voice_settings_repo, agents_repo, voice_calls_repo
 from src.repositories.agent_voice_extensions_pg import ExtensionsExhausted
 from src.repositories.agent_voice_settings_pg import TwilioNumberTaken
@@ -125,7 +126,7 @@ async def get_current_call(
 @router.get(
     "/api/v1/agents/{agent_id}/voice-settings",
     response_model=VoiceSettingsResponse,
-    dependencies=[Depends(require_agent_profiles_enabled)],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_voice_calls_enabled)],
 )
 async def get_voice_settings(
     agent_id: str,
@@ -140,7 +141,7 @@ async def get_voice_settings(
 @router.put(
     "/api/v1/agents/{agent_id}/voice-settings",
     response_model=VoiceSettingsResponse,
-    dependencies=[Depends(require_agent_profiles_enabled)],
+    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_voice_calls_enabled)],
     responses={409: {"description": "twilio_number_taken, twilio_number_is_switchboard or agent_extensions_exhausted"}},
 )
 async def put_voice_settings(
@@ -154,7 +155,9 @@ async def put_voice_settings(
     Turning calls on for the first time gives the agent its permanent switchboard extension.
     """
     admin = bool(is_user_admin(user["id"], conn))
-    _load_agent(agent_id, user, conn, require_owner=not admin)
+    row = _load_agent(agent_id, user, conn, require_owner=not admin)
+    if not admin_reaches_item(row["owner_user_id"], user["id"], conn) and row["owner_user_id"] != user["id"]:
+        raise _err(404, "agent_not_found", "Agent not found")
     if body.twilio_number is not None and body.twilio_number == switchboard_number():
         raise _err(409, "twilio_number_is_switchboard", "This phone number is the switchboard number.")
     settings_repo = agent_voice_settings_repo()

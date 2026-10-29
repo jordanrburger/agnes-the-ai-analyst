@@ -180,7 +180,7 @@ def _design_systems(admin: RemoteClient, prefix: str) -> list[Resource]:
     return [
         Resource(f"design system {row.get('slug')} ({row['id']})", f"{DESIGN_SYSTEMS_PATH}/{row['id']}")
         for row in rows
-        if _prefixed(prefix, row.get("slug"), row.get("owner_email"))
+        if _prefixed(prefix, row.get("slug"), row.get("name"), row.get("owner_email"))
     ]
 
 

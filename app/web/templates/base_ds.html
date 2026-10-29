@@ -37,7 +37,7 @@
 #}
 {% set embed = embedded_view(request) %}
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %}>
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}{% if agents_inbox_next_enabled() %} data-agents-inbox-next{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -84,6 +84,7 @@
        conditional include that someone forgets to update. #}
     <link rel="stylesheet" href="{{ static_url('css/dev_preview.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/design-tokens.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/motion.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/components.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/stack_card.css') }}">
     {# The shared empty/blocked/failed component (macros/_state.html) — no
@@ -94,6 +95,8 @@
        attribute on <html>, so default topnav/blue instances load them
        inert with zero visual change. #}
     <link rel="stylesheet" href="{{ static_url('css/rail.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/shell.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/look-next.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/paper-skin.css') }}">
     {# Shared resource-detail layout (the editorial header + two-column
        shell every detail page renders through). Same inert-until-opted-in
@@ -163,6 +166,8 @@
        (`_app_header.html`) was retired in Wave 0 (2026-08); rail is the
        only layout now. #}
     {% if not embed %}{% if spa_react_chrome %}{% include '_app_rail_react.html' %}{% else %}{% include '_app_rail.html' %}{% endif %}{% endif %}
+    {% if not embed %}<div class="shell-frame shell-frame--panel" aria-hidden="true"></div><div class="shell-mask shell-mask--top" aria-hidden="true"></div><div class="shell-mask shell-mask--right" aria-hidden="true"></div><div class="shell-frame shell-frame--edge" aria-hidden="true"></div>{% endif %}
+    {% set _agent_looks = agent_avatar_looks_json() %}{% if _agent_looks %}<script id="agent-avatar-looks" type="application/json">{{ _agent_looks|safe }}</script>{% endif %}
 
     {# "Report a problem" dialog — hidden by default, opened by
        #rail-report-issue / #rail-report-issue-menu (issue_report.js). Same

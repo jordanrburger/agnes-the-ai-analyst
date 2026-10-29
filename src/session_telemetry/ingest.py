@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+
+from sqlalchemy.engine import Connection
 
 from src.repositories import client_sessions_repo, users_repo
 from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
@@ -45,6 +48,8 @@ def ingest(
     token_user: dict,
     token_id: str | None,
     received_at: datetime | None = None,
+    folder: str | None = None,
+    settle: Callable[[Connection], None] | None = None,
 ) -> IngestResult:
     if signal not in SIGNALS:
         raise ValueError(f"unknown signal {signal!r}")
@@ -67,8 +72,11 @@ def ingest(
     refs: list[str] = []
     unreferenced = False
     changed: list[str] = []
+    session_folder = None if shared else folder
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
+        if settle is not None:
+            conn.exec_driver_sql("set local lock_timeout = '60s'")
         repo.lock_private_marks_in(conn, [sid for _, sid in keys])
         identities: dict = {}
         if shared:
@@ -98,7 +106,13 @@ def ingest(
             savepoint = conn.begin_nested()
             try:
                 [result] = repo.append_in(
-                    conn, group, source="telemetry", owner=owner, received_at=at, os_type=claim.os_type
+                    conn,
+                    group,
+                    source="telemetry",
+                    owner=owner,
+                    received_at=at,
+                    os_type=claim.os_type,
+                    folder=session_folder,
                 )
             except SessionOwnerConflict as conflict:
                 savepoint.rollback()
@@ -128,4 +142,6 @@ def ingest(
                 body=body,
                 session_refs=refs,
             )
+        if settle is not None:
+            settle(conn)
     return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)

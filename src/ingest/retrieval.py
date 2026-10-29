@@ -123,6 +123,30 @@ def _max_candidate_chunks() -> int:
         return _DEFAULT_MAX_CANDIDATE_CHUNKS
 
 
+_DEFAULT_MIN_LEXICAL = 0.3
+_DEFAULT_MIN_COSINE = 0.58
+
+
+def _float_setting(key: str, default: float) -> float:
+    try:
+        from app.instance_config import get_value
+
+        v = get_value("knowledge", "retrieval", key, default=default)
+        n = float(v) if v is not None else default
+        return n if 0.0 <= n <= 1.0 else default
+    except Exception:
+        return default
+
+
+def relevance_floor_enabled() -> bool:
+    try:
+        from app.switches import switch_value
+
+        return bool(switch_value("knowledge_search_relevance_floor"))
+    except Exception:
+        return False
+
+
 class SearchResults(list):
     """A ranked ``list[dict]`` search result, carrying whether the
     candidate scan was capped (``.capped``).
@@ -397,6 +421,7 @@ def rank_chunks(
     *,
     k: int = 10,
     q_vec: Any = _Q_VEC_UNSET,
+    relevance_floor: bool | None = None,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
 
@@ -444,7 +469,18 @@ def rank_chunks(
     # Keep only candidates with a real signal (raw, not normalized — the
     # degenerate all-zero-becomes-uniform case in `_minmax_normalize` must
     # never resurrect a chunk with no actual lexical or vector match).
-    scored = [(fused[i], ch) for i, ch in enumerate(chunks) if lex_raw[i] > 0 or vec_raw[i] > 0]
+    if relevance_floor_enabled() if relevance_floor is None else relevance_floor:
+        content_terms = q_terms - _QUERY_STOP_TOKENS
+        lex_content = _lexical_scores(content_terms, texts)
+        min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
+        min_cosine = _float_setting("min_cosine", _DEFAULT_MIN_COSINE)
+        if q_vec is None:
+            relevant = [lex_content[i] > 0 for i in range(len(chunks))]
+        else:
+            relevant = [lex_content[i] >= min_lexical or vec_raw[i] >= min_cosine for i in range(len(chunks))]
+    else:
+        relevant = [lex_raw[i] > 0 or vec_raw[i] > 0 for i in range(len(chunks))]
+    scored = [(fused[i], ch) for i, ch in enumerate(chunks) if relevant[i] and (lex_raw[i] > 0 or vec_raw[i] > 0)]
     # Deterministic ordering: fused score descending, then chunk id ascending
     # as a stable tie-break — no longer dependent on DB fetch order (#756).
     scored.sort(key=lambda x: (-x[0], str(x[1].get("id") or "")))
@@ -538,8 +574,10 @@ _FILENAME_STOP_TOKENS = frozenset(
         "docx",
         "xls",
         "xlsx",
+        "xlsm",
         "ppt",
         "pptx",
+        "vsdx",
         "png",
         "jpg",
         "jpeg",

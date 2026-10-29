@@ -1,0 +1,7 @@
+<div class="aw-full aw-grid aw-auth-header" data-aw-auth-header>
+  {{ ds.drawer_field(id=aw_hdr_prefix ~ '-header-name', label='Auth header name', optional=True, placeholder='Authorization',
+                     attrs='maxlength="64" autocomplete="off" data-aw-header-name') }}
+  {{ ds.drawer_field(id=aw_hdr_prefix ~ '-header-value', label='Auth header value', type='password', optional=True,
+                     placeholder='Bearer …', attrs='autocomplete="new-password" data-aw-header-value',
+                     hint='For receivers that need their own key, for example Authorization: Bearer … Stored encrypted and never shown again.') }}
+</div>

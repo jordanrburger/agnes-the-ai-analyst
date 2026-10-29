@@ -538,8 +538,13 @@ class TestEverySurfaceSaysHowTheHitWasFound:
     def test_the_cli_marks_a_name_match(self):
         from unittest.mock import patch
 
-        from cli.commands.search import search_app
+        import typer
+
+        from cli.commands.search import search
         from tests._cli import CliRunner
+
+        search_app = typer.Typer()
+        search_app.command()(search)
 
         body = {
             "query": "quarterly-report",

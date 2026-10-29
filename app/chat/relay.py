@@ -435,6 +435,9 @@ class Relay:
         ctype = resp.headers.get("content-type")
         if ctype:
             writer.write(f"Content-Type: {ctype}\r\n".encode())
+        should_retry = resp.headers.get("x-should-retry")
+        if should_retry:
+            writer.write(f"x-should-retry: {should_retry}\r\n".encode())
         writer.write(f"Content-Length: {len(content)}\r\n\r\n".encode())
         writer.write(content)
         await writer.drain()

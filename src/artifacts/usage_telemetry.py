@@ -325,6 +325,7 @@ EVENT_SHARING = "agnes.artifact.sharing"
 EVENT_LIFECYCLE = "agnes.artifact.lifecycle"
 EVENT_DATA_REFRESH = "agnes.artifact.data_refresh"
 EVENT_DAILY = "agnes.artifact.usage.daily"
+EVENT_ASSIST = "agnes.artifact.assist"
 
 #: The short human-readable ``body`` each record carries (spec §2 Records).
 _BODIES: dict[str, str] = {
@@ -335,6 +336,7 @@ _BODIES: dict[str, str] = {
     EVENT_LIFECYCLE: "artifact lifecycle changed",
     EVENT_DATA_REFRESH: "artifact live data refreshed",
     EVENT_DAILY: "artifact daily usage",
+    EVENT_ASSIST: "editor assistant turn",
 }
 
 #: Events the daily summary counts from the outbox, with the action (if any)
@@ -470,6 +472,7 @@ def emit(
     actor: Any = None,
     attributes: dict[str, Any] | None = None,
     conn: Any = None,
+    strict: bool = False,
 ) -> str | None:
     """Queue one usage event for ``artifact`` (a row dict or an id); returns
     the outbox id, or ``None`` when nothing was written.
@@ -484,10 +487,16 @@ def emit(
     unique reader, so it carries no ``_user`` and no identity) or
     ``anonymous`` (never any identity).
 
+    ``artifact=None`` is accepted only for :data:`EVENT_ASSIST` (a working copy
+    of a not-yet-published artifact): the record carries no ``agnes.artifact.*``
+    attribute and counts as data mode ``none`` (``static``) for the scope filter.
+
     With ``conn`` the event is written in the caller's transaction, under a
     SAVEPOINT, so it commits or rolls back with the triggering write while
     its own failure cannot abort it. Never raises: a hook must not break
-    the request it rides on.
+    the request it rides on, unless ``strict`` is set: then an error while
+    recording is re-raised (the skip paths still return ``None``), so a caller
+    that writes in the same transaction can roll back with it.
     """
     try:
         cfg = _telemetry_config()
@@ -496,20 +505,23 @@ def emit(
         record_only = not cfg.get("events", True)
         if record_only and not _counts_toward_daily(event_name, attributes):
             return None
-        row = _artifact_row(artifact)
+        artifactless = artifact is None and event_name == EVENT_ASSIST
+        row = {} if artifactless else _artifact_row(artifact)
         if row is None:
             return None
         data_mode = str(row.get("data_mode") or "none")
         if not in_scope(cfg.get("scope"), data_mode):
             return None
-        attrs: dict[str, Any] = {
-            "event.name": event_name,
-            "agnes.event.id": str(uuid4()),
-            "agnes.artifact.id": str(row["id"]),
-            "agnes.artifact.data_mode": data_mode,
-            "agnes.artifact.live_data": data_mode != "none",
-            "agnes.artifact.status": row.get("status"),
-        }
+        attrs: dict[str, Any] = {"event.name": event_name, "agnes.event.id": str(uuid4())}
+        if not artifactless:
+            attrs.update(
+                {
+                    "agnes.artifact.id": str(row["id"]),
+                    "agnes.artifact.data_mode": data_mode,
+                    "agnes.artifact.live_data": data_mode != "none",
+                    "agnes.artifact.status": row.get("status"),
+                }
+            )
         attrs.update({k: v for k, v in (attributes or {}).items() if v is not None})
         user_id = _actor_user_id(actor)
         human = user_id is not None and is_human(actor)
@@ -527,7 +539,7 @@ def emit(
         repo = _repo()
         common = {
             "event_name": event_name,
-            "artifact_id": str(row["id"]),
+            "artifact_id": None if artifactless else str(row["id"]),
             "data_mode": data_mode,
             "occurred_at": datetime.now(UTC),
             "attributes": attrs,
@@ -543,6 +555,8 @@ def emit(
                 return repo.append_usage_event(conn, **common)
         return repo.append_usage_event(None, **common)
     except Exception:
+        if strict:
+            raise
         logger.warning("usage telemetry: could not record %s", event_name, exc_info=True)
         return None
 

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -560,8 +560,10 @@ describe('Agent panel for the owner', () => {
         {
           'GET /api/v1/agents/index': () =>
             json({
-              agents: AGENTS.map((a) => (a.id === 'a2' ? { ...a, attention: 1 } : a)),
-              attention_total: 2,
+              agents: AGENTS.map((a) =>
+                a.id === 'a2' ? { ...a, attention: acks.length > 0 ? 0 : 1 } : a,
+              ),
+              attention_total: acks.length > 0 ? 1 : 2,
               chat_enabled: true,
               can_chat: true,
               is_admin: false,
@@ -585,18 +587,18 @@ describe('Agent panel for the owner', () => {
       )
       expect(document.querySelector('.note__item')).toBeNull()
       expect(document.querySelector('.actor-header__meta')).not.toHaveTextContent('Needs you')
-      await vi.waitFor(() => expect(badge()).toHaveTextContent('1'))
+      await waitFor(() => expect(badge()).toHaveTextContent('1'))
       undo!()
       expect(await screen.findByRole('link', { name: 'Answer' })).toBeInTheDocument()
-      await vi.waitFor(() => expect(badge()).toHaveTextContent('2'))
+      await waitFor(() => expect(badge()).toHaveTextContent('2'))
       vi.advanceTimersByTime(9000)
       expect(acks).toEqual([])
       await user.click(screen.getByRole('button', { name: 'Mark “Monday digest” as handled' }))
       vi.advanceTimersByTime(7000)
       expect(acks).toEqual([])
       vi.advanceTimersByTime(1500)
-      await vi.waitFor(() => expect(acks).toHaveLength(1))
-      await vi.waitFor(() => expect(badge()).toHaveTextContent('1'))
+      await waitFor(() => expect(acks).toHaveLength(1))
+      await waitFor(() => expect(badge()).toHaveTextContent('1'))
     }, 20000)
 
     it('sends a pending mark when the page goes away', async () => {
@@ -605,7 +607,7 @@ describe('Agent panel for the owner', () => {
         await screen.findByRole('button', { name: 'Mark “Monday digest” as handled' }),
       )
       window.dispatchEvent(new Event('pagehide'))
-      await vi.waitFor(() => expect(acks).toHaveLength(1))
+      await waitFor(() => expect(acks).toHaveLength(1))
       expect(acks[0]!.keepalive).toBe(true)
       vi.advanceTimersByTime(9000)
       expect(acks).toHaveLength(1)
@@ -653,12 +655,10 @@ describe('Agent panel for the owner', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Found something/ }))
     expect(await screen.findByRole('heading', { name: 'Conversation' })).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
-    await vi.waitFor(() =>
-      expect(screen.queryByRole('heading', { name: 'Conversation' })).toBeNull(),
-    )
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Conversation' })).toBeNull())
     expect(screen.getByRole('dialog', { name: /Run history/ })).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
-    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: /Run history/ })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Run history/ })).toBeNull())
   })
 
   it('shows a failed run you started yourself in the note, with Run again, not as needing you', async () => {
@@ -697,7 +697,7 @@ describe('Agent panel for the owner', () => {
     expect(item).toHaveTextContent('Your run of Monday digest failed')
     expect(within(item).getByRole('button', { name: 'See run' })).toBeInTheDocument()
     await userEvent.click(within(item).getByRole('button', { name: 'Run again' }))
-    await vi.waitFor(() => expect(calls).toEqual(['retry']))
+    await waitFor(() => expect(calls).toEqual(['retry']))
     expect(document.querySelector('.actor-header__meta')).toHaveTextContent(/^Failed/)
   })
 
@@ -739,12 +739,12 @@ describe('Agent panel for the owner', () => {
     expect(stopped).toEqual([])
     await userEvent.click(within(item).getByRole('button', { name: 'Stop' }))
     await userEvent.click(screen.getByRole('button', { name: 'Stop run' }))
-    await vi.waitFor(() => expect(stopped).toEqual(['r7']))
+    await waitFor(() => expect(stopped).toEqual(['r7']))
     await userEvent.click(
       screen.getByRole('button', { name: 'Dismiss “Monday digest”. A later stuck run asks again' }),
     )
     expect(screen.queryByText(/has been running for/)).toBeNull()
-    await vi.waitFor(() => expect(dismissed).toEqual(['r7']))
+    await waitFor(() => expect(dismissed).toEqual(['r7']))
   })
 
   it('leaves out a stuck run that was already dismissed', async () => {
@@ -782,7 +782,7 @@ describe('Agent panel for the owner', () => {
     const windowScroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     try {
       const { container } = mount({}, '/agents?open=a2&schedule=s1')
-      await vi.waitFor(() => expect(scrolled.length).toBeGreaterThan(0))
+      await waitFor(() => expect(scrolled.length).toBeGreaterThan(0))
       expect(scrolled.every((el) => el === container.querySelector('.agent-detail__scroll'))).toBe(
         true,
       )
@@ -1017,8 +1017,9 @@ describe('What the panel says', () => {
       '/agents?open=a2',
     )
     const heading = await screen.findByRole('heading', { level: 1, name: 'Pipeline digest' })
-    expect(await screen.findByText('Flags unreconciled ledger lines')).toBeInTheDocument()
-    expect(heading.closest('.agent-detail')).not.toHaveTextContent('Check the ledger.')
+    const panel = heading.closest<HTMLElement>('.agent-detail')!
+    expect(await within(panel).findByText('Flags unreconciled ledger lines')).toBeInTheDocument()
+    expect(panel).not.toHaveTextContent('Check the ledger.')
     expect(screen.queryByRole('heading', { name: 'About' })).toBeNull()
     expect(asked).toEqual([])
   })

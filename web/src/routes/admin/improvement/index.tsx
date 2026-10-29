@@ -5,38 +5,47 @@ import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../pa
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
 import { hasSemanticTarget } from '../../../features/improvement/bulk'
-import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
+import { ApproveProposalDialog } from '../../../features/improvement/ApproveProposalDialog'
+import { withItemsInvolved } from '../../../features/improvement/conflict-columns'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
+  fetchFilteredPage,
   fetchProposalsPage,
   firstCursors,
   mergePages,
+  reviewKinds,
   statusTotal,
 } from '../../../features/improvement/proposalList'
+import { reviewFacets } from '../../../features/improvement/review-facets'
+import { labelledFacetCounts } from '../../../features/improvement/reviewFilters'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
 import {
+  fiveTabsOn,
   IMPROVEMENT_PATH,
   improvementTabs,
+  isConflictFilter,
   REVIEW_GUIDE_MENU,
+  reviewCountsOn,
+  topicFindingsOn,
   reviewRoles,
+  reviewStatusOn,
 } from '../../../features/improvement/paths'
 import {
+  decidedColumns,
+  decidedOrder,
   proposalTitle,
   proposalColumns,
   proposalFacets,
   PROPOSAL_VIEWS,
   type ProposalView,
+  waitingColumns,
 } from '../../../features/improvement/proposal-columns'
-import {
-  listSearch,
-  useListState,
-  viewHref,
-  type ListSearch,
-} from '../../../features/improvement/listState'
+import { waitingDisplay } from '../../../features/improvement/review-display'
+import { listSearch, useListState, viewHref } from '../../../features/improvement/listState'
 import {
   queuedProposalHref,
   type ReviewSearch,
@@ -44,6 +53,7 @@ import {
 } from '../../../features/improvement/reviewQueue'
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
+import { curatorEmptyText } from '../../../features/improvement/curatorEmpty'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -79,7 +89,7 @@ function ReviewRoute() {
   const search = Route.useSearch()
   const view = search.view ?? 'waiting'
   const update = useCallback(
-    (patch: ListSearch) =>
+    (patch: ReviewSearch) =>
       void navigate({
         resetScroll: false,
         search: (prev) => ({ ...prev, ...patch }),
@@ -90,27 +100,60 @@ function ReviewRoute() {
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
+  const statusOn = reviewStatusOn(bootstrap)
 
+  const serverFilters = reviewCountsOn(bootstrap)
+  const status = VIEW_STATUS[view]
+  const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
+  const awaitsDomainNames = serverFilters && (selection.domain?.length ?? 0) > 0 && !domains.data
   const proposals = useInfiniteQuery({
-    queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? ''],
-    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam, search.q),
+    queryKey: [
+      'improvement',
+      'proposals',
+      'review',
+      roles,
+      view,
+      search.q ?? '',
+      serverFilters ? selection : null,
+    ],
+    queryFn: ({ pageParam }) =>
+      serverFilters
+        ? fetchFilteredPage(client, roles, status, pageParam, {
+            selection,
+            domains: domains.data ?? [],
+            query: search.q,
+          })
+        : fetchProposalsPage(client, status, pageParam, search.q),
     initialPageParam: firstCursors(roles),
     getNextPageParam: (last) => last.next ?? undefined,
+    enabled: !awaitsDomainNames,
   })
-  const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
   const decisions = useProposalDecisions(client)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
 
-  const rows = useMemo(
-    () => (proposals.data ? mergePages(proposals.data.pages) : undefined),
-    [proposals.data],
-  )
-  const counts = proposals.data?.pages[0]?.counts
+  const waiting = view === 'waiting'
+  const rows = useMemo(() => {
+    if (!proposals.data) return undefined
+    const merged = mergePages(proposals.data.pages)
+    return statusOn && !waiting ? merged.sort(decidedOrder) : merged
+  }, [proposals.data, statusOn, waiting])
+  const firstPage = proposals.data?.pages[0]
+  const counts = firstPage?.counts
+  const stateFacet = !statusOn ? 'check' : waiting ? 'status' : 'none'
+  const filteredHere = (selection.status?.length ?? 0) > 0
+  const total = serverFilters && !filteredHere ? firstPage?.total : undefined
+  const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
-  const waiting = view === 'waiting'
+  const knownDomains = domains.data ?? []
+  const columns = !statusOn
+    ? proposalColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+    : waiting
+      ? waitingColumns(isAdmin, knownDomains, linkFor, topicFindingsOn(bootstrap))
+      : decidedColumns(isAdmin, knownDomains, linkFor)
+  const conflictView = fiveTabsOn(bootstrap) && isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
   const cancelDialog = () => {
@@ -172,19 +215,29 @@ function ReviewRoute() {
       }}
       facets={{
         label: 'Filter proposals',
-        list: proposalFacets(domains.data ?? [], isAdmin),
+        list: serverFilters
+          ? reviewFacets(
+              knownDomains,
+              reviewKinds(roles),
+              status,
+              labelledFacetCounts(firstPage?.facetSources, knownDomains, status),
+              stateFacet,
+            )
+          : proposalFacets(knownDomains, isAdmin, stateFacet),
         selection,
         onChange: setSelection,
         noun: 'proposal',
       }}
+      display={statusOn && waiting ? waitingDisplay(search, update) : undefined}
       query={{
         data: rows,
         isPending: proposals.isPending,
         isError: proposals.isError,
         error: proposals.error,
+        ...(total !== undefined ? { total, narrowed } : {}),
       }}
       body={{
-        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor),
+        columns: conflictView ? withItemsInvolved(columns) : columns,
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting
@@ -194,9 +247,10 @@ function ReviewRoute() {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
                     proposal={row}
-                    domains={domains.data ?? []}
+                    domains={knownDomains}
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
+                    statusShown={statusOn}
                   />
                 ),
               },
@@ -206,24 +260,27 @@ function ReviewRoute() {
           ? {
               selected,
               onChange: setSelected,
-              label: (row) => `Select ${proposalTitle(row)}`,
+              label: (row) => `Select ${proposalTitle(row, statusOn)}`,
               selectable: (row) => row.can_decide,
             }
           : undefined,
         messages: {
           loading: 'Loading proposals',
-          empty: view === 'waiting' ? 'Nothing is waiting for review.' : 'No proposals here yet.',
+          empty:
+            view === 'waiting'
+              ? (curatorEmptyText(roles, domains.data ?? []) ?? 'Nothing is waiting for review.')
+              : 'No proposals here yet.',
           failed: proposals.error ? 'Failed to load: ' + proposals.error.message : undefined,
         },
         footer:
-          counts && rows ? (
+          counts && rows && (!serverFilters || proposals.hasNextPage) ? (
             <LoadMore
               hasMore={proposals.hasNextPage}
               busy={proposals.isFetchingNextPage}
               onLoad={() => void proposals.fetchNextPage()}
               shown={{
                 count: rows.length,
-                noun: `of ${statusTotal(counts, VIEW_STATUS[view])} proposals`,
+                noun: `of ${total ?? statusTotal(counts, status)} proposals`,
               }}
             />
           ) : undefined,
@@ -251,12 +308,13 @@ function ReviewRoute() {
         />
       ) : null}
       {dialog?.kind === 'approve-one' && (
-        <DecisionDialog
+        <ApproveProposalDialog
           open
           proposal={rows?.find((row) => row.id === dialog.proposal.id) ?? dialog.proposal}
           domains={domains.data ?? []}
           audiences={audiences.data ?? []}
           busy={decisions.busy}
+          reach={client.reach}
           onCancel={cancelDialog}
           onApprove={(body) => void decide([dialog.proposal], body, true)}
         />

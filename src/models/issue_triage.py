@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.db_pg import Base
+
+RESPONDER_KINDS: tuple[str, ...] = ("group", "support_tracker")
+DEFAULT_RESPONDER_ID = "default"
+RUBRIC_ROW_ID = "instance"
+TRIAGE_JOB_KIND = "issue-triage"
+TRIAGE_RETRY_IN_SECONDS = 60
+
+
+class IssueTriage(Base):
+    __tablename__ = "issue_triage"
+
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), primary_key=True)
+    state: Mapped[str] = mapped_column(String, nullable=False)
+    responder_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    responder_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    set_by: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("state IN ('waiting', 'decided', 'skipped', 'failed')", name="ck_issue_triage_state"),
+        CheckConstraint(
+            "(state = 'waiting') = (responder_id IS NULL) AND (responder_id IS NULL) = (responder_kind IS NULL)",
+            name="ck_issue_triage_responder",
+        ),
+        Index("idx_issue_triage_waiting", "set_at", postgresql_where=text("state = 'waiting'")),
+    )
+
+
+class IssueResponderMove(Base):
+    __tablename__ = "issue_responder_moves"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    move: Mapped[str] = mapped_column(String, nullable=False)
+    from_responder_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    to_responder_id: Mapped[str] = mapped_column(String, nullable=False)
+    to_responder_kind: Mapped[str] = mapped_column(String, nullable=False)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("idx_issue_responder_moves_issue", "issue_id", "created_at"),)
+
+
+class IssueTriageRubric(Base):
+    __tablename__ = "issue_triage_rubric"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    responders: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    coordinators_group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("id = 'instance'", name="ck_issue_triage_rubric_singleton"),
+        CheckConstraint("enabled = (enabled_at IS NOT NULL)", name="ck_issue_triage_rubric_enabled_at"),
+    )

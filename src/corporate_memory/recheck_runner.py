@@ -31,6 +31,7 @@ from src.corporate_memory.check_runner import (
     _knowledge_fingerprint,
     _parallel_attempts,
     _room_for_an_attempt,
+    _run_errors,
     _run_positions,
 )
 from src.corporate_memory.check_scoring import (
@@ -270,7 +271,7 @@ def _close_runs(evaluation: Mapping, runs: Mapping[tuple[str, str], dict]) -> li
             verdict=run_verdict(passes, len(counted), 0),
             passes=passes,
             attempts=len(counted),
-            detail={"errors": sum(1 for a in attempts if a["status"] == _ERROR)},
+            detail={"errors": _run_errors(attempts)},
             retrieval_set=sorted({i for a in counted for i in (a.get("detail") or {}).get("delivered_ids") or []}),
             attempts_detail=[
                 {"session_id": a["session_id"], "ordinal": a["ordinal"], "status": a["status"]} for a in attempts
@@ -376,7 +377,7 @@ def _recheck_item(
     if not adopted:
         items.mark_checked(item["id"], verification=None, now=moment)
         return NO_CHECKS
-    if not budget.has_room() or executor.chat_cap_reached():
+    if budget.spent():
         return STOPPED
     evaluation = _open_or_resume(item, config, owner)
     if evaluation is None:

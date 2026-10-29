@@ -1,0 +1,2 @@
+### Fixed
+- **Readiness no longer tells you to do something you cannot do.** A person who can open a workflow but not change it is asked to have the owner make the change in the designer, with no designer link. When super admin mode is on, a content admin is told to ask a super admin for the instance setting and gets no server configuration link. Outgoing mail and the sandbox network mode are set by the operator of the deployment, so those checks now name the setting to change instead of pointing at a page that cannot change it.

@@ -103,6 +103,7 @@ from app.artifacts.reader_auth import (
     view_as_refresh_refused,
 )
 from src.artifacts import covers, usage_telemetry, verified_metrics
+from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -114,10 +115,12 @@ from src.artifacts.secrets import (
     verify_secret,
 )
 from src.artifacts.store_probe import classify_error, is_store_failure
-from src.audit_helpers import log_safe
+from src.audit_helpers import WindowedAuditGate, log_safe
 from src.product_events import emit as product_events
 
 log = logging.getLogger(__name__)
+
+_VIEW_AUDIT_GATE = WindowedAuditGate(window_s=900)
 
 #: Everything ``GET /_static/{name}`` will serve, and nothing else. An
 #: allowlist rather than a sanitised join: the vendored directory holds files
@@ -148,6 +151,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "marked.min.js": ("vendor/marked.min.js", "application/javascript; charset=utf-8"),
     "markdown-safe.js": ("js/components/markdown_safe.js", "application/javascript; charset=utf-8"),
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
+    "when.js": ("artifacts/when.js", "application/javascript; charset=utf-8"),
     "respond.js": ("artifacts/respond.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "agnes-components.js": ("artifacts/agnes-components.js", "application/javascript; charset=utf-8"),
@@ -895,6 +899,12 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     }
 
 
+def _version_time(value: object) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value or "")
+
+
 def _version_payload(
     row: dict,
     head_version: int | None,
@@ -912,7 +922,7 @@ def _version_payload(
         "base_version": row.get("base_version"),
         "source_type": row.get("source_type"),
         "html_bytes": row.get("html_bytes"),
-        "created_at": str(row.get("created_at") or ""),
+        "created_at": _version_time(row.get("finalized_at") or row.get("reserved_at")),
         "author": _author_label(row, names or {}) if row.get("author_user_id") else None,
         # Purely informational: does the version list need the "queries
         # changed" badge and its diff link?
@@ -1126,7 +1136,8 @@ reader's document gets a data token for them; an anonymous reader sees the
 stored snapshot (or, where the author allowed it, a public one).
 
 Before publishing a version (Editors): read /meta and /versions, send the
-`base_version` you worked from, always send `markdown_source` alongside HTML,
+`base_version` you worked from (a base that is no longer the latest version
+is refused with 409 base_not_head: re-read, re-apply, publish), always send `markdown_source` alongside HTML,
 always send a one-to-two sentence `summary` and a few `keywords` (they are
 what the artifacts list shows and searches), and stop if the artifact's
 status is "final" (its versions are frozen).
@@ -1384,7 +1395,10 @@ def context(request: Request) -> Response:
                     "Editors: always send a one-to-two sentence `summary` and a few `keywords` when "
                     "publishing a version -- they are what the artifacts list shows and searches"
                 ),
-                "Editors: always send the `base_version` you worked from",
+                (
+                    "Editors: always send the `base_version` you worked from; a base that is no longer "
+                    "the latest version is refused with 409 base_not_head"
+                ),
                 "stop once the author closes commenting or says the review is over",
             ],
         },
@@ -1468,7 +1482,9 @@ def static_font_asset(path: str) -> Response:
     same-origin response header can satisfy.
     """
     if path == "fonts.css":
-        candidate = _FONTS_ROOT / "fonts.css"
+        from app.switches import switch_value
+
+        candidate = _FONTS_ROOT / ("fonts.css" if switch_value("artifact_web_editor") else "fonts-base.css")
         media_type = "text/css; charset=utf-8"
     elif _FONT_WOFF2_RE.match(path):
         candidate = _FONTS_ROOT / path
@@ -1486,6 +1502,8 @@ def static_font_asset(path: str) -> Response:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     response = FileResponse(resolved, media_type=media_type)
     apply_static_headers(response)
+    if path == "fonts.css":
+        response.headers["cache-control"] = "public, max-age=300"
     response.headers["access-control-allow-origin"] = "*"
     return response
 
@@ -1800,6 +1818,8 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
     # the status bar's own "may_finalize" resolves through -- and never for
     # a view-as (read-only) session, same as Discuss/Ask above.
     manage_url: str | None = None
+    edit_url: str | None = None
+    edit_label: str | None = None
     if ctx.actor is not None and not ctx.read_only:
         from app.artifacts.access import at_least
 
@@ -1807,6 +1827,17 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
             origin = main_origin()
             if origin:
                 manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
+                from app.artifacts.edit_entry import edit_entry
+
+                entry = edit_entry(request.app, ctx.user, pub, ctx.level)
+                if entry is not None and entry.state == "edit":
+                    if entry.route == "agnes" and entry.agnes_url:
+                        edit_url = origin + entry.agnes_url
+                    else:
+                        edit_url = manage_url + "?edit=1"
+                    edit_label = (
+                        f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
+                    )
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1821,6 +1852,8 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         version=number if number is not None else pub.get("head_version"),
         hidden=hidden,
         manage_url=manage_url,
+        edit_url=edit_url,
+        edit_label=edit_label,
         brand=get_instance_brand_short(),
         numbers=_has_verifiable_numbers(ctx),
     )
@@ -1857,16 +1890,18 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
     user's id, or — for a public-link caller — ``anonymous=True`` with no
     identity at all.
     """
-    try:
-        _service().record_read(
-            artifact_id=ctx.artifact_id,
-            version_number=version_number,
-            user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
-            anonymous=ctx.actor is None,
-            source=source,
-        )
-    except Exception:
-        log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    if not ctx.read_only:
+        try:
+            _service().record_read(
+                artifact_id=ctx.artifact_id,
+                version_number=version_number,
+                user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
+                anonymous=ctx.actor is None,
+                source=source,
+            )
+        except Exception:
+            log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
+    _audit_view(ctx, version_number, source)
     # Usage telemetry (spec 2026-09-26 §2): its own 15-minute dedupe, for
     # every artifact while telemetry is on, whatever `readership_enabled`
     # says. `emit` never raises. Never for a view-as open (`read_only`): an
@@ -1891,6 +1926,20 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
             attrs={"route": source},
         )
     _mark_user_grant_seen(ctx)
+
+
+def _audit_view(ctx: ReaderContext, version_number: int, source: str) -> None:
+    if ctx.actor is None or ctx.read_only:
+        return
+    user_id = str(ctx.actor.get("id") or "")
+    if not user_id or not _VIEW_AUDIT_GATE.should_log((user_id, ctx.artifact_id)):
+        return
+    log_safe(
+        user_id=user_id,
+        action="artifact.view",
+        resource=f"artifact:{ctx.artifact_id}",
+        params={"version": version_number, "route": source},
+    )
 
 
 def _mark_user_grant_seen(ctx: ReaderContext) -> None:
@@ -2338,6 +2387,74 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     return response
 
 
+@router.get("/w/{working_copy_id}/preview", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
+    from src.artifacts.page_design import render_page
+    from src.artifacts.working_copies import page_title
+    from src.repositories import artifacts_repo
+
+    row = _preview_code_row(c, working_copy_id)
+    if row is None:
+        raise NotFound("no such preview")
+    parent = main_origin()
+    title = row["title"] or ""
+    if row["artifact_id"] is not None:
+        artifact = artifacts_repo().get(row["artifact_id"])
+        if artifact is not None:
+            title = page_title(row["markdown"], title, artifact["title"]) or ""
+    svc = _service()
+    built = render_page(
+        row["markdown"], title or None, design_systems=svc.design_systems, store=svc.store, web_editor=True
+    )
+    svc.check_built_sizes(built, row["markdown"].encode("utf-8"))
+    page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
+    response = Response(content=page, media_type="text/html; charset=utf-8")
+    apply_content_headers(response, asset_origin=asset_origin_for(request))
+    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=False), parent_origin=parent)
+    return response
+
+
+def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
+    from app.artifacts.access import effective_level
+    from app.artifacts.reader_auth import code_binding_user
+    from app.coordination.factory import coordination
+    from src.artifacts.secrets import preview_code_key
+    from src.artifacts.working_copies import switch_on
+    from src.repositories import artifact_working_copies_repo, artifacts_repo
+
+    if not code or len(code) > 256:
+        return None
+    raw = coordination().kv_delete(preview_code_key(code))
+    if not raw:
+        return None
+    try:
+        ticket = json.loads(raw)
+        revision = int(ticket.get("revision"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if (
+        not switch_on()
+        or str(ticket.get("host") or "") != _host()
+        or str(ticket.get("parent") or "") != main_origin()
+        or str(ticket.get("working_copy_id") or "") != working_copy_id
+        or not ticket.get("user_id")
+    ):
+        return None
+    user = code_binding_user(ticket.get("binding"), str(ticket["user_id"]))
+    if user is None:
+        return None
+    row = artifact_working_copies_repo().get(working_copy_id)
+    if row is None or row["owner_user_id"] != str(ticket["user_id"]) or int(row["revision"]) != revision:
+        return None
+    if row["artifact_id"] is not None:
+        artifact = artifacts_repo().get(row["artifact_id"])
+        level = effective_level(user, artifact) if artifact else None
+        if artifact is None or level is None:
+            return None
+    return row
+
+
 #: Documents above this size are previewed without a highlight: a block diff
 #: of two multi-megabyte pages is not worth holding both in memory for.
 _EMBED_DIFF_MAX_BYTES = 5 * 1024 * 1024
@@ -2538,9 +2655,7 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
     if ctx.artifact.get("form_responses"):
         forms_tail = (
             "\n"
-            + pages.live_data_script_tag(
-                str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number)
-            )
+            + pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
         ).encode("utf-8")
     return _document_response(
         stream,
@@ -3149,6 +3264,7 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
 
 
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """What this document may ask for, and how fresh it currently is.
 
@@ -3168,6 +3284,9 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
     manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
+    from src.artifacts import reader_params
+
+    manifest["reader_parameters"] = reader_params.enabled()
     return _data_json(manifest)
 
 
@@ -3223,6 +3342,7 @@ def data_token_renew(request: Request, share_id: str) -> Response:
 
 
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
 
@@ -3365,9 +3485,9 @@ def _run_result_url(ctx: DataContext, name: str, run_key: str) -> str:
 
 @router.post("/p/{share_id}/data/{name}/runs", dependencies=[Depends(_require_host_scope)])
 async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DATA, runs=_RUNS) -> Response:
-    """Run a verified-metric entry with the reader's own filters.
+    """Run a verified-metric entry with the reader's own filters, or a sql entry with the reader's own parameters.
 
-    Body `{filters?, time_range?}`. `200` with the result when an identical
+    Body `{filters?, time_range?}` for a metric entry, `{params}` for a sql entry that declares parameters. `200` with the result when an identical
     run is cached, `202 {run_key, result_url}` when it was queued (`shared`)
     or is already in flight; `viewer` mode runs inline as the reader. Every
     filter must be one the entry, the approved contract and the metric
@@ -3392,6 +3512,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
         viewer=ctx.user,
         requested_by=ctx.user_id,
         http_request=request,
+        raw_params=body.get("params"),
     )
     log_safe(
         user_id=ctx.user_id,
@@ -3401,6 +3522,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
             "query": name,
             "filter_keys": list(plan.filter_keys),
             "time_range": plan.used_range,
+            "param_names": list(plan.param_names),
             "run_key": plan.run_key,
             "status": payload["status"],
             "surface": "reader_host",
@@ -3561,6 +3683,7 @@ def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, 
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
+@read_once_per_request
 def numbers(
     request: Request,
     ctx: ReaderContext = _READ,
@@ -3739,41 +3862,16 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
 
 
 def _design_bundle(ref: str, number: int | None) -> tuple[dict, dict, dict]:
-    """``(meta, version_row, bundle)`` for one design-system version.
-
-    The bundle is the blob the registration wrote; it is re-parsed here rather
-    than re-validated, because a stored bundle passed validation once and its
-    version is immutable.
-    """
+    from src.artifacts.page_design import load_version
     from src.repositories import design_systems_repo
 
-    repo = design_systems_repo()
-    meta = repo.get(ref)
-    if meta is None:
-        raise NotFound("no such design system")
-    selected = number if number is not None else meta.get("head_version")
-    if selected is None:
-        raise NotFound("this design system has no version")
-    version = repo.get_version(meta["id"], int(selected))
-    if version is None:
-        raise NotFound(f"no such design-system version: v{selected}")
-    raw = _service().store.get_bytes(version["bundle_key"])
-    if raw is None:
-        raise NotFound("the stored bundle is missing from the object store")
-    return meta, version, json.loads(raw.decode("utf-8"))
+    return load_version(design_systems_repo(), _service().store, ref, number)
 
 
 def _token_sets(bundle: dict):
-    from app.instance_config import artifacts_limits
-    from src.artifacts.designs import DesignLimits
-    from src.artifacts.tokens import validate_document
+    from src.artifacts.page_design import token_sets
 
-    limits = DesignLimits.from_config(artifacts_limits()["design_systems"])
-    modes = bundle.get("modes") or {}
-    base, dark, _warnings = validate_document(
-        bundle.get("tokens") or {}, modes.get("dark"), limits=limits.token_limits()
-    )
-    return base, dark
+    return token_sets(bundle)
 
 
 @router.get("/ds", dependencies=[Depends(_require_host_scope)])

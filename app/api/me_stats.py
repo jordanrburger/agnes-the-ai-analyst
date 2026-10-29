@@ -41,6 +41,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.cursor import MAX_OFFSET
 from app.services import usage_stats
 from app.switches import switch_value
 from src.repositories import (
@@ -234,12 +235,40 @@ class ActivityLeaderboard(BaseModel):
     teams: list[LeaderboardTeam]
 
 
+class SkillUsageRow(BaseModel):
+    skill: str
+    author: str
+    invocations: int
+    users: int
+
+
+class SkillContributionWeek(BaseModel):
+    week_start: str
+    label: str
+    new: int
+    updates: int
+
+
+class SkillContributor(BaseModel):
+    author: str
+    new: int
+    updates: int
+
+
+class ActivitySkills(BaseModel):
+    state: Literal["unavailable", "empty", "ready"]
+    top_skills: list[SkillUsageRow]
+    weeks: list[SkillContributionWeek]
+    contributors: list[SkillContributor]
+
+
 class ActivitySummaryResponse(BaseModel):
     days: int
     period_days_choices: list[int]
     last_session_upload_at: str | None = None
     strip: ActivityStrip
     leaderboard: ActivityLeaderboard | None = None
+    skills: ActivitySkills | None = None
 
 
 def _uploaded_sessions_dir(user_id: str) -> Path:
@@ -290,8 +319,8 @@ def _on_or_after(value, since: datetime | None) -> bool:
 @router.get("/sessions", response_model=SelfSessionsResponse)
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    days: int | None = Query(None, ge=1, le=365, description="Only sessions started in the last N days"),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    days: int | None = Query(None, ge=1, le=365, description="Only sessions started or ended in the last N calendar days (UTC)"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -421,6 +450,7 @@ def get_activity_summary(
     from app.services.activity_summary import (
         PERIOD_DAYS_CHOICES,
         build_activity_leaderboard,
+        build_activity_skills,
         build_activity_strip,
         last_session_upload_at,
         record_leaderboard_view,
@@ -431,7 +461,8 @@ def get_activity_summary(
     user_id: str = user["id"]
     strip = build_activity_strip(user_id, period_days, username=(user.get("email") or "").split("@")[0] or None)
     leaderboard = build_activity_leaderboard(user_id, period_days)
-    record_leaderboard_view(user_id, period_days, leaderboard)
+    skills = build_activity_skills(period_days)
+    record_leaderboard_view(user_id, period_days, leaderboard, skills)
     stamp = last_session_upload_at(user_id)
     return {
         "days": period_days,
@@ -439,6 +470,7 @@ def get_activity_summary(
         "last_session_upload_at": stamp.isoformat() if hasattr(stamp, "isoformat") else stamp,
         "strip": strip,
         "leaderboard": leaderboard,
+        "skills": skills,
     }
 
 
@@ -466,7 +498,7 @@ def get_tokens(
     """
     user_id: str = user["id"]
 
-    canonical = usage_stats.token_totals(user_id, days)
+    canonical = usage_stats.tokens_view(user_id, days)
     totals = {
         key: canonical[key]
         for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd", "cost_complete")
@@ -474,7 +506,7 @@ def get_tokens(
 
     return {
         "days": days,
-        "daily": usage_stats.daily_token_series(user_id, days),
+        "daily": canonical["daily"],
         "by_model": canonical["by_model"],
         "top_sessions": usage_stats.top_token_sessions(user_id, since_days=days),
         "totals": totals,

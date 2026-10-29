@@ -68,6 +68,15 @@ def test_status_lists_counts(admin_client, stored_unassigned_session):
     body = r.json()
     assert body["unassigned_sessions"] == 1 and body["identities"]["unassigned"] == 1
     assert body["duplicate_summaries"] == 0 and body["batches_last_24h"] >= 1
+    assert body["store_first"] is False
+    assert body["inbox"] == {
+        "pending_rows": 0,
+        "pending_bytes": 0,
+        "oldest_pending_at": None,
+        "oldest_pending_age_seconds": None,
+        "newest_pending_at": None,
+        "failed": {},
+    }
 
 
 def test_assigning_an_identity_reowns_its_unassigned_sessions(admin_client, stored_unassigned_session, analyst_user):
@@ -194,3 +203,41 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
     assert by_email["late@test.com"]["stale"] is True and by_email["late@test.com"]["last_telemetry_at"] is None
     assert by_email["late@test.com"]["telemetry_token"] is False
     assert body["stale_members"] == 1 and body["members"][0]["email"] == "late@test.com"
+
+
+def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(env, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app import switches
+    from src.repositories import access_token_repo, audit_repo
+
+    client, admin_token = env
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    person = {"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"}
+    assert client.get("/api/admin/telemetry/quiet", headers=admin).status_code == 404
+    assert client.get("/api/me/telemetry", headers=person).status_code == 404
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "quiet_telemetry" or real(name))
+    tokens = access_token_repo()
+    tokens.create(
+        id="tel1", user_id="analyst1", name="telemetry laptop", token_hash="h1", prefix="p1", scopes="telemetry"
+    )
+    tokens.create(id="cli1", user_id="analyst1", name="Agnes CLI", token_hash="h2", prefix="p2")
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("update personal_access_tokens set created_at = :at where id = 'tel1'"),
+            {"at": datetime.now(UTC) - timedelta(hours=48)},
+        )
+    tokens.mark_used("cli1")
+    assert client.get("/api/me/telemetry", headers=person).json()["quiet"] is False
+    body = client.get("/api/admin/telemetry/quiet", headers=admin).json()
+    assert body["quiet_after_hours"] == 24 and body["token_holders"] == 1 and body["members"] == []
+    audit_repo().log(user_id="analyst1", action="session.upload", resource="session:s1", params={})
+    body = client.get("/api/admin/telemetry/quiet", headers=admin).json()
+    assert [(m["email"], m["last_received_at"]) for m in body["members"]] == [("analyst@test.com", None)]
+    mine = client.get("/api/me/telemetry", headers=person).json()
+    assert mine["telemetry_token"] is True and mine["quiet"] is True and mine["last_received_at"] is None
+    _ingest_all("codex_basic", PERSON)
+    assert client.get("/api/admin/telemetry/quiet", headers=admin).json()["members"] == []
+    mine = client.get("/api/me/telemetry", headers=person).json()
+    assert mine["quiet"] is False and mine["last_received_at"] is not None

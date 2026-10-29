@@ -42,7 +42,7 @@ def _fail(resp) -> None:
         typer.echo(f"Error: {body['error']} (HTTP {resp.status_code})", err=True)
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
-    if resp.status_code == 404:
+    if resp.status_code == 404 and not (isinstance(detail, dict) and detail.get("error") == "artifacts_disabled"):
         typer.echo("No such design system. List them with: agnes design-system list", err=True)
     raise typer.Exit(1)
 
@@ -72,9 +72,12 @@ def list_design_systems(
     if not rows:
         typer.echo("No design systems yet.")
         return
-    typer.echo(f"{'ID':<24}{'SLUG':<24}{'HEAD':<6}NAME")
+    typer.echo(f"{'ID':<27} {'SLUG':<40} {'HEAD':<6}NAME")
     for r in rows:
-        typer.echo(f"{r.get('id', ''):<24}{r.get('slug', ''):<24}{r.get('head_version', '')!s:<6}{r.get('name', '')}")
+        head = r.get("head_version")
+        typer.echo(
+            f"{r.get('id', ''):<27} {r.get('slug', ''):<40} {'-' if head is None else str(head):<6}{r.get('name', '')}"
+        )
 
 
 @design_system_app.command("show")

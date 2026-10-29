@@ -170,7 +170,7 @@ function ItemsRoute() {
       search: (prev) => ({
         ...prev,
         domain: undefined,
-        f: name ? { ...(prev.f ?? {}), domain: [name] } : prev.f,
+        f: name ? { ...prev.f, domain: [name] } : prev.f,
       }),
       replace: true,
     })

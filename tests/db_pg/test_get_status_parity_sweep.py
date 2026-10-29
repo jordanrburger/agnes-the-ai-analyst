@@ -180,6 +180,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
     ),
+    "GET /api/admin/session-analysis/taxonomy/findings": (
+        "session_topic_findings_repo() is PG-only (0397_session_topic_findings, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_topic_findings_pg.py"
+    ),
     "GET /api/admin/session-analysis/taxonomy/health": (
         "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
@@ -345,6 +349,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    "GET /api/admin/ops-export/status": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "GET /api/admin/ops-export/token": (
+        "ops_export_repo() is PG-only (0388_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
     "GET /api/admin/product-events/status": (
         "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
@@ -454,10 +464,6 @@ _HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
         -1,
         "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
     ),
-    "GET /_legacy/chats": (
-        -1,
-        "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
-    ),
 }
 
 
@@ -468,6 +474,7 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # divergence the exemption above is supposed to prove) — force it on for
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)

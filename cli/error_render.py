@@ -160,18 +160,28 @@ def render_error(status_code: int, body: Any, web_path: str | None = None) -> st
     """
     detail = _detail_dict(body)
     refusal = credential_refusal_text(detail, web_path)
+    if refusal is None and isinstance(body, dict):
+        refusal = super_admin_refusal_text(body.get("detail"))
     if refusal is not None:
-        return f"HTTP {status_code}: {refusal}"
+        return f"{_http_prefix(status_code)}{refusal}"
     if detail is not None and detail.get("code") == "validation_failed":
         return _format_validation_failed(status_code, detail)
     if detail is not None and ("kind" in detail or "reason" in detail or "code" in detail):
         return _format_dict(status_code, detail)
     if isinstance(body, dict) and isinstance(body.get("detail"), str):
-        return _with_session_only_hint(f"HTTP {status_code}: {body['detail']}", body["detail"])
+        return _with_session_only_hint(f"{_http_prefix(status_code)}{body['detail']}", body["detail"])
     text = str(body) if not isinstance(body, str) else body
     if len(text) > 500:
         text = text[:497] + "..."
-    return f"HTTP {status_code}: {text}"
+    return f"{_http_prefix(status_code)}{text}"
+
+
+def _http_prefix(status_code: int) -> str:
+    return f"HTTP {status_code}: " if status_code else ""
+
+
+def _http_suffix(status_code: int) -> str:
+    return f" (HTTP {status_code})" if status_code else ""
 
 
 #: The server's refusals for a PAT (or service token) on a route that
@@ -207,6 +217,18 @@ def _with_session_only_hint(rendered: str, detail: str) -> str:
         f"        From the CLI, `agnes agent ask <slug>` and `agnes chat <slug>` "
         f"work with your token."
     )
+
+
+SUPER_ADMIN_REQUIRED = "super_admin_required"
+SUPER_ADMINS_HINT = "Run `agnes super-admins` to see who the super admins are."
+
+
+def super_admin_refusal_text(detail: Any) -> str | None:
+    if detail == SUPER_ADMIN_REQUIRED:
+        return f"{SUPER_ADMIN_REQUIRED}\n  hint: {SUPER_ADMINS_HINT}"
+    if not isinstance(detail, dict) or detail.get("error") != SUPER_ADMIN_REQUIRED:
+        return None
+    return f"{detail.get('message') or SUPER_ADMIN_REQUIRED}\n  hint: {SUPER_ADMINS_HINT}"
 
 
 CREDENTIAL_REFUSAL_CODES = frozenset(
@@ -280,7 +302,7 @@ def _format_dict(status_code: int, detail: dict) -> str:
         None,
     )
     label = detail.get(label_key) if label_key else "error"
-    lines: list[str] = [f"Error: {label} (HTTP {status_code})"]
+    lines: list[str] = [f"Error: {label}{_http_suffix(status_code)}"]
 
     # Only the key actually used in the label is hidden from the kv block.
     seen: set[str] = {label_key} if label_key else set()
@@ -348,7 +370,7 @@ def _format_validation_failed(status_code: int, detail: dict) -> str:
     cols. No truncation: the whole point is that the submitter fixes
     everything in ONE round instead of replaying upload-fix-upload.
     """
-    lines: list[str] = [f"Error: validation_failed (HTTP {status_code})"]
+    lines: list[str] = [f"Error: validation_failed{_http_suffix(status_code)}"]
     checks = detail.get("checks")
     if not isinstance(checks, dict):
         return "\n".join(lines)

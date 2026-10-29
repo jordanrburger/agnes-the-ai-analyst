@@ -1,14 +1,21 @@
-import { Badge, Button, DIAGRAM_LANGUAGES, Markdown, Modal } from '@keboola/design'
+import { Badge, Button, Markdown, Modal } from '@keboola/design'
+import { DIAGRAM_LANGUAGES } from './diagramLanguages'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { ExpandableImage } from './ExpandableImage'
+import { StatusMark } from './StatusMark'
+import type { StatusTone } from './statusWords'
 import './patterns.css'
 import './ProseView.css'
 
-export type CapabilityTone = 'success' | 'warn' | 'neutral'
+export interface CapabilityKind {
+  label: string
+  color: 'amber-inverse' | 'gray-inverse'
+}
 
 export interface CapabilityStatus {
-  label: string
-  tone: CapabilityTone
+  tone?: StatusTone
+  label?: string
+  kind?: CapabilityKind
 }
 
 export interface CapabilityItem {
@@ -60,11 +67,18 @@ export type ProseDocBlock =
   | ProseDiagramBlock
   | ProseDividerBlock
 
-const TONE_COLOR = {
-  success: 'green',
-  warn: 'amber-inverse',
-  neutral: 'gray-inverse',
-} as const
+export function CapabilityChip({ chip }: { chip: CapabilityStatus }) {
+  return (
+    <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
+      {chip.kind && (
+        <Badge variant="pill" color={chip.kind.color}>
+          {chip.kind.label}
+        </Badge>
+      )}
+      {chip.tone && <StatusMark tone={chip.tone} label={chip.label} />}
+    </span>
+  )
+}
 
 export function CapabilityGrid({ items }: { items: CapabilityItem[] }) {
   return (
@@ -73,11 +87,7 @@ export function CapabilityGrid({ items }: { items: CapabilityItem[] }) {
         <li key={item.title} className="prose-view__capability">
           <div className="prose-view__capability-head">
             <h3 className="prose-view__capability-title">{item.title}</h3>
-            {item.status && (
-              <Badge variant="pill" color={TONE_COLOR[item.status.tone]}>
-                {item.status.label}
-              </Badge>
-            )}
+            {item.status && <CapabilityChip chip={item.status} />}
           </div>
           <p className="prose-view__capability-text">{item.text}</p>
           {item.requires && <p className="prose-view__capability-requires">{item.requires}</p>}

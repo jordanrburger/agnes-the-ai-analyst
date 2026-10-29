@@ -77,7 +77,7 @@ MAX_SCHEDULES_PER_AGENT = 20
 #: refused (they would break a terminal listing and every rendering of it).
 #: Every name the old rule allowed is still valid.
 _NAME_MAX = 64
-_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 #: The existing background job kind a schedule fires — see
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
@@ -141,17 +141,13 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _has_invisible_format(name: str) -> bool:
-    """Unicode FORMAT characters (category Cf): the bidi overrides that let a
-    name display reversed or re-ordered in a listing or a notification, and
-    zero-width marks that make two names look identical. The zero-width
-    joiner stays allowed, since emoji sequences are built from it
-    (Devin Review on #3066)."""
-    return any(unicodedata.category(ch) == "Cf" and ch != "\u200d" for ch in name)
+    return any(unicodedata.category(ch) in {"Cf", "Cs"} and ch != "\u200d" for ch in name)
 
 
 def _validate_name(name: str) -> str:
-    name = (name or "").strip()
-    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(name) or _has_invisible_format(name):
+    raw = name or ""
+    name = raw.strip()
+    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(raw) or _has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",

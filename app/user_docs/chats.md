@@ -281,6 +281,30 @@ one of those conversations finishes its turn or is deleted — so a script
 should start conversations one at a time and retry a refused start with a
 backoff, not a fixed delay.
 
+## What an answer shows you
+
+### What the answer rests on
+
+When an answer used data, a **Sources** row under it lists what it rested on: a chip for every table it queried, every metric definition it read and every document its searches found, together with the sources the answer names itself. A chip that nothing in the turn actually touched is marked unverified. Select a chip to read what it is beside the conversation.
+
+**How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
+
+An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
+
+### What you can do with an answer
+
+Every answer keeps a quiet row of actions in view:
+
+- **Copy** copies the answer.
+- **Save as artifact** opens the new artifact form with the answer, titled with your question.
+- **Make it an agent** opens the agent builder with your question as the brief.
+- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+- The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+
+### Pointing at a table, artifact or person
+
+Type **@** in the message box to pick a table or an artifact you can see (and, for admins, a person). The pick goes into your message as plain text with its id, so {{ brand }} knows exactly which one you mean.
+
 ## The chats list
 
 [Chats](/chats) holds every conversation you have had, with the agent that
@@ -335,7 +359,7 @@ Click **+** next to the message box to add a file:
 |---|---|---|
 | Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
-| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
+| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
 
@@ -456,7 +480,7 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 Each message also has a copy button, and code blocks can be copied on their
 own. A chart {{ brand }} draws always appears as a picture, even when it
-writes the chart out as SVG code. To get that SVG source, copy the message.
+writes the chart out as code. To get that source, copy the message.
 
 ## Artifacts in a conversation
 
@@ -508,7 +532,8 @@ it; otherwise nothing about it — not even its title — is shown.
 Other users cannot open your conversations. A shared (co-drive)
 conversation is a new, separate conversation that everyone in it can see;
 it carries over only the original conversation's title, not its messages.
-Admins can read conversation transcripts — see
+Admins, or on an instance that uses super admin mode only the people given
+Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:
 

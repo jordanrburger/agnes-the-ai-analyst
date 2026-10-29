@@ -14,6 +14,7 @@ from src.corporate_memory.check_scoring import (
     clears_margin,
     got_worse,
 )
+from src.repositories.memory_checks_pg import SANDBOX_FULL
 
 COUNTED = frozenset({"passed", "failed"})
 
@@ -21,6 +22,7 @@ PROBLEM_WORDS = {
     "timeout": "the assistant timed out",
     "turn_failed": "the chat engine failed",
     "budget_exhausted": "the daily check budget ran out",
+    "chat_limit": "a sending limit refused the turn",
     "concurrency_cap": "too many checks were running at once",
     "rules_not_materialised": "the memory could not be loaded",
     "overlay_not_applied": "the proposed change could not be applied",
@@ -77,7 +79,13 @@ def _example(counted: Sequence[Mapping], passes: int) -> tuple[str | None, bool 
 
 def summarise_run(run: Mapping, attempts: Sequence[Mapping]) -> ArmSummary:
     counted = sorted((a for a in attempts if a.get("status") in COUNTED), key=lambda a: a.get("ordinal") or 0)
-    errors = [a for a in attempts if a.get("status") not in COUNTED and a.get("status") != "running"]
+    errors = [
+        a
+        for a in attempts
+        if a.get("status") not in COUNTED
+        and a.get("status") != "running"
+        and (a.get("detail") or {}).get("reason") != SANDBOX_FULL
+    ]
     closed = run.get("verdict") is not None
     graded_passes = sum(1 for a in counted if a["status"] == "passed")
     answer, answer_right = _example(counted, graded_passes)

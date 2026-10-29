@@ -2,15 +2,20 @@
 {% macro _sp(label, href, where, keywords='', sub='', offnav=False) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub, 'offnav': offnav}) %}{% endmacro %}
 {% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
 {% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Systems', '/artifacts?view=systems', 'Page', 'design systems brand theme colors fonts content systems document types writing styles templates') }}{% endif %}
+{% if data_apps_enabled() and artifacts_apps_merged_enabled() %}{{ _sp('Apps', '/apps', 'Page', 'data apps tools dashboards hosted linked') }}{% endif %}
 {% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
+{% if can_workflows %}{{ _sp('Workflows', '/workflows', 'Page', 'processes automation steps approvals readiness deputies') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
-{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}
+{% if plugins_destination_enabled() %}{{ _sp('Library', '/library', 'Page', 'data knowledge files documents memory definitions metrics') }}{% else %}{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}{% endif %}
 {% if named_browse_destinations %}
 {{ _sp('Marketplace', '/marketplace', 'Page', 'plugins skills install') }}{{ _sp('Data packages', '/data-packages', 'Page', 'tables datasets') }}{{ _sp('Memory', '/memory', 'Page', 'knowledge facts') }}
+{% elif plugins_destination_enabled() %}
+{{ _sp('Plugins', '/plugins', 'Page', 'skills plugins connections tools integrations sign in') }}{{ _sp('Plugins › Connections', '/plugins?view=connections', 'Page', 'connections tools sign in oauth integrations linear slack') }}
 {% else %}
 {{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
 {% endif %}
 {% if can_review_memory %}{{ _sp('Improvement', '/admin/improvement', 'Page', 'memory proposals review corporate memory curator') }}{% endif %}
+{% for _holder_entry in admin_nav_holder_entries() %}{{ _sp(_holder_entry['label'], _holder_entry['href'], 'Admin') }}{% endfor %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
 {{ _sp('Your activity', '/me/activity', 'Page', 'usage history my activity activity center') }}
 {{ _sp('Settings › Profile', '/settings/profile', 'Settings', 'account profile name display name email password change password') }}

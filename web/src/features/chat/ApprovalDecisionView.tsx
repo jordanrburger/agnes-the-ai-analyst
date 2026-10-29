@@ -1,0 +1,77 @@
+import { ToolCallApproval, type ToolCallApprovalNoticeItem } from '@keboola/design'
+import { Hand } from '@keboola/design/icons'
+import { ChatCardEyebrow, CodeBlock, FactList } from '../../patterns'
+import { ApprovalPreviewBody } from './ApprovalPreviewBody'
+import { AnswerMarkdown } from './AnswerMarkdown'
+import { APPROVAL_RECORD, approvalView } from './approvalView'
+import { DetailsToggle } from './DetailsToggle'
+import type { ApprovalCard, ApprovalDecision } from './model'
+
+type Status = Parameters<typeof ToolCallApproval>[0]['status']
+
+const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
+  allow: 'approved',
+  allow_session: 'approved',
+  deny: 'rejected',
+  timeout: 'timed-out',
+  cancelled: 'cancelled',
+  unattended: 'unattended',
+}
+
+const notices = (
+  warnings: readonly string[],
+  refusal: string | undefined,
+): ToolCallApprovalNoticeItem[] => [
+  ...(refusal
+    ? [{ tone: 'destructive', content: refusal } satisfies ToolCallApprovalNoticeItem]
+    : []),
+  ...warnings.map((content): ToolCallApprovalNoticeItem => ({ tone: 'warning', content })),
+]
+
+export const ApprovalDecisionView = ({
+  card,
+  brand,
+  onDecide,
+}: {
+  card: ApprovalCard
+  brand: string
+  onDecide: (decision: 'allow' | 'deny') => void
+}) => {
+  const view = approvalView(card, brand)
+  if (card.decision) {
+    return (
+      <ToolCallApproval
+        status={STATUS[card.decision]}
+        statusLabel={APPROVAL_RECORD[card.decision]}
+        density="record"
+        title={view.question.replace(/\?$/, '')}
+      />
+    )
+  }
+  return (
+    <ToolCallApproval
+      status="pending"
+      eyebrow={
+        <ChatCardEyebrow icon={<Hand aria-hidden />}>{`${brand} needs your OK`}</ChatCardEyebrow>
+      }
+      title={view.question}
+      notices={notices(view.warnings, view.refusal)}
+      approveLabel={view.allowLabel}
+      rejectLabel={view.denyLabel}
+      approveVariant={view.danger ? 'danger' : 'primary'}
+      pendingAction={card.sending ? (card.submitted === 'deny' ? 'reject' : 'approve') : null}
+      onApprove={() => onDecide('allow')}
+      onReject={() => onDecide('deny')}
+    >
+      {view.plan && <AnswerMarkdown text={view.plan} streaming={false} />}
+      {view.preview && <ApprovalPreviewBody preview={view.preview} />}
+      {view.facts.length > 0 && <FactList label="Arguments" facts={view.facts} />}
+      {view.code && <CodeBlock label="Command" code={view.code} wrap />}
+      {view.details && (
+        <DetailsToggle label="Details">
+          <CodeBlock label="Command" code={view.details} wrap />
+        </DetailsToggle>
+      )}
+    </ToolCallApproval>
+  )
+}

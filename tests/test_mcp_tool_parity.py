@@ -308,6 +308,7 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_git_credential",
         "data_app_logs",
         "data_app_usage",
+        "data_app_query_cost",
         "data_app_set_description",
         "data_app_share_get",
         "data_app_share",
@@ -476,6 +477,15 @@ def test_a_read_only_tool_is_never_marked_destructive():
 
 """Verbs a tool title may open with — the action the caller is authorizing."""
 _TITLE_VERBS = {
+    "activate",
+    "deactivate",
+    "pause",
+    "resume",
+    "restore",
+    "grant",
+    "revoke",
+    "name",
+    "hand",
     "apply",
     "list",
     "get",

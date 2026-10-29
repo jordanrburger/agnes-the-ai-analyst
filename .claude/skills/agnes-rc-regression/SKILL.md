@@ -8,8 +8,8 @@ allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent, Monitor
 # agnes-rc-regression
 
 The deterministic part of release testing is `tests/remote/` (run from this
-repository's nightly workflow once the fleet has deployed the candidate to the
-test instance; the fleet only deploys and hands over, and the run never blocks
+repository's `rc-acceptance.yml` workflow once the fleet has deployed the candidate to the
+test instance, see `docs/RELEASING.md` § RC acceptance suite; the fleet only deploys and hands over, and the run never blocks
 anything). This skill is
 the other part: an exploratory, change-driven regression a person starts by
 hand for one release candidate. Its output is information and never blocks the
@@ -105,6 +105,35 @@ profile whose saved server is not the instance asked for, or a missing token.
 Nothing after the failure runs, and `CURRENT` points at the run only when
 everything succeeded.
 
+Every run signs in afresh. Never copy `*.token.json`, `*.env` or `*.auth` from
+an earlier run's directory, not even for a patch QA that follows a full one:
+release 2026.44.1's QA reused 2026.44.0's operator PATs, so neither run
+revoked them. Before the setup, revoke what finished runs left (a run is
+finished once it wrote `triage/final_cleanup.md`; a run without it may still
+be active, so leave it to the operator):
+
+```bash
+bash <<'SH'
+set -euo pipefail
+shopt -s nullglob
+for d in ~/agnes-rc-runs/*/; do
+  [ -f "${d}triage/final_cleanup.md" ] || continue
+  for f in "${d}rc.token.json" "${d}baseline.token.json"; do
+    [ -f "$f" ] || continue
+    python -I .claude/skills/agnes-rc-regression/scripts/rc_guard.py revoke "$f" || { echo "revoke failed: $f"; exit 1; }
+    rm -f "$f"
+  done
+done
+SH
+```
+
+A revoke that does not answer 200, 204 or 404 stops the loop and leaves its
+file in place. A 401 means the token no longer authenticates (already revoked
+or expired): the operator confirms on `/me/profile` of that instance that the
+token shows as revoked or expired, revokes it there if it is still active,
+then deletes the file. Any other status: the operator revokes that
+PAT there before going on.
+
 `$RUN/rc.token.json` and `$RUN/baseline.token.json` are the run's copy of the
 credential, taken once: the env and header files derive from them and the
 leak check reads them, so signing the CLI profile in again during the run
@@ -142,8 +171,8 @@ copy the token anywhere.
    another run is active, stop and ask the operator: two runs on one instance
    measure each other, and flags one run toggles break the other's checks.
    Upstream's suites write to the same instances: nothing is written until
-   neither runs (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-nightly.yml --status in_progress`,
-   the same for `rc-baseline.yml` and `--status queued`). The release session
+   neither runs (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-acceptance.yml --status in_progress`,
+   the same for `rc-acceptance-baseline.yml` and `--status queued`). The release session
    dispatches them first; this run starts writing after both finished. The
    `rcqa-gh-<run id>-*` users a finished suite left behind are not activity;
    leave them to the release's cleanup.
@@ -187,9 +216,9 @@ copy the token anywhere.
      --out $RUN/baseline/summary.md
    ```
 
-   When upstream's `rc-nightly.yml` and `rc-baseline.yml` both tested this
+   When upstream's `rc-acceptance.yml` and `rc-acceptance-baseline.yml` both tested this
    candidate's commit (each run's `test-commit.txt` artifact names it;
-   `rc-baseline.yml` tests the commit it was dispatched on, so a baseline run
+   `rc-acceptance-baseline.yml` tests the commit it was dispatched on, so a baseline run
    from a later `main` does not count) after both instances reached the converged
    configuration of step 1 (convergence enables features, such as agent
    profiles, whose tests skip without them), use their results instead of a
@@ -408,7 +437,7 @@ Then, in full mode only, the ISTQB wave, after C1–C8 have reported (it reuses 
 | Wave | Technique |
 |---|---|
 | W2A | Boundary values and decision tables (persona × resource × surface; limits at n−1, n, n+1) |
-| W2B | Accessibility (WCAG 2.2 AA via axe + keyboard), compatibility (Chromium/WebKit/Firefox, 375 px), usability |
+| W2B | Accessibility (WCAG 2.2 AA via axe + keyboard), compatibility (Chromium/WebKit/Firefox at desktop and tablet widths), usability |
 | W2C | Performance (p50/p95 of the hot routes, a small concurrent load, no stall on pathological input) |
 
 Budget LLM spend: chat checks use the fewest turns that prove the point.
@@ -543,6 +572,16 @@ finding, blocked with the main reasons, n/a) into a reason of
 `$RUN/triage/coverage_final.csv` next to the report. Publish it
 privately (or attach it) and link it from the regression comment.
 
+## 7b. Findings in Linear
+
+Only when the operator asks for it. The findings go to one parent issue (a QA
+epic, labelled `QA` like every earlier one) as self-contained child issues: Urgent for regressions and blockers,
+High for security, Medium for other majors, Low for the rest; duplicates of
+existing issues get a comment with the new evidence instead, and findings with one
+root cause become one issue. The parent and its Urgent and High children are
+filed during the run, the rest after triage, with `scripts/linear_issues.py`.
+Procedure and format: [`references/linear.md`](references/linear.md).
+
 ## 8. Regression comment on the cut PR
 
 Only when the operator asks for it. Post one comment on the release-cut PR (template in `references/report.md`):
@@ -601,9 +640,12 @@ stay out here too.
    state restores it in `finally`.
 4. Add the entry to `tests/remote/known_issues.yaml`, keyed by the node id
    relative to `tests/remote`:
-   `<node id>: {finding: <id>, issue: <url or "">, note: <one line>}`.
-   The list only shrinks: when a fix lands, the summary shows the entry under
-   "now passing", and the fix PR removes it.
+   `<node id>: {issue: <TEAG-n or owner/repo#n>, note: <one line>, match: <regex>}`.
+   `issue` names the open tracker (file it first); `match` is searched in the
+   failure (`ExceptionType: message`), so a different failure of the same
+   test still fails the run. The list only shrinks: when a fix lands, the
+   night turns AMBER with the entry under "now passing", and the fix PR
+   removes it.
 5. Run the new test against `<rc-instance>` (it must fail as a known issue,
    not error) and, when comparable, against `<baseline-instance>` (its result
    there confirms the regression class). Run it once with no env: it must
@@ -716,21 +758,26 @@ drift=0; for i in rc baseline; do (set -a; . $RUN/$i.env; set +a; python -I $S/r
 ```
 
 The lead first revokes the two captured operator PATs themselves, which
-holds even if the operator signed the CLI profile in again during the run:
+holds even if the operator signed the CLI profile in again during the run.
+The revoke is never skipped: a token in this run's files is this run's to
+revoke, wherever it came from:
 
 ```bash
-for i in rc baseline; do python -I $S/rc_guard.py revoke $RUN/$i.token.json; done
+for i in rc baseline; do
+  if python -I $S/rc_guard.py revoke $RUN/$i.token.json; then rm -f $RUN/$i.token.json; else echo "$i PAT NOT revoked: $RUN/$i.token.json kept"; fi
+done
 ```
 
+A token file whose revoke failed stays, so the next run's sweep retries it.
 The lead then deletes `$RUN/state.json`,
-`$RUN/state.baseline-instance.json`, `$RUN/rc.token.json`, `$RUN/baseline.token.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
+`$RUN/state.baseline-instance.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
 `$RUN/rc.auth`, `$RUN/baseline.auth`, every persona header file the agents
 created (`find "$RUN" -name '*.auth' -delete`) and every CLI credential store
 under the run (`find "$RUN" -path '*/.config/agnes' -prune -exec rm -rf {} +`),
 checks that `find "$RUN" -path "$RUN/src" -prune -o \( -name '*token.json' -o
--name '*.auth' -o -name '*.env' \) -print` prints nothing (the RC checkout
-holds test fixtures with such names), and records the result in
-`$RUN/triage/final_cleanup.md`. The operator's CLI profiles stay; `agnes profile remove
+-name '*.auth' -o -name '*.env' \) -print` prints nothing but a kept token file
+(the RC checkout holds test fixtures with such names), and records the result,
+naming every kept token file, in `$RUN/triage/final_cleanup.md`. The operator's CLI profiles stay; `agnes profile remove
 <profile>` removes one and attempts to revoke its current token. When a
-`revoke` above did not answer 204 or 404, the operator revokes that PAT on
+`revoke` above did not answer 200, 204 or 404, the operator revokes that PAT on
 `/me/profile` of the instance. The lead says so in the final message.

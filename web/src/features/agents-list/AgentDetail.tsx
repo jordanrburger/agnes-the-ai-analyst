@@ -26,6 +26,8 @@ import {
   type ResourceKind,
 } from '../../patterns/ResourceChip'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
+import { useAvatarLife } from '../../patterns/motion'
 import { SHARING_LABEL, SHARING_PENDING } from '../../patterns/sharing'
 import { runStatus, STATUS_WORDS } from '../../patterns/statusWords'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
@@ -39,6 +41,7 @@ import {
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentReach, AgentRun, AgentsListApi, AgentRunsPage } from './api'
 import {
+  faceState,
   agentDisplayName,
   agentStatus,
   agentStatusLabel,
@@ -46,6 +49,7 @@ import {
   builderHref,
   chatHref,
   isRecipient,
+  runOutcome,
   type AgentIndexRow,
 } from './model'
 import { fixesConnection, plainError } from './errors'
@@ -60,6 +64,7 @@ import {
   type ReachAccess,
 } from './reachWords'
 import { ownerLeftNote } from './UnavailableAgentPane'
+import { canChangeLook, useAgentLook } from './AgentLookDialog'
 import { AgentAccess, agentAccess } from './AgentAccess'
 import { elapsed, sinceDate } from './when'
 import {
@@ -332,6 +337,8 @@ export function AgentDetail({
   const openRunIn = (run: AgentRun, siblings: AgentRun[], total?: number) =>
     setDrawer({ mode: 'run', run, siblings, total })
   const status = agentStatus(agent)
+  const life = useAvatarLife({ running: agent.running, outcome: runOutcome(agent) })
+  const lookNext = useLookNext()
   const name = agentDisplayName(agent, brand)
   const slug = agent.slug ?? ''
   const paused = status.key === 'paused'
@@ -354,6 +361,7 @@ export function AgentDetail({
   })
   const schedulesFailed = !recipient && ownSchedules.isError && schedules.length === 0
   const schedulesPending = schedulesLoading && schedules.length === 0 && agent.counts.schedules > 0
+  const { openLook, lookDialog } = useAgentLook(client, brand)
   const runNow = useMutation({
     mutationFn: (s: ScheduleRow) => scheduleClient.runNow(slug, s.id),
     onSuccess: (_, s) => {
@@ -1146,17 +1154,35 @@ export function AgentDetail({
         <div className="agent-detail__col">
           <ActorHeader
             face={
-              <AgentAvatar
-                seed={agent.id}
-                kind={agent.is_default ? 'default' : paused ? 'gone' : 'named'}
-                size={56}
-                state={status.avatar}
-                awake
-                track
-                glow={live}
-                flat={!live}
-                outline={draft && !paused}
-              />
+              lookNext ? (
+                <span ref={life.ref} className={life.className}>
+                  <AgentAvatar
+                    seed={agent.id}
+                    kind={agent.is_default ? 'default' : paused ? 'gone' : 'named'}
+                    size={56}
+                    state={faceState(status)}
+                    awake
+                    track
+                    glow={live}
+                    flat={!live}
+                    outline={draft && !paused}
+                    look={agent.avatar}
+                  />
+                </span>
+              ) : (
+                <AgentAvatar
+                  seed={agent.id}
+                  kind={agent.is_default ? 'default' : paused ? 'gone' : 'named'}
+                  size={56}
+                  state={status.avatar}
+                  awake
+                  track
+                  glow={live}
+                  flat={!live}
+                  outline={draft && !paused}
+                  look={agent.avatar}
+                />
+              )
             }
             glow={live}
             name={name}
@@ -1183,6 +1209,9 @@ export function AgentDetail({
             }
             menu={[
               ...(canBuild && !draft ? [{ label: 'Edit', href: builderHref(agent) }] : []),
+              ...(canBuild && canChangeLook(agent)
+                ? [{ label: 'Change look…', onSelect: () => openLook(agent) }]
+                : []),
               ...menuItems,
             ]}
             menuLabel={`Actions for ${name}`}
@@ -1212,6 +1241,7 @@ export function AgentDetail({
               <Note {...note} />
             </div>
           ) : null}
+          {lookDialog}
           {schedulesSection}
           {worksSection}
           {accessSection}

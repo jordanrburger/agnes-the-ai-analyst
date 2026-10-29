@@ -30,6 +30,8 @@ ATTEMPT_ERROR = "error"
 ATTEMPT_FINISHED_STATUSES = frozenset({"passed", "failed", "error"})
 LEASE_LOST = {"reason": "lease_lost"}
 REMATERIALISED_MISMATCH = "rematerialised_mismatch"
+SANDBOX_FULL = "sandbox_full"
+CONCURRENCY_CAP = "concurrency_cap"
 
 
 def _new_id(prefix: str) -> str:
@@ -104,6 +106,7 @@ class MemoryChecksPgRepository:
         item_id: str | None = None,
         title: str = "",
         origin: str = "from_proposal",
+        source_ref: str | None = None,
         conn: Connection | None = None,
     ) -> dict:
         check_id = _new_id("mchk")
@@ -115,6 +118,7 @@ class MemoryChecksPgRepository:
                     question=question,
                     expectations=expectations,
                     origin=origin,
+                    source_ref=source_ref,
                     proposal_id=proposal_id,
                     item_id=item_id,
                     status=CHECK_ACTIVE,
@@ -208,12 +212,20 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
 
-    def adopt_for_item(self, *, proposal_id: str, item_id: str, supersede_existing: bool, conn: Connection) -> int:
+    def adopt_for_item(
+        self,
+        *,
+        proposal_id: str,
+        item_id: str,
+        supersede_existing: bool,
+        keep: Sequence[str] = (),
+        conn: Connection,
+    ) -> int:
         checks = self._checks
         if supersede_existing:
             conn.execute(
                 sa.update(checks)
-                .where(checks.c.item_id == item_id, checks.c.status == CHECK_ACTIVE)
+                .where(checks.c.item_id == item_id, checks.c.status == CHECK_ACTIVE, checks.c.id.not_in(list(keep)))
                 .values(status=CHECK_SUPERSEDED, updated_at=sa.func.now())
             )
         rows = conn.execute(
@@ -258,6 +270,29 @@ class MemoryChecksPgRepository:
             stmt = stmt.where(checks.c.created_by == created_by)
         with self._conn(conn) as c:
             return c.execute(stmt).rowcount
+
+    def move_authored_checks(self, from_id: str, to_id: str, *, runner: str, conn: Connection) -> int:
+        checks = self._checks
+        rows = conn.execute(
+            sa.select(checks.c.id, checks.c.expectations)
+            .where(
+                checks.c.proposal_id == from_id,
+                checks.c.status == CHECK_ACTIVE,
+                checks.c.created_by.is_distinct_from(runner),
+            )
+            .with_for_update()
+        ).all()
+        placeholder = {"memory_item": candidate_item_id(from_id)}
+        for check_id, expectations in rows:
+            moved = dict(expectations or {})
+            if moved.get("expected_source") == placeholder:
+                moved["expected_source"] = {"memory_item": candidate_item_id(to_id)}
+            conn.execute(
+                sa.update(checks)
+                .where(checks.c.id == check_id)
+                .values(proposal_id=to_id, expectations=moved, updated_at=sa.func.now())
+            )
+        return len(rows)
 
     def open_evaluation(
         self,

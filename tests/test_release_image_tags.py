@@ -39,6 +39,9 @@ OPTIONAL = (
     "AR_CHANNEL",
     "AR_RAPID",
     "AR_VERSIONED",
+    "AR_SHA",
+    "AR_DEV_SLUG",
+    "AR_DEV_PREFIX_LATEST",
 )
 
 
@@ -167,11 +170,15 @@ class TestTheAssembledListIsRight:
             GHCR_SHA="ghcr.io/o/r:sha-deadbee",
             AR_CHANNEL="eu-docker.pkg.dev/p/repo/agnes:dev",
             AR_VERSIONED="eu-docker.pkg.dev/p/repo/agnes:dev-2026.09.765",
+            AR_DEV_SLUG="eu-docker.pkg.dev/p/repo/agnes:dev-my-branch",
+            AR_DEV_PREFIX_LATEST="eu-docker.pkg.dev/p/repo/agnes:dev-me-latest",
         )
         assert rc == 0
-        assert tags[-2:] == [
+        assert tags[-4:] == [
             "eu-docker.pkg.dev/p/repo/agnes:dev",
             "eu-docker.pkg.dev/p/repo/agnes:dev-2026.09.765",
+            "eu-docker.pkg.dev/p/repo/agnes:dev-my-branch",
+            "eu-docker.pkg.dev/p/repo/agnes:dev-me-latest",
         ]
 
     def test_an_unset_optional_tag_is_dropped_not_passed_as_a_blank(self, steps, tmp_path) -> None:

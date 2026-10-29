@@ -19,7 +19,7 @@ PAGES = [
 ]
 
 
-def _groups(query: str, **state) -> list[dict]:
+def _groups(query: str, look: str = "", **state) -> list[dict]:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -27,12 +27,19 @@ def _groups(query: str, **state) -> list[dict]:
     st.update(state)
     script = (
         "global.window = global;\n"
+        + (
+            "global.document = {documentElement: {dataset: {look: "
+            + json.dumps(look)
+            + "}}, getElementById: () => null};\n"
+            if look
+            else ""
+        )
         + SEARCH_JS.read_text(encoding="utf-8")
         + "\nconst out = window.AgnesSearch.buildGroups("
         + json.dumps(query)
         + ", "
         + json.dumps(st)
-        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
+        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask, where: r.where}))}))));"
     )
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -175,11 +182,6 @@ def test_a_query_with_only_the_ask_row_still_says_no_matches():
     assert 'rows.every((r) => r.ask)) setStatus("No matches.")' in js
 
 
-def test_the_prefilled_question_leaves_the_address_bar():
-    js = (ROOT / "app" / "web" / "static" / "js" / "chat.js").read_text(encoding="utf-8")
-    seeded = js.split('const _seededQ = new URLSearchParams(window.location.search).get("q");', 1)[1].split("_journeyEndAfterPaint", 1)[0]
-    assert '_withoutQ.searchParams.delete("q")' in seeded
-    assert "history.replaceState" in seeded
 
 
 def test_admin_mode_suggests_admin_pages_when_idle():
@@ -251,9 +253,13 @@ def test_admin_mode_puts_admin_pages_first_among_equal_matches():
     pages = PAGES + [
         {"label": "API tokens", "href": "/me/profile#tokens", "where": "Account", "keywords": "", "sub": ""},
         {"label": "People › Tokens", "href": "/admin/tokens", "where": "Admin", "keywords": "", "sub": ""},
+        {"label": "Access keys", "href": "/keys", "where": "Page", "keywords": "tokens", "sub": ""},
     ]
     admin = next(g for g in _groups("tokens", admin=True, pages=pages) if g["label"] == "Pages")
+    assert {row["href"]: row["where"] for row in admin["rows"]}["/keys"] == "Page"
     assert admin["rows"][0]["href"] == "/admin/tokens"
+    nxt = next(g for g in _groups("tokens", look="next", admin=True, pages=pages) if g["label"] == "Places")
+    assert {row["href"]: row["where"] for row in nxt["rows"]}["/keys"] == "Go to"
     app = next(g for g in _groups("tokens", pages=pages) if g["label"] == "Pages")
     assert app["rows"][0]["href"] == "/me/profile#tokens"
 

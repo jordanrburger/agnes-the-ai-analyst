@@ -1,6 +1,6 @@
-import { Badge } from '@keboola/design'
 import { AppLink, FactList, Note, Timestamp } from '../../patterns'
 import { certifiedQueryPath } from './url'
+import { StatusMark } from '../../patterns/StatusMark'
 
 export interface MetricReferenceBlock {
   state?: string
@@ -40,13 +40,12 @@ export function MetricReference({ reference }: { reference: MetricReferenceBlock
           {
             label: 'Reference',
             value: (
-              <Badge
-                variant="pill"
-                color={lapsed ? 'amber-inverse' : 'green'}
-                data-state={reference.state}
-              >
-                {lapsed ? 'Lapsed' : 'OK'}
-              </Badge>
+              <span data-state={reference.state}>
+                <StatusMark
+                  tone={lapsed ? 'needs-you' : 'ready'}
+                  label={lapsed ? 'Lapsed' : 'OK'}
+                />
+              </span>
             ),
           },
           {

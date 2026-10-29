@@ -32,10 +32,15 @@
 set -eu
 
 NO_DEV=""
-if [ "${1:-}" = "--no-dev" ]; then
-    NO_DEV="--no-dev"
+INSTALL_PROJECT=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-dev) NO_DEV="--no-dev" ;;
+        --no-project) INSTALL_PROJECT="" ;;
+        *) break ;;
+    esac
     shift
-fi
+done
 
 EXTRA_FLAGS=""
 for extra in "$@"; do
@@ -67,4 +72,6 @@ if grep -q '^torch' "$TORCH_REQ"; then
     fi
 fi
 uv_pip_install --no-cache --no-deps -r "$REQ"
-uv_pip_install --no-cache --no-deps .
+if [ -n "$INSTALL_PROJECT" ]; then
+    uv_pip_install --no-cache --no-deps .
+fi

@@ -115,11 +115,11 @@ describe('IndexPage — nothing found', () => {
         }}
       />,
     )
-    expect(screen.getByText(/Nothing matches “alpha” in Rows/)).toHaveTextContent(
-      'Removing “Kind: Dataset” would show 1 row.',
-    )
+    expect(
+      screen.getByText('Nothing matches “alpha” with these filters in Rows.'),
+    ).toBeInTheDocument()
     expect(screen.getByText('Extra from the page')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /Remove “Kind: Dataset”/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove “Kind: Dataset” — shows 1' }))
     expect(onChange).toHaveBeenCalledWith({})
   })
 })

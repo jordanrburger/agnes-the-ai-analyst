@@ -1,11 +1,68 @@
 {
   "path": "/data-packages",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Data packages",
+    "chrome": "app",
+    "admin": false,
+    "sheet": true,
+    "full_width": true,
+    "redirect": "data_packages_named"
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [],
-    "seed": "library-connected"
+    "masks": [
+      ".lib-head__titles > :not(h1)",
+      ".lib-head__bar > :not(.lib-head__titles)",
+      ".lib-defs",
+      ".idx-band",
+      ".site-footer",
+      ".page-header__title span",
+      ".page-header__subtitle",
+      ".page-header__actions",
+      ".index-page > :not(.page-header)",
+      ".index-page-frame > :not(.index-page-frame__list)"
+    ],
+    "seed": "library-connected",
+    "reason": "The React page is the React Library narrowed to Data packages (decisions D45 and D46), so only the page title is compared (without the React item count beside it). Legacy: the intro paragraph, the add button, the grouped card list and its own toolbar go. React: the IndexPage header with the lede and count, the shared search and Filter menu, the grouped table or cards with the docked details panel are new."
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/data-packages",
+    "flipped": "2026-10-23",
+    "heads": {
+      "jinja": [
+        "app/web/templates/library.html",
+        "app/web/static/js/filter_toolbar.js",
+        "app/web/static/js/components/share_dialog.js",
+        "app/web/static/js/components/ds_dropdown.js",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/share_dialog.css",
+        "app/web/static/css/drawer.css",
+        "app/web/static/css/package_drawer.css"
+      ],
+      "react": [
+        "web/src/routes/data-packages/index.tsx",
+        "web/src/features/library/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/library_model.py",
+        "note": "builds the rows, sections and access blocks both heads render; a field one head reads must stay in the page API"
+      },
+      {
+        "path": "app/library_page.py",
+        "note": "page-level helpers (add-menu availability, folder peek, row projection) behind both the Jinja route and GET /api/library/page"
+      },
+      {
+        "path": "app/web/browse_destinations.py",
+        "note": "the Data packages destination's heading, lede, empty state and add menu, read by the Jinja route and by GET /api/library/page?destination="
+      }
+    ]
   }
 }

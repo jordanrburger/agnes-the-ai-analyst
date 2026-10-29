@@ -313,6 +313,27 @@ def _derived_table_ids(collection_ids: frozenset[str], data_app_ids: frozenset[s
         return frozenset()
 
 
+def _artifact_reach_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_artifact_reach"))
+
+
+def _person_artifact_ids(user_id: str) -> frozenset[str]:
+    if not user_id:
+        return frozenset()
+    try:
+        from app.auth.access import _reaches_everyone_scope, _user_group_ids
+        from src.repositories import artifacts_repo
+
+        groups = sorted(_user_group_ids(user_id))
+        everyone = bool(_reaches_everyone_scope(user_id))
+        return frozenset(artifacts_repo().reachable_ids_for_user(user_id, groups, everyone))
+    except Exception:
+        logger.warning("artifact reach lookup failed; counting none", exc_info=True)
+        return frozenset()
+
+
 def _owner_ids_for_type(
     owner_user_id: str,
     rt_value: str,
@@ -350,6 +371,8 @@ def _owner_ids_for_type(
         return _owner_package_ids(owner_user_id, conn) if owner_pkgs is None else owner_pkgs
     if rt_value == ResourceType.COLLECTION.value:
         return base | _owned_collection_ids(owner_user_id)
+    if rt_value == ResourceType.ARTIFACT.value and _artifact_reach_enabled():
+        return base | _person_artifact_ids(owner_user_id)
     return base
 
 
@@ -495,7 +518,7 @@ def resolve_agent_authority(
     if agent_row is None:
         from src.request_memo import memoized
 
-        agent_row = memoized(("agent_row", agent_id), lambda: agents_repo().get_by_id(agent_id))
+        agent_row = memoized(("agent_row", agent_id), lambda: agents_repo().get_by_id(agent_id, include_managed=True))
     elif agent_row.get("id") != agent_id:
         return {}
     if not agent_row or agent_row.get("deleted_at") is not None:
@@ -603,7 +626,7 @@ def resolve_caller_authority(
         return {}
     from src.repositories import agents_repo
 
-    agent_row = agents_repo().get_by_id(agent_id)
+    agent_row = agents_repo().get_by_id(agent_id, include_managed=True)
     if not agent_row or agent_row.get("deleted_at") is not None:
         return {}
     authority = resolve_agent_authority(agent_id, conn)

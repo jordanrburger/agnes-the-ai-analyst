@@ -389,7 +389,9 @@ class DataPackagesPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        from connectors.internal.registry import switched_off_table
+
+        return [dict(r) for r in rows if not switched_off_table(r["id"])]
 
     def add_tool(self, pkg_id: str, tool_id: str) -> bool:
         """Attach an MCP tool to a package. Returns True iff a row was inserted."""
@@ -464,7 +466,9 @@ class DataPackagesPgRepository:
                 ),
                 {"pkg_ids": list(package_ids)},
             ).all()
-        return [r[0] for r in rows]
+        from connectors.internal.registry import switched_off_table
+
+        return [r[0] for r in rows if not switched_off_table(r[0])]
 
     def list_member_ids_bulk(self) -> Dict[str, List[str]]:
         """Bulk fetch of the ``{package_id → [table_id, ...]}`` mapping

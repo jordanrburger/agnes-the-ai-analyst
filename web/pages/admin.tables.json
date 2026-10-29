@@ -8,52 +8,11 @@
     "title": "Tables",
     "chrome": "admin",
     "admin": true,
-    "section_tabs": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/tables",
-    "flipped": "2026-10-20",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_tables.html",
-        "app/web/templates/_register_table_form.html",
-        "app/web/static/css/builder.css",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/css/markdown.css",
-        "app/web/static/css/package_drawer.css",
-        "app/web/static/js/components/builder_shell.js",
-        "app/web/static/js/components/chip-input.js",
-        "app/web/static/js/components/ds_dropdown.js",
-        "app/web/static/js/components/package_drawer.js",
-        "app/web/static/js/filter_toolbar.js",
-        "app/web/static/js/register_table_form.js",
-        "app/web/static/js/where-filters-builder.js"
-      ],
-      "react": [
-        "web/src/routes/admin/tables.tsx",
-        "web/src/features/admin-tables/"
-      ]
-    },
-    "shared": []
+    "section_tabs": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header",
-      ".note:has(a, button)",
-      ".index-toolbar",
-      "#tbl-assign-to-strip",
-      "#adminTablesConnectorNotice",
-      "#adminTablesRefreshModeNudge",
-      ".fbar",
-      "#tbl-chips",
-      "#adminTablesBulk",
-      ".data-table-wrap",
-      "footer.footer"
-    ],
-    "reason": "The React page is a rebuild on the IndexPage archetype, so only the section tabs and the sharing note are compared. Header: React has an eyebrow, the title Tables, the new subtitle and a Register table menu; the twin's title is Data with the old subtitle. Notices: React shows cache freshness, the Keboola-not-connected warning, the refresh-mode nudge (dismissed with Not now) and the assign-to strip as design-system Notes with their action; the twin draws them as apg strips, with cache freshness inside its toolbar. Toolbar: React has the shared search, Filter and Display menus; the twin has a count, a Sort dropdown and the + Register new table split button. Table: React's IndexPage table renames the Package and Access columns, puts each row's actions in a menu instead of linked names and inline chips, and has a select-all checkbox named Select all shown; the twin's bulk bar and filter chips have no React counterpart outside the table. The twin's own footer with Back to Dashboard has no React counterpart."
+    "masks": []
   }
 }

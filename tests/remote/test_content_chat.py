@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from src.ingest.spreadsheet import LEGACY_XLS_REFUSAL
 from tests.remote._chat import (
     WsChat,
     assistant_rows_for,
@@ -22,6 +23,7 @@ from tests.remote._config import VOLUME_HEAVY, VOLUME_STANDARD
 from tests.remote._content_chat import (
     CHAT_CASES,
     CHAT_ONLY_CASES,
+    LEGACY_XLS_TABLE_CASE,
     LIBRARY_CASES,
     REGISTRATION_FAILED,
     SIZED_BYTES,
@@ -210,6 +212,25 @@ def test_register_as_table(analyst_a, chats, remote_config, case):
         f"registration_failed={failed}"
     )
     assert wanted in str(body.get("hint") or ""), "the hint must name the registered table"
+
+
+def test_register_as_table_refuses_a_legacy_xls(analyst_a, chats, remote_config):
+    case = LEGACY_XLS_TABLE_CASE
+    name = f"{remote_config.prefix}table-{Path(case.rel).name}"
+    response = upload(
+        analyst_a,
+        chats["primary"],
+        name,
+        case.data,
+        "data",
+        content_type=_content_type(name),
+        register_as_table=True,
+        table_name=table_name_for(remote_config.prefix, Path(case.rel).stem),
+    )
+    detail = (json_or_none(response) or {}).get("detail")
+    assert response.status_code == 422 and detail == LEGACY_XLS_REFUSAL, (
+        f"NEW-CHAT-2: register_as_table on a legacy .xls must be refused with {LEGACY_XLS_REFUSAL!r}; {brief(response)}"
+    )
 
 
 def test_same_name_uploads_in_two_chats_stay_apart(seeder, analyst_a, remote_config):

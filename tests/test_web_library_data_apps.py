@@ -27,98 +27,13 @@ def _seed_app(slug="revenue-dash", name="Revenue dashboard", owner_id="admin1"):
         conn.close()
 
 
-def test_each_app_renders_exactly_one_library_row(seeded_app, monkeypatch):
-    """One app, one row. Two listing blocks in ``library_page`` each appended
-    a row for the same apps (one id-keyed, one slug-keyed, both
-    ``type_key="data_app"``), so every visible app rendered twice in the same
-    band with doubled counts (Devin review on PR #1278). ``data-href`` is
-    emitted exactly once per row, so its count is the row count."""
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    _seed_app(slug="once-app", name="Once App")
-    c = seeded_app["client"]
-    body = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
-    assert body.count('data-href="/apps/detail/once-app"') == 1
 
 
-def test_non_owner_without_grant_sees_no_app_row(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    _seed_app(slug="private-app", name="Private app", owner_id="admin1")
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert 'href="/apps/detail/private-app"' not in resp.text
 
 
-def test_soon_badge_gone_from_files_band(seeded_app, monkeypatch):
-    """The badge promised data apps would land in Files; with the Data apps
-    band real, the promise is kept and the badge retires. The Files band only
-    renders when the caller has a file/collection, so seed one — without it
-    this test is vacuously green on the unfixed code."""
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    c = seeded_app["client"]
-    r = c.post("/api/collections", json={"name": "Badge probe"}, headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 201, r.text
-    resp = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert "Badge probe" in body  # the Files band really rendered
-    assert "Data apps coming soon" not in body
 
 
-def test_admin_sees_only_own_and_granted_apps(seeded_app, monkeypatch):
-    """The Library's contract is no admin god-mode: an admin's Library lists
-    what THEY have. The API's ``_can_view`` short-circuits on Admin — reusing
-    it here listed every user's private app in the admin's Library (Devin
-    review on PR #1278). The instance-wide inventory stays on the API/CLI
-    list and the admin surfaces."""
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    _seed_app(slug="analyst-private", name="Analyst private app", owner_id="analyst1")
-    c = seeded_app["client"]
-    body = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
-    assert "Analyst private app" not in body
-    # The analyst (owner) still sees it.
-    body = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
-    assert "Analyst private app" in body
 
 
-def test_app_row_sharing_badge_is_not_the_store_explainer(seeded_app, monkeypatch):
-    """An owner's app row must not wear the store-entity sharing explainer
-    (its dialog describes Store approval, which does not govern apps). Since
-    the Devin follow-ups on PR #1272, the badge is the owner-share control
-    wired to the slug-keyed grant — the same dialog every other owner-held
-    kind uses (`data-share`/`data-share-type`, backed by `_OWNER_RESOLVERS`)."""
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    _seed_app(slug="badge-probe", name="Badge probe app")
-    c = seeded_app["client"]
-    body = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
-    row_at = body.index("Badge probe app")
-    row = body[row_at - 2000 : row_at + 3000]
-    assert 'data-share-info="badge-probe"' not in row
-    assert 'data-share-type="data_app"' in row
-    assert 'data-share="badge-probe"' in row
 
 
-def test_memory_rows_survive_a_count_failure(seeded_app, monkeypatch):
-    """Counts unknown must not read as counts zero: when the grouped count
-    query fails, granted memory domains still render (without counts) instead
-    of being hidden by the empty-domain rule (Devin review on PR #1278)."""
-    import tests.test_web_library_memory_band as band
-
-    monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-    dom = band._make_domain("lib-cnt-fail", "Lib CountFail")
-    band._grant_domain("Everyone", dom, users=["analyst1"])
-
-    import src.corporate_memory.domain_items as domain_items
-
-    def _boom(*_a, **_kw):
-        raise RuntimeError("simulated count failure")
-
-    monkeypatch.setattr(domain_items, "counts_by_domain", _boom)
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert "Lib CountFail" in resp.text

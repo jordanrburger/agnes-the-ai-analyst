@@ -28,8 +28,8 @@
   flex: 0 0 auto;
   margin: 0;
   color: var(--ds-text-primary);
-  font-size: 18px;
-  font-weight: 650;
+  font-size: var(--fs-18, 18px);
+  font-weight: var(--fw-650, 650);
   letter-spacing: -0.01em;
   line-height: 24px;
 }
@@ -126,9 +126,9 @@
 .list-pane-header__count {
   margin-left: 5px;
   color: var(--ds-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   font-variant-numeric: tabular-nums;
-  font-weight: 500;
+  font-weight: var(--fw-500, 500);
 }
 
 .list-pane-header__dot {

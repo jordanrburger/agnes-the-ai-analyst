@@ -35,16 +35,21 @@ import asyncio
 import logging
 import os
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import require_super_admin
+from app.cursor import MAX_INT4, MIN_INT4
+from app.resource_types import ResourceType
 from app.secrets_vault import (
     VaultKeyNotConfiguredError,
     can_store_secrets,
@@ -72,6 +77,7 @@ from src.repositories import (
     audit_repo,
     mcp_sources_repo,
     per_user_secrets_repo,
+    resource_grants_repo,
     shared_secrets_repo,
     tool_registry_repo,
 )
@@ -395,7 +401,7 @@ class CreateToolRequest(BaseModel):
     description: str | None = None
     mutating: bool = False
     pii_fields: list[str] | None = None
-    rate_limit_pm: int | None = None
+    rate_limit_pm: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     schedule: str | None = None
     enabled: bool = True
 
@@ -422,7 +428,7 @@ class UpdateToolRequest(BaseModel):
     description: str | None = None
     mutating: bool | None = None
     pii_fields: list[str] | None = None
-    rate_limit_pm: int | None = None
+    rate_limit_pm: int | None = Field(default=None, ge=MIN_INT4, le=MAX_INT4)
     schedule: str | None = None
     enabled: bool | None = None
 
@@ -861,6 +867,26 @@ class MCPConnectResult(BaseModel):
     error: str = ""
 
 
+class MCPSourceInstructions(BaseModel):
+    """What an MCP Source's server sent as its instructions at the last connection that changed them, and which
+    text an admin approved for delivery to the model."""
+
+    available: bool = True
+    reason: str | None = None
+    received: bool = False
+    received_text: str = ""
+    received_sha: str | None = None
+    received_chars: int = 0
+    truncated: bool = False
+    received_at: str | None = None
+    approved: bool = False
+    approved_is_current: bool = False
+    approved_text: str | None = None
+    approved_at: str | None = None
+    approved_by: str | None = None
+    limit_chars: int = 0
+
+
 class MCPSourceDetail(MCPSourceSummary):
     """``get_mcp_source``'s shape: the summary plus tools, per-user coverage,
     the OAuth client registration and the source-level grants."""
@@ -871,6 +897,7 @@ class MCPSourceDetail(MCPSourceSummary):
     grants: list[str] = []
     partial_grants: list[str] = []
     connect_result: MCPConnectResult | None = None
+    instructions: MCPSourceInstructions | None = None
 
 
 class MCPToolProposal(BaseModel):
@@ -1199,6 +1226,34 @@ def _resolve_member_access_groups(group_ids: list[str] | None) -> list[str] | No
         raise HTTPException(status_code=status, detail={"error": exc.code, "message": exc.message}) from None
 
 
+_NETWORK_TRANSPORTS = ("http", "sse")
+
+
+def _stdio_launch(row: dict[str, Any] | None) -> tuple[Any, ...] | None:
+    if not row or (row.get("transport") or "") != "stdio":
+        return None
+    return (
+        row.get("command") or None,
+        tuple(row.get("args") or ()),
+        tuple(sorted((row.get("env") or {}).items())),
+        row.get("auth_secret_env") or None,
+    )
+
+
+def _refuse_secret_env_outside_allowlist(auth_secret_env: str | None) -> None:
+    from app.api.admin import _validate_secret_env_names_in_patch
+
+    _validate_secret_env_names_in_patch({"mcp_source": {"auth_secret_env": auth_secret_env}})
+
+
+def require_new_source_authority(user: dict, conn: Any, *, transport: str | None, auth_secret_env: str | None) -> None:
+    kind = str(transport or "").strip().lower()
+    if kind == "stdio":
+        require_super_admin(user, conn)
+    elif kind in _NETWORK_TRANSPORTS:
+        _refuse_secret_env_outside_allowlist(auth_secret_env)
+
+
 def _mutable_source(source_id: str, user: dict = Depends(require_admin)) -> None:
     from app.api.mcp_policy import refuse_purchased_access_source
 
@@ -1224,6 +1279,15 @@ async def create_mcp_source(
     ``name`` is unique (DB constraint); the repo's ``upsert`` keys on ``id``,
     so we generate one and translate UNIQUE-name collisions to 409.
     """
+    await run_in_threadpool(
+        partial(
+            require_new_source_authority,
+            user,
+            conn,
+            transport=payload.transport,
+            auth_secret_env=payload.auth_secret_env,
+        )
+    )
     name = (payload.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="name is required")
@@ -1445,6 +1509,9 @@ async def get_mcp_source(
         every, some = set(), set()
     out["grants"] = sorted(every)
     out["partial_grants"] = sorted(some)
+    from src import mcp_source_instructions
+
+    out["instructions"] = mcp_source_instructions.admin_view(source_id)
     return out
 
 
@@ -1487,6 +1554,9 @@ async def update_mcp_source(
             raise HTTPException(status_code=409, detail="name_exists")
 
     merged = _merge_source_patch(existing, payload)
+    launch = _stdio_launch(merged)
+    if launch is not None and launch != _stdio_launch(existing):
+        await run_in_threadpool(require_super_admin, user, conn)
     if new_name is not None:
         # Store the STRIPPED name. _merge_source_patch passes the raw payload
         # value through, so a padded " valid_name" would validate above (on
@@ -1563,6 +1633,10 @@ async def update_mcp_source(
     was_network = (existing.get("transport") or "") in ("http", "sse")
     url_repointed = now_network and ((existing.get("url") or "") != (merged.get("url") or "") or not was_network)
     becoming_enabled = bool(merged.get("enabled")) and not bool(existing.get("enabled"))
+    if now_network and (
+        url_repointed or (merged.get("auth_secret_env") or None) != (existing.get("auth_secret_env") or None)
+    ):
+        _refuse_secret_env_outside_allowlist(merged.get("auth_secret_env"))
     if merged.get("enabled") and (url_repointed or becoming_enabled):
         url_warning = await _check_source_url_or_400(merged)
     else:
@@ -1667,6 +1741,9 @@ async def update_mcp_source(
         raise HTTPException(status_code=409, detail="name_exists")
     mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
+    from src import mcp_source_instructions
+
+    mcp_source_instructions.forget_if_repointed(source_id, existing, fresh)
     after = {k: (fresh or {}).get(k) for k in ("name", "transport", "command", "url", "enabled")}
     _audit(
         conn,
@@ -1721,6 +1798,7 @@ async def delete_mcp_source(
     tool_count = len(tool_repo.list_for_source(source_id))
     tool_repo.delete_for_source(source_id)
     src_repo.delete(source_id)
+    resource_grants_repo().delete_by_resource(ResourceType.MCP_SOURCE.value, source_id)
     # Clean up vault secrets so a deleted source leaves no orphaned encrypted
     # blobs — the shared secret plus any per-user rows. (Devin Review on #530.)
     shared_secrets_repo().delete(source_id)
@@ -2363,6 +2441,15 @@ async def preview_introspect_mcp_source(
     from connectors.mcp import extractor as mcp_extractor
     from connectors.mcp.client import exc_summary as _exc_summary
 
+    await run_in_threadpool(
+        partial(
+            require_new_source_authority,
+            user,
+            conn,
+            transport=payload.transport,
+            auth_secret_env=payload.auth_secret_env,
+        )
+    )
     row = {
         "id": "",
         "name": "(preview)",
@@ -2583,6 +2670,9 @@ async def test_mcp_source(
             result = {"ok": False, "tool_count": 0, "error": summary}
         result.update({"checked": True, "blocked_reason": None})
         await asyncio.to_thread(mcp_source_health.wait_for_pending)
+        from src import mcp_source_instructions
+
+        await asyncio.to_thread(mcp_source_instructions.wait_for_pending)
     result["last_check"] = mcp_source_health.health_fields([source_id])[source_id]["last_check"]
     _audit(
         conn,

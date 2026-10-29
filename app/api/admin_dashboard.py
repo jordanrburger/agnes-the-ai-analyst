@@ -23,10 +23,10 @@ from __future__ import annotations
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
-from app.services.admin_dashboard import resolve_journey, resolve_needs_fixing, resolve_needs_you
+from app.services.admin_dashboard import nav_waiting, resolve_journey, resolve_needs_fixing, resolve_needs_you
 from app.web.admin_signals import ZONE_NEEDS_FIXING
 
 router = APIRouter(prefix="/api/admin/dashboard", tags=["admin-dashboard"])
@@ -91,22 +91,35 @@ class SetupChain(BaseModel):
     summary: str
 
 
+class NavWaiting(BaseModel):
+    section: str
+    count: int
+    label: str
+
+
 class DashboardOverviewResponse(BaseModel):
     needs_you: list[DashboardSignal]
     setup: Optional[SetupChain] = None
+    nav: list[NavWaiting] = Field(
+        default_factory=list,
+        description="The admin menu's waiting badges: each section with something waiting, its count and the "
+        "label that names what waits.",
+    )
 
 
 @router.get("/overview", response_model=DashboardOverviewResponse)
 async def dashboard_overview(_admin: dict = Depends(require_admin)) -> dict:
-    """The setup chain and the "Needs you" approval queues of `/admin`.
+    """The setup chain, the "Needs you" approval queues of `/admin` and the admin menu's waiting badges.
 
     Both are cheap repo counts, resolved on every call. ``setup`` is null only
     when the whole chain failed to build; a step whose area could not be read
     comes back with ``failed: true``.
     """
+    needs_you = resolve_needs_you()
     return {
-        "needs_you": [r.as_dict() for r in resolve_needs_you()],
+        "needs_you": [r.as_dict() for r in needs_you],
         "setup": resolve_journey().get("setup"),
+        "nav": nav_waiting(needs_you),
     }
 
 

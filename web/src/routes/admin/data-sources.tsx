@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
-import { IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../patterns'
+import { AppLink, IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { AddSourcePanel, initialChoice } from '../../features/admin-data-sources/AddSourcePanel'
 import { SharePointPanel } from '../../features/admin-data-sources/SharePointPanel'
@@ -86,7 +86,14 @@ function AdminDataSourcesRoute() {
       header={{
         eyebrow: 'Data',
         title: 'Sources',
-        subtitle: `Where the tables come from — the sources ${bootstrap.instance.brand || 'Agnes'} pulls from, what it registered, and how those tables reach people.`,
+        subtitle: (
+          <>
+            Where the tables come from — the sources {bootstrap.instance.brand || 'Agnes'} pulls
+            from, what it registered, and how those tables reach people. Looking to connect an MCP
+            server instead? See <AppLink href="/admin/mcp-sources">MCP sources</AppLink> — the tools
+            an agent calls at runtime.
+          </>
+        ),
         count: 'auto',
         help: <WorkspaceHelp />,
       }}

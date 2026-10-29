@@ -115,6 +115,17 @@ def preview_api_env(e2e_env, monkeypatch, shared_app):
 
 
 class TestPreviewGrantEndpoint:
+    def test_over_https_the_cookie_is_host_prefixed_and_secure(self, preview_api_env, shared_app):
+        from fastapi.testclient import TestClient
+
+        env = preview_api_env
+        client = TestClient(shared_app, base_url="https://testserver")
+        r = client.post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
+        assert r.status_code == 200, r.text
+        set_cookie = r.headers.get("set-cookie", "")
+        assert set_cookie.startswith("__Host-adp_preview_dash=")
+        assert "; Secure" in set_cookie and "Path=/;" in set_cookie and "Domain" not in set_cookie
+
     def test_owner_gets_scoped_cookie(self, preview_api_env):
         env = preview_api_env
         r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))

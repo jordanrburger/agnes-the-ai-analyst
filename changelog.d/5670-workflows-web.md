@@ -1,0 +1,5 @@
+### Added
+- **Workflows: a list and a page for each workflow in the web app.** A new Workflows entry in the left menu opens the workflows you can see, with owner, state and saved version. A workflow's page shows its diagram in lanes (people, agents, checks, actions) and a plain description of every step, its readiness (green and red checks with the reason, and a button that asks the connections), its definition with the version list and a line by line comparison of two versions, and its settings: the owner activates, deactivates, pauses and resumes it, people lend or withdraw their own connection, the owner adds deputies with an end date and removes them, and hands the workflow over. Behind the `agent_workflows` switch; with it off the menu entry is hidden and the pages answer not found.
+
+### Changed
+- **The workflow API names the people it returns.** The workflow list and a workflow, its consents and its deputies now carry the person's name and email next to the id, so a page can show who they are.

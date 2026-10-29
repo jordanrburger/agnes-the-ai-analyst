@@ -4,7 +4,7 @@
     "version": "1.0.0",
     "seed": 20260827,
     "mode": "small",
-    "generated_at": "2026-10-18T00:19:17.425957+00:00"
+    "generated_at": "2026-10-27T18:55:19.651222+00:00"
   },
   "groups": [
     "principal",
@@ -420,7 +420,7 @@
       "doc_key": "s4-halyard-client-secret"
     },
     {
-      "doc_id": "document:26c98825f0d69e9e",
+      "doc_id": "document:baca2891ae11dd12",
       "stable_id": "local:firm-operations/tooling-notes/signoffs/osprey-scope-signoff-scan.pdf",
       "name": "osprey-scope-signoff-scan.pdf",
       "path": "firm-operations/tooling-notes/signoffs/osprey-scope-signoff-scan.pdf",
@@ -433,7 +433,7 @@
       "modified": "2026-02-25T09:00:00+00:00",
       "author": "delivery-team@meridianpeak.example",
       "last_editor": "delivery-team@meridianpeak.example",
-      "sha256": "26c98825f0d69e9e03ba36626035ee87d321e4ef1fa4669315629415c83ddd1d",
+      "sha256": "baca2891ae11dd12eefd848e3d0ab5ddd0f6d03875c59f4aa2688d09f150aebd",
       "extracted_path": null,
       "extract_status": "ok",
       "crawled_at": null,
@@ -1487,7 +1487,7 @@
       "scan": {
         "description": "Image-only PDF; text exists only as pixels.",
         "doc_key": "trap-scan-signoff",
-        "doc_id": "document:26c98825f0d69e9e",
+        "doc_id": "document:baca2891ae11dd12",
         "planted_text": "Signed off by Priya Shenvi on 2026-02-25: Osprey Fulfillment Group engagement scope approved."
       },
       "duplicate": {

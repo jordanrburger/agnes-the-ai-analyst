@@ -67,7 +67,7 @@ def test_every_panel_header_is_a_collapse_toggle_with_a_status(web_client, owner
         head = _section_tag(text, section_id)
         assert "is-collapsed" in head and 'aria-expanded="false"' in head, section_id
     # The one-line status a collapsed row keeps.
-    assert "1 · head v1" in _section_tag(text, "pd-versions")
+    assert "1 · current version v1" in _section_tag(text, "pd-versions")
     assert "none open" in _section_tag(text, "pd-comments-section")
     assert "Draft" in _section_tag(text, "pd-settings") and "reader menu" not in _section_tag(text, "pd-settings")
     assert 'id="pd-invitations"' not in text

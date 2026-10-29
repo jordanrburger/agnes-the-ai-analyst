@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
-from src.corporate_memory.scope import MemoryReader, Scope
+from src.corporate_memory.scope import ORGANISATIONAL_KINDS, MemoryReader, Scope
 from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import (
@@ -201,11 +201,11 @@ class MemoryItemsPgRepository:
         parsed = Scope.parse(scope)
         with self._conn(conn) as c:
             row = c.execute(
-                sa.select(self._items.c.current_revision, self._items.c.status)
+                sa.select(self._items.c.current_revision, self._items.c.status, self._items.c.scope_kind)
                 .where(self._items.c.id == item_id)
                 .with_for_update()
             ).first()
-            if row is None or row.status != ITEM_ACTIVE:
+            if row is None or row.status != ITEM_ACTIVE or row.scope_kind not in ORGANISATIONAL_KINDS:
                 raise LookupError(item_id)
             domains = self._check_domains(c, domain_ids)
             revision = row.current_revision + 1
@@ -229,12 +229,27 @@ class MemoryItemsPgRepository:
             self._set_domains(c, item_id, domains)
             return self._get(c, item_id)
 
-    def retire(self, item_id: str, *, conn: Connection | None = None) -> bool:
+    def retire(
+        self,
+        item_id: str,
+        *,
+        by: str | None = None,
+        note: str | None = None,
+        proposal_id: str | None = None,
+        conn: Connection | None = None,
+    ) -> bool:
         with self._conn(conn) as c:
             result = c.execute(
                 sa.update(self._items)
                 .where(self._items.c.id == item_id, self._items.c.status == ITEM_ACTIVE)
-                .values(status=ITEM_RETIRED, retired_at=sa.func.now(), updated_at=sa.func.now())
+                .values(
+                    status=ITEM_RETIRED,
+                    retired_at=sa.func.now(),
+                    updated_at=sa.func.now(),
+                    retired_by=by,
+                    retired_note=note,
+                    retired_by_proposal_id=proposal_id,
+                )
             )
             return bool(result.rowcount)
 
@@ -266,6 +281,9 @@ class MemoryItemsPgRepository:
             items.c.created_at,
             items.c.updated_at,
             items.c.retired_at,
+            items.c.retired_by,
+            items.c.retired_note,
+            items.c.retired_by_proposal_id,
             items.c.recheck_requested_at,
             items.c.last_checked_at,
             revisions.c.title,
@@ -445,6 +463,56 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             stmt = sa.select(self._items.c.id).where(self._items.c.id.in_(wanted), reader.item_clause(self._items))
             return {r[0] for r in conn.execute(stmt)}
+
+    def current_many(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict]:
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return {}
+        stmt = self._select_current().where(self._items.c.id.in_(wanted), reader.item_clause(self._items))
+        with self._engine.connect() as conn:
+            return {row["id"]: row for row in self._rows(conn, stmt)}
+
+    def revisions_from_proposals(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict]:
+        wanted = list(dict.fromkeys(i for i in proposal_ids if i))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        stmt = (
+            sa.select(revisions.c.proposal_id, revisions.c.item_id, revisions.c.revision)
+            .where(revisions.c.proposal_id.in_(wanted), reader.revision_clause(revisions))
+            .order_by(revisions.c.proposal_id, revisions.c.revision.desc())
+        )
+        with self._engine.connect() as conn:
+            out: dict[str, dict] = {}
+            for row in conn.execute(stmt):
+                out.setdefault(row.proposal_id, {"item_id": row.item_id, "revision": row.revision})
+            return out
+
+    def current_scopes(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, str]:
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return {}
+        items, revisions = self._items, self._revisions
+        stmt = (
+            sa.select(items.c.id, revisions.c.scope)
+            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .where(items.c.id.in_(wanted), reader.item_clause(items))
+        )
+        with self._engine.connect() as conn:
+            return {row[0]: row[1] for row in conn.execute(stmt)}
+
+    def current_titles(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, str]:
+        wanted = list(dict.fromkeys(i for i in item_ids if i))
+        if not wanted:
+            return {}
+        items, revisions = self._items, self._revisions
+        stmt = (
+            sa.select(items.c.id, revisions.c.title)
+            .join(revisions, sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision))
+            .where(items.c.id.in_(wanted), reader.item_clause(items))
+        )
+        with self._engine.connect() as conn:
+            return {row[0]: row[1] for row in conn.execute(stmt)}
 
     def count(self, *, reader: MemoryReader) -> int:
         with self._engine.connect() as conn:

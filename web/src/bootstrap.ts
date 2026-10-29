@@ -101,13 +101,26 @@ export const BootstrapSchema = z.object({
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
+      web_editor: z.boolean().optional(),
+      editor_assistant: z
+        .object({
+          enabled: z.boolean(),
+          configured: z.boolean(),
+          max_document_chars: z.number().optional(),
+        })
+        .optional(),
+      edit_prompt: z.string().optional(),
+      static_previews: z.boolean().optional(),
       public_links: z.boolean(),
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
+      apps: z.boolean().optional(),
+      metric_governance: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
+  home: z.object({ artifacts: z.boolean(), agents: z.boolean() }).optional(),
   settings: z
     .object({
       memory: z.boolean(),
@@ -117,11 +130,47 @@ export const BootstrapSchema = z.object({
       inbox: z.boolean().optional(),
     })
     .optional(),
-  memory_review: z.object({ curator: z.boolean(), metric_owner: z.boolean() }).optional(),
+  memory_review: z
+    .object({
+      curator: z.boolean(),
+      metric_owner: z.boolean(),
+      topic_findings: z.boolean().optional(),
+      curator_tools: z.boolean().optional(),
+      curated_domain_ids: z.array(z.string()).optional(),
+      five_tabs: z.boolean().optional(),
+      review_status: z.boolean().optional(),
+    })
+    .optional(),
   agent_conversations: z.boolean().optional(),
+  framed: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
   news: z.boolean().optional(),
   graph: z.boolean().optional(),
+  quiet_telemetry: z.boolean().optional(),
+  review_counts: z.boolean().optional(),
+  telemetry_health: z.boolean().optional(),
+  feature_off: z
+    .object({ name: z.string(), what: z.string(), setting_href: z.string().nullable() })
+    .optional(),
+  web_journey_metrics: z.boolean().optional(),
+  switches: z
+    .object({
+      plugins_destination: z.boolean(),
+      agents_inbox_next: z.boolean(),
+      data_app_discuss_chat: z.boolean().optional(),
+    })
+    .optional(),
+  chat_pin_to_home: z.boolean().optional(),
+  chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
+  voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
+  user_memory: z
+    .object({
+      on: z.boolean(),
+      notes: z.number(),
+      agent_id: z.string().nullable(),
+      auto_noted: z.array(z.object({ id: z.string(), content: z.string() })),
+    })
+    .optional(),
   client_navigation: z.boolean().optional(),
   nav: NavSchema.optional(),
 })

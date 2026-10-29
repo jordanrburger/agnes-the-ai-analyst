@@ -5,14 +5,39 @@ export interface DiffLine {
   text: string
 }
 
+export const DIFF_ADDED_STYLE = {
+  background: 'var(--ds-accent-success-bg)',
+  color: 'var(--ds-accent-success-ink)',
+  textDecoration: 'none',
+}
+
+export const DIFF_REMOVED_STYLE = {
+  background: 'var(--ds-accent-danger-bg)',
+  color: 'var(--ds-accent-danger-ink)',
+}
+
 export const LINE_DIFF_LIMIT = 400
+export const WORD_DIFF_LIMIT = 1500
 
 export function lineDiff(before: string, after: string): DiffLine[] | null {
   const a = before === '' ? [] : before.split('\n')
   const b = after === '' ? [] : after.split('\n')
   if (a.length > LINE_DIFF_LIMIT || b.length > LINE_DIFF_LIMIT) return null
+  return sequenceDiff(a, b)
+}
+
+const words = (text: string): string[] => text.split(/(\s+)/).filter((token) => token !== '')
+
+export function wordDiff(before: string, after: string): DiffLine[] | null {
+  const a = words(before)
+  const b = words(after)
+  if (a.length > WORD_DIFF_LIMIT || b.length > WORD_DIFF_LIMIT) return null
+  return sequenceDiff(a, b)
+}
+
+function sequenceDiff(a: readonly string[], b: readonly string[]): DiffLine[] {
   const lengths: number[][] = Array.from({ length: a.length + 1 }, () =>
-    new Array<number>(b.length + 1).fill(0),
+    Array.from<number>({ length: b.length + 1 }).fill(0),
   )
   for (let i = a.length - 1; i >= 0; i--)
     for (let j = b.length - 1; j >= 0; j--)
