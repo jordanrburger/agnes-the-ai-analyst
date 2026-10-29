@@ -29,6 +29,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
+RAIL_CARDS_TSX = Path("web/src/chrome/RailCards.tsx")
 
 ALL_STEPS = {
     "first_asked": True,
@@ -129,6 +130,9 @@ def test_the_server_counts_the_same_steps_the_script_does():
     from app.services.journey import JOURNEY_STEP_KEYS
 
     assert list(JOURNEY_STEP_KEYS) == _js_step_keys()
+    react = RAIL_CARDS_TSX.read_text(encoding="utf-8")
+    block = react.split("const STEP_KEYS: JourneyKey[] = [", 1)[1].split("]", 1)[0]
+    assert list(JOURNEY_STEP_KEYS) == re.findall(r"'([a-z_]+)'", block)
 
 
 def test_a_finished_journey_paints_the_card_already_retired(chat_rail, admin_cookie):

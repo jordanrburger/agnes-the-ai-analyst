@@ -136,16 +136,25 @@ export function useRailCards(
 
   const restartJourney = useCallback(
     (fromMenu: boolean) => {
-      setJourneySkipped(false)
-      const current = queryClient.getQueryData<Journey>(['chat', 'journey'])
-      if (current) queryClient.setQueryData(['chat', 'journey'], { ...current, ...RESTART })
+      const key = ['chat', 'journey']
+      const current = queryClient.getQueryData<Journey>(key)
       void api
         .PUT('/api/chat/journey', { body: RESTART })
-        .finally(() => void queryClient.invalidateQueries({ queryKey: ['chat', 'journey'] }))
-      if (fromMenu) {
-        journeyCard.setOpen(true)
-        toast.success('Getting started restarted')
-      }
+        .then(({ data, error }) => {
+          if (error || !data) throw new Error('the server refused the reset')
+          setJourneySkipped(false)
+          queryClient.setQueryData(key, data)
+          if (fromMenu) {
+            journeyCard.setOpen(true)
+            toast.success('Getting started restarted')
+          }
+        })
+        .catch((err: unknown) => {
+          if (current) queryClient.setQueryData(key, current)
+          toast.error(
+            `Could not restart getting started: ${err instanceof Error ? err.message : String(err)}. Try again.`,
+          )
+        })
     },
     [api, queryClient, setJourneySkipped, journeyCard],
   )
@@ -153,8 +162,10 @@ export function useRailCards(
   const showSetup = useCallback(() => {
     if (!setupCard) {
       const section = document.getElementById('admin-setup')
+      const trigger = section?.querySelector<HTMLElement>('[aria-expanded], summary, button, a')
+      if (trigger?.getAttribute('aria-expanded') === 'false') trigger.click()
       section?.scrollIntoView({ block: 'start' })
-      section?.querySelector<HTMLElement>('summary, button, a')?.focus()
+      trigger?.focus()
       return
     }
     setSetupSkipped(false)

@@ -150,6 +150,14 @@ export function AppRail({ nav }: { nav: Nav }) {
   useStatusVersion()
   const chatsAttention = attention()
   const topbar = nav.style === 'topbar'
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1025px)').matches)
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1025px)')
+    const apply = () => setWide(query.matches)
+    query.addEventListener('change', apply)
+    return () => query.removeEventListener('change', apply)
+  }, [])
+  const tucked = topbar && wide
   const setMenuOpen = menus.setOpen
   const closeMenus = useCallback(() => setMenuOpen(null), [setMenuOpen])
   const cards = useRailCards(nav, pathname, adminPage, closeMenus)
@@ -323,7 +331,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       label="Agents"
       hint={agentsHint}
       ariaLabel={agentsHint ? `Agents — ${agentsHint}` : undefined}
-      extra={topbar ? { role: 'menuitem' } : undefined}
+      extra={tucked ? { role: 'menuitem' } : undefined}
     >
       {nav.agent_attention ? (
         <span className="rail-i-attn" aria-hidden="true" title={agentsHint}>
@@ -343,7 +351,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       linkRef={chats.trigger.ref}
       extra={{
         'data-chats-flyout-trigger': '',
-        role: topbar ? 'menuitem' : undefined,
+        role: tucked ? 'menuitem' : undefined,
         'data-attention': chatsAttention > 0 ? String(chatsAttention) : undefined,
         ...(history
           ? {
@@ -558,11 +566,11 @@ export function AppRail({ nav }: { nav: Nav }) {
                 />
               ) : null}
               {lookNext ? inboxRow : null}
-              {!topbar && (named || !lookNext) ? chatsRow : null}
-              {!topbar && named && can.can_agent_profiles ? agentsRow : null}
+              {!tucked && (named || !lookNext) ? chatsRow : null}
+              {!tucked && named && can.can_agent_profiles ? agentsRow : null}
             </div>
             <div className="rail-nav rail-nav-browse">
-              {!topbar && lookNext && can.can_agent_profiles && !named ? agentsRow : null}
+              {!tucked && lookNext && can.can_agent_profiles && !named ? agentsRow : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -615,7 +623,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Workflows"
                 />
               ) : null}
-              {!topbar && !lookNext && can.can_agent_profiles && !named ? agentsRow : null}
+              {!tucked && !lookNext && can.can_agent_profiles && !named ? agentsRow : null}
               {named ? (
                 <>
                   <Row
@@ -691,7 +699,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Plugins"
                 />
               ) : null}
-              {!topbar && lookNext && !named ? chatsRow : null}
+              {!tucked && lookNext && !named ? chatsRow : null}
               {named ? (
                 <>
                   <div className="rail-divider" aria-hidden="true" />
@@ -792,7 +800,7 @@ export function AppRail({ nav }: { nav: Nav }) {
             role="menu"
             ref={overflowPanel}
           >
-            {topbar ? (
+            {tucked ? (
               <>
                 {chatsRow}
                 {can.can_agent_profiles ? agentsRow : null}
