@@ -120,7 +120,7 @@
                    aria-controls="globalSearchResults" aria-autocomplete="list"
                    autocomplete="off" spellcheck="false"
                    aria-label="{% if _search_unified %}Ask {{ instance_brand_short or 'Agnes' }} or search{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}{% else %}Search{% endif %}"
-                   placeholder="{% if _search_unified %}Ask {{ instance_brand_short or 'Agnes' }} or search…{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}"></textarea>
+                   placeholder="{% if _search_unified %}Ask or search…{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}"></textarea>
             <span class="agnes-search-context" id="agnesSearchContext" hidden>
                 <span class="agnes-search-context-kind"></span>
                 <span class="agnes-search-context-name"></span>

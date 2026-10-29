@@ -657,8 +657,8 @@
   function syncSend() {
     if (sendButton) sendButton.disabled = !input.value.trim();
     if (input.tagName === "TEXTAREA") {
-      input.style.height = "auto";
-      input.style.height = input.scrollHeight + "px";
+      input.style.height = "";
+      if (input.value) input.style.height = input.scrollHeight + "px";
     }
   }
 
@@ -766,9 +766,9 @@
     moved = false;
     if (unified) showContext();
     setAddMenu(false);
-    syncSend();
     setBeam("off");
     dialog.showModal();
+    syncSend();
     input.focus();
     if (input.value) input.setSelectionRange(input.value.length, input.value.length);
     syncBeam();

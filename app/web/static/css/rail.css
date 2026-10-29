@@ -797,6 +797,14 @@ html[data-ui-layout="rail"] .agnes-search-composer .agnes-search-input {
     resize: none;
     line-height: 20px;
 }
+html[data-ui-layout="rail"] .agnes-search-composer .agnes-search-input:placeholder-shown {
+    overflow: hidden;
+}
+html[data-ui-layout="rail"] .agnes-search-composer .agnes-search-input::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 html[data-ui-layout="rail"] .agnes-search-composer-icon,
 html[data-ui-layout="rail"] .agnes-search-send {
     display: inline-grid;
