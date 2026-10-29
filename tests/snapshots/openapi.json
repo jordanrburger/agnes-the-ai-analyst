@@ -5253,6 +5253,63 @@
         "title": "AgentBuilderPageContext",
         "type": "object"
       },
+      "AgentBuilderTurnOut": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "offered": {
+            "additionalProperties": true,
+            "title": "Offered",
+            "type": "object"
+          },
+          "patch": {
+            "additionalProperties": true,
+            "title": "Patch",
+            "type": "object"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reply",
+          "patch",
+          "suggestions",
+          "engine",
+          "slots"
+        ],
+        "title": "AgentBuilderTurnOut",
+        "type": "object"
+      },
       "AgentIndexCounts": {
         "properties": {
           "knowledge": {
@@ -7282,6 +7339,190 @@
           "purchases"
         ],
         "title": "AgentRunTranscriptOut",
+        "type": "object"
+      },
+      "AgentScheduleRowOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "attention_count": {
+            "default": 0,
+            "title": "Attention Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Job Id"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "response_format": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Format"
+          },
+          "run_count": {
+            "default": 0,
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "name",
+          "schedule",
+          "prompt",
+          "enabled"
+        ],
+        "title": "AgentScheduleRowOut",
+        "type": "object"
+      },
+      "AgentSchedulesOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AgentScheduleRowOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "runs_available": {
+            "title": "Runs Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "runs_available"
+        ],
+        "title": "AgentSchedulesOut",
         "type": "object"
       },
       "AgentShareEvent": {
@@ -17222,6 +17463,81 @@
         "title": "ArtifactsGcResponse",
         "type": "object"
       },
+      "ArtifactsPageData": {
+        "properties": {
+          "apps": {
+            "title": "Apps",
+            "type": "boolean"
+          },
+          "default_visibility": {
+            "enum": [
+              "instance",
+              "public"
+            ],
+            "title": "Default Visibility",
+            "type": "string"
+          },
+          "edit_prompt": {
+            "title": "Edit Prompt",
+            "type": "string"
+          },
+          "editor_assistant": {
+            "$ref": "#/components/schemas/EditorAssistant"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "metric_governance": {
+            "title": "Metric Governance",
+            "type": "boolean"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "public_links": {
+            "title": "Public Links",
+            "type": "boolean"
+          },
+          "static_previews": {
+            "title": "Static Previews",
+            "type": "boolean"
+          },
+          "web_editor": {
+            "title": "Web Editor",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "web_editor",
+          "editor_assistant",
+          "edit_prompt",
+          "static_previews",
+          "public_links",
+          "default_visibility",
+          "host",
+          "origin",
+          "apps",
+          "metric_governance"
+        ],
+        "title": "ArtifactsPageData",
+        "type": "object"
+      },
       "AskBody": {
         "properties": {
           "contact_email": {
@@ -18263,6 +18579,24 @@
           "redirect_url"
         ],
         "title": "AuthorizeLoopbackResponse",
+        "type": "object"
+      },
+      "AutoNotedMemory": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "content"
+        ],
+        "title": "AutoNotedMemory",
         "type": "object"
       },
       "AvatarLooksResponse": {
@@ -24692,6 +25026,45 @@
         "title": "ChatOut",
         "type": "object"
       },
+      "ChatPageData": {
+        "properties": {
+          "agent_conversations": {
+            "title": "Agent Conversations",
+            "type": "boolean"
+          },
+          "artifacts": {
+            "$ref": "#/components/schemas/ArtifactsPageData"
+          },
+          "media_upload": {
+            "$ref": "#/components/schemas/MediaUpload"
+          },
+          "pin_to_home": {
+            "title": "Pin To Home",
+            "type": "boolean"
+          },
+          "user_memory": {
+            "$ref": "#/components/schemas/ComposerMemory"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/VoiceState"
+          },
+          "web_journey_metrics": {
+            "title": "Web Journey Metrics",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifacts",
+          "agent_conversations",
+          "web_journey_metrics",
+          "user_memory",
+          "media_upload",
+          "pin_to_home",
+          "voice"
+        ],
+        "title": "ChatPageData",
+        "type": "object"
+      },
       "ChatProbeResult": {
         "properties": {
           "detail": {
@@ -28051,6 +28424,44 @@
           "id"
         ],
         "title": "CompanyDecisionSourceRef",
+        "type": "object"
+      },
+      "ComposerMemory": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "auto_noted": {
+            "items": {
+              "$ref": "#/components/schemas/AutoNotedMemory"
+            },
+            "title": "Auto Noted",
+            "type": "array"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "notes",
+          "agent_id",
+          "auto_noted"
+        ],
+        "title": "ComposerMemory",
         "type": "object"
       },
       "ConfigSurfaceResponse": {
@@ -34788,20 +35199,20 @@
             "title": "Day",
             "type": "string"
           },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
           "queries": {
             "title": "Queries",
             "type": "integer"
-          },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
           }
         },
         "required": [
           "day",
           "queries",
           "bytes_billed",
-          "spend_usd"
+          "duration_ms"
         ],
         "title": "DataAppQueryCostDay",
         "type": "object"
@@ -34855,10 +35266,6 @@
           "until": {
             "title": "Until",
             "type": "string"
-          },
-          "usd_per_tib": {
-            "title": "Usd Per Tib",
-            "type": "number"
           }
         },
         "required": [
@@ -34867,7 +35274,6 @@
           "since",
           "until",
           "data_identity",
-          "usd_per_tib",
           "summary",
           "daily",
           "by_user"
@@ -34883,6 +35289,10 @@
           },
           "bytes_scanned": {
             "title": "Bytes Scanned",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
             "type": "integer"
           },
           "email": {
@@ -34908,10 +35318,6 @@
             "title": "Share",
             "type": "number"
           },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
-          },
           "user_id": {
             "title": "User Id",
             "type": "string"
@@ -34923,7 +35329,7 @@
           "queries",
           "bytes_scanned",
           "bytes_billed",
-          "spend_usd",
+          "duration_ms",
           "share"
         ],
         "title": "DataAppQueryCostPerson",
@@ -34939,6 +35345,10 @@
             "title": "Bytes Scanned",
             "type": "integer"
           },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
           "failed": {
             "title": "Failed",
             "type": "integer"
@@ -34950,10 +35360,6 @@
           "queries": {
             "title": "Queries",
             "type": "integer"
-          },
-          "spend_usd": {
-            "title": "Spend Usd",
-            "type": "number"
           }
         },
         "required": [
@@ -34961,8 +35367,8 @@
           "failed",
           "bytes_scanned",
           "bytes_billed",
-          "people",
-          "spend_usd"
+          "duration_ms",
+          "people"
         ],
         "title": "DataAppQueryCostSummary",
         "type": "object"
@@ -40810,6 +41216,35 @@
           "kind"
         ],
         "title": "EditOperation",
+        "type": "object"
+      },
+      "EditorAssistant": {
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_document_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Document Chars"
+          }
+        },
+        "required": [
+          "enabled",
+          "configured"
+        ],
+        "title": "EditorAssistant",
         "type": "object"
       },
       "EffectiveAccessItem": {
@@ -47011,6 +47446,281 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FleaViewerBack": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "label"
+        ],
+        "title": "FleaViewerBack",
+        "type": "object"
+      },
+      "FleaViewerResponse": {
+        "properties": {
+          "back": {
+            "$ref": "#/components/schemas/FleaViewerBack"
+          },
+          "edit_in_flight": {
+            "default": false,
+            "title": "Edit In Flight",
+            "type": "boolean"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_owner": {
+            "title": "Is Owner",
+            "type": "boolean"
+          },
+          "marketplace_tab": {
+            "enum": [
+              "verified",
+              "community"
+            ],
+            "title": "Marketplace Tab",
+            "type": "string"
+          },
+          "own_private": {
+            "default": false,
+            "title": "Own Private",
+            "type": "boolean"
+          },
+          "owner_label": {
+            "title": "Owner Label",
+            "type": "string"
+          },
+          "owner_may_withdraw": {
+            "default": false,
+            "title": "Owner May Withdraw",
+            "type": "boolean"
+          },
+          "publisher_kind": {
+            "title": "Publisher Kind",
+            "type": "string"
+          },
+          "store_verification_enabled": {
+            "title": "Store Verification Enabled",
+            "type": "boolean"
+          },
+          "submission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleaViewerSubmission"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "org",
+                  "verified",
+                  "community"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trust Level"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "verification_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Note"
+          },
+          "verification_state": {
+            "title": "Verification State",
+            "type": "string"
+          },
+          "version_no": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version No"
+          },
+          "versions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FleaViewerVersion"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "visibility_status": {
+            "title": "Visibility Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity_id",
+          "type",
+          "visibility_status",
+          "publisher_kind",
+          "verification_state",
+          "owner_label",
+          "marketplace_tab",
+          "back",
+          "is_owner",
+          "is_admin",
+          "store_verification_enabled"
+        ],
+        "title": "FleaViewerResponse",
+        "type": "object"
+      },
+      "FleaViewerSubmission": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inline_checks": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inline Checks"
+          },
+          "llm_findings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Findings"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "FleaViewerSubmission",
+        "type": "object"
+      },
+      "FleaViewerVersion": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "restorable": {
+            "title": "Restorable",
+            "type": "boolean"
+          },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "blocked",
+                  "review_error",
+                  "in_review"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          }
+        },
+        "required": [
+          "n",
+          "restorable"
+        ],
+        "title": "FleaViewerVersion",
+        "type": "object"
+      },
       "FleetExtractionRunsResponse": {
         "properties": {
           "as_of": {
@@ -49969,6 +50679,24 @@
           "setup_script"
         ],
         "title": "HomePage",
+        "type": "object"
+      },
+      "HomePageData": {
+        "properties": {
+          "agents": {
+            "title": "Agents",
+            "type": "boolean"
+          },
+          "artifacts": {
+            "title": "Artifacts",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifacts",
+          "agents"
+        ],
+        "title": "HomePageData",
         "type": "object"
       },
       "HomePin": {
@@ -53610,6 +54338,51 @@
           "name"
         ],
         "title": "KnowledgeSource",
+        "type": "object"
+      },
+      "LabellingReport": {
+        "properties": {
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "ran": {
+            "title": "Ran",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "notes",
+          "ran",
+          "failed"
+        ],
+        "title": "LabellingReport",
         "type": "object"
       },
       "LandingAdminNotice": {
@@ -59553,6 +60326,24 @@
         "title": "McpTurnResponse",
         "type": "object"
       },
+      "MediaUpload": {
+        "properties": {
+          "accept": {
+            "title": "Accept",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accept",
+          "hint"
+        ],
+        "title": "MediaUpload",
+        "type": "object"
+      },
       "MemberAccess": {
         "properties": {
           "allow_writes": {
@@ -63169,6 +63960,82 @@
           "proposal_id"
         ],
         "title": "MemoryRetirementOut",
+        "type": "object"
+      },
+      "MemoryReviewPageData": {
+        "properties": {
+          "curated_domain_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curated Domain Ids"
+          },
+          "curator": {
+            "title": "Curator",
+            "type": "boolean"
+          },
+          "curator_tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curator Tools"
+          },
+          "five_tabs": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Five Tabs"
+          },
+          "metric_owner": {
+            "title": "Metric Owner",
+            "type": "boolean"
+          },
+          "review_status": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Status"
+          },
+          "topic_findings": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Findings"
+          }
+        },
+        "required": [
+          "curator",
+          "metric_owner"
+        ],
+        "title": "MemoryReviewPageData",
         "type": "object"
       },
       "MemoryRevisionOut": {
@@ -71337,6 +72204,24 @@
           "deleted"
         ],
         "title": "PersonRef",
+        "type": "object"
+      },
+      "PersonalAgentPageData": {
+        "properties": {
+          "agent_conversations": {
+            "title": "Agent Conversations",
+            "type": "boolean"
+          },
+          "standing_instructions": {
+            "title": "Standing Instructions",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_conversations",
+          "standing_instructions"
+        ],
+        "title": "PersonalAgentPageData",
         "type": "object"
       },
       "PersonalAgentSettings": {
@@ -82983,6 +83868,111 @@
         "title": "ScopeRemovalOut",
         "type": "object"
       },
+      "ScreenReport": {
+        "description": "Counts only: the text of a note is never returned.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "integer"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "categories": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Categories",
+            "type": "object"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "flagged": {
+            "title": "Flagged",
+            "type": "integer"
+          },
+          "labelling": {
+            "$ref": "#/components/schemas/LabellingReport"
+          },
+          "notified_owners": {
+            "title": "Notified Owners",
+            "type": "integer"
+          },
+          "owners": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Owners",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "screened": {
+            "title": "Screened",
+            "type": "integer"
+          },
+          "term_hits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Term Hits",
+            "type": "object"
+          }
+        },
+        "required": [
+          "run_id",
+          "before",
+          "screened",
+          "term_hits",
+          "flagged",
+          "categories",
+          "owners",
+          "labelling",
+          "archived",
+          "notified_owners",
+          "dry_run"
+        ],
+        "title": "ScreenReport",
+        "type": "object"
+      },
+      "ScreenRequest": {
+        "properties": {
+          "archive": {
+            "default": false,
+            "description": "Take every note the model labelled sensitive out of use; needs label.",
+            "title": "Archive",
+            "type": "boolean"
+          },
+          "before": {
+            "description": "Screen notes captured automatically before this time (ISO 8601, with zone).",
+            "format": "date-time",
+            "title": "Before",
+            "type": "string"
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Archive nothing, even with archive set.",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "label": {
+            "default": false,
+            "description": "Label every screened note with the model; spends model calls.",
+            "title": "Label",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "before"
+        ],
+        "title": "ScreenRequest",
+        "type": "object"
+      },
       "SecretValueBody": {
         "properties": {
           "value": {
@@ -88198,6 +89188,17 @@
             "title": "Limit",
             "type": "integer"
           },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
           "next_offset": {
             "anyOf": [
               {
@@ -89828,6 +90829,39 @@
           "href"
         ],
         "title": "SettingsCard",
+        "type": "object"
+      },
+      "SettingsPageData": {
+        "properties": {
+          "inbox": {
+            "title": "Inbox",
+            "type": "boolean"
+          },
+          "memory": {
+            "title": "Memory",
+            "type": "boolean"
+          },
+          "personal_agent": {
+            "title": "Personal Agent",
+            "type": "boolean"
+          },
+          "personal_agent_href": {
+            "title": "Personal Agent Href",
+            "type": "string"
+          },
+          "watches": {
+            "title": "Watches",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "memory",
+          "watches",
+          "personal_agent",
+          "personal_agent_href",
+          "inbox"
+        ],
+        "title": "SettingsPageData",
         "type": "object"
       },
       "SettingsUpdate": {
@@ -95560,6 +96594,52 @@
         "title": "StoredToolCall",
         "type": "object"
       },
+      "StudioDomainDetail": {
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StudioFieldSpec"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "submit_directly": {
+            "title": "Submit Directly",
+            "type": "boolean"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "subtitle",
+          "profile",
+          "endpoint",
+          "submit_directly",
+          "fields"
+        ],
+        "title": "StudioDomainDetail",
+        "type": "object"
+      },
       "StudioDomainSummary": {
         "properties": {
           "slug": {
@@ -95581,6 +96661,52 @@
           "subtitle"
         ],
         "title": "StudioDomainSummary",
+        "type": "object"
+      },
+      "StudioFieldSpec": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "placeholder": {
+            "title": "Placeholder",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "textarea",
+              "select"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "placeholder",
+          "required",
+          "options"
+        ],
+        "title": "StudioFieldSpec",
         "type": "object"
       },
       "SubscribeRequest": {
@@ -113134,7 +114260,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -128354,6 +129480,72 @@
         ]
       }
     },
+    "/api/admin/memory/notes/screen": {
+      "post": {
+        "description": "Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the ones the model labels sensitive out of use. Notes people typed themselves are never screened. The term screens' hits are counted but never archive a note on their own. Answers counts by category and by owner, never a note's text.",
+        "operationId": "screen_sensitive_notes_api_admin_memory_notes_screen_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Screen Sensitive Notes",
+        "tags": [
+          "admin-user-memory"
+        ]
+      }
+    },
     "/api/admin/metadata/{table_id}": {
       "get": {
         "description": "Return column metadata for a table. Admin only.",
@@ -140285,6 +141477,7 @@
     },
     "/api/admin/sessions/list": {
       "get": {
+        "description": "One page of sessions across all users.\n\nPage with `next_cursor` to walk a whole window: each page resumes after\nthe previous page's last row (the sort value, then the session file), so\na session is returned once however many arrive during the walk. A\nsession whose sort value changes mid-walk (a reprocessed `tool_calls`,\n`total_tokens`, `ended_at` or `active_seconds`) can move across the\ncursor; `started_at` and `uploaded_at` do not change. `offset` and\n`next_offset` still work up to an offset of 50000.",
         "operationId": "list_sessions_api_admin_sessions_list_get",
         "parameters": [
           {
@@ -140503,15 +141696,35 @@
             }
           },
           {
+            "description": "Rows to skip. Capped at 50000: past it `next_offset` is null and `next_cursor` is the way on.",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
+              "description": "Rows to skip. Capped at 50000: past it `next_offset` is null and `next_cursor` is the way on.",
               "maximum": 50000,
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Resume after the last row of a previous page: pass that page's `next_cursor`, with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps one window and does not shift as new sessions arrive. Not combined with `offset`.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Resume after the last row of a previous page: pass that page's `next_cursor`, with the same `sort` and `anchor`. The cursor carries the first page's window start, so a walk keeps one window and does not shift as new sessions arrive. Not combined with `offset`.",
+              "title": "Cursor"
             }
           },
           {
@@ -149682,11 +150895,13 @@
             }
           },
           {
+            "description": "Rows to skip. Capped at 50000: past it `next_offset` is null. For every raw event in a window, use `GET /api/admin/telemetry/export`.",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
+              "description": "Rows to skip. Capped at 50000: past it `next_offset` is null. For every raw event in a window, use `GET /api/admin/telemetry/export`.",
               "maximum": 50000,
               "minimum": 0,
               "title": "Offset",
@@ -152652,7 +153867,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBuilderTurnOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -152725,7 +153942,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBuilderTurnOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -165664,7 +166883,7 @@
         ]
       },
       "get": {
-        "description": "Return a collection's metadata + a bounded preview of its files.\n\nRequires the caller to hold a grant on this collection (admins exempt).\nReturns **404** (not 403) when the collection does not exist, so that\nunprivileged callers cannot probe for existence via the error code\ndifference.\n\n``files`` is capped at ``DEFAULT_FILE_LIST_LIMIT`` (oldest-first, the\nordering this endpoint always used) \u2014 ``files_total`` is the collection's\nreal file count and ``files_truncated`` says whether ``files`` is the\nwhole thing or a preview of it. A caller that needs the rest, or wants to\nsearch/paginate/filter, uses ``GET /{collection_id}/files``.",
+        "description": "Return a collection's metadata + a bounded preview of its files.\n\nRequires the caller to hold a grant on this collection (admins exempt).\nA caller without one gets the gate's **403** whether or not the\ncollection exists; a caller who passes the gate gets **404** for a\nmissing or soft-deleted one.\n\n``files`` is capped at ``DEFAULT_FILE_LIST_LIMIT`` (oldest-first, the\nordering this endpoint always used) \u2014 ``files_total`` is the collection's\nreal file count and ``files_truncated`` says whether ``files`` is the\nwhole thing or a preview of it. A caller that needs the rest, or wants to\nsearch/paginate/filter, uses ``GET /{collection_id}/files``.",
         "operationId": "get_collection_api_collections__collection_id__get",
         "parameters": [
           {
@@ -168937,7 +170156,7 @@
     },
     "/api/data-apps/{slug}/query-cost": {
       "get": {
-        "description": "Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:\nbilled bytes times the configured price per TiB, and only BigQuery reports billed bytes.",
+        "description": "Queries a hosted data app sent, the data they scanned and billed, how long they ran and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Only BigQuery reports\nbilled bytes.",
         "operationId": "get_data_app_query_cost_api_data_apps__slug__query_cost_get",
         "parameters": [
           {
@@ -177167,6 +178386,71 @@
           }
         },
         "summary": "Flea Skill Detail",
+        "tags": [
+          "marketplace"
+        ]
+      }
+    },
+    "/api/marketplace/flea/{entity_id}/viewer": {
+      "get": {
+        "description": "What the caller may do with a flea entity on its detail page: the\nowner/admin ladder, the review state, the version history and the\npublisher row the page renders around the shared detail payload.",
+        "operationId": "flea_viewer_api_marketplace_flea__entity_id__viewer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity_id",
+            "required": true,
+            "schema": {
+              "title": "Entity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleaViewerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Flea Viewer",
         "tags": [
           "marketplace"
         ]
@@ -189052,6 +190336,342 @@
         ]
       }
     },
+    "/api/page-data/artifacts": {
+      "get": {
+        "description": "The instance's Artifact settings the Artifact pages and the editor assistant read.",
+        "operationId": "artifacts_page_data_api_page_data_artifacts_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactsPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifacts Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/chat": {
+      "get": {
+        "description": "What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links.",
+        "operationId": "chat_page_data_api_page_data_chat_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/home": {
+      "get": {
+        "description": "Which Home blocks have a feature behind them.",
+        "operationId": "home_page_data_api_page_data_home_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Home Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/memory-review": {
+      "get": {
+        "description": "The caller's memory review roles and the review switches the Improvement pages read.",
+        "operationId": "memory_review_page_data_api_page_data_memory_review_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryReviewPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Review Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/personal-agent": {
+      "get": {
+        "description": "Which parts of the personal agent page are switched on.",
+        "operationId": "personal_agent_page_data_api_page_data_personal_agent_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAgentPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Personal Agent Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
+    "/api/page-data/settings": {
+      "get": {
+        "description": "Which of the caller's own settings areas the settings pages show.",
+        "operationId": "settings_page_data_api_page_data_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsPageData"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Settings Page Data",
+        "tags": [
+          "page-data"
+        ]
+      }
+    },
     "/api/query": {
       "post": {
         "description": "Execute SQL against the server analytics DuckDB.\n\nThe statement runs on the anyio thread pool, never on the event loop:\n``analytics.execute(sql)`` blocks for the whole statement (including the\nfull BQ jobs.query wait when a referenced view resolves through the BQ\nextension), and holding the single uvicorn event loop that long would\nfreeze every other request (UI, /api/health, auth). See PR #188's\nCHANGELOG entry for the Tier 1 event-loop unblocking rollout.\n\nWhile the statement runs, the event loop watches the connection: when\nthe client disconnects, the statement is interrupted instead of running\non to ``query.timeout_s`` for nobody. A data-app statement that enters the\nshared query cache's single flight is never interrupted this way, because\nother callers may join it and wait for the same result.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
@@ -191917,7 +193537,7 @@
         ]
       },
       "post": {
-        "description": "Add an artifact (a ``file_corpora`` collection) to the caller's Stack\nso the default agent can use it. 404 if the collection doesn't exist\n(or is soft-deleted); 403 if the caller cannot access it (not owned, not\nshared with one of their groups, not workspace-published). Idempotent \u2014\nadding an already-in-stack artifact just re-confirms membership.\n\nReturns the same catalog-card shape My Stack renders (``card``), so the\npicker/Artefacts-page JS can insert the new row live without a reload.",
+        "description": "Add an artifact (a ``file_corpora`` collection) to the caller's Stack\nso the default agent can use it. 404 if the collection doesn't exist,\nis soft-deleted, or the caller cannot access it (not owned, not shared\nwith one of their groups, not workspace-published): the same answer for\nall three, so the route cannot confirm a collection exists. Idempotent \u2014\nadding an already-in-stack artifact just re-confirms membership.\n\nReturns the same catalog-card shape My Stack renders (``card``), so the\npicker/Artefacts-page JS can insert the new row live without a reload.",
         "operationId": "add_artefact_to_stack_api_stack_artefacts__corpus_id__post",
         "parameters": [
           {
@@ -194470,6 +196090,70 @@
           }
         },
         "summary": "List Studio Domains",
+        "tags": [
+          "authoring-suggestions"
+        ]
+      }
+    },
+    "/api/studio/domains/{slug}": {
+      "get": {
+        "operationId": "get_studio_domain_api_studio_domains__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioDomainDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Studio Domain",
         "tags": [
           "authoring-suggestions"
         ]
@@ -203169,7 +204853,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSchedulesOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -203239,7 +204925,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -211518,6 +213206,69 @@
       }
     },
     "/api/v1/wallet/merchants/{merchant_id}": {
+      "get": {
+        "description": "One Merchant with its status, spend and purchase counts, as in the Merchant list.\n\nAnything that is not a known Merchant answers `404 merchant_not_found`. `display_name` and `origin` are untrusted\ntext a Merchant supplied.",
+        "operationId": "get_merchant_api_v1_wallet_merchants__merchant_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "merchant_id",
+            "required": true,
+            "schema": {
+              "title": "Merchant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MerchantView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Merchant",
+        "tags": [
+          "wallet-finance"
+        ]
+      },
       "patch": {
         "description": "Block (with a reason), set limits for (daily and monthly USD ceilings) or reset a Merchant.\n\nReturns the Merchant before and after the change and its Remaining Exposure (reserved and signed, not yet\nsettled) before and after, each read on its own with its `as_of`. `after_is_current` is false when the\nMerchant changed again before the response was assembled.",
         "operationId": "set_merchant_status_api_v1_wallet_merchants__merchant_id__patch",
@@ -221481,56 +223232,6 @@
         "summary": "Readyz",
         "tags": [
           "probes"
-        ]
-      }
-    },
-    "/skills": {
-      "get": {
-        "description": "Builder \u2014 one authoring surface for skills, plugins and agent templates.\n\nFormerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,\nthen a type-adapted BUILDER that keeps one shell (identity, access,\nnumbered sections, live preview, advisory check) and swaps only the\ncontent section and its validation.\n\nMarkdown types (skill, agent) publish to\n``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles\nand publish to the multipart ``POST /api/store/entities``. Both honour the\nbuilder's private/everyone ``access`` choice, and both run the same quota,\nguardrail and review pipeline. Category options come from the shared store\ntaxonomy.\n\nThe route keeps its ``/skills`` path: it is the target of the Marketplace\n\"submit\" CTA, the ``?from=skills`` detail back-link and the tour anchors.\n``?type=skill|plugin|agent`` deep-links past the picker.",
-        "operationId": "skills_page_skills_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Skills Page",
-        "tags": [
-          "web"
         ]
       }
     },

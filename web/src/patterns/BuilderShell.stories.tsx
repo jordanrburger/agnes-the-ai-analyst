@@ -124,7 +124,7 @@ function Demo({
           <BuilderSection number={1} title="Model" summary={draft.name || 'Not named yet'}>
             <pre>{JSON.stringify(draft, null, 2)}</pre>
           </BuilderSection>
-          <BuilderSection number={2} title="Datasets" summary="1 dataset">
+          <BuilderSection number={2} title="Datasets" note="what it reads" summary="1 dataset">
             <BuilderItem title="Dataset 1">
               <p>orders</p>
             </BuilderItem>

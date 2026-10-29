@@ -149,7 +149,12 @@ def list_sessions(
     ),
     rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
-    offset: int = typer.Option(0, "--offset"),
+    offset: int = typer.Option(0, "--offset", help="Rows to skip (up to 50000)"),
+    cursor: str | None = typer.Option(
+        None,
+        "--cursor",
+        help="Resume after a previous page: the cursor its 'Next page' line printed, with the same options; replaces --offset",
+    ),
     sort: str = typer.Option(
         "tool_errors:desc",
         "--sort",
@@ -170,9 +175,12 @@ def list_sessions(
         "since_minutes": _parse_since(since),
         "anchor": anchor,
         "limit": limit,
-        "offset": offset,
         "sort": sort,
     }
+    if cursor:
+        params["cursor"] = cursor
+    else:
+        params["offset"] = offset
     if user:
         params["username"] = user
     if model:
@@ -247,11 +255,11 @@ def list_sessions(
 
     typer.echo("")
     total = data.get("total", 0)
-    shown_lo = offset + 1 if rows else 0
-    shown_hi = offset + len(rows)
+    shown = f"Showing {len(rows)} of {total}." if cursor else f"Showing {offset + 1}-{offset + len(rows)} of {total}."
+    next_cursor = data.get("next_cursor")
     typer.echo(
-        f"Showing {shown_lo}–{shown_hi} of {total}."
-        + (f"  Next page: --offset {data['next_offset']}" if data.get("next_offset") is not None else "")
+        shown
+        + (f"  Next page: the same options, with --cursor {next_cursor} in place of --offset" if next_cursor else "")
     )
 
 

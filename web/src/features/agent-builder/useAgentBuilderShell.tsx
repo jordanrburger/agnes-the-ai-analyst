@@ -1,6 +1,6 @@
 import { Button, Tooltip, TooltipProvider } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, StateView, type OverflowMenuItem } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
@@ -11,7 +11,11 @@ import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { agentBuilderApi } from './api'
+import { BuildPane } from './BuildPane'
+import { ChannelsSection } from './ChannelsSection'
 import { ConfigPane } from './ConfigPane'
+import { plannedSurfaces } from './ingredients'
+import { InstructionHistorySection } from './InstructionHistorySection'
 import {
   displayName,
   isSharedOrWaiting,
@@ -20,7 +24,11 @@ import {
   type BuilderAgent,
   type IndexRow,
 } from './model'
+import { SchedulesSection } from './SchedulesSection'
+import { StandingSection } from './StandingSection'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
+import { useIngredientSections } from './useIngredientSections'
+import { useScheduleTemplate } from './useScheduleTemplate'
 
 const BACK = { href: '/agents', label: 'All agents' }
 
@@ -64,12 +72,35 @@ export function useAgentBuilderShell(
   search: BuilderSearch,
   isAdmin: boolean,
 ): BuilderShellProps {
-  const builder = useAgentBuilder(api, search)
+  const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
+  const builder = useAgentBuilder(api, search, {
+    onCreated: (created) => afterCreate.current(created),
+  })
+  const scheduleTemplate = useScheduleTemplate(
+    api,
+    builder.load.kind === 'ready' ? builder.load.context : undefined,
+    builder.isNew,
+  )
+  useEffect(() => {
+    afterCreate.current = scheduleTemplate.onCreated
+  })
   const queryClient = useQueryClient()
   const [sharing, setSharing] = useState(false)
   const [templating, setTemplating] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const client = agentBuilderApi(api)
+  const ready = builder.load.kind === 'ready' ? builder.load : null
+  const standingShown = !!ready?.context.switches.standing_instructions && !builder.isNew
+  const firstIngredient = standingShown ? 3 : 2
+  const ingredients = useIngredientSections(api, {
+    agent: ready?.agent ?? null,
+    row: ready?.row ?? null,
+    context: ready?.context ?? null,
+    isNew: builder.isNew,
+    readOnly: !builder.editable,
+    firstNumber: firstIngredient,
+    onEdit: builder.edit,
+  })
   const saveTemplate = useMutation({
     mutationFn: async (draft: { name: string; description: string }) => {
       if (builder.load.kind !== 'ready') throw new Error('not loaded')
@@ -103,7 +134,7 @@ export function useAgentBuilderShell(
     }
   }
 
-  const { agent, row } = builder.load
+  const { agent, row, context } = builder.load
   const { isNew, editable, saving } = builder
   const name = displayName(agent, isNew ? 'New agent' : 'Untitled')
   const owner = isNew || row?.ownership.kind === 'mine'
@@ -239,8 +270,54 @@ export function useAgentBuilderShell(
         agent={agent}
         isNew={isNew}
         readOnly={!editable}
-        moreOpenByDefault={isAdmin && !isNew}
+        moreOpenByDefault={(isAdmin && !isNew) || plannedSurfaces(agent.surfaces) > 0}
         onEdit={builder.edit}
+        sections={
+          <>
+            {standingShown && (
+              <StandingSection api={api} agentId={agent.id} owner={owner} number={2} />
+            )}
+            {ingredients.sections}
+            <SchedulesSection
+              number={firstIngredient + 2}
+              agentId={agent.id}
+              slug={agent.slug}
+              isNew={isNew}
+              draft={agent.status === 'draft'}
+              plugins={agent.plugins}
+              defaultOpen={
+                search.section === 'schedules' || !!search.schedule || !!search.newSchedule
+              }
+              template={scheduleTemplate.template}
+              api={api}
+              enabled={!isNew && row?.ownership.kind !== 'shared'}
+              link={{
+                schedule: search.schedule,
+                newSchedule: search.newSchedule,
+                focus: search.focus,
+              }}
+            />
+          </>
+        }
+        moreSections={
+          <>
+            {ingredients.moreSections}
+            {owner && !isNew && (
+              <ChannelsSection api={api} agentId={agent.id} number={firstIngredient + 4} />
+            )}
+            {owner && !isNew && context.switches.instruction_history && (
+              <InstructionHistorySection
+                api={api}
+                agentId={agent.id}
+                slug={agent.slug}
+                instructions={agent.instructions}
+                dirty={builder.dirty}
+                number={firstIngredient + 5}
+                onRestored={builder.adoptInstructions}
+              />
+            )}
+          </>
+        }
       >
         {dialogs}
       </ConfigPane>
@@ -248,6 +325,17 @@ export function useAgentBuilderShell(
     dirty: builder.dirty,
     leave: leaveCopy(isNew, agent.name.trim()),
     chatLabel: 'Build',
-    chat: <StateView state="empty" message="The builder conversation comes in the next slice." />,
+    chat: (
+      <BuildPane
+        api={api}
+        agent={agent}
+        isNew={isNew}
+        readOnly={!editable}
+        context={builder.load.context}
+        templateId={search.template}
+        save={builder.save}
+        apply={builder.apply}
+      />
+    ),
   }
 }

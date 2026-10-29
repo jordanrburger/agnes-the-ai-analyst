@@ -850,3 +850,8 @@ def data_app_table_rebuilds(monkeypatch, isolated_data_app_debounce):
         return ran
 
     return run_queued
+
+
+@pytest.fixture
+def corporate_memory_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.api.memory_review.delivery_enabled", lambda: True)

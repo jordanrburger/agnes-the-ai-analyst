@@ -30,6 +30,7 @@ from cli.client import api_get, api_post, api_put
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
 from cli.issue_render import header_line as _header_line
+from cli.lib.user_input import decode_user_text
 from cli.query_hints import issue_not_found_hint
 
 admin_issue_app = typer.Typer(help="Issue reports from users: the queue, replies, resolution", no_args_is_help=True)
@@ -287,7 +288,7 @@ def set_rubric(
     wait for triage; reports filed before that are sent as before.
     """
     try:
-        rubric = json.loads(path.read_text(encoding="utf-8"))
+        rubric = json.loads(decode_user_text(path))
     except (OSError, ValueError) as e:
         typer.echo(f"Could not read {path}: {e}", err=True)
         raise typer.Exit(1) from e

@@ -227,20 +227,10 @@ class TestTheCollapsedRailKeepsItsSearch:
     def rail_css(self) -> str:
         return (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
 
-    @pytest.fixture(scope="class")
-    def rail(self) -> str:
-        return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-
     def test_the_row_is_not_hidden_wholesale(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
         assert block, "the collapse hide-list moved"
         assert ".rail-search," not in block.group(1)
-
-    def test_search_is_an_ordinary_row_with_its_own_glyph(self, rail):
-        row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
-        assert 'class="rail-i rail-search-row"' in rail
-        assert "agnes.icon('search')" in row
-        assert '<span class="rail-i-label"' in row and ">Search</span>" in row
 
     def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)

@@ -14,7 +14,7 @@
    new named case) instead of typing an emoji. #}
 {% macro icon(name, size=20, cls='') %}
 {%- set a = 'width="' ~ size ~ '" height="' ~ size ~ '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' -%}
-{%- set agnes_name = {'memory': 'memory', 'folder': 'folder', 'recipe': 'recipe', 'plug': 'connection', 'database': 'data', 'package': 'data', 'doc': 'file', 'inbox': 'inbox', 'chat': 'chat', 'activity': 'activity', 'table': 'table', 'shield-check': 'certified', 'users': 'group', 'puzzle': 'plugin', 'data': 'metrics'}.get(name) -%}
+{%- set agnes_name = {'memory': 'memory', 'folder': 'folder', 'recipe': 'recipe', 'plug': 'connection', 'database': 'data', 'package': 'data', 'doc': 'file', 'inbox': 'inbox', 'chat': 'chat', 'activity': 'activity', 'wallet': 'wallet', 'table': 'table', 'shield-check': 'certified', 'users': 'group', 'puzzle': 'plugin', 'data': 'metrics'}.get(name) -%}
 {%- if agnes_name -%}{{ agnes.icon(agnes_name, size, ('ui-ico ' ~ cls)|trim) }}
 {%- elif name == 'warning' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
 {%- elif name == 'data' -%}<svg class="ui-ico {{ cls }}" {{ a|safe }}><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6" rx="0.5"/><rect x="12" y="8" width="3" height="10" rx="0.5"/><rect x="17" y="5" width="3" height="13" rx="0.5"/></svg>

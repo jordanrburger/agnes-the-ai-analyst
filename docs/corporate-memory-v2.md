@@ -281,6 +281,21 @@ owner path with them as its author, here or through the same-statement shortcut
 proposal of their own, so the owner path stays open to them. Where the owner
 path is closed anyway, such as a proposal naming two domains, they join.
 
+A contradiction drawn from a confirmed Memory Note (origin
+`explicit_capture`) carries the note's statement word for word when its author
+could settle it through the owner path, whatever wording the model chose
+(`_Run._in_owner_words`). The model still picks the action, target, domains and
+title. Without this, a model that rephrased a Decision Owner's correction
+closed the owner path, which counts only the words the owner confirmed. A note
+that does not fit the statement limits below, or that needed contact details
+masked, is not the owner's words word for word, so it keeps the model's
+wording and the owner path stays closed. Item reports and open-question
+answers keep the model's wording: they are written in reply to an item or a
+question ("No, it is fourteen days"), so they need not stand on their own as a
+memory statement. Anyone else's statement keeps the model's wording too, so
+two people reporting the same correction in different words still join one
+proposal.
+
 Every decision also says whether its statement is a `rule` (what a later
 assistant must know or do) or a `finding` (a defect, a bug or a missing record
 that gives no rule to follow). A statement is one sentence, two at most, under
@@ -933,7 +948,7 @@ the drafting request outright; the worker log names the provider's reason),
 `regression`, `no_lift`, `checks_redrafted` and `unproven` (both arms failed
 every answer; see `approval_policy`), `budget_exhausted`, `stale`
 (the evaluation's run stopped making progress: its lease expired and nothing
-renewed it for 2 hours), `audience_not_checkable` or `directive_flagged` (the
+renewed it for 2 hours), `audience_not_checkable`, `domains_deleted` or `directive_flagged` (the
 proposal carries directive findings, so its text is not run as an agent turn;
 it ends before anything is drafted or spent). An evaluation whose proposal was
 decided while it ran is `abandoned` with reason `decided`, and the proposal
@@ -966,7 +981,14 @@ reader's. That errs toward `no_lift`, which leaves the proposal to a person,
 never toward a false `verified`. It also runs the regression checks of every
 domain the item would join. A proposal whose every named domain
 has been deleted, and is not shared with everyone, ends
-`audience_not_checkable`: no reader would receive it.
+`domains_deleted`: no reader would receive it.
+
+An `audience_not_checkable` verdict is looked at again on every tick. When
+the proposal addressed to everyone can now be checked, for example because it
+was judged before checks reached every memory domain, the tick re-queues it,
+at most three per tick and only while it has fewer than two evaluations. A
+proposal addressed to a group stays `unverified` for a person, and its check
+label says it is shared with a group.
 
 ### Settings
 
@@ -1097,8 +1119,9 @@ a prioritised run for named proposals ahead of that batch.
 Re-queues are bounded so a proposal is not re-run on the same evidence: a
 `budget_exhausted` proposal is re-queued only while budget is left; `error`,
 `stale` and `no_checks` at most twice; `checks_redrafted` once, with new
-checks (see `approval_policy`); `no_lift`, `unproven`, `regression`,
-`audience_not_checkable`, `directive_flagged` and `verified` never. A person can always re-queue
+checks (see `approval_policy`); `audience_not_checkable` only once it can be
+checked (see above); `no_lift`, `unproven`, `regression`, `domains_deleted`,
+`directive_flagged` and `verified` never. A person can always re-queue
 with `POST /api/memory/proposals/{id}/evaluations` or
 `agnes admin memory checks run --proposal ID`.
 
@@ -1331,10 +1354,12 @@ evidence is never support for a revision.
 An item in a staff-only domain is re-checked like any other, with its domains
 added to the re-check session.
 
-An item addressed to a group, or whose every domain has been deleted and is not
-shared with everyone, is never re-checked: the runner cannot act as the group,
-and no reader receives the item. Such an item gets one `unverified` /
-`audience_not_checkable` evaluation per revision and is never proposed for
+An item addressed to a group, in no domain, or whose every domain has been
+deleted and is not shared with everyone, is never re-checked: the runner cannot act as the group,
+and no reader receives the item. Such an item gets one `unverified`
+evaluation per revision (`audience_not_checkable` for a group item,
+`domains_deleted` when every domain it names was deleted, `no_domain` when it
+names none) and is never proposed for
 update on that basis.
 
 **Staleness.** Each tick also proposes retiring active items that nobody

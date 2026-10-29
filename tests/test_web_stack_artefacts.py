@@ -77,7 +77,7 @@ class TestArtefactStackApi:
         col = _create(seeded_app, "Admin Private", seeded_app["admin_token"])
         c = seeded_app["client"]
         r = c.post(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
+        assert r.status_code == 404
 
     def test_add_nonexistent_404(self, seeded_app):
         c = seeded_app["client"]

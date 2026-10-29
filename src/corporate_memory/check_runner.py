@@ -25,7 +25,7 @@ from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
 from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
-from src.corporate_memory.checks import requeue_budget_waiting
+from src.corporate_memory.checks import requeue_budget_waiting, requeue_now_checkable
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
     ARM_CANDIDATE,
@@ -40,7 +40,7 @@ from src.corporate_memory.check_scoring import (
     run_verdict,
     score_evaluation,
 )
-from src.corporate_memory.check_sessions import check_audience, runner_domain_ids
+from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, runner_domain_ids
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
 from src.corporate_memory.policy import redrafts_unproven
@@ -285,10 +285,12 @@ def _open_or_resume(
     if work:
         return work
     room = MAX_PROPOSALS_PER_TICK if proposal_ids is None else len(proposal_ids)
+    if proposal_ids is None:
+        stats["requeued"] = len(requeue_now_checkable(room, max_evaluations=MAX_EVALUATIONS_PER_PROPOSAL))
     if budget.spent():
         return work
     if proposal_ids is None:
-        stats["requeued"] = len(requeue_budget_waiting(room))
+        stats["requeued"] += len(requeue_budget_waiting(room))
     for proposal in proposals.claim_for_evaluation(limit=room, proposal_ids=proposal_ids):
         try:
             evaluation = checks.open_evaluation(
@@ -818,8 +820,9 @@ def evaluate_proposal(
         return _abandon(evaluation)
     if current.get("directive_findings"):
         return _finish(evaluation, proposal_id, REASON_DIRECTIVE)
-    if check_audience(proposal.get("payload") or {}, domain_ids=runner_domain_ids()) is None:
-        return _finish(evaluation, proposal_id, "audience_not_checkable")
+    payload = proposal.get("payload") or {}
+    if check_audience(payload, domain_ids=runner_domain_ids()) is None:
+        return _finish(evaluation, proposal_id, not_checkable_reason(payload))
     if _time_left(deadline) < ATTEMPT_MARGIN_S:
         return PAUSED
     try:

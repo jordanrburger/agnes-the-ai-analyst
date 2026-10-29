@@ -4835,7 +4835,8 @@ def register_foundation_tools(
         `agnes collections`).
 
         Omit an argument to leave that field alone; pass ``description=""`` to
-        clear the description. Answers 403 unless you OWN the collection (a
+        clear the description. Answers 404 when the collection does not exist
+        or you cannot open it, 403 when you can open it but do not OWN it (a
         group grant conveys reading, not renaming), 409 when the collection is
         fed by a source connection, and 400 when neither field is given.
 
@@ -5944,8 +5945,8 @@ def register_foundation_tools(
         """Add a Collection (file corpus) to your Stack.
 
         Makes the default agent able to use it. 404 if the collection
-        doesn't exist; 403 if you don't have access to it (not owned, not
-        shared with you/your team, not workspace-published). Idempotent.
+        doesn't exist or you don't have access to it (not owned, not shared
+        with you/your team, not workspace-published). Idempotent.
 
         Args:
             corpus_id: The collection id, from ``stack_artefacts_candidates``.
@@ -10206,18 +10207,17 @@ def register_foundation_tools(
 
         Available only after an admin turns on "Track query cost per data app" in Server
         settings; until then it answers ``query_cost_disabled``. Counts the queries the app
-        sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
-        times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+        sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
 
         Args:
             slug: The app's slug.
             period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
                 ``last_90_days``.
 
-        Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
-        failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
-        bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
-        bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+        Returns ``{slug, period, since, until, data_identity, summary: {queries,
+        failed, bytes_scanned, bytes_billed, people, duration_ms}, daily: [{day, queries,
+        bytes_billed, duration_ms}], by_user: [{name, email, queries, bytes_scanned,
+        bytes_billed, duration_ms, share}]}``. An app with ``data_identity`` ``owner`` runs
         its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
         ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
         """
