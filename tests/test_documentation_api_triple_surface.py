@@ -1477,6 +1477,10 @@ _EXEMPT: dict[str, str] = {
         "authority changes stay interactive: a super admin is removed with `agnes admin super-admin remove`, "
         "never by an agent tool"
     ),
+    "/api/admin/memory/notes/screen": (
+        "screening every person's automatically saved notes and archiving them is an admin sweep that is never an "
+        "agent tool; it is reached by `agnes admin memory notes screen`"
+    ),
     "/api/admin/users/{user_id}/memory/summary": (
         "an admin read of one person's memory counts is never an agent tool; it is reached by "
         "`agnes admin user memory summary`"

@@ -61,6 +61,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/groups/{group_id}/members/{user_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memberships/{group_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memory": "memory.user_erase",
+    "POST /api/admin/memory/notes/screen": "memory.sensitive_notes_screen",
     "PATCH /api/admin/groups/{group_id}": "user_group.updated",
     "POST /api/admin/grants": "resource_grant.created",
     "POST /api/admin/grants/reconcile-everyone-scope": "resource_grant.everyone_scope_reconciled",
