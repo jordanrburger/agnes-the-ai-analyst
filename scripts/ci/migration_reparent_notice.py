@@ -42,6 +42,9 @@ FOOTER = "\n\n_Posted by the migration re-parent notice workflow._"
 class OpenPr:
     number: int
     head_sha: str
+    head_repo: str = ""
+    head_ref: str = ""
+    labels: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -131,9 +134,13 @@ def open_prs(repo: str, base_branch: str) -> list[OpenPr]:
         "--paginate",
         f"repos/{repo}/pulls?state=open&base={base_branch}&per_page=100",
         "--jq",
-        ".[] | select(.draft | not) | [.number, .head.sha] | @tsv",
+        '.[] | select(.draft | not) | [.number, .head.sha, .head.repo.full_name // "", .head.ref, '
+        '([.labels[].name] | join(","))] | @tsv',
     )
-    return [OpenPr(int(number), sha) for number, sha in (line.split("\t") for line in rows.splitlines() if line)]
+    return [
+        OpenPr(int(number), sha, head_repo, head_ref, frozenset(filter(None, labels.split(","))))
+        for number, sha, head_repo, head_ref, labels in (line.split("\t") for line in rows.splitlines() if line)
+    ]
 
 
 def fetch_heads(checkout: Path, prs: list[OpenPr]) -> set[int]:
@@ -179,12 +186,21 @@ def latest_notice(repo: str, n: int) -> Posted | None:
     return found
 
 
-def run(repo: str, checkout: Path, base: str, base_branch: str, dry_run: bool) -> int:
+def run(
+    repo: str,
+    checkout: Path,
+    base: str,
+    base_branch: str,
+    dry_run: bool,
+    skip: frozenset[int] = frozenset(),
+    only: int | None = None,
+    reason: str = "",
+) -> int:
     base_revs = base_revisions(checkout, base)
     head = single_head(base_revs, base)
     base_blobs = version_blobs(checkout, base)
     main_reserved = reserved_ids(checkout, base)
-    prs = open_prs(repo, base_branch)
+    prs = [pr for pr in open_prs(repo, base_branch) if pr.number not in skip and (only is None or pr.number == only)]
     fetched = fetch_heads(checkout, prs)
     for pr in prs:
         if pr.number not in fetched:
@@ -201,6 +217,10 @@ def run(repo: str, checkout: Path, base: str, base_branch: str, dry_run: bool) -
         posted = latest_notice(repo, pr.number)
         state = head if text is not None else RESOLVED
         action = decide(posted, state, pr.head_sha)
+        if reason and text is not None and action == "skip":
+            action = "edit"
+        if text is not None and reason:
+            text = f"{reason}\n\n{text}"
         if text is None:
             text = f"Resolved: this pull request's revisions now sit on main's head `{head}`."
         body = f"{text}\n\n{MARKER.format(head=state, sha=pr.head_sha)}{FOOTER}"
@@ -224,9 +244,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="origin/main", help="git ref of the base branch's tip")
     parser.add_argument("--base-branch", default="main", help="branch the pull requests target")
     parser.add_argument("--dry-run", action="store_true", help="print the comments instead of posting them")
+    parser.add_argument("--skip", default="", help="comma-separated pull request numbers to leave alone")
+    parser.add_argument("--only", type=int, default=None, help="consider this pull request number alone")
+    parser.add_argument("--reason", default="", help="a paragraph put ahead of the notice")
     args = parser.parse_args(argv)
+    skip = frozenset(int(n) for n in args.skip.split(",") if n.strip())
     try:
-        return run(args.repo, Path.cwd(), args.base, args.base_branch, args.dry_run)
+        return run(args.repo, Path.cwd(), args.base, args.base_branch, args.dry_run, skip, args.only, args.reason)
     except RenumberError as exc:
         print(f"migration-reparent-notice: {exc}", file=sys.stderr)
         return 1
