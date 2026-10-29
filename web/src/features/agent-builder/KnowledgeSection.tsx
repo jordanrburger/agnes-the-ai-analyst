@@ -85,8 +85,12 @@ export function KnowledgeSection({
       {attached.length === 0 && unknown.length === 0 ? (
         <StateView
           state="empty"
-          title="Nothing grounded yet."
-          message="Say what it should know — “ground it in our sales data” — and the builder attaches it. Or add one by hand."
+          message={
+            <>
+              <strong>Nothing grounded yet.</strong> Say what it should know — “ground it in our
+              sales data” — and the builder attaches it. Or add one by hand.
+            </>
+          }
           action={addButton || undefined}
         />
       ) : (

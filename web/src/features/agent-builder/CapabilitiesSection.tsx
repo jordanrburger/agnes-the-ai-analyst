@@ -121,8 +121,12 @@ export function CapabilitiesSection({
       return (
         <StateView
           state="empty"
-          title="No tools yet."
-          message="Tell the builder what it should be able to do and it picks the plugin or skill. Or add a plugin, skill or connection by hand."
+          message={
+            <>
+              <strong>No tools yet.</strong> Tell the builder what it should be able to do and it
+              picks the plugin or skill. Or add a plugin, skill or connection by hand.
+            </>
+          }
           action={addButton || undefined}
         />
       )
