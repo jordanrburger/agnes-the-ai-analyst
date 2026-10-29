@@ -1135,6 +1135,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_settle_unproven",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-29",
+        config_keys=("corporate_memory_v2", "settle_unproven"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Settles memory proposals whose checks show no gain without a person, under `approval_policy: auto`. "
+            "A new item the assistant already answers right without it closes as already known (rejected, with "
+            "a system note and an audit row; the check evidence stays). When the answers fail with and without "
+            "it, the checks are drafted again once and re-run; if they still fail, the proposal waits for a "
+            "person as 'checks could not show this helps'. Off, or under `review`: every such proposal waits "
+            "for a person, as before."
+        ),
+    ),
+    Switch(
         name="memory_proposal_merge",
         purpose="rollout",
         issue=3258,

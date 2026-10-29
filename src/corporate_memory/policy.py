@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.corporate_memory.check_scoring import got_worse
 from src.corporate_memory.scope import ALL, widens
 
 AUTO_ACTIONS = frozenset({"create", "update"})
@@ -10,6 +11,8 @@ SCOPE_KEEPING_ACTIONS = frozenset({"update", "resolve_conflict"})
 ORG_WIDE_HINT = "org-wide"
 IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 CONFLICT_AWARE_KEY = "conflict_aware"
+ALREADY_KNOWN_ACTIONS = frozenset({"create"})
+ALREADY_KNOWN_BAR = 1.0
 PROMOTION_EVIDENCE = "promotion"
 
 
@@ -107,3 +110,27 @@ def policy_decision(
     if payload.get("audience_hint") not in (None, ORG_WIDE_HINT):
         return "review"
     return "auto"
+
+
+def settles_unproven(config: dict[str, Any] | None) -> bool:
+    return bool(config and config.get("approval_policy") == "auto" and config.get("settle_unproven"))
+
+
+def redrafts_unproven(proposal: dict[str, Any], config: dict[str, Any] | None) -> bool:
+    return (proposal.get("target_kind") or "memory") == "memory" and settles_unproven(config)
+
+
+def already_known(proposal: dict[str, Any], config: dict[str, Any] | None, evaluation: dict[str, Any] | None) -> bool:
+    if (proposal.get("target_kind") or "memory") != "memory" or not settles_unproven(config):
+        return False
+    payload = proposal.get("payload") or {}
+    if proposal.get("action") not in ALREADY_KNOWN_ACTIONS or proposal.get("status") != "unverified":
+        return False
+    if payload.get("admin_only") is True or _contradicts(proposal, payload):
+        return False
+    if not evaluation or (evaluation.get("status"), evaluation.get("reason")) != ("unverified", "no_lift"):
+        return False
+    baseline, candidate = evaluation.get("baseline_rate"), evaluation.get("candidate_rate")
+    if baseline is None or candidate is None:
+        return False
+    return not got_worse(float(baseline), ALREADY_KNOWN_BAR) and not got_worse(float(baseline), float(candidate))
