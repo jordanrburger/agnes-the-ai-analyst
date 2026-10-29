@@ -10,12 +10,9 @@ import type { AgentIndexRow } from './model'
 import {
   AGENT_CONTEXT_MESSAGE,
   DELETE_MESSAGE,
-  LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
   HEADER_SHOWN_MESSAGE,
   PANEL_FOCUS_MESSAGE,
-  PREFETCH_HOVER_MS,
-  PREFETCH_MESSAGE,
   RUN_DETAILS_MESSAGE,
   SAVE_TEMPLATE_MESSAGE,
   SCHEDULES_CHANGED_MESSAGE,
@@ -133,39 +130,6 @@ export function ConversationPane({
     setFrame((current) => ({ src: conversationSrc(agentId, sessionId), epoch: current.epoch + 1 }))
   }, [agentId, sessionId])
 
-  useEffect(() => {
-    let timer: number | null = null
-    const cancel = () => {
-      if (timer !== null) window.clearTimeout(timer)
-      timer = null
-    }
-    const schedule = (event: Event) => {
-      if (event instanceof PointerEvent && event.pointerType === 'touch') return
-      const row = (event.target as Element | null)?.closest?.('[data-agent-row]')
-      const id = row?.getAttribute('data-agent-row')
-      cancel()
-      if (!id || id === agentId || aliasesRef.current.includes(id)) return
-      timer = window.setTimeout(() => {
-        timer = null
-        ;(frameWindow.current as Window | null)?.postMessage(
-          { type: PREFETCH_MESSAGE, agentId: id },
-          window.location.origin,
-        )
-      }, PREFETCH_HOVER_MS)
-    }
-    document.addEventListener('pointerover', schedule)
-    document.addEventListener('focusin', schedule)
-    document.addEventListener('pointerout', cancel)
-    document.addEventListener('focusout', cancel)
-    return () => {
-      cancel()
-      document.removeEventListener('pointerover', schedule)
-      document.removeEventListener('focusin', schedule)
-      document.removeEventListener('pointerout', cancel)
-      document.removeEventListener('focusout', cancel)
-    }
-  }, [agentId])
-
   const tell = useCallback((target: MessageEventSource | null, open: boolean) => {
     ;(target as Window | null)?.postMessage(
       { type: PANEL_STATE_MESSAGE, open },
@@ -174,12 +138,6 @@ export function ConversationPane({
   }, [])
 
   useEffect(() => tell(frameWindow.current, panelOpen), [panelOpen, tell])
-  useEffect(() => {
-    ;(frameWindow.current as Window | null)?.postMessage(
-      { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
-      window.location.origin,
-    )
-  }, [fullScreen])
 
   const root = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(panelOpen)
@@ -187,10 +145,10 @@ export function ConversationPane({
     const closed = wasOpen.current && !panelOpen
     wasOpen.current = panelOpen
     if (!closed) return
-    const active = document.activeElement
-    if (active && active !== document.body) return
     const target = frameWindow.current as Window | null
     const iframe = root.current?.querySelector('iframe')
+    const active = document.activeElement
+    if (active && active !== document.body && active !== iframe) return
     if (target && iframe) {
       iframe.focus()
       target.postMessage({ type: PANEL_FOCUS_MESSAGE }, window.location.origin)
@@ -223,10 +181,6 @@ export function ConversationPane({
         frameWindow.current = source
         sendContext(source)
         tell(source, panelOpen)
-        ;(source as Window | null)?.postMessage(
-          { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
-          window.location.origin,
-        )
         if (showRef.current) showRun(source, showRef.current.id)
       } else if (message.type === HEADER_SHOWN_MESSAGE) {
         setHeaderShown(true)
@@ -261,7 +215,6 @@ export function ConversationPane({
     },
     [
       agentId,
-      fullScreen,
       onDelete,
       onDuplicate,
       onPanel,

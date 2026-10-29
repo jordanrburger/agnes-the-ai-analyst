@@ -1584,7 +1584,6 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 ISLAND_ENTRIES: Final = frozenset(
     {
         "src/islands/deck-preview/main.tsx",
-        "src/islands/agent-conversation/main.tsx",
         "src/islands/share-request-review/main.tsx",
         "src/islands/share-dialog/main.tsx",
         "src/islands/agent-avatar/main.ts",
