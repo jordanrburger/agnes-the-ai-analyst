@@ -1520,6 +1520,18 @@ _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events)
 The name and version an MCP client declares in its `initialize` request, kept per credential so the tool calls that follow can say which client made them; the HTTP User-Agent stands in when a client declares none.
 _Avoid_: client identity (that is a coding-agent client's account id in session telemetry), user agent (one source of it, not the term)
 
+## LLM
+
+The model behind each server-side AI call, and how an admin chooses it.
+
+**Model Tier**:
+One of three named steps, light, standard and heavy, that an admin points at a model; a call or a Model Route can name a tier in place of a model id, so one setting moves every use of that step. Haiku, sonnet and opus are the same three names.
+_Avoid_: model policy, model mapping, tier policy
+
+**Model Route**:
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once.
+_Avoid_: model policy, model mapping, tier policy
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.
