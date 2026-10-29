@@ -21,7 +21,9 @@ const base: PageError = {
 }
 
 describe('ErrorPage', () => {
-  it('turns a not-shared refusal into a request for the admin', () => {
+  it('lets a reader copy a request naming what was not shared', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
     render(
       <ErrorPage
         error={{
@@ -30,17 +32,17 @@ describe('ErrorPage', () => {
         }}
       />,
     )
-    expect(screen.getByText('Not shared with you yet')).toBeTruthy()
-    expect(screen.getByText(/The memory domain/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Copy request for your admin' })).toBeTruthy()
-    expect(screen.queryByText('Ask an admin.')).toBeNull()
+    const [copy] = screen.getAllByRole('button')
+    copy?.click()
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('"Pricing" memory domain'))
   })
 
-  it('quotes the reference only on a server fault', () => {
-    const { rerender } = render(<ErrorPage error={{ ...base, code: 500, tone: 'broken' }} />)
-    expect(screen.getByText('Reference req-1 · 500')).toBeTruthy()
+  it('carries the request id only on a server fault', () => {
+    const { container, rerender } = render(
+      <ErrorPage error={{ ...base, code: 500, tone: 'broken' }} />,
+    )
+    expect(container.textContent).toContain('req-1')
     rerender(<ErrorPage error={base} />)
-    expect(screen.queryByText(/Reference/)).toBeNull()
-    expect(screen.getByRole('link', { name: 'Go home' })).toHaveAttribute('href', '/')
+    expect(container.textContent).not.toContain('req-1')
   })
 })

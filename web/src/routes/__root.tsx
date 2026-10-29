@@ -142,15 +142,15 @@ export function legacyHandoffUrl(pathname: string, search: string, hash: string)
 function LegacyHandoff() {
   const { bootstrap } = Route.useRouteContext()
   const { pathname } = useLocation()
-  const isServerSpaRoute =
-    servedAsSpa(bootstrap.routes, pathname) ||
-    ((bootstrap.error || bootstrap.feature_off) !== undefined && pathname === bootstrap.route)
+  const shellAnswered = pathname === bootstrap.route && (bootstrap.error ?? bootstrap.feature_off)
+  const isServerSpaRoute = servedAsSpa(bootstrap.routes, pathname) || Boolean(shellAnswered)
   useEffect(() => {
     if (!isServerSpaRoute) {
       handoff.go(legacyHandoffUrl(pathname, window.location.search, window.location.hash))
     }
   }, [isServerSpaRoute, pathname])
   if (!isServerSpaRoute) return null
+  if (shellAnswered) return <GatedPage />
   return (
     <p className="spa-missing" role="alert">
       This page is listed as an application route but the bundle has no screen for it. Add a file
