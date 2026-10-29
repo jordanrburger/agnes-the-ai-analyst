@@ -283,38 +283,50 @@ def test_a_setting_only_the_operator_can_change_names_it_and_has_no_link(code, n
         (
             ("agnes_table", "demo_customers"),
             ("linear_issue", "TEAG-889"),
-            "Data from the table demo_customers may be shared in the Linear issue TEAG-889. "
-            "Anyone who can see that issue could read the shared data.",
+            (
+                "Data from the table demo_customers may be shared in the Linear issue TEAG-889. "
+                "Anyone who can see that issue could read the shared data."
+            ),
         ),
         (
             ("collection", "docs"),
             ("slack_channel", "#alerts"),
-            "Data from the collection docs may be shared in the Slack channel #alerts. "
-            "Anyone who can read that channel could see the shared data.",
+            (
+                "Data from the collection docs may be shared in the Slack channel #alerts. "
+                "Anyone who can read that channel could see the shared data."
+            ),
         ),
         (
             ("linear_project", "TEAG"),
             ("jira_project", "OPS"),
-            "Data from the Linear project TEAG may be shared in the Jira project OPS. "
-            "Anyone who can see that project could read the shared data.",
+            (
+                "Data from the Linear project TEAG may be shared in the Jira project OPS. "
+                "Anyone who can see that project could read the shared data."
+            ),
         ),
         (
             ("web", "https://example.com"),
             ("artifact", "art-1"),
-            "Content from the web page https://example.com may be shared in the artifact art-1. "
-            "Anyone who can open that artifact could read the shared data.",
+            (
+                "Content from the web page https://example.com may be shared in the artifact art-1. "
+                "Anyone who can open that artifact could read the shared data."
+            ),
         ),
         (
             ("email_reply", "a@example.com"),
             ("email", "b@example.com"),
-            "Email replies from a@example.com may be shared by email to b@example.com. "
-            "That recipient would receive the shared data.",
+            (
+                "Email replies from a@example.com may be shared by email to b@example.com. "
+                "That recipient would receive the shared data."
+            ),
         ),
         (
             ("agnes_table", None),
             ("phone", "+420123456789"),
-            "Data from the table (unspecified) may be shared by text message to +420123456789. "
-            "Whoever uses that phone number would receive the shared data.",
+            (
+                "Data from the table (unspecified) may be shared by text message to +420123456789. "
+                "Whoever uses that phone number would receive the shared data."
+            ),
         ),
         (
             ("mystery", "x"),
