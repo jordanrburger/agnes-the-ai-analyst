@@ -1681,15 +1681,18 @@ def _read_with_checks(definition):
 
 
 @pytest.mark.parametrize(
-    ("tamper", "failed_step", "fragment"),
+    ("tamper", "fragment"),
     [
-        (_read_with_checks, "read", "does not run checks"),
-        (_loop_with_in_and_while, "each", "both 'in' and 'while'"),
+        (_read_with_checks, "does not run checks"),
+        (_loop_with_in_and_while, "both 'in' and 'while'"),
     ],
 )
-def test_an_active_definition_with_a_form_the_validator_now_refuses_fails_closed(
-    svc, monkeypatch, tamper, failed_step, fragment
+def test_a_run_resumed_after_its_definition_became_a_refused_form_fails_before_any_write(
+    svc, monkeypatch, tamper, fragment
 ):
+    import copy
+
+    from src.repositories import workflow_runs_repo
     from src.repositories.workflow_engine_pg import WorkflowEnginePgRepository
 
     definition = """
@@ -1697,7 +1700,6 @@ workflow: legacy-demo
 goal: "g"
 trigger: {manual: true}
 bindings:
-  reviewer: {agent: reviewer}
   channel: {slack_channel: "#alerts"}
   project: {linear_project: "Desk"}
 do:
@@ -1713,25 +1715,61 @@ do:
           - notify:
               call: slack.post_message
               input: {channel: $bindings.channel, text: "x"}
-              approval: none
+              approval: person
 """
     _, activation = _save(svc, definition)
+    root = _root(activation)
+    gate = ScriptedGate()
+    scripted = Scripted(outputs={"read": READ_OUT, "notify": {}})
+    assert not _tick(root, scripted, gate=gate).done
+    assert [name for name, _ in scripted.delivered] == ["read"]
     original = WorkflowEnginePgRepository.definition_for
 
     def tampered(self, activation_id):
         row = original(self, activation_id)
         if row is not None:
-            import copy
-
             row["definition"] = copy.deepcopy(row["definition"])
             tamper(row["definition"])
         return row
 
     monkeypatch.setattr(WorkflowEnginePgRepository, "definition_for", tampered)
+    gate.states["notify"] = ApprovalState("ready")
+    assert _tick(root, scripted, gate=gate).state == "failed"
+    assert fragment in (workflow_runs_repo().get(root)["error"] or "")
+    assert [name for name, _ in scripted.delivered] == ["read"]
+
+
+def test_a_nested_workflow_step_whose_checks_fail_fails_the_parent_step(svc):
+    child_text = """
+workflow: child-checked
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - inner: {agent: $bindings.reviewer, task: "i", output_schema: {n: int}}
+"""
+    child, _ = _save(svc, child_text)
+    from src.repositories import workflows_repo
+
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-checked
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  reviewer: {{agent: reviewer}}
+do:
+  - sub:
+      workflow: "{child["artifact_id"]}"
+      digest: "{digest}"
+      output_schema: {{inner: {{n: int}}}}
+      checks: [{{validate: "$sub.output.inner.n > 5"}}]
+  - done: {{agent: $bindings.reviewer, task: "d", output_schema: {{ok: bool}}}}
+"""
+    _, activation = _save(svc, parent_text)
     root = _root(activation)
-    scripted = Scripted(outputs={"read": READ_OUT, "notify": {}})
+    scripted = Scripted(outputs={"inner": {"n": 3}, "done": {"ok": True}})
     assert _drive(root, scripted).state == "failed"
-    steps = _steps(root)
-    assert steps[failed_step]["state"] == "failed"
-    assert fragment in steps[failed_step]["decision"]["error"]
-    assert [c for c in scripted.calls if c[1] == "notify"] == []
+    assert _steps(root)["sub"]["state"] == "failed"
+    assert "done" not in [name for name, _ in scripted.delivered]

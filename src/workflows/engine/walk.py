@@ -585,12 +585,6 @@ class Walk:
         return S.waiting(outcome.reason, wake, approval=is_approval)
 
     def do_call(self, name: str, body: dict[str, Any], ctx: Ctx, sr: dict[str, Any], scope: Scope) -> Status:
-        if body.get("checks"):
-            return self.fail_step(
-                sr,
-                "a call step does not run checks, so this definition cannot be trusted; "
-                "remove the checks from this step in the workflow designer",
-            )
         tool = body.get("call") or body.get("action")
         contract = contract_registry.get_contract(tool or "")
         if contract is None:
@@ -1323,12 +1317,6 @@ class Walk:
     def control_for(self, name: str, body: dict[str, Any], ctx: Ctx, scope: Scope) -> Status:
         loop = body["for"]
         sr = self.ensure(name, ctx)
-        if "in" in loop and "while" in loop:
-            return self.fail_step(
-                sr,
-                "this loop declares both 'in' and 'while' and only one can apply; "
-                "keep one of them in the workflow designer",
-            )
         decision = dict(sr["decision"] or {})
         limit = int(loop["max_iterations"])
         items: list[Any] | None = None
