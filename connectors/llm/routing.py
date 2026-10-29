@@ -133,6 +133,16 @@ def resolve_tier(name: str, ai_config: dict | None) -> str | None:
     return MODEL_TIERS[_TIER_FALLBACK_KEYS[tier]]
 
 
+def next_tier_model(model: str, ai_config: dict | None, *, enabled: bool) -> str | None:
+    if enabled:
+        ladder = [resolve_tier(tier, ai_config) or tier for tier in TIERS]
+    else:
+        ladder = [MODEL_TIERS[_TIER_FALLBACK_KEYS[tier]] for tier in TIERS]
+    if model not in ladder:
+        return None
+    return next((candidate for candidate in ladder[ladder.index(model) + 1 :] if candidate != model), model)
+
+
 def resolve_target(target: str, ai_config: dict | None) -> str:
     return resolve_tier(target, ai_config) or target.strip()
 

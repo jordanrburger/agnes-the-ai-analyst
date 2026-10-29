@@ -22,12 +22,12 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from connectors.llm import routing
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMError,
 )
-from connectors.llm.factory import MODEL_TIERS, create_vertex_extractor, vertex_config_or_none
-from connectors.llm.routing import route_model
+from connectors.llm.factory import MODEL_TIERS, _load_ai_config_or_none, create_vertex_extractor, vertex_config_or_none
 from src.observability import llm_context
 
 from .content_check import component_descriptions
@@ -107,11 +107,17 @@ def review_bundle(
         large=large,
         api_key=api_key,
         label=f"{type_}/{name}@{version}",
+        review_model=model,
     )
-    verdict = review(model=model, purpose="llm_review")
+    first_model = routing.route_model("store_guardrails", "llm_review", legacy_model=model)
+    verdict = review(model=first_model, purpose="llm_review")
     if not large or verdict.get("error") or GATE_SECURITY not in verdict["blocked_by"]:
         return verdict
-    second_model = second_opinion_model(model)
+    second_model = routing.next_tier_model(
+        first_model, _load_ai_config_or_none(), enabled=routing.routing_enabled()
+    )
+    if second_model is None:
+        second_model = second_opinion_model(model)
     second = review(model=second_model, purpose="llm_review_second_opinion")
     first_opinion = {key: verdict.get(key) for key in ("reviewed_by_model", "risk_level", "summary", "findings")}
     if second.get("error"):
@@ -154,9 +160,8 @@ def _review_once(
     model: str,
     purpose: str,
     label: str,
+    review_model: str | None = None,
 ) -> dict[str, Any]:
-    requested_model = model
-    model = route_model("store_guardrails", purpose, legacy_model=model)
     try:
         # Constructed inside the error boundary: the SDK import is deferred
         # to first use, so client construction is a failure point too — an
@@ -249,7 +254,7 @@ def _review_once(
     if large:
         verdict["coverage"] = coverage
         verdict["review_rules"] = REVIEW_RULES_GATES
-        verdict["review_model"] = requested_model
+        verdict["review_model"] = review_model or model
         verdict["blocked_by"] = blocking_gates(verdict)
     return verdict
 

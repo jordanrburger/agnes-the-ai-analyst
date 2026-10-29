@@ -360,3 +360,62 @@ def test_auto_title_follows_light_tier(instance_config, monkeypatch):
     instance_config(ai=_ai(tiers={"light": "claude-haiku-5-5"}))
     with patch("connectors.llm.routing.routing_enabled", return_value=True):
         assert _auto_title_model(monkeypatch) == "claude-haiku-5-5"
+
+
+def _two_stage_review(tmp_path, second_error=None):
+    from src.store_guardrails import llm_review
+
+    ran = []
+
+    def fake(_payload, *, model, purpose, **_kwargs):
+        ran.append((purpose, model))
+        if purpose == "llm_review":
+            return {"error": None, "blocked_by": [llm_review.GATE_SECURITY], "reviewed_by_model": model}
+        return {"error": second_error, "blocked_by": [], "reviewed_by_model": model}
+
+    with (
+        patch.object(llm_review, "review_gates_enabled", return_value=True),
+        patch.object(llm_review, "build_review_payload", return_value=("p", {})),
+        patch.object(llm_review, "_review_once", fake),
+    ):
+        verdict = llm_review.review_bundle(
+            tmp_path, type_="skill", name="n", version="1", description=None, api_key="k", model=MODEL
+        )
+    return ran, verdict
+
+
+def test_second_opinion_escalates_from_the_legacy_model_when_routing_is_off(tmp_path, instance_config):
+    from src.store_guardrails.llm_review import second_opinion_model
+
+    instance_config(ai=_ai(routes={"store_guardrails": "light"}, tiers={"light": "claude-haiku-5-5"}))
+    with patch("connectors.llm.routing.routing_enabled", return_value=False):
+        ran, verdict = _two_stage_review(tmp_path)
+    assert ran == [("llm_review", MODEL), ("llm_review_second_opinion", second_opinion_model(MODEL))]
+    assert verdict["reviewed_by_model"] == second_opinion_model(MODEL)
+
+
+def test_second_opinion_is_one_tier_above_the_routed_first_review(tmp_path, instance_config):
+    instance_config(
+        ai=_ai(
+            routes={"store_guardrails": "light"},
+            tiers={"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"},
+        )
+    )
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        ran, verdict = _two_stage_review(tmp_path)
+    assert ran == [("llm_review", "claude-haiku-5-5"), ("llm_review_second_opinion", "claude-sonnet-5-5")]
+    assert verdict["reviewed_by_model"] == "claude-sonnet-5-5"
+    assert verdict["review_model"] == MODEL
+
+
+def test_failed_second_opinion_records_the_model_that_ran(tmp_path, instance_config):
+    instance_config(
+        ai=_ai(
+            routes={"store_guardrails": "light"},
+            tiers={"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"},
+        )
+    )
+    with patch("connectors.llm.routing.routing_enabled", return_value=True):
+        ran, verdict = _two_stage_review(tmp_path, second_error="boom")
+    assert verdict["second_opinion"] == {"model": "claude-sonnet-5-5", "error": "boom"}
+    assert ran[-1] == ("llm_review_second_opinion", "claude-sonnet-5-5")
