@@ -6,11 +6,27 @@ export interface TagChipProps {
   active?: boolean
   onSelect?: () => void
   selectLabel?: string
+  icon?: ReactNode
+  title?: string
 }
 
-export function TagChip({ children, active = false, onSelect, selectLabel }: TagChipProps) {
+export function TagChip({
+  children,
+  active = false,
+  onSelect,
+  selectLabel,
+  icon,
+  title,
+}: TagChipProps) {
+  const fit = active ? 'tag-chip tag-chip--active' : 'tag-chip'
   const badge = (
-    <Badge variant="tag" color={active ? 'blue-inverse' : 'gray-inverse'}>
+    <Badge
+      variant="tag"
+      color={active ? 'blue-inverse' : 'gray-inverse'}
+      prefix={icon}
+      title={onSelect ? undefined : title}
+      className={fit}
+    >
       {children}
     </Badge>
   )
@@ -27,7 +43,7 @@ export function TagChip({ children, active = false, onSelect, selectLabel }: Tag
         event.stopPropagation()
         onSelect()
       }}
-      className="tag-chip__toggle"
+      className={`tag-chip__toggle ${fit}`}
     >
       {badge}
     </Button>

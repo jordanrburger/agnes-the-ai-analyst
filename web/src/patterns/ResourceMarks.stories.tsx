@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { MessageSquare } from '@keboola/design/icons'
+import { Lock, MessageSquare } from '@keboola/design/icons'
 import { AuthorTrust, IconFlag, TagChip, TrustBadge } from './ResourceMarks'
 
 const meta = {
@@ -21,11 +21,26 @@ export const Vocabulary: Story = {
       <TagChip onSelect={() => {}} selectLabel="Filter by tag finance">
         finance
       </TagChip>
+      <TagChip icon={<Lock aria-hidden size={10} />} title="board-pack: my label, only you see it">
+        board-pack
+      </TagChip>
       <IconFlag tooltip="2 open comments">
         <MessageSquare aria-hidden size={14} />2
       </IconFlag>
       <TrustBadge level="verified" />
       <TrustBadge level="community" />
+    </div>
+  ),
+}
+
+export const ShortRow: Story = {
+  render: () => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: 220 }}>
+      <TagChip active>finance</TagChip>
+      <TagChip title="quarterly-revenue-review">quarterly-revenue-review</TagChip>
+      <TagChip icon={<Lock aria-hidden size={10} />} title="finance-operations: my label">
+        finance-operations
+      </TagChip>
     </div>
   ),
 }

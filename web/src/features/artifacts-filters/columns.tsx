@@ -226,27 +226,27 @@ export function rowTags(
           active={isActive}
           onSelect={onPick ? () => onPick(tag) : undefined}
           selectLabel={isActive ? `Remove tag filter ${tag}` : `Filter by tag ${tag}`}
+          title={tag}
         >
           {tag}
         </TagChip>
       )
     return (
-      <Badge
+      <TagChip
         key={`${source}:${tag}`}
-        variant="tag"
-        color={isActive ? 'blue-inverse' : 'gray-inverse'}
-        title="My label: only you see it"
+        active={isActive}
+        icon={<Lock aria-hidden size={10} />}
+        title={`${tag}: my label, only you see it`}
       >
-        <Lock aria-hidden size={10} style={{ marginRight: 3 }} />
         {tag}
-      </Badge>
+      </TagChip>
     )
   })
   if (tags.length > 2)
     out.push(
       <span
         key={`${source}-more`}
-        className="tw:text-xs"
+        className="tw:shrink-0 tw:whitespace-nowrap tw:text-xs"
         data-row-activate-ignore
         style={{ color: T.textMuted }}
         title={tags.slice(2).join(', ')}
@@ -375,47 +375,73 @@ function SummaryLine({ row }: { row: ArtifactRowData }) {
   )
 }
 
+interface ChipGroup {
+  key: string
+  names: string[]
+  chips: ReactNode[]
+}
+
+function ChipLine({
+  row,
+  groups,
+  summary,
+}: {
+  row: ArtifactRowData
+  groups: ChipGroup[]
+  summary: boolean
+}) {
+  if (groups.length === 0 && !summary) return null
+  return (
+    <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+      {groups.length > 0 && (
+        <span className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
+          {groups.map((group) => (
+            <span
+              key={group.key}
+              className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5"
+              title={group.names.join(', ')}
+            >
+              {group.chips}
+            </span>
+          ))}
+        </span>
+      )}
+      {summary && (
+        <span className="tw:min-w-0 tw:flex-1">
+          <SummaryLine row={row} />
+        </span>
+      )}
+    </div>
+  )
+}
+
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
-    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
-  ]
+  const groups = [
+    seen(ctx, 'topics')
+      ? {
+          key: 'public',
+          names: row.all_topics ?? [],
+          chips: rowTags(row, ctx.activeTopics, 'public', ctx.onTopic),
+        }
+      : null,
+    seen(ctx, 'tags')
+      ? { key: 'mine', names: row.my_tags ?? [], chips: rowTags(row, ctx.activeTags) }
+      : null,
+  ].filter((group): group is ChipGroup => group !== null && group.chips.length > 0)
   const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
   if (!ctx.kinds)
     return (
       <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
         <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-        {(tags.length > 0 || summary) && (
-          <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-            {tags.length > 0 && (
-              <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
-            )}
-            {summary && (
-              <span className="tw:min-w-0">
-                <SummaryLine row={row} />
-              </span>
-            )}
-          </div>
-        )}
+        <ChipLine row={row} groups={groups} summary={summary} />
       </div>
     )
   return (
     <div className="tw:flex tw:w-0 tw:items-center tw:gap-3" style={{ minWidth: '100%' }}>
-      <KindMark row={row} size={summary || tags.length > 0 ? 32 : 28} />
+      <KindMark row={row} size={summary || groups.length > 0 ? 32 : 28} />
       <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">
         <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-        {(tags.length > 0 || summary) && (
-          <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-            {tags.length > 0 && (
-              <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
-            )}
-            {summary && (
-              <span className="tw:min-w-0">
-                <SummaryLine row={row} />
-              </span>
-            )}
-          </div>
-        )}
+        <ChipLine row={row} groups={groups} summary={summary} />
       </div>
     </div>
   )
