@@ -40109,6 +40109,11 @@ export interface components {
             /** Can Edit Summary */
             can_edit_summary: boolean;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            /**
+             * Fold Url
+             * @description Chat that folds a comment into a new version; Editors on a live artifact only.
+             */
+            fold_url?: string | null;
             /** Is Owner */
             is_owner: boolean;
             /** Is Page Admin */

@@ -15131,6 +15131,18 @@
               }
             ]
           },
+          "fold_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chat that folds a comment into a new version; Editors on a live artifact only.",
+            "title": "Fold Url"
+          },
           "is_owner": {
             "title": "Is Owner",
             "type": "boolean"
