@@ -1,10 +1,10 @@
 {
   "path": "/agents/build",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Agents",
     "chrome": "app",
     "guard": "agent_profiles",
@@ -14,9 +14,11 @@
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "skip": "The builder only renders with an agent to open: without ?open, ?new or ?template it returns to /agents, and each of those needs an agent, which a seed would add to what /agents and /admin/agents list depending on which spec ran first. /agents is gated directly; the builder's server-rendered page is covered by the pytest suites that request /agents/build."
+    "seed": "agent-builder"
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/agents/build",
+    "flipped": "2026-10-29",
     "heads": {
       "jinja": [
         "app/web/templates/agents.html",
