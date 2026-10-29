@@ -8,6 +8,7 @@ export interface ConfirmActionProps {
   body?: ReactNode
   children?: ReactNode
   confirmLabel: string
+  cancelLabel?: string
   busyLabel?: string
   busy: boolean
   confirmDisabled?: boolean
@@ -25,6 +26,7 @@ export function ConfirmAction({
   body,
   children,
   confirmLabel,
+  cancelLabel = 'Cancel',
   busyLabel,
   busy,
   confirmDisabled = false,
@@ -45,7 +47,7 @@ export function ConfirmAction({
       actions={
         <>
           <Button type="button" variant="invisible" onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </Button>
           <Button
             type="button"

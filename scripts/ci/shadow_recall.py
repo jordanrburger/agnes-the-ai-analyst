@@ -170,6 +170,29 @@ def coverage_one(job: tuple[str, str, str, str]) -> dict[str, Any]:
     return {"run_id": run_id, "scope": scope, "selected": selected, "nodes": nodes, "share": share}
 
 
+def has_commit(sha: str) -> bool:
+    try:
+        impacted_tests.run_git("cat-file", "-e", f"{sha}^{{commit}}", cwd=REPO)
+    except RuntimeError:
+        return False
+    return True
+
+
+def fetch_missing_commits(shas: set[str]) -> int:
+    missing = sorted(sha for sha in shas if sha and not has_commit(sha))
+    if not missing:
+        return 0
+    try:
+        impacted_tests.run_git("fetch", "--no-tags", "--quiet", "origin", *missing, cwd=REPO)
+    except RuntimeError:
+        for sha in missing:
+            try:
+                impacted_tests.run_git("fetch", "--no-tags", "--quiet", "origin", sha, cwd=REPO)
+            except RuntimeError:
+                continue
+    return sum(1 for sha in missing if has_commit(sha))
+
+
 def replay_coverage(jobs: list[tuple[str, str, str, str]], workers: int) -> list[dict[str, Any]]:
     if workers <= 1:
         return [coverage_one(job) for job in jobs]
@@ -408,6 +431,7 @@ def build_report(
             for run in evaluable
             if run.run_id in chosen
         ]
+        fetch_missing_commits({sha for job in coverage_jobs for sha in job[1:3]})
         coverage_outputs = {out["run_id"]: out for out in replay_coverage(coverage_jobs, workers)}
     replayed = []
     for run, output in zip(kept, outputs, strict=True):

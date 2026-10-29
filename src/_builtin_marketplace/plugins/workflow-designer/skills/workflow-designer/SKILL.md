@@ -179,7 +179,12 @@ After every save, call `workflow_readiness` with the `version_number` you saved
 and `probe` false (without a version the check runs against the active version, not your new version)
 and say which version you checked. It costs no model tokens, changes nothing and
 checks locally: say "local checks; connections not checked live" instead of
-calling a connection verified. Tell the user in plain words what blocks
+calling a connection verified. Summarise the result with `readiness_state`, never
+`ready`: `needs_attention` means a check blocks activation, `ready_to_activate`
+means nothing blocks it (a disclosure may still need the owner's confirmation, or an
+activation whose authority changed needs renewing), and `active_ok` means this is the
+active version and all performed checks pass. Never say a workflow is "not ready" or
+"running fine" from `ready`. Tell the user in plain words what blocks
 activation, who fixes each blocker (the owner, an admin, or the person who must
 connect an account) and where, using each check's fix text and link when it has
 one; never invent a link. If you are refused because you are not the owner, say

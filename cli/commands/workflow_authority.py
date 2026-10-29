@@ -69,8 +69,15 @@ def workflow_readiness(
         raise typer.Exit(1)
 
 
+_HEADLINES = {
+    "active_ok": "ACTIVE, all performed checks pass",
+    "ready_to_activate": "READY to activate",
+    "needs_attention": "NEEDS ATTENTION",
+}
+
+
 def _echo_readiness(body: dict[str, Any]) -> None:
-    verdict = "READY" if body["ready"] else "NOT READY"
+    verdict = _HEADLINES.get(body.get("readiness_state"), "READY" if body["ready"] else "NOT READY")
     typer.echo(f"{verdict}: v{body['version_number']} {body['digest']} ({body['duration_ms']} ms)")
     if "blocking_count" in body:
         scope = {
