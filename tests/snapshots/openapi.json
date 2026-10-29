@@ -177176,7 +177176,8 @@
                 {
                   "enum": [
                     "data_packages",
-                    "memory"
+                    "memory",
+                    "marketplace"
                   ],
                   "type": "string"
                 },
@@ -222063,56 +222064,6 @@
         "summary": "Llms Txt",
         "tags": [
           "llms-txt"
-        ]
-      }
-    },
-    "/marketplace": {
-      "get": {
-        "description": "The Marketplace \u2014 its own named destination when\n`named_browse_destinations` is on (design doc \u00a73.2), folded into the\nLibrary when it is off.\n\nOn: renders `library.html` narrowed to the `skill`/`plugin`/`agent`\nsections, with its own Verified/Community tab strip (real URLs,\n`?tab=verified|community` \u2014 see `_render_library`). `?tab=my`, the old\nMy Stack tab, 302s onto this page's own \"In stack only\" toggle\n(`?stack=in_stack`) rather than being read as a trust tab, so an old\nlink still lands on the equivalent state.\n\nOff: its two tabs were Browse and My Stack \u2014 \"everything there is\" and\n\"what I have\" \u2014 over store entities and curated plugins the Library\nalready lists in full (`store_entities_repo().list(visibility_status=\n['approved'])`, plus every granted `marketplace_plugin`). That is the\nsame list under a second roof, and the tab pair is the same question\nthe Library now asks of one list: `?tab=my` maps to `scope=mine` (the\nIn stack segment) and the default browse tab to `scope=available` (the\n\"Not in stack yet\" filter), so an old link lands where it meant to.\n\n302 and the route stays registered, per the /corporate-memory, /apps and\n/stack retirements. Every detail and sub-route is untouched \u2014\n`/marketplace/curated/{...}`, `/marketplace/flea/{id}`, the edit pages \u2014\nbecause this folds the browse SHELL, not the store.",
-        "operationId": "marketplace_listing_marketplace_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Marketplace Listing",
-        "tags": [
-          "web"
         ]
       }
     },

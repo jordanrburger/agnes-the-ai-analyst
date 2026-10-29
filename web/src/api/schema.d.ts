@@ -34633,49 +34633,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/marketplace": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Listing
-         * @description The Marketplace — its own named destination when
-         *     `named_browse_destinations` is on (design doc §3.2), folded into the
-         *     Library when it is off.
-         *
-         *     On: renders `library.html` narrowed to the `skill`/`plugin`/`agent`
-         *     sections, with its own Verified/Community tab strip (real URLs,
-         *     `?tab=verified|community` — see `_render_library`). `?tab=my`, the old
-         *     My Stack tab, 302s onto this page's own "In stack only" toggle
-         *     (`?stack=in_stack`) rather than being read as a trust tab, so an old
-         *     link still lands on the equivalent state.
-         *
-         *     Off: its two tabs were Browse and My Stack — "everything there is" and
-         *     "what I have" — over store entities and curated plugins the Library
-         *     already lists in full (`store_entities_repo().list(visibility_status=
-         *     ['approved'])`, plus every granted `marketplace_plugin`). That is the
-         *     same list under a second roof, and the tab pair is the same question
-         *     the Library now asks of one list: `?tab=my` maps to `scope=mine` (the
-         *     In stack segment) and the default browse tab to `scope=available` (the
-         *     "Not in stack yet" filter), so an old link lands where it meant to.
-         *
-         *     302 and the route stays registered, per the /corporate-memory, /apps and
-         *     /stack retirements. Every detail and sub-route is untouched —
-         *     `/marketplace/curated/{...}`, `/marketplace/flea/{id}`, the edit pages —
-         *     because this folds the browse SHELL, not the store.
-         */
-        get: operations["marketplace_listing_marketplace_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/marketplace.git/{path}": {
         parameters: {
             query?: never;
@@ -116699,7 +116656,7 @@ export interface operations {
     get_library_page_api_library_page_get: {
         parameters: {
             query?: {
-                destination?: ("data_packages" | "memory") | null;
+                destination?: ("data_packages" | "memory" | "marketplace") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -146890,37 +146847,6 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
-                };
-            };
-        };
-    };
-    marketplace_listing_marketplace_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

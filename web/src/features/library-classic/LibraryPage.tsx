@@ -124,7 +124,7 @@ export interface LibraryView {
 
 const kindGroupKey = (label: string) => `${GROUP_KIND}:${label}`
 
-const DESTINATION_VIEW: Record<LibraryDestinationKey, ViewId> = {
+const DESTINATION_VIEW: Partial<Record<LibraryDestinationKey, ViewId>> = {
   data_packages: 'data',
   memory: 'memory',
 }
@@ -198,7 +198,7 @@ export function useLibraryPage({
   const sections = useMemo(() => data?.sections ?? [], [data])
   const narrowedPage = data?.narrowed === true
   const view: ViewId = destination
-    ? DESTINATION_VIEW[destination.key]
+    ? (DESTINATION_VIEW[destination.key] ?? 'all')
     : narrowedPage
       ? 'all'
       : entryView(search, sections)
