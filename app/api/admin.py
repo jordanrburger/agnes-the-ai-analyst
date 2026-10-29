@@ -9173,6 +9173,7 @@ class ServerConfigUpdateRequest(BaseModel):
     )
     confirm_danger: bool = Field(
         default=False,
+        strict=True,
         description=(
             "Must be true to apply changes touching auth.* or server.*, or changing one "
             "of the raw-markup instance fields listed as danger_fields on GET"
