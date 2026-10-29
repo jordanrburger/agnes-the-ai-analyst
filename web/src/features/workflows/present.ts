@@ -597,8 +597,10 @@ export function originText(source: OriginSource, plain = false): string {
     case 'step': {
       const step = source.step ?? ''
       if (path[0] !== 'output') return `from the state of step ${humanize(step)}`
-      if (source.producer === 'agent') return inStep('written by the agent in step', step, path, plain)
-      if (source.producer === 'person') return inStep('answered by a person in step', step, path, plain)
+      if (source.producer === 'agent')
+        return inStep('written by the agent in step', step, path, plain)
+      if (source.producer === 'person')
+        return inStep('answered by a person in step', step, path, plain)
       return inStep('from step', step, path, plain)
     }
     case 'run_input':

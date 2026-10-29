@@ -34,7 +34,9 @@ export function ApprovalDetail({
 }) {
   const content = approval.content
   const facts: Fact[] = [
-    ...(showAction ? [{ label: 'Action', value: <ActionName contract={approval.contract} /> }] : []),
+    ...(showAction
+      ? [{ label: 'Action', value: <ActionName contract={approval.contract} /> }]
+      : []),
     { label: 'Waits since', value: <Timestamp value={approval.created_at} /> },
     { label: 'Expires', value: <Timestamp value={approval.expires_at} /> },
     ...(approval.owner_routed ? [{ label: 'Asked of', value: 'The owner' }] : []),

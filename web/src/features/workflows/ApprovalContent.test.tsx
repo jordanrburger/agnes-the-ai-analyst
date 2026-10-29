@@ -63,17 +63,22 @@ describe('exactly what is sent', () => {
 
   it('keeps arrays as arrays', () => {
     show({ to: ['a@example.com', 'b@example.com'] })
-    expect(region('To').textContent).toBe(JSON.stringify(['a@example.com', 'b@example.com'], null, 2))
+    expect(region('To').textContent).toBe(
+      JSON.stringify(['a@example.com', 'b@example.com'], null, 2),
+    )
   })
 
   it('falls back to the full JSON for an unknown shape', () => {
-    show({}, {
-      content: {
-        destination: { channel: '#c' },
-        payload: { text: 'odd shape' },
-        evidence: {},
+    show(
+      {},
+      {
+        content: {
+          destination: { channel: '#c' },
+          payload: { text: 'odd shape' },
+          evidence: {},
+        },
       },
-    })
+    )
     expect(region('Exactly what is sent').textContent).toBe(
       JSON.stringify({ text: 'odd shape' }, null, 2),
     )
@@ -125,22 +130,19 @@ describe('huge content', () => {
 
 describe('where the values come from', () => {
   it('shows plain words once, with the full path available', () => {
-    show(
-      { markdown: 'x' },
-      {
-        origins: [
-          {
-            field: 'markdown',
-            declared: true,
-            truncated: false,
-            sources: [
-              { kind: 'step', step: 'costs', path: ['output', 'rows', '0', '2'], producer: 'tool' },
-              { kind: 'step', step: 'costs', path: ['output', 'rows', '1', '2'], producer: 'tool' },
-            ],
-          },
-        ],
-      } as unknown as Partial<WorkflowApproval>,
-    )
+    show({ markdown: 'x' }, {
+      origins: [
+        {
+          field: 'markdown',
+          declared: true,
+          truncated: false,
+          sources: [
+            { kind: 'step', step: 'costs', path: ['output', 'rows', '0', '2'], producer: 'tool' },
+            { kind: 'step', step: 'costs', path: ['output', 'rows', '1', '2'], producer: 'tool' },
+          ],
+        },
+      ],
+    } as unknown as Partial<WorkflowApproval>)
     const main = screen.getByText('from step Costs')
     expect(main).toHaveAttribute('title', expect.stringContaining('rows › 0 › 2'))
     expect(main.textContent).not.toContain(';')

@@ -43,8 +43,8 @@ function StringValue({ name, text }: { name: string; text: string }) {
     <div className="tw:flex tw:flex-col tw:gap-2">
       {hidden && (
         <Note tone="warn" heading="Contains invisible characters">
-          This text has characters that do not show on screen, such as zero-width or
-          text-direction marks. They are written out below as \uXXXX codes.
+          This text has characters that do not show on screen, such as zero-width or text-direction
+          marks. They are written out below as \uXXXX codes.
         </Note>
       )}
       {isPlainLine(text) && !hidden ? (
