@@ -17,6 +17,8 @@ for its `Depends(...)`-bound routes.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.api import artifacts
@@ -1284,6 +1286,13 @@ def test_detail_page_share_panel_offers_public_only_while_links_are_allowed(
     denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'data-reach-card="public"' not in denied
     assert 'data-reach-card="everyone"' in denied
+
+
+def test_detail_page_sharing_block_does_not_read_private_for_a_public_link(web_client, owner_headers, fake_service):
+    pub = _make_public_pub(fake_service)
+    html = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    chip = re.search(r'id="pd-vis-chip"[^>]*>(.*?)</span>', html, re.DOTALL).group(1)
+    assert "Private" not in chip
 
 
 def test_detail_page_explains_a_stored_public_artifact_when_links_are_denied(

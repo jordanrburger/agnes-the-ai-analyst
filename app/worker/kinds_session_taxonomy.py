@@ -171,6 +171,9 @@ def _name_topic(
     *,
     with_category: bool,
 ) -> NamingProposal | None:
+    if not samples:
+        namer.bump("no_visible_samples")
+        return None
     drifted = bool(topic["drifted"])
     current = (topic["name"] or "", topic["description"] or "") if drifted else None
     schema = naming_schema(with_category=with_category, drifted=drifted)

@@ -197,7 +197,13 @@ compute anything, so this step pays off quickly.
   to register where your semantic model comes from: a git repository, a
   pasted document, or a data-source connection's own native models. Each
   source syncs on its own schedule. A model imported from a source is
-  read-only in {{ brand }}; change it at the source.
+  read-only in {{ brand }}; change it at the source. When a sync meets a
+  document that fails validation, it prunes nothing: the stored models and
+  their data package links and grants stay as they were, the sync result
+  and `agnes admin semantic source sync` say "nothing pruned" with the
+  reason, and every admin gets a Needs you item in the Inbox that resolves
+  itself after the next sync without problems. A model you removed at the
+  source stays until then.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed.

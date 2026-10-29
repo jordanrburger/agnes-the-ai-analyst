@@ -183,27 +183,12 @@ class TestDestinationPages:
         assert '<h1 class="page-title">Marketplace</h1>' in text
         assert "Skills and plugins built by your organization" in text
 
-    def test_data_packages_heading_and_lede(self, seeded_app):
-        text = _get(seeded_app, "/_legacy/data-packages").text
-        assert '<h1 class="page-title">Data packages</h1>' in text
-        assert "Governed data you can query" in text
-
-    def test_memory_heading_and_lede(self, seeded_app):
-        text = _get(seeded_app, "/_legacy/memory").text
-        assert '<h1 class="page-title">Memory</h1>' in text
-        assert "Good knowledge gets better shared" in text
-
     def test_marketplace_has_no_knowledge_capabilities_strip_either(self, seeded_app):
         text = _get(seeded_app, "/marketplace").text
         # The Marketplace's `#lib-tabs` is its OWN Verified/Community strip;
         # the shared Knowledge/Capabilities pair must not render here.
         assert 'data-own="knowledge"' not in text
         assert 'data-own="capabilities"' not in text
-
-    def test_memory_empty_state_copy(self, seeded_app):
-        text = _get(seeded_app, "/_legacy/memory").text
-        if 'data-lib-sec="memory_domain"' not in text:
-            assert "Nothing in Memory yet" in text
 
     def test_marketplace_empty_state_copy(self, seeded_app):
         text = _get(seeded_app, "/marketplace").text
@@ -269,43 +254,6 @@ class TestSectionsAreActuallyNarrowed:
     """A destination's page must hold ONLY its own kinds — not merely the
     right heading over the same unnarrowed inventory."""
 
-    def test_data_packages_page_excludes_memory_and_marketplace_rows(self, seeded_app):
-        from src.repositories import data_packages_repo
-
-        pkg = data_packages_repo().create(
-            name="DP Scope Check", slug="dp-scope-check", description="d", icon=None, color=None, created_by="admin"
-        )
-        _grant_everyone("data_package", pkg)
-        dom = _make_domain("dp-scope-mem", "DP Scope Memory")
-        _grant_everyone("memory_domain", dom)
-        _skill_entity(owner="admin1", owner_name="admin", name="DP Scope Skill", verified=False)
-
-        text = _get(seeded_app, "/_legacy/data-packages").text
-        assert "DP Scope Check" in text
-        assert "DP Scope Memory" not in text
-        assert "DP Scope Skill" not in text
-
-    def test_memory_page_excludes_data_packages_and_marketplace_rows(self, seeded_app):
-        from src.repositories import data_packages_repo
-
-        dom = _make_domain("mem-scope-check", "Mem Scope Check")
-        _grant_everyone("memory_domain", dom)
-        pkg = data_packages_repo().create(
-            name="Mem Scope Package",
-            slug="mem-scope-package",
-            description="d",
-            icon=None,
-            color=None,
-            created_by="admin",
-        )
-        _grant_everyone("data_package", pkg)
-        _skill_entity(owner="admin1", owner_name="admin", name="Mem Scope Skill", verified=False)
-
-        text = _get(seeded_app, "/_legacy/memory").text
-        assert "Mem Scope Check" in text
-        assert "Mem Scope Package" not in text
-        assert "Mem Scope Skill" not in text
-
     def test_marketplace_verified_and_community_tabs_split_correctly(self, seeded_app):
         _skill_entity(owner="admin1", owner_name="admin", name="Verified Skill X", verified=True)
         _skill_entity(owner="admin1", owner_name="admin", name="Community Skill X", verified=False)
@@ -343,22 +291,6 @@ class TestSectionsAreActuallyNarrowed:
         assert 'href="/marketplace?tab=verified"' in strip and 'data-own="verified"' in strip
         assert 'href="/marketplace?tab=community"' in strip and 'data-own="community"' in strip
         assert 'id="lib-crosstab"' in verified_text
-
-
-@pytest.mark.usefixtures("_named_on")
-class TestEmptyDestinationOutranksUngrantedLibraryCopy:
-    """A member on /memory with an ungranted collection somewhere in the
-    workspace reads Memory's own empty state, not the Library-wide "Nothing
-    has been shared with you yet" with an Upload a file button whose upload
-    would land in the Library (Devin Review on #2756)."""
-
-    def test_memory_member_sees_memory_copy_not_upload(self, seeded_app):
-        _make_domain("ungranted-dom", "Ungranted Domain")
-        page = seeded_app["client"].get("/_legacy/memory", headers=_auth(seeded_app["analyst_token"])).text
-        assert "Nothing in Memory yet" in page
-        assert "Nothing has been shared with you yet" not in page
-        empty = page.split('class="lib-empty"', 1)[1].split("</div>", 1)[0]
-        assert "Upload a file" not in empty
 
 
 @pytest.mark.usefixtures("_named_on")
@@ -457,33 +389,11 @@ class TestAuditFollowUps:
         assert _is_on(_row(rail, "nav-data-packages"))
         assert not _is_on(_row(rail, "nav-artefacts"))
 
-    def test_memory_empty_state_speaks_to_the_admin_as_the_admin(self, seeded_app):
-        text = _get(seeded_app, "/_legacy/memory").text
-        assert "You are the admin here" in text
-        assert "Ask on your team channel" not in text
-        assert ">Open corporate memory</a>" in text
-
-    def test_destination_pages_do_not_persist_a_folded_group(self, seeded_app):
-        text = _get(seeded_app, "/_legacy/data-packages").text
-        assert "const PERSIST_COLLAPSE = false;" in text
-
 
 @pytest.mark.usefixtures("_named_on")
 class TestQaWalkBackLinks:
     """Back links and rail state found wrong by the 2026-09-24 browse QA walk
     of a live instance with the switch on."""
-
-    def test_memory_card_back_link_returns_to_memory(self, seeded_app):
-        dom = _make_domain("qa-back-mem", "QA Back Memory")
-        _grant_everyone("memory_domain", dom)
-        page = _get(seeded_app, "/_legacy/memory").text
-        # The card no longer claims the reader came from the Library …
-        assert "/memory/d/qa-back-mem?source=library" not in page
-        assert "/memory/d/qa-back-mem?source=memory" in page
-        # … so the detail page's back link returns to /memory, not /library.
-        detail = _get(seeded_app, "/memory/d/qa-back-mem?source=memory").text
-        assert "Back to library" not in detail
-        assert 'href="/memory"' in detail
 
     def test_community_item_back_link_opens_community_tab(self, seeded_app):
         eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Community Skill", verified=False)
@@ -503,6 +413,18 @@ class TestQaWalkBackLinks:
         page = _get(seeded_app, f"/marketplace/flea/{eid}").text
         assert "/marketplace?tab=community" not in page
         assert 'href="/library?section=skill"' in page
+
+    def test_builder_belongs_to_marketplace(self, seeded_app):
+        page = _get(seeded_app, "/skills?type=skill").text
+        assert '<a class="sk-back" href="/marketplace">← Marketplace</a>' in page
+        rail = _rail(page)
+        assert _is_on(_row(rail, "nav-marketplace"))
+        assert not _is_on(_row(rail, LIBRARY_ID))
+
+    def test_builder_off_state_goes_back_to_library(self, seeded_app, monkeypatch):
+        monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
+        page = _get(seeded_app, "/skills?type=skill").text
+        assert '<a class="sk-back" href="/library">← Library</a>' in page
 
     def test_section_redirect_opens_the_band(self, seeded_app):
         page = _get(seeded_app, "/marketplace?section=skill").text

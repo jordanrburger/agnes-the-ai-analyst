@@ -950,7 +950,7 @@ from app.web.admin_nav import (
     resolve_section_tabs,
     visible_sections,
 )
-from app.web.browse_destinations import DATA_PACKAGES, MARKETPLACE, MEMORY, Destination, section_owner
+from app.web.browse_destinations import MARKETPLACE, MEMORY, Destination, section_owner
 
 vocabulary.install(templates.env)
 templates.env.globals["admin_nav_sections"] = ADMIN_NAV_SECTIONS
@@ -4961,47 +4961,6 @@ async def marketplace_listing(
     return RedirectResponse(url=target, status_code=302)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/data-packages", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/data-packages", response_class=HTMLResponse)
-async def data_packages_listing(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Data packages — its own named destination when
-    `named_browse_destinations` is on (design doc §3.3): governed
-    `data_package` rows plus the `recipe` rows that run on them, narrowed
-    out of the Library the same way Marketplace is. 302 to the equivalent
-    Library band when the switch is off, matching /corporate-memory and
-    /apps's own conditional-retirement shape — except unconditional, since
-    this route did not exist before the switch and so carries no bookmark
-    to preserve.
-    """
-    if get_named_browse_destinations_enabled():
-        return await run_in_threadpool(_render_library, request, user, conn, destination=DATA_PACKAGES)
-    return RedirectResponse(url="/library?section=data_package", status_code=302)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/memory", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/memory", response_class=HTMLResponse)
-async def memory_listing(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Memory — its own named destination when `named_browse_destinations`
-    is on (design doc §3.4): the `memory_domain` section, narrowed out of
-    the Library the same way Marketplace and Data packages are. Distinct
-    from `/corporate-memory`, the older per-item Memory browse, which now
-    302s HERE (unconditionally) rather than to the Library band — see that
-    route. Off: this route 302s to the Library band, same shape as the new
-    `/data-packages` route above.
-    """
-    if get_named_browse_destinations_enabled():
-        return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
-    return RedirectResponse(url="/library?section=memory_domain", status_code=302)
-
-
 @router.get("/marketplace/flea/{entity_id}", response_class=HTMLResponse)
 async def marketplace_flea_detail(
     request: Request,
@@ -5696,70 +5655,6 @@ def _sync_cycle_minutes_for_display(default_seconds: int = 15 * 60) -> int:
     if seconds <= 0:
         seconds = default_seconds
     return max(1, seconds // 60)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-sources", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/data-sources", response_class=HTMLResponse)
-def admin_data_sources_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """ "Add data source" wizard (#755): paste a Keboola project's connection
-    URL + storage token, validate, then browse buckets/tables and register
-    the ones you want — no SSH, no config-file edits. Also the home for
-    per-project "Set as default" and "Rotate token" controls — the single
-    place to manage a Keboola connection end to end.
-
-    Distinct from /admin/mcp-sources (MCP tool servers Agnes calls at
-    runtime) and from /admin/datasource-credentials (GWS/BQ instance
-    secrets) — this page owns Keboola project connect/browse/register/
-    default/rotate. Passes ``vault_key_configured`` so the template can
-    render the same blocking banner as /admin/datasource-credentials when
-    ``AGNES_VAULT_KEY`` is absent (the wizard can't store a secret without
-    it).
-
-    Plain ``def`` (not ``async def``, zero ``await``s below): every call
-    this handler makes — ``_build_context``, ``_source_inventory`` and
-    everything it fans out to — is blocking, synchronous SQLAlchemy I/O, so
-    FastAPI dispatches it to the anyio thread pool instead of running it on
-    the single event loop (Tier-1 convention,
-    ``tests/test_event_loop_offload_guard.py``). On an instance with a large
-    SharePoint corpus this handler alone could run for over ten seconds; as
-    ``async def`` that monopolized the event loop for the whole duration,
-    stalling every OTHER concurrent request in the process — including
-    unrelated ones — for as long as it ran.
-    """
-    # `can_store_secrets()`, NOT `vault_key_configured()`: the write path
-    # guards on the former (app/api/admin_source_connections.py), and the
-    # latter is the narrower "is a real key set" question that answers False
-    # in LOCAL_DEV_MODE where the write in fact succeeds. Using the narrow one
-    # here rendered a blocking "Vault key not configured" banner and a
-    # disabled "+ Add source" on an instance whose API would have accepted the
-    # credential — the UI refusing what the server allows. `secrets_vault`'s
-    # own docstring flags the distinction.
-    from app.secrets_vault import can_store_secrets as vault_key_configured
-
-    ctx = _build_context(request, user=user)
-    ctx["vault_key_configured"] = vault_key_configured()
-
-    # No semantic-layer status here: Semantic is its own tab, and each source
-    # card carries its own semantic step (see `_source_pipelines`), so the
-    # page-wide status strip this context fed was a third copy of the same
-    # fact. Status lives at /admin/semantic-layer.
-    # Per-connection pipeline strip: connected → synced → semantic → feeding
-    # whom, in one glance on each source card. See `_source_pipelines`.
-    # `user` is threaded through ONLY for the sharepoint file-source cell
-    # (`_sharepoint_pipeline_cell`) — its facts/edges counts are genuinely
-    # caller-scoped (spec §5), and this admin's own identity is what proves
-    # them admin-omniscient; every other cell is caller-independent.
-    inventory = _source_inventory(user=user)
-    ctx["source_pipelines"] = inventory["pipelines"]
-    # Connectors that are live on this instance but keep no connection row —
-    # BigQuery, Jira, uploaded files. Rendered as cards in the SAME list, so
-    # "Sources" is every source. See `_source_inventory`.
-    ctx["derived_sources"] = inventory["derived"]
-    ctx["admin_uploads_shared"] = _admin_uploads_shared()
-    return templates.TemplateResponse(request, "admin_data_sources.html", ctx)
 
 
 def _gib(n: int) -> str:
@@ -7140,79 +7035,6 @@ def access_view_target(request: Request, _user: dict | None = None) -> str | Non
         carried = [("open", params["group"]), *((k, v) for k, v in params.multi_items() if k != "group")]
         return f"/admin/access?{urlencode(carried)}"
     return None
-
-
-def _resource_view_redirect(request: Request) -> RedirectResponse | None:
-    target = resource_view_target(request.query_params)
-    return RedirectResponse(url=target, status_code=308) if target else None
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/access", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/access", response_class=HTMLResponse)
-async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
-    """The Access surface — the third leg of People → Data → Access, and
-    the ONE place a group is edited.
-
-    This URL has had four lives. It was a standalone grant matrix; it was
-    retired into the group detail page's Access tab (``resource_grants``
-    keys on ``group_id``, so the group's own page looked like where the
-    editor belonged); it came back as a two-pane workspace beside that tab;
-    and it is now the only one of the three left standing.
-
-    The consolidation is the point. A group is one object with two sides —
-    an audience, and a bundle of what that audience can use — and the
-    product had grown FOUR editors over that one object: this page, the
-    group list, the group detail page, and the create drawer's own copies
-    of both panes. Four surfaces, one pair of tables
-    (``user_group_members``, ``resource_grants``), and every one of them
-    free to drift from the others.
-
-    So this page absorbed what the other three uniquely had, rather than
-    dropping it:
-
-      * the list's origin pill and member/grant counts → the selector rows;
-        its description, created date, rename and delete → the pane header
-      * the detail page's full roster, with each member's origin and the
-        rule that only admin-added membership can be removed here → the
-        audience block's "Show all N"; its resource filter and its
-        ``#table:`` deep link → the pane's filter and ``?resource=``
-      * the drawer keeps the one job nothing else does (naming a group)
-        and lost its duplicate people/access steps
-
-    What stays elsewhere is only the TRANSPOSE — a resource's Share panel
-    (which groups get this package) and a person's memberships on their own
-    page. Those answer different questions; they are not second copies of
-    this one.
-
-    ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-    now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
-    /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
-    """
-    redirect = _resource_view_redirect(request)
-    if redirect is not None:
-        return redirect
-    ctx = _build_context(request, user=user)
-    # Inviting from a group's People search completes an address rather than
-    # asking for one. The instance's configured sign-in domains are the only
-    # ones an invited account could ever authenticate with, so they are the
-    # candidates worth offering; with none configured the field takes a full
-    # address, as before.
-    from app.instance_config import get_allowed_domains
-
-    ctx["invite_domains"] = get_allowed_domains() or []
-    # Double-submit CSRF token for the person lens's "Open a page as them"
-    # POST (F2) — the same mint-and-set pair /me/profile and /auth/logout use.
-    csrf_token = _get_or_mint_web_csrf(request)
-    ctx["csrf_token"] = csrf_token
-    # Who is asking — so the person lens can decline to OFFER a view-as of the
-    # caller themselves. `view_as_self` is a real 400 at the entry route, and
-    # without this the page rendered the button for the caller's own row and
-    # sent them to a full-page error carrying a machine token and no way back
-    # to the lens they came from.
-    ctx["viewer_user_id"] = str(user["id"])
-    response = templates.TemplateResponse(request, "admin_access.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
 
 
 @router.get("/admin/grants", response_class=HTMLResponse)
@@ -10303,7 +10125,9 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             # Instance-visible + open to everyone signed in reaches the whole
             # instance whatever the group grants say — never show "Private".
             "share_visibility": (
-                "workspace"
+                "public"
+                if pub.get("visibility") == "public" and cfg.get("external_access") != "deny"
+                else "workspace"
                 if pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone"
                 else visibility_for("artifact", pub["id"])
             ),

@@ -1667,7 +1667,7 @@ def build_bootstrap(
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/dashboard":
         bootstrap["home"] = _home_features()
-    if route.path == "/me/personal-agent" and conversations_enabled():
+    if (route.path == "/me/personal-agent" or route.guard == "chat") and conversations_enabled():
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
@@ -1877,9 +1877,7 @@ def render_shell(
     dev_server = dev_server_from_env()
     siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-    react_chrome = (
-        user is not None and route.chrome != "bare" and ctx.get("nav_style") != "topbar" and client_navigation_enabled()
-    )
+    react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
     admin_inbox = request.url.path == "/inbox" and request.query_params.get("from") == "admin"
     nav = rail_model(ctx, admin_attention=route.chrome == "admin" or admin_inbox) if react_chrome else None
     ctx.update(
