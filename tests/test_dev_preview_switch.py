@@ -239,9 +239,9 @@ class TestTheCollapsedRailKeepsItsSearch:
 
     def test_search_is_an_ordinary_row_with_its_own_glyph(self, rail):
         row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
-        assert 'class="rail-i rail-search-row"' in rail
+        assert 'class="rail-i rail-search-row' in rail
         assert "agnes.icon('search')" in row
-        assert '<span class="rail-i-label"' in row and ">Search</span>" in row
+        assert '<span class="rail-i-label"' in row and "'Search'" in row
 
     def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)

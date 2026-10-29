@@ -89,12 +89,53 @@
 {{ _sq('How do I give a group access to data?', 'admin') }}
 {% endif %}
 {% endif %}
-<dialog class="agnes-search" id="agnes-search" aria-label="Search"
+{% set _search_unified = can_chat and home_dashboard_enabled() %}
+<dialog class="agnes-search" id="agnes-search" aria-label="{{ 'Ask or search' if _search_unified else 'Search' }}"
         data-can-chat="{{ '1' if can_chat else '0' }}"
+        data-unified="{{ '1' if _search_unified else '0' }}"
         data-can-artifacts="{{ '1' if can_artifacts else '0' }}"
         data-can-agents="{{ '1' if can_agent_profiles else '0' }}"
         data-library-sections="{{ '0' if named_browse_destinations else '1' }}"
         data-ask-label="Ask {{ instance_brand_short or 'Agnes' }}">
+    {% if _search_unified %}
+    {% set _ico = 'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"' %}
+    <div class="agnes-search-head agnes-search-head--composer">
+        <div class="ai-beam agnes-search-beam" id="agnesSearchBeam" data-ai-beam="off">
+        <div class="agnes-search-composer">
+            <div class="agnes-search-add">
+                <button type="button" class="agnes-search-composer-icon" id="agnesSearchAdd"
+                        aria-label="Add to a new chat" aria-haspopup="menu" aria-expanded="false" aria-controls="agnesSearchAddMenu">
+                    <svg {{ _ico|safe }}><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+                <div class="agnes-search-add-menu" id="agnesSearchAddMenu" role="menu" aria-label="Add to a new chat" hidden>
+                    <button type="button" role="menuitem" data-chat-tool="data"><svg {{ _ico|safe }}><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5M8.5 12.5h7M8.5 16h7M12 12.5V19"/></svg><span><b>Data file</b><small>CSV, Parquet, Excel</small></span></button>
+                    <button type="button" role="menuitem" data-chat-tool="media"><svg {{ _ico|safe }}><rect x="4" y="4.5" width="16" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="m20 15-4.5-4.5L6 20"/></svg><span><b>Image or document</b><small>Or paste or drop one in the chat</small></span></button>
+                    <button type="button" role="menuitem" data-chat-tool="artifact"><svg {{ _ico|safe }}><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5Z"/><path d="M14 3.5v5h5M9 13h6M9 16.5h4"/></svg><span><b>Artifact</b><small>A page you can read</small></span></button>
+                    <button type="button" role="menuitem" data-chat-tool="store"><svg {{ _ico|safe }}><path d="M7 7.5h3V6a2 2 0 1 1 4 0v1.5h3A1.5 1.5 0 0 1 18.5 9v3h-1.5a2 2 0 1 0 0 4h1.5v2.5A1.5 1.5 0 0 1 17 20H7a1.5 1.5 0 0 1-1.5-1.5V9A1.5 1.5 0 0 1 7 7.5Z"/></svg><span><b>Skill, agent or plugin</b><small>Lands in your Plugins</small></span></button>
+                    <button type="button" role="menuitem" data-chat-tool="existing"><svg {{ _ico|safe }}><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.7h3.7M12 8v4.2l2.8 1.8"/></svg><span><b>Previous upload</b><small>From another conversation</small></span></button>
+                </div>
+            </div>
+            <input type="text" id="global-search" class="agnes-search-input"
+                   role="combobox" aria-expanded="true" aria-haspopup="listbox"
+                   aria-controls="globalSearchResults" aria-autocomplete="list"
+                   autocomplete="off" spellcheck="false"
+                   aria-label="{% if _search_unified %}Ask {{ instance_brand_short or 'Agnes' }} or search{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}{% else %}Search{% endif %}"
+                   placeholder="{% if _search_unified %}Ask {{ instance_brand_short or 'Agnes' }} or search…{% elif can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}">
+            <span class="agnes-search-context" id="agnesSearchContext" hidden>
+                <span class="agnes-search-context-kind"></span>
+                <span class="agnes-search-context-name"></span>
+                <button type="button" class="agnes-search-context-clear" aria-label="Don't ask about this">
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+            </span>
+            <button type="button" class="agnes-search-send" id="agnesSearchSend" aria-label="Ask {{ instance_brand_short or 'Agnes' }}" disabled>
+                <svg {{ _ico|safe }}><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+        </div>
+        <span class="ai-beam-trace" aria-hidden="true"><span class="ai-beam-comet"></span><span class="ai-beam-comet ai-beam-comet--second"></span></span>
+        </div>
+    </div>
+    {% else %}
     <div class="agnes-search-head">
         <svg class="agnes-search-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         <input type="text" id="global-search" class="agnes-search-input"
@@ -105,13 +146,16 @@
                placeholder="{% if can_chat %}Search or ask {{ instance_brand_short or 'Agnes' }}…{% else %}Search…{% endif %}">
         <kbd class="agnes-search-esc">Esc</kbd>
     </div>
+    {% endif %}
+    {% if _search_unified %}<div class="agnes-search-panel">{% endif %}
     <div class="agnes-search-results" id="globalSearchResults" role="listbox" aria-label="Search results"></div>
     <div class="agnes-search-status" id="globalSearchStatus" role="status" aria-live="polite" hidden></div>
     <div class="agnes-search-foot" aria-hidden="true">
         <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
         <span><kbd>↵</kbd> open</span>
-        {% if can_chat %}<span>Type a question to ask {{ instance_brand_short or 'Agnes' }}</span>{% endif %}
+        {% if _search_unified %}<span>Type to ask {{ instance_brand_short or 'Agnes' }} or search</span>{% elif can_chat %}<span>Type a question to ask {{ instance_brand_short or 'Agnes' }}</span>{% endif %}
     </div>
+    {% if _search_unified %}</div>{% endif %}
     <script type="application/json" id="agnes-search-pages">{{ _search_pages | tojson }}</script>
     <script type="application/json" id="agnes-search-asks">{{ _search_asks | tojson }}</script>
 </dialog>

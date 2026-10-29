@@ -119,6 +119,7 @@
        that job now, replacing the old admin-only `#rail-icon-toggle`
        tap affordance the same way it replaces the old always-icon-mode
        derivation. #}
+    {% set _ask_unified = not _admin_mode and can_chat and home_dashboard_enabled() %}
     <div class="rail-logo-row">
         <a class="rail-logo" href="{{ '/admin' if _admin_mode else (home_route or '/dashboard') }}" aria-label="{{ 'Admin overview' if _admin_mode else 'Home' }}">
             {# A custom lockup is ONE element, and the collapsed strip is 40px
@@ -180,10 +181,10 @@
            default above; js/rail_toggle.js re-syncs both to the ACTUAL class
            on load (a stored preference may have overridden the default
            before this ever paints) and again on every click. #}
-        <button type="button" class="rail-toggle rail-search-icon" data-search-trigger
-                aria-haspopup="dialog" aria-controls="agnes-search" aria-label="Search" aria-keyshortcuts="Meta+K Control+K">
+        <button type="button" class="rail-toggle rail-search-icon{% if _ask_unified %} rail-search-icon--row{% endif %}" data-search-trigger
+                aria-haspopup="dialog" aria-controls="agnes-search" aria-label="{{ 'Ask or search' if _ask_unified else 'Search' }}" aria-keyshortcuts="Meta+K Control+K">
             {{ agnes.icon('search') }}
-            <span class="rail-icon-tip" aria-hidden="true" data-shortcut-label="search" data-shortcut-text="⌘K">Search</span>
+            <span class="rail-icon-tip" aria-hidden="true" data-shortcut-label="search" data-shortcut-text="⌘K">{{ 'Ask or search' if _ask_unified else 'Search' }}</span>
         </button>
         {% if not _admin_mode %}
         <button type="button" class="rail-toggle" id="rail-toggle"
@@ -292,6 +293,7 @@
     {% set _on_memory = _path.startswith('/memory') if named_browse_destinations
                         else (rail_library_bands and _band_on_memory) %}
     {% set _rail_next = look_next() %}
+    {% set _sectioned = home_dashboard_enabled() %}
     {% set _show_plugins = plugins_destination_enabled() and not named_browse_destinations %}
     {% set _on_plugins = _show_plugins and (
                              _path.startswith('/plugins') or _path.startswith('/marketplace')
@@ -354,10 +356,10 @@
         {% endif %}
     {% endset %}
     {% set _search_row %}
-        <button type="button" class="rail-i rail-search-row" id="rail-search-trigger"
+        <button type="button" class="rail-i rail-search-row{% if _ask_unified %} rail-search-row--shown rail-search-row--field{% endif %}" id="rail-search-trigger"
                 aria-haspopup="dialog" aria-controls="agnes-search" aria-keyshortcuts="Meta+K Control+K">
             {{ agnes.icon('search') }}
-            <span class="rail-i-label" data-shortcut-label="search" data-shortcut-text="⌘K">Search</span>
+            <span class="rail-i-label" data-shortcut-label="search" data-shortcut-text="⌘K">{{ 'Ask or search' if _ask_unified else 'Search' }}</span>
             <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-search-shortcut>⌘K</kbd>
         </button>
     {% endset %}
@@ -413,7 +415,7 @@
            conversation you're viewing is highlighted in the recent-chats list
            below instead. The rail logo above lands on the same surface (its
            href is home_route, which defaults to /dashboard → /chat). #}
-        <a class="rail-i {% if _path == '/chat' and not request.query_params.get('session') %}on{% endif %}"
+        <a class="rail-i{% if _ask_unified %} rail-i--unified-hidden{% endif %} {% if _path == '/chat' and not request.query_params.get('session') %}on{% endif %}"
            id="new-chat" href="/chat"{% if _path == '/chat' and not request.query_params.get('session') %} aria-current="page"{% endif %}
            aria-keyshortcuts="Shift+Meta+O Shift+Control+O">
             {{ agnes.icon('new-chat') }}
@@ -430,11 +432,11 @@
         </a>
         {% endif %}
         {% if _rail_next %}{{ _inbox_row }}{% endif %}
-        {% if named_browse_destinations or not _rail_next %}{{ _chats_row }}{% endif %}
-        {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
+        {% if named_browse_destinations or not _rail_next or _sectioned %}{{ _chats_row }}{% endif %}
+        {% if named_browse_destinations and can_agent_profiles and not _sectioned %}{{ _agents_row }}{% endif %}
     </div>
-    <div class="rail-nav rail-nav-browse">
-        {% if _rail_next and can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
+    <div class="rail-nav rail-nav-browse{% if _sectioned %} rail-nav--sectioned{% endif %}">
+        {% if can_agent_profiles and (_sectioned or (_rail_next and not named_browse_destinations)) %}{{ _agents_row }}{% endif %}
         {% if can_artifacts %}
         <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             {{ agnes.icon('artifacts') }}
@@ -447,6 +449,13 @@
             <span class="rail-i-label">Apps</span>
         </a>
         {% endif %}
+        {% if can_workflows %}
+        <a class="rail-i {% if _on_workflows %}on{% endif %}" href="/workflows" id="nav-workflows"{% if _on_workflows %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><rect x="14.5" y="15" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 6.5H13a2 2 0 0 1 2 2v1.5M12 9.5v3.5a2 2 0 0 0 2 2h.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Workflows</span>
+        </a>
+        {% endif %}
+        {% if _sectioned %}<div class="rail-gap" aria-hidden="true"></div>{% endif %}
         {% if can_company_decisions %}
         <a class="rail-i {% if _on_decisions %}on{% endif %}" href="/decisions" id="nav-decisions"{% if _on_decisions %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4.5L17 13H5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -462,13 +471,7 @@
             {% if memory_review_nav.ready %}<span class="rail-i-count" aria-hidden="true" title="{{ _review_hint }}">{{ memory_review_nav.ready if memory_review_nav.ready < 100 else '99+' }}</span>{% endif %}
         </a>
         {% endif %}
-        {% if can_workflows %}
-        <a class="rail-i {% if _on_workflows %}on{% endif %}" href="/workflows" id="nav-workflows"{% if _on_workflows %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><rect x="14.5" y="15" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 6.5H13a2 2 0 0 1 2 2v1.5M12 9.5v3.5a2 2 0 0 0 2 2h.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="rail-i-label">Workflows</span>
-        </a>
-        {% endif %}
-        {% if not _rail_next and can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
+        {% if not _rail_next and can_agent_profiles and not named_browse_destinations and not _sectioned %}{{ _agents_row }}{% endif %}
         {% if named_browse_destinations %}
         <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/marketplace" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
             {{ agnes.icon('marketplace') }}
@@ -488,20 +491,22 @@
             <span class="rail-i-label">Library</span>
         </a>
         {% if rail_library_bands and not named_browse_destinations %}
+        {% if not _show_plugins %}
         <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/library?scope=available" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
             {{ agnes.icon('marketplace') }}
             <span class="rail-i-label">Marketplace</span>
         </a>
+        {% endif %}
         <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="/library?section=data_package" id="nav-data-packages"{% if _on_data_packages %} aria-current="page"{% endif %}>
             {{ agnes.icon('data') }}
-            <span class="rail-i-label">Data Packages</span>
+            <span class="rail-i-label">Data packages</span>
         </a>
         <a class="rail-i {% if _on_memory %}on{% endif %}" href="/library?section=memory_domain" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
             {{ agnes.icon('memory') }}
             <span class="rail-i-label">Memory</span>
         </a>
         {% endif %}
-        {% if can_wallet %}
+        {% if can_wallet and not home_dashboard_enabled() %}
         <a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"{% if _on_wallet %} aria-current="page"{% endif %}>
             {{ agnes.icon('wallet') }}
             <span class="rail-i-label">Wallet</span>
@@ -513,8 +518,8 @@
             <span class="rail-i-label">Plugins</span>
         </a>
         {% endif %}
-        {% if _rail_next and not named_browse_destinations %}{{ _chats_row }}{% endif %}
-        {% if named_browse_destinations %}
+        {% if _rail_next and not named_browse_destinations and not _sectioned %}{{ _chats_row }}{% endif %}
+        {% if named_browse_destinations and not home_dashboard_enabled() %}
         <div class="rail-divider" aria-hidden="true"></div>
         <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity"{% if _on_activity %} aria-current="page"{% endif %}>
             {{ agnes.icon('activity') }}
@@ -1080,6 +1085,9 @@
                 {% endif %}
                 <a class="app-user-menu-item has-ico {% if _path.startswith('/settings') %}is-active{% endif %}" role="menuitem" href="/settings/profile">{{ _mi('user') }}<span>Settings</span></a>
                 <a class="app-user-menu-item has-ico {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">{{ _mi('activity') }}<span>Your activity</span></a>
+                {% if can_wallet and home_dashboard_enabled() %}
+                <a class="app-user-menu-item has-ico {% if _on_wallet %}is-active{% endif %}" role="menuitem" href="/wallet" id="nav-wallet">{{ _mi('wallet') }}<span>Wallet</span></a>
+                {% endif %}
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% with theme_toggle_icon=_mi('sun') %}{% include "_theme_toggle.html" %}{% endwith %}
                 <div class="app-user-menu-sep" role="separator"></div>

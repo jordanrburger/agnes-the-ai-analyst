@@ -110,6 +110,8 @@ export function AppRail({ nav }: { nav: Nav }) {
   const bell = nav.bell
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
   const lookNext = can.look_next === true
+  const askUnified = !adminMode && can.can_chat === true && can.home_dashboard === true
+  const sectioned = can.home_dashboard === true
   const review = nav.memory_review ?? null
   const reviewHint = review
     ? `${review.ready} ${plural(review.ready, 'proposal', 'proposals')} ready to decide`
@@ -209,7 +211,8 @@ export function AppRail({ nav }: { nav: Nav }) {
       } else if (mod && e.shiftKey && !e.altKey && e.code === 'KeyO' && can.can_chat) {
         if (document.querySelector('dialog[open]')) return
         e.preventDefault()
-        document.getElementById('new-chat')?.click()
+        if (askUnified) openSearch()
+        else document.getElementById('new-chat')?.click()
       } else if (e.key === '?' && !mod && !e.altKey && !editable(e.target)) {
         if (document.querySelector('dialog[open]')) return
         e.preventDefault()
@@ -265,7 +268,11 @@ export function AppRail({ nav }: { nav: Nav }) {
   const searchRow = (
     <button
       type="button"
-      className="rail-i rail-search-row"
+      className={
+        askUnified
+          ? 'rail-i rail-search-row rail-search-row--shown rail-search-row--field'
+          : 'rail-i rail-search-row'
+      }
       id="rail-search-trigger"
       aria-haspopup="dialog"
       aria-controls="agnes-search"
@@ -274,7 +281,7 @@ export function AppRail({ nav }: { nav: Nav }) {
     >
       <AgnesIcon name="search" />
       <span className="rail-i-label" data-shortcut-label="search" data-shortcut-text="⌘K">
-        Search
+        {askUnified ? 'Ask or search' : 'Search'}
       </span>
       <kbd className="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-search-shortcut>
         ⌘K
@@ -329,11 +336,15 @@ export function AppRail({ nav }: { nav: Nav }) {
         </AppLink>
         <button
           type="button"
-          className="rail-toggle rail-search-icon"
+          className={
+            askUnified
+              ? 'rail-toggle rail-search-icon rail-search-icon--row'
+              : 'rail-toggle rail-search-icon'
+          }
           data-search-trigger
           aria-haspopup="dialog"
           aria-controls="agnes-search"
-          aria-label="Search"
+          aria-label={askUnified ? 'Ask or search' : 'Search'}
           aria-keyshortcuts="Meta+K Control+K"
           onClick={openSearch}
         >
@@ -344,7 +355,7 @@ export function AppRail({ nav }: { nav: Nav }) {
             data-shortcut-label="search"
             data-shortcut-text="⌘K"
           >
-            Search
+            {askUnified ? 'Ask or search' : 'Search'}
           </span>
         </button>
         {adminMode ? null : (
@@ -426,6 +437,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                 <Row
                   id="new-chat"
                   href="/chat"
+                  className={askUnified ? 'rail-i--unified-hidden' : undefined}
                   on={is('new-chat')}
                   icon={icon('new-chat', is('new-chat'))}
                   label="New chat"
@@ -452,11 +464,17 @@ export function AppRail({ nav }: { nav: Nav }) {
                 />
               ) : null}
               {lookNext ? inboxRow : null}
-              {named || !lookNext ? chatsRow : null}
-              {named && can.can_agent_profiles ? agentsRow : null}
+              {named || !lookNext || sectioned ? chatsRow : null}
+              {named && can.can_agent_profiles && !sectioned ? agentsRow : null}
             </div>
-            <div className="rail-nav rail-nav-browse">
-              {lookNext && can.can_agent_profiles && !named ? agentsRow : null}
+            <div
+              className={
+                sectioned
+                  ? 'rail-nav rail-nav-browse rail-nav--sectioned'
+                  : 'rail-nav rail-nav-browse'
+              }
+            >
+              {can.can_agent_profiles && (sectioned || (lookNext && !named)) ? agentsRow : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -475,6 +493,16 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Apps"
                 />
               ) : null}
+              {can.can_workflows ? (
+                <Row
+                  id="nav-workflows"
+                  href="/workflows"
+                  on={is('workflows')}
+                  icon={<Glyphs.workflows />}
+                  label="Workflows"
+                />
+              ) : null}
+              {sectioned ? <div className="rail-gap" aria-hidden="true" /> : null}
               {can.can_company_decisions ? (
                 <Row
                   id="nav-decisions"
@@ -500,16 +528,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   ) : null}
                 </Row>
               ) : null}
-              {can.can_workflows ? (
-                <Row
-                  id="nav-workflows"
-                  href="/workflows"
-                  on={is('workflows')}
-                  icon={<Glyphs.workflows />}
-                  label="Workflows"
-                />
-              ) : null}
-              {!lookNext && can.can_agent_profiles && !named ? agentsRow : null}
+              {!lookNext && can.can_agent_profiles && !named && !sectioned ? agentsRow : null}
               {named ? (
                 <>
                   <Row
@@ -544,19 +563,21 @@ export function AppRail({ nav }: { nav: Nav }) {
               />
               {can.rail_library_bands && !named ? (
                 <>
-                  <Row
-                    id="nav-marketplace"
-                    href="/library?scope=available"
-                    on={is('marketplace')}
-                    icon={icon('marketplace', is('marketplace'))}
-                    label="Marketplace"
-                  />
+                  {can.plugins_destination ? null : (
+                    <Row
+                      id="nav-marketplace"
+                      href="/library?scope=available"
+                      on={is('marketplace')}
+                      icon={icon('marketplace', is('marketplace'))}
+                      label="Marketplace"
+                    />
+                  )}
                   <Row
                     id="nav-data-packages"
                     href="/library?section=data_package"
                     on={is('data-packages')}
                     icon={icon('data', is('data-packages'))}
-                    label="Data Packages"
+                    label="Data packages"
                   />
                   <Row
                     id="nav-memory"
@@ -567,7 +588,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                   />
                 </>
               ) : null}
-              {can.can_wallet ? (
+              {can.can_wallet && !can.home_dashboard ? (
                 <Row
                   id="nav-wallet"
                   href="/wallet"
@@ -585,8 +606,8 @@ export function AppRail({ nav }: { nav: Nav }) {
                   label="Plugins"
                 />
               ) : null}
-              {lookNext && !named ? chatsRow : null}
-              {named ? (
+              {lookNext && !named && !sectioned ? chatsRow : null}
+              {named && !can.home_dashboard ? (
                 <>
                   <div className="rail-divider" aria-hidden="true" />
                   <Row

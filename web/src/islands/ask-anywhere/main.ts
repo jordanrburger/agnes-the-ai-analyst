@@ -1,4 +1,26 @@
 import { ASK_EVENT, type AskEventDetail } from '../../patterns/askHandoff'
+import {
+  ASK_CONTEXT_NOUN,
+  readAskContext,
+  withAskContext,
+  type AskContext,
+} from '../../patterns/askContext'
+
+declare global {
+  interface Window {
+    AgnesAskContext?: {
+      read: () => AskContext | null
+      withContext: (text: string, context: AskContext | null) => string
+      noun: (context: AskContext) => string
+    }
+  }
+}
+
+window.AgnesAskContext = {
+  read: () => readAskContext(),
+  withContext: withAskContext,
+  noun: (context) => ASK_CONTEXT_NOUN[context.kind],
+}
 
 const TRIGGER = '#new-chat'
 

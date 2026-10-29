@@ -7436,7 +7436,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifacts_apps_merged_enabled", False),
             "hint": (
                 "Apps listed inside Artifacts with Kind and Hosting filters; /apps opens that list "
-                "and the Apps sidebar row hides. OFF by default: Apps keeps its own page."
+                "and the Apps sidebar row hides. ON by default where data apps are on; off: Apps keeps its own page."
             ),
         },
         "plugins_destination_enabled": {

@@ -91,6 +91,7 @@ const AGNES_ALIASES: Record<string, AgnesIconName> = {
   doc: 'file',
   inbox: 'inbox',
   activity: 'activity',
+  wallet: 'wallet',
   'shield-check': 'certified',
   users: 'group',
 }

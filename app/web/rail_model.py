@@ -138,7 +138,7 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             "onboarding": _onboarding_enabled(),
             "home_dashboard": bool(get_home_dashboard_enabled()),
             "plugins_destination": bool(get_plugins_destination_enabled()),
-            "apps_in_artifacts": bool(get_artifacts_apps_merged_enabled()),
+            "apps_in_artifacts": bool(get_artifacts_apps_merged_enabled() and _data_apps_nav_enabled()),
             "look_next": look_next(ctx.get("request")),
         },
         "memory_review": _memory_review(ctx),
