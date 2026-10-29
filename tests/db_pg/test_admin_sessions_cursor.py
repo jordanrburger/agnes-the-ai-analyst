@@ -195,32 +195,32 @@ def _key(
     )
 
 
-@pytest.mark.parametrize(
-    ("sort", "cursor"),
-    [
-        ("started_at:desc", "not a cursor!"),
-        ("started_at:desc", encode_cursor(5)),
-        ("started_at:desc", encode_key_cursor(["started_at", "DESC"])),
-        ("started_at:desc", _key("username", "DESC", "a")),
-        ("started_at:desc", _key("started_at", "ASC", SINCE)),
-        ("started_at:desc", _key("started_at", "DESC", 5)),
-        ("started_at:desc", _key("started_at", "DESC", "yesterday")),
-        ("started_at:desc", _key("started_at", "DESC", SINCE, since="soon")),
-        ("started_at:desc", _key("started_at", "DESC", SINCE, session_file=7)),
-        ("started_at:desc", _key("started_at", "DESC", None, raw_value="{")),
-        ("tool_calls:desc", _key("tool_calls", "DESC", 2**63)),
-        ("tool_calls:desc", _key("tool_calls", "DESC", True)),
-        ("username:desc", _key("username", "DESC", 3)),
-        ("username:desc", _key("username", "DESC", "a\x00b")),
-        ("started_at:desc", _key("started_at", "DESC", SINCE, anchor="started")),
-        ("started_at:desc", _key("started_at", "DESC", SINCE, since="2026-01-01T00:00:00")),
-        ("started_at:desc", _key("started_at", "DESC", None, raw_value="[" * 5000)),
-    ],
-)
-def test_a_bad_cursor_is_a_400(seeded_app_both, sort, cursor):
-    r = _get(seeded_app_both, sort=sort, cursor=cursor)
-    assert r.status_code == 400, r.text
-    assert r.json()["detail"]["error"] == "invalid_cursor"
+BAD_CURSORS = [
+    ("started_at:desc", "not a cursor!"),
+    ("started_at:desc", encode_cursor(5)),
+    ("started_at:desc", encode_key_cursor(["started_at", "DESC"])),
+    ("started_at:desc", _key("username", "DESC", "a")),
+    ("started_at:desc", _key("started_at", "ASC", SINCE)),
+    ("started_at:desc", _key("started_at", "DESC", 5)),
+    ("started_at:desc", _key("started_at", "DESC", "yesterday")),
+    ("started_at:desc", _key("started_at", "DESC", SINCE, since="soon")),
+    ("started_at:desc", _key("started_at", "DESC", SINCE, session_file=7)),
+    ("started_at:desc", _key("started_at", "DESC", None, raw_value="{")),
+    ("tool_calls:desc", _key("tool_calls", "DESC", 2**63)),
+    ("tool_calls:desc", _key("tool_calls", "DESC", True)),
+    ("username:desc", _key("username", "DESC", 3)),
+    ("username:desc", _key("username", "DESC", "a\x00b")),
+    ("started_at:desc", _key("started_at", "DESC", SINCE, anchor="started")),
+    ("started_at:desc", _key("started_at", "DESC", SINCE, since="2026-01-01T00:00:00")),
+    ("started_at:desc", _key("started_at", "DESC", None, raw_value="[" * 5000)),
+]
+
+
+def test_a_bad_cursor_is_a_400(seeded_app_both):
+    for sort, cursor in BAD_CURSORS:
+        r = _get(seeded_app_both, sort=sort, cursor=cursor)
+        assert r.status_code == 400, (sort, cursor, r.text)
+        assert r.json()["detail"]["error"] == "invalid_cursor"
 
 
 def test_a_well_formed_cursor_of_the_same_shape_is_accepted(seeded_app_both):

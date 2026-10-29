@@ -151,7 +151,9 @@ def list_sessions(
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
     offset: int = typer.Option(0, "--offset", help="Rows to skip (up to 50000)"),
     cursor: str | None = typer.Option(
-        None, "--cursor", help="Resume after a previous page: the cursor its 'Next page' line printed, with the same options"
+        None,
+        "--cursor",
+        help="Resume after a previous page: the cursor its 'Next page' line printed, with the same options; replaces --offset",
     ),
     sort: str = typer.Option(
         "tool_errors:desc",
@@ -173,11 +175,12 @@ def list_sessions(
         "since_minutes": _parse_since(since),
         "anchor": anchor,
         "limit": limit,
-        "offset": offset,
         "sort": sort,
     }
     if cursor:
         params["cursor"] = cursor
+    else:
+        params["offset"] = offset
     if user:
         params["username"] = user
     if model:
@@ -254,7 +257,10 @@ def list_sessions(
     total = data.get("total", 0)
     shown = f"Showing {len(rows)} of {total}." if cursor else f"Showing {offset + 1}-{offset + len(rows)} of {total}."
     next_cursor = data.get("next_cursor")
-    typer.echo(shown + (f"  Next page: the same options plus --cursor {next_cursor}" if next_cursor else ""))
+    typer.echo(
+        shown
+        + (f"  Next page: the same options, with --cursor {next_cursor} in place of --offset" if next_cursor else "")
+    )
 
 
 @sessions_app.command("annotate")

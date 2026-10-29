@@ -1,10 +1,3 @@
-"""usage_session_summary (started_at, session_file) index for the sessions listing's keyset cursor
-
-Revision ID: 0435_usage_session_started_idx
-Revises: 0434_agent_max_run_minutes
-Create Date: 2026-10-29
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
