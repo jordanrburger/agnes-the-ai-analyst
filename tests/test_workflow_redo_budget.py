@@ -219,6 +219,19 @@ def test_a_write_with_approval_none_is_not_an_approval_boundary(monkeypatch):
 
 def test_a_rework_used_directly_as_a_fork_branch_is_checked(monkeypatch):
     editing = {"rework": {"max_repeats": 1, "do": [{"draft": _draft()}, {"publish": _publish()}]}}
-    other = {"confirm": {"do": [{"note": {"agent": "$bindings.writer", "task": "n", "output_schema": {"t": "string"}, "budget": {"usd": 0.1}}}]}}
+    other = {
+        "confirm": {
+            "do": [
+                {
+                    "note": {
+                        "agent": "$bindings.writer",
+                        "task": "n",
+                        "output_schema": {"t": "string"},
+                        "budget": {"usd": 0.1},
+                    }
+                }
+            ]
+        }
+    }
     definition = _normalized([{"parallel": {"fork": {"editing": editing, "other": other["confirm"]}}}], 5, monkeypatch)
     assert _codes(definition) == ["budget_redo_unfundable"]

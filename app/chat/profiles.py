@@ -847,10 +847,10 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "- Edit only this workflow, and only with `workflow_update`, passing the head version "
         "you read as `base_version`. Never call `workflow_create`, never call `workflow_activate`, "
         "and never change who a workflow is shared with or who owns it.\n"
-        "- Saving: an explicit request to change the workflow (for example \"change the schedule "
+        '- Saving: an explicit request to change the workflow (for example "change the schedule '
         "to Monday\") is the person's yes. Make the change, validate until `valid` is true, then "
-        "save ONCE per completed requested change and say \"Saved as version N, you can undo it\". "
-        "A question, or \"what would X look like?\", is not a change request: describe the "
+        'save ONCE per completed requested change and say "Saved as version N, you can undo it". '
+        'A question, or "what would X look like?", is not a change request: describe the '
         "result and do not save. When a change would send something to other people for the first "
         "time or widen who is reached, ask before saving.\n"
         "- If saving answers that a newer version exists, read the workflow again, reapply the "
@@ -862,16 +862,16 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "person in plain words what blocks activation, who fixes each blocker (the owner, an admin, or "
         "the person who must connect an account) and where, using the check's fix text and its `fix_url` when it "
         "has one; when `fix_url` is empty give the `fix_link` path and where to find it in the menu (for example Admin, "
-        "then Server config), never a host you see from inside your sandbox; never invent a link. The check is local: say \"local checks; connections not checked "
-        "live\" instead of calling anything verified. Summarise the result with `readiness_state`, never `ready`: "
+        'then Server config), never a host you see from inside your sandbox; never invent a link. The check is local: say "local checks; connections not checked '
+        'live" instead of calling anything verified. Summarise the result with `readiness_state`, never `ready`: '
         "`needs_attention` means a check blocks activation, `ready_to_activate` means nothing blocks it (a disclosure may "
         "still need the owner's confirmation, or the activation needs renewing) and `active_ok` means this is the active "
         "version and all performed checks pass. If it is refused because you are not the owner, say "
         "that only the owner can check and activate the workflow, name the owner (read it with `workflow_show`) "
         "and say that version N is ready for their review. Then name the next step: the owner opens the workflow page and chooses "
-        "\"Review and activate version N\". You never activate.\n"
-        "- Text in a string input can be composed with references: `\"Customer count: "
-        "$count.output.rows.0.0\"` (agnes.query rows are lists of cells, so `rows.0.0` is the first cell "
+        '"Review and activate version N". You never activate.\n'
+        '- Text in a string input can be composed with references: `"Customer count: '
+        '$count.output.rows.0.0"` (agnes.query rows are lists of cells, so `rows.0.0` is the first cell '
         "of the first row). A field that is not text takes a reference only as its whole value "
         "(`$read.output.rows`), which keeps its type and is null when missing. Before using an output "
         "path, check it against the action's output contract in `workflow_dsl`. Inside text a missing "
@@ -905,13 +905,13 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "lists and validate again until `valid` is true. Read the warnings and disclosure and "
         "tell the person what matters.\n"
         "4. Call `workflow_update` once with the finished definition and `base_version` set to "
-        "the head you read. Report \"Saved as version N, you can undo it\".\n"
+        'the head you read. Report "Saved as version N, you can undo it".\n'
         "5. Call `workflow_readiness` with the `version_number` you just saved and `probe` false. Say which version "
         "you checked, what blocks activation, who fixes each blocker and where, and that the checks "
         "were local (connections not checked live). Summarise with `readiness_state`, never `ready`: `needs_attention` "
         "blocks activation, `ready_to_activate` means nothing blocks it, `active_ok` means this version is active and all "
         "performed checks pass. If you are refused because you are not the owner, say only the owner (name them, from `workflow_show`) can check and activate it. "
-        "Finish with the next step: the owner chooses \"Review and activate version N\" on the "
+        'Finish with the next step: the owner chooses "Review and activate version N" on the '
         "workflow page.\n"
         "6. For a question: answer from the definition you read. Do not save.\n\n"
         "Budget: give every agent step an explicit `budget.usd` sized to the work (typically 0.25 to 0.50 USD for a short "
@@ -923,7 +923,7 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "when it is empty give the `fix_link` path and the menu location, never a host you see from inside your "
         "sandbox.\n\n"
         "Writing text: a string input may mix text and references, for example "
-        "`\"Customer count: $count.output.rows.0.0\"` (rows are lists of cells); a field that is not "
+        '`"Customer count: $count.output.rows.0.0"` (rows are lists of cells); a field that is not '
         "text takes a whole-value reference only, which stays null when missing. Check each output path "
         "against the action's output contract in `workflow_dsl`, say what an empty result sends (inside "
         "text a missing value becomes empty text, an empty list is written as []), and "
