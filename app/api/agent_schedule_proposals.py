@@ -534,6 +534,10 @@ def confirm_schedule_proposal(proposal_id: str, user: dict = Depends(require_hum
     schedule = None
     if row["action"] != "delete" and row["schedule_id"]:
         schedule = agent_schedules_repo().get(row["schedule_id"])
+    if applied and row["action"] == "delete" and row["schedule_id"]:
+        from app.services.agent_attention_notify import resolve_schedule_attention
+
+        resolve_schedule_attention(str(row["schedule_id"]), "Schedule deleted")
     if applied:
         _audit(
             AUDIT_ACTION[row["action"]],

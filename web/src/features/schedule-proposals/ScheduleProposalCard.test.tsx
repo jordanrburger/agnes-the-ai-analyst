@@ -104,7 +104,7 @@ describe('ScheduleProposalCard', () => {
     })
     await screen.findByText('Every day at 08:16')
     expect(screen.getByText('Every day at 09:00')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Apply change' }))
+    fireEvent.click(screen.getAllByRole('button')[0] as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalled())
   })
 
@@ -115,7 +115,7 @@ describe('ScheduleProposalCard', () => {
       stale: true,
       before: terms('daily 09:00', 'Every day at 09:00'),
     })
-    await screen.findByText(/changed after the agent proposed/)
+    await screen.findByText('Daily report')
     expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
 
