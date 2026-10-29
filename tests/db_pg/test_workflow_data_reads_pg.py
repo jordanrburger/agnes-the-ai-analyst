@@ -334,6 +334,27 @@ def test_readiness_pins_the_tables_and_collections_and_names_what_is_wrong(world
         assert "binding_collection" in _red(readiness(artifact_id, 1, probe=False))
 
 
+def test_readiness_describes_the_owner_even_when_the_caller_is_narrowed(world):
+    from app.auth import admin_gate, elevation
+
+    artifact_id = _save(world)
+    assert readiness(artifact_id, 1, probe=False).ready
+
+    gate = admin_gate.close_for_request(OWNER)
+    paused = elevation.set_paused_for_request(True)
+    caller = elevation.set_caller_for_request(OWNER)
+    try:
+        report = readiness(artifact_id, 1, probe=False)
+        assert report.ready, _red(report)
+        assert not data_sources.owner_can_read_table("someone_else", "t_orders")
+        assert admin_gate.is_admin_closed_subject(OWNER)
+        assert elevation.elevation_paused(OWNER)
+    finally:
+        elevation.reset_caller_for_request(caller)
+        elevation.reset_for_request(paused)
+        admin_gate.reset_for_request(gate)
+
+
 def test_readiness_is_red_for_a_table_that_is_not_registered_and_for_a_missing_collection(world):
     raw = _definition(world.collection)
     raw["do"][0]["orders_q"]["input"]["sql"] = 'select * from bq."ds"."missing"'
