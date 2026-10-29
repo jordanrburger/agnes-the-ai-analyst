@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import sys
 import uuid
-from pathlib import Path
 from typing import Any
 
 import typer
@@ -24,7 +23,7 @@ def _read_input(text: str) -> dict[str, Any]:
     if text == "-":
         raw = sys.stdin.read()
     elif text.startswith("@"):
-        raw = read_user_text(Path(text[1:]))
+        raw = read_user_text(text[1:])
     else:
         raw = text
     try:

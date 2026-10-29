@@ -7,7 +7,6 @@ from typing import NoReturn
 
 import typer
 
-USER_INPUT_ENCODING = "utf-8-sig"
 _UTF16_BOMS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 
 
@@ -22,13 +21,17 @@ def not_utf8(name: str, exc: UnicodeDecodeError) -> NoReturn:
 
 def _encoding_of(path: Path) -> str:
     with path.open("rb") as fh:
-        return "utf-16" if fh.read(2) in _UTF16_BOMS else USER_INPUT_ENCODING
+        return "utf-16" if fh.read(2) in _UTF16_BOMS else "utf-8-sig"
+
+
+def decode_user_text(path: str | Path) -> str:
+    path = Path(path)
+    return path.read_text(encoding=_encoding_of(path))
 
 
 def read_user_text(path: str | Path) -> str:
-    path = Path(path)
     try:
-        return path.read_text(encoding=_encoding_of(path))
+        return decode_user_text(path)
     except UnicodeDecodeError as exc:
         not_utf8(str(path), exc)
 

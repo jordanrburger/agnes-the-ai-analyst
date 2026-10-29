@@ -10,13 +10,12 @@ etc.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import typer
 
 from cli.client import api_get, api_post, api_put, error_detail_object
-from cli.lib.user_input import read_user_text
+from cli.lib.user_input import read_user_text_or_stdin
 
 admin_news_app = typer.Typer(help="Edit the content of the home and news pages.")
 
@@ -62,10 +61,7 @@ def _print_row(row: dict | None, label: str = "news") -> None:
 def _load_from_file(path: str) -> tuple[str, str]:
     """Parse `--from FILE` (or `-` for stdin). YAML or JSON object with
     `intro` + `content` keys. Returns (intro, content)."""
-    if path == "-":
-        text = sys.stdin.read()
-    else:
-        text = read_user_text(Path(path))
+    text = read_user_text_or_stdin(path)
     # Try YAML first (it is a superset of JSON). Fall back to JSON only
     # for YAMLError to avoid swallowing unrelated exceptions like
     # ImportError or KeyboardInterrupt.

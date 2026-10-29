@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -9,7 +8,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_get, api_post
-from cli.lib.user_input import read_user_text
+from cli.lib.user_input import read_user_text_or_stdin
 
 workflow_app = typer.Typer(help="Write, check and read workflows.", no_args_is_help=True)
 
@@ -17,9 +16,7 @@ _FILE = typer.Argument(..., metavar="FILE", help="A workflow as YAML or JSON; - 
 
 
 def _read(file: str) -> str:
-    if file == "-":
-        return sys.stdin.read()
-    return read_user_text(Path(file))
+    return read_user_text_or_stdin(file)
 
 
 def _body(file: str) -> dict[str, Any]:
