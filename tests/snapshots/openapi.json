@@ -53882,6 +53882,51 @@
         "title": "KnowledgeSource",
         "type": "object"
       },
+      "LabellingReport": {
+        "properties": {
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "ran": {
+            "title": "Ran",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "notes",
+          "ran",
+          "failed"
+        ],
+        "title": "LabellingReport",
+        "type": "object"
+      },
       "LandingAdminNotice": {
         "properties": {
           "cta": {
@@ -83251,6 +83296,111 @@
           "collection_kept"
         ],
         "title": "ScopeRemovalOut",
+        "type": "object"
+      },
+      "ScreenReport": {
+        "description": "Counts only: the text of a note is never returned.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "integer"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "categories": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Categories",
+            "type": "object"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "flagged": {
+            "title": "Flagged",
+            "type": "integer"
+          },
+          "labelling": {
+            "$ref": "#/components/schemas/LabellingReport"
+          },
+          "notified_owners": {
+            "title": "Notified Owners",
+            "type": "integer"
+          },
+          "owners": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Owners",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "screened": {
+            "title": "Screened",
+            "type": "integer"
+          },
+          "term_hits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Term Hits",
+            "type": "object"
+          }
+        },
+        "required": [
+          "run_id",
+          "before",
+          "screened",
+          "term_hits",
+          "flagged",
+          "categories",
+          "owners",
+          "labelling",
+          "archived",
+          "notified_owners",
+          "dry_run"
+        ],
+        "title": "ScreenReport",
+        "type": "object"
+      },
+      "ScreenRequest": {
+        "properties": {
+          "archive": {
+            "default": false,
+            "description": "Take every note the model labelled sensitive out of use; needs label.",
+            "title": "Archive",
+            "type": "boolean"
+          },
+          "before": {
+            "description": "Screen notes captured automatically before this time (ISO 8601, with zone).",
+            "format": "date-time",
+            "title": "Before",
+            "type": "string"
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Archive nothing, even with archive set.",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "label": {
+            "default": false,
+            "description": "Label every screened note with the model; spends model calls.",
+            "title": "Label",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "before"
+        ],
+        "title": "ScreenRequest",
         "type": "object"
       },
       "SecretValueBody": {
@@ -128621,6 +128771,72 @@
         "summary": "Restore Memory Domain",
         "tags": [
           "memory-domains"
+        ]
+      }
+    },
+    "/api/admin/memory/notes/screen": {
+      "post": {
+        "description": "Screen the notes personal capture saved automatically before a time for sensitive topics, and optionally take the ones the model labels sensitive out of use. Notes people typed themselves are never screened. The term screens' hits are counted but never archive a note on their own. Answers counts by category and by owner, never a note's text.",
+        "operationId": "screen_sensitive_notes_api_admin_memory_notes_screen_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Screen Sensitive Notes",
+        "tags": [
+          "admin-user-memory"
         ]
       }
     },
