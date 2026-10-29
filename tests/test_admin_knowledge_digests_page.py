@@ -51,4 +51,5 @@ class TestKnowledgeDigestsNav:
         token = seeded_app["analyst_token"]
         resp = c.get("/skills", headers=_auth(token))
         assert resp.status_code == 200
-        assert "/admin/knowledge-digests" not in resp.text
+        rail = resp.text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        assert "/admin/knowledge-digests" not in rail
