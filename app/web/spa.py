@@ -64,7 +64,6 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
-    get_named_browse_destinations_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
