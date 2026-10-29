@@ -5,7 +5,7 @@ import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note, StateView } fro
 import { AppLink } from '../../patterns/AppLink'
 import type { HomeApi } from './api'
 import { ClaudeCodeInstall } from './ClaudeCodeInstall'
-import { Callout, Code, Keys, OsCommand, OsTabs, SectionHead, StepMarker, useOs } from './parts'
+import { Callout, Code, Keys, OsCommand, OsTabs, StepMarker, useOs } from './parts'
 
 const MASK = '••••••••••••••••••••'
 const AUTO_FLAGS =
@@ -26,23 +26,27 @@ function tokenName() {
   return `Claude Code — ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
 }
 
-export interface ManualSetupProps {
+export interface CliSetupProps {
   client: HomeApi
   brandShort: string
   workspaceDir: string
   automode: boolean
   setupScript: string
+  cliProfileName: string
+  onboarded: boolean
   onMarkOnboarded: () => Promise<void>
 }
 
-export function ManualSetup({
+export function CliSetup({
   client,
   brandShort,
   workspaceDir,
   automode,
   setupScript,
+  cliProfileName,
+  onboarded,
   onMarkOnboarded,
-}: ManualSetupProps) {
+}: CliSetupProps) {
   const [confirmClose, setConfirmClose] = useState(false)
   const [marking, setMarking] = useState(false)
   const [markError, setMarkError] = useState<string | null>(null)
@@ -59,125 +63,49 @@ export function ManualSetup({
   }
 
   return (
-    <Collapsible id="manual-setup">
-      <Collapsible.Trigger asChild>
-        <Button type="button" variant="secondary" className="tw:self-start">
-          Manual setup (step-by-step)
-        </Button>
-      </Collapsible.Trigger>
-      <Collapsible.Content>
-        <div className="tw:mt-5 tw:flex tw:flex-col tw:gap-6">
-          <div className="tw:flex tw:items-start tw:justify-between tw:gap-4">
-            <SectionHead
-              eyebrow="First time here"
-              title={`Set up ${brandShort} on your machine`}
-              lede={
-                <>
-                  ~15 minutes, one time. You'll install one CLI tool, pick a folder, and paste a
-                  script we generate for you. After that you have a working AI workspace that knows
-                  your team's data. Everything lives in <Code>~/{workspaceDir}</Code> and can be
-                  removed in one command.
-                </>
-              }
-            />
-            <Button
-              type="button"
-              variant="invisible"
-              size="small"
-              onClick={() => setConfirmClose(true)}
-            >
-              I'm already set up
-            </Button>
-          </div>
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            <strong className="tw:text-foreground">5 steps</strong> · ~15 min total · One-time setup
-            · Reversible — remove with one command
-          </p>
+    <div className="tw:flex tw:flex-col tw:gap-6">
+      <p className="tw:m-0 tw:max-w-prose tw:text-sm tw:text-muted-foreground">
+        Three steps, about five minutes: mostly copying two commands and pasting them in. Claude
+        Code has to be on this computer first; if it isn't, start with the walkthrough below.
+        Everything lives in <Code>~/{workspaceDir}</Code> and can be removed in one command.
+      </p>
 
-          <Step number={1} title="Install Claude Code on your computer">
-            <p className="tw:m-0">
-              Claude Code is the CLI tool that runs Claude on your machine. {brandShort} plugs into
-              it. <strong>~3 min.</strong>
-            </p>
-            <ClaudeCodeInstall />
-            <Callout title="Don't have a terminal open yet?">
-              On macOS, press <Keys keys={['⌘', 'Space']} />, type <em>Terminal</em>, hit Enter. On
-              Windows, press the <Keys keys={['⊞']} /> key, type <em>PowerShell</em>, hit Enter.
-            </Callout>
-          </Step>
+      <ClaudeCodePrerequisite brandShort={brandShort} workspaceDir={workspaceDir} />
 
-          <Step number={2} title={`Pick a folder for ${brandShort}`}>
-            <p className="tw:m-0">
-              This is where {brandShort} — and all your AI projects — will live.{' '}
-              <strong>~1 min.</strong>
-            </p>
-            <Callout title="My recommendation: your home folder.">
-              <Code>~/{workspaceDir}</Code> on macOS and Linux,{' '}
-              <Code>%USERPROFILE%\{workspaceDir}</Code> on Windows — the same folder the setup
-              prompt above uses. Desktop and Documents are often cloud-synced, and this workspace
-              holds company data. The install works anywhere you choose.
-            </Callout>
-            <OsCommand
-              unix={`mkdir -p ~/${workspaceDir} && cd ~/${workspaceDir}`}
-              windows={`New-Item -ItemType Directory -Force -Path "$HOME\\${workspaceDir}" | Out-Null; Set-Location "$HOME\\${workspaceDir}"`}
-            />
-            <Callout title="What does mkdir -p do?">
-              It creates a folder. The <Code>-p</Code> just means "don't complain if it already
-              exists." After this command, you have an empty folder called{' '}
-              <Code>{workspaceDir}</Code> in your home directory. You can verify by opening
-              Finder/Explorer and looking there — it'll be there.
-            </Callout>
-          </Step>
+      <TokenStep number={1} client={client} automode={automode} />
 
-          <Step number={3} title="Open a terminal inside that folder">
-            <p className="tw:m-0">
-              The terminal is how you tell Claude what to do. You need to "be in" the{' '}
-              <Code>{workspaceDir}</Code> folder before you launch Claude. <strong>~1 min.</strong>
-            </p>
-            <Callout title="Two ways to get there. Pick whichever feels easier.">
-              <ol className="tw:m-0 tw:mt-1 tw:pl-5">
-                <li>
-                  <strong>Drag-and-drop (easy).</strong> Open Terminal. Type <Code>cd</Code>{' '}
-                  followed by a space. Then drag the <Code>{workspaceDir}</Code> folder from your
-                  file browser right onto the Terminal window — it pastes the path for you. Hit
-                  Enter.
-                </li>
-                <li>
-                  <strong>Type the path (faster).</strong> See the command below.
-                </li>
-              </ol>
-            </Callout>
-            <OsCommand
-              unix={`cd ~/${workspaceDir}`}
-              windows={`Set-Location "$HOME\\${workspaceDir}"`}
-            />
-            <Callout title="What does cd mean?">
-              "Change directory" — like double-clicking into a folder, but in the terminal. After
-              this command, every command you type happens <em>inside</em> the{' '}
-              <Code>{workspaceDir}</Code> folder.
-            </Callout>
-            <CodeBlock label="Terminal output" code={`$ pwd\n/Users/yourname/${workspaceDir}`} />
-            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-              (Optional: run <Code>pwd</Code> to print the path you're currently in. If it ends in{' '}
-              <Code>/{workspaceDir}</Code>, you're in the right place.)
-            </p>
-          </Step>
+      <ScriptStep
+        number={2}
+        tokenStep={1}
+        brandShort={brandShort}
+        workspaceDir={workspaceDir}
+        automode={automode}
+        setupScript={setupScript}
+        onboarded={onboarded}
+      />
 
-          <TokenStep client={client} automode={automode} />
+      <RestrictedInstall cliProfileName={cliProfileName} />
 
-          <ScriptStep
-            brandShort={brandShort}
-            workspaceDir={workspaceDir}
-            automode={automode}
-            setupScript={setupScript}
-          />
+      <Step number={3} title="Check it worked">
+        <p className="tw:m-0">
+          When Claude says it has finished, type <Code>/exit</Code> to leave it — you are back at
+          the terminal — then run:
+        </p>
+        <CopyValue label="Command" value="agnes catalog" />
+        <Callout title="A list of your tables?">
+          You're set up. Start Claude again with <Code>claude</Code> whenever you want to ask{' '}
+          {brandShort} something.
+        </Callout>
+      </Step>
 
+      {onboarded ? null : (
+        <>
           <div role="status" aria-live="polite">
             <Note
               tone="neutral"
               action={{
                 label: marking ? 'Marking…' : 'Already set up? Mark me as onboarded →',
-                onClick: mark,
+                onClick: () => setConfirmClose(true),
               }}
             >
               Waiting for your first <Code>agnes pull</Code> — this page updates on its own when{' '}
@@ -185,19 +113,115 @@ export function ManualSetup({
             </Note>
           </div>
           {markError ? <StateView state="failed" message={markError} /> : null}
+          <ConfirmAction
+            open={confirmClose}
+            title="Mark yourself as onboarded?"
+            body="Are you already onboarded? This marks your account as onboarded and hides the setup steps. You can revert later with “Mark me as offboarded”."
+            confirmLabel="Mark me as onboarded"
+            busyLabel="Marking…"
+            busy={marking}
+            tone="primary"
+            onCancel={() => setConfirmClose(false)}
+            onConfirm={mark}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+function ClaudeCodePrerequisite({
+  brandShort,
+  workspaceDir,
+}: {
+  brandShort: string
+  workspaceDir: string
+}) {
+  return (
+    <Collapsible>
+      <Collapsible.Trigger asChild>
+        <ButtonInline>Don't have Claude Code yet? Set it up first (adds ~5 min)</ButtonInline>
+      </Collapsible.Trigger>
+      <Collapsible.Content>
+        <div className="tw:mt-4 tw:flex tw:flex-col tw:gap-4 tw:text-sm">
+          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
+            Install Claude Code
+          </h3>
+          <p className="tw:m-0">
+            Claude Code is the app that runs Claude in your terminal — that is what {brandShort}{' '}
+            plugs into. <strong>~3 min.</strong>
+          </p>
+          <ClaudeCodeInstall />
+          <Callout title="No terminal open yet?">
+            On macOS, press <Keys keys={['⌘', 'Space']} />, type <em>Terminal</em>, hit Enter. On
+            Windows, press the <Keys keys={['⊞']} /> key, type <em>PowerShell</em>, hit Enter.
+          </Callout>
+          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">Pick a folder</h3>
+          <p className="tw:m-0">
+            This is where {brandShort} — and all your AI projects — will live. Keep it in your home
+            folder: Desktop and Documents are often cloud-synced, and this workspace holds company
+            data. <strong>~1 min.</strong>
+          </p>
+          <OsCommand
+            unix={`mkdir -p ~/${workspaceDir} && cd ~/${workspaceDir}`}
+            windows={`New-Item -ItemType Directory -Force -Path "$HOME\\${workspaceDir}" | Out-Null; Set-Location "$HOME\\${workspaceDir}"`}
+          />
+          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
+            Open a terminal in that folder
+          </h3>
+          <p className="tw:m-0">
+            The <Code>cd</Code> above already put you there. Later, get back with the command below,
+            or type <Code>cd</Code> and a space and drag the <Code>{workspaceDir}</Code> folder onto
+            the terminal window.
+          </p>
+          <OsCommand
+            unix={`cd ~/${workspaceDir}`}
+            windows={`Set-Location "$HOME\\${workspaceDir}"`}
+          />
+          <Callout title="Claude Code is ready.">
+            Leave this terminal open and carry on with step 1 below.
+          </Callout>
         </div>
       </Collapsible.Content>
-      <ConfirmAction
-        open={confirmClose}
-        title="Mark yourself as onboarded?"
-        body="Are you already onboarded? This marks your account as onboarded and hides the setup steps. You can revert later with “Mark me as offboarded”."
-        confirmLabel="Mark me as onboarded"
-        busyLabel="Marking…"
-        busy={marking}
-        tone="primary"
-        onCancel={() => setConfirmClose(false)}
-        onConfirm={mark}
-      />
+    </Collapsible>
+  )
+}
+
+function RestrictedInstall({ cliProfileName }: { cliProfileName: string }) {
+  const { os } = useOs()
+  const origin = window.location.origin
+  return (
+    <Collapsible>
+      <Collapsible.Trigger asChild>
+        <ButtonInline>Or install the CLI by hand on a restricted machine</ButtonInline>
+      </Collapsible.Trigger>
+      <Collapsible.Content>
+        <div className="tw:mt-3 tw:flex tw:flex-col tw:gap-3 tw:text-sm">
+          {os === 'unix' ? (
+            <>
+              <CopyValue label="Command" value={`curl -fsSL ${origin}/cli/install.sh | bash`} />
+              <p className="tw:m-0">
+                Already use the CLI for another instance? Install into a separate CLI profile, so
+                both keep working, and run its commands as{' '}
+                <Code>agnes --profile {cliProfileName} &lt;command&gt;</Code>:
+              </p>
+              <CopyValue
+                label="Command"
+                value={`curl -fsSL ${origin}/cli/install.sh | AGNES_PROFILE=${cliProfileName} bash`}
+              />
+            </>
+          ) : (
+            <p className="tw:m-0">
+              There is no one-line installer for Windows. Install <Code>uv</Code> first (
+              <Code>winget install --id=astral-sh.uv</Code>), then use step 2 — the script downloads
+              and installs the tools for you.
+            </p>
+          )}
+          <Callout title="agnes not found in a new shell?">
+            Add <Code>~/.local/bin</Code> to your <Code>PATH</Code>.
+          </Callout>
+        </div>
+      </Collapsible.Content>
     </Collapsible>
   )
 }
@@ -217,7 +241,15 @@ function Step({ number, title, children }: { number: number; title: string; chil
   )
 }
 
-function TokenStep({ client, automode }: { client: HomeApi; automode: boolean }) {
+function TokenStep({
+  number,
+  client,
+  automode,
+}: {
+  number: number
+  client: HomeApi
+  automode: boolean
+}) {
   const { os } = useOs()
   const label = automode
     ? 'Copy launch command (includes your login)'
@@ -225,7 +257,7 @@ function TokenStep({ client, automode }: { client: HomeApi; automode: boolean })
 
   return (
     <Step
-      number={4}
+      number={number}
       title={automode ? "Launch Claude — we'll hand it your login first" : 'Save your login token'}
     >
       <p className="tw:m-0">
@@ -233,7 +265,7 @@ function TokenStep({ client, automode }: { client: HomeApi; automode: boolean })
           <>
             One click copies a single line: it saves your login token to a file on this computer,
             then starts Claude. Paste it into your <strong>terminal</strong> and press Enter. If you
-            skipped the sign-in in step 1, the first launch opens the one-time browser sign-in now.
+            skipped the Claude sign-in, the first launch opens the one-time browser sign-in now.
           </>
         ) : (
           <>
@@ -292,8 +324,8 @@ function TokenStep({ client, automode }: { client: HomeApi; automode: boolean })
             When you see the <Code>&gt;</Code> prompt, you're ready for the next step. See a{' '}
             <strong>"command not found"</strong> error instead (on Windows,{' '}
             <strong>"is not recognized as the name of a cmdlet"</strong>)? Claude Code isn't
-            reachable from this terminal — reopen the terminal (or run step 1), then paste this
-            command again.
+            reachable from this terminal — reopen the terminal (or install it first, above), then
+            paste this command again.
           </p>
         </>
       ) : null}
@@ -302,15 +334,21 @@ function TokenStep({ client, automode }: { client: HomeApi; automode: boolean })
 }
 
 function ScriptStep({
+  number,
+  tokenStep,
   brandShort,
   workspaceDir,
   automode,
   setupScript,
+  onboarded,
 }: {
+  number: number
+  tokenStep: number
   brandShort: string
   workspaceDir: string
   automode: boolean
   setupScript: string
+  onboarded: boolean
 }) {
   const [copied, setCopied] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
@@ -327,11 +365,11 @@ function ScriptStep({
   }
 
   return (
-    <Step number={5} title="Get the install script and paste it into Claude">
+    <Step number={number} title="Get the install script and paste it into Claude">
       <p className="tw:m-0">
-        Unchanged — except the script no longer carries your token. Click the button below.{' '}
-        {brandShort} copies the install script to your clipboard. Then paste it into the Claude
-        prompt{automode ? ' from Step 4' : ''} (<Keys keys={['⌘', 'V']} /> on macOS,{' '}
+        The script carries no token. Click the button below. {brandShort} copies the install script
+        to your clipboard. Then paste it into the Claude prompt
+        {automode ? ` from step ${tokenStep}` : ''} (<Keys keys={['⌘', 'V']} /> on macOS,{' '}
         <Keys keys={['Ctrl', 'V']} /> on Windows) and hit Enter. The script installs ~20 things (the
         marketplace, your team's plugins, data package definitions, hooks that keep everything in
         sync) into <Code>~/{workspaceDir}</Code>. <strong>~30 sec to copy; ~5 min to run.</strong>
@@ -359,10 +397,12 @@ function ScriptStep({
           </div>
         </Collapsible.Content>
       </Collapsible>
-      <Callout title="You're done when">
-        the script finishes. This page switches to the installed view on its own once{' '}
-        <Code>agnes onboard</Code> reports success.
-      </Callout>
+      {onboarded ? null : (
+        <Callout title="You're done when">
+          the script finishes. This page switches to the installed view on its own once{' '}
+          <Code>agnes onboard</Code> reports success.
+        </Callout>
+      )}
       <Callout title="The install bundled a curated security allowlist — review it before going further.">
         {brandShort}'s setup script installed a reviewed <Code>~/.claude/settings.local.json</Code>{' '}
         for you, with sensible defaults: read freely, run common dev tools, gate destructive ops.
@@ -399,7 +439,8 @@ function ScriptStep({
             </li>
           </ol>
           <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
-            No login token in this script — Step 4 already saved that to a file on your machine.
+            No login token in this script — step {tokenStep} already saved that to a file on your
+            machine.
           </p>
         </div>
       </DialogShell>

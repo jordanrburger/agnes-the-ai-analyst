@@ -30,7 +30,7 @@ SQL a command away.
 ## What you can do {#can-do}
 
 **Connect your AI assistant with one address** · Available — Copy the
-connector address from **How it works** → **Set up your tools**, add it to
+connector address from **Home** → **Set up your tools**, add it to
 Claude Desktop, Claude.ai, Claude Code, Cursor, VS Code, ChatGPT or Codex, and
 sign in once in your browser.
 
@@ -65,16 +65,16 @@ channels, not AI tools you connect. See
 ## How it looks {#looks}
 
 ```screenshot
-path: /how-it-works#connect
-state: Set up your tools section, "Connect your AI tool" tab active, connector URL with copy button, tool tabs with Claude Desktop selected
-crop: the Set up your tools card only
+path: /home#connect
+state: Set up your tools section, "Connect your AI tool" tab active, connector URL with copy button, tool picker with Claude Desktop selected
+crop: the Set up your tools section only
 caption: One connector address and a short guide per tool.
 ```
 
 ```screenshot
-path: /how-it-works#cli
-state: "Terminal & data agent" tab active, step 1 with the masked login command and Copy the command button
-crop: the tabbed card only
+path: /home#cli
+state: "Terminal & data agent" tab active, step 1 with the masked login command and its copy button
+crop: the Set up your tools section only
 caption: Setting up the command-line tool; the login token is never shown on screen.
 ```
 
@@ -85,7 +85,7 @@ crop: the conversation only; no personal account details visible
 caption: Once connected, your own assistant answers from Agnes with your permissions.
 ```
 
-**Walkthrough: connect Claude Desktop.** In Agnes, open **How it works** →
+**Walkthrough: connect Claude Desktop.** In Agnes, open **Home** →
 **Set up your tools** and copy the connector address. In Claude Desktop open
 Settings → Connectors → **Add custom connector** and paste it. Sign in to
 Agnes in the browser window that opens and click **Allow**. Ask "What tables
@@ -206,8 +206,8 @@ Reference:
   `agnes docs list`, `agnes docs show <slug>`.
 - Metrics: `agnes catalog --metrics --show revenue/mrr`.
 - Live session upload: `agnes telemetry enable`.
-- Claude Cowork: **How it works** → **Advanced & reference** offers your
-  plugins as packages to upload as personal plugins.
+- Claude Cowork: each plugin's page has **Download for Cowork**, a package
+  to upload as a personal plugin.
 - Selected MCP tools: `catalog`, `schema`, `describe`, `query`,
   `metrics_list`, `metric_get`, `glossary_search`, `knowledge_search`,
   `skills`, `documentation_search`, `documentation_get`, `whoami`.
@@ -232,7 +232,7 @@ No designed-but-unshipped work for this page is listed here.
 
 - User guide: *Connecting your AI tools*, *The Agnes CLI and Claude Code*,
   *Using Agnes from Codex*, *Privacy and your data* (under `/documentation`),
-  and **How it works** for setup.
+  and **Set up your tools** on Home for setup.
 - Related pages: [Chat with Agnes](/features/ask-agnes),
   [Company data and access](/features/company-data),
   [Metrics and business definitions](/features/metrics),

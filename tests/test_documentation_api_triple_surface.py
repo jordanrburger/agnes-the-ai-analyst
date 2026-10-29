@@ -2634,6 +2634,11 @@ _EXEMPT: dict[str, str] = {
         "caller's own audit trail for a chart, which a terminal or an agent "
         "does not render"
     ),
+    "/api/me/journey/use-anywhere": (
+        "bookkeeping write from the /home connect setup: it ticks the caller's own "
+        "onboarding step for taking the workspace to their tools. A CLI or MCP "
+        "caller is already in one of those tools, so there is nothing to record"
+    ),
     "/api/me/onboarding-status": (
         "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
         "page and printed by `agnes onboarded status` (the CLI surface). An MCP "

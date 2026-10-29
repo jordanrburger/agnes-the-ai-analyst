@@ -168,21 +168,6 @@ def test_an_untouched_journey_paints_zero_of_three(chat_rail, admin_cookie):
     assert 'aria-label="Getting started — 0 of 3 steps complete"' in card
 
 
-def test_a_page_that_lands_a_step_counts_it_in_its_own_first_paint(chat_rail, admin_cookie):
-    """A page that marks a step BEFORE it renders must already say so, or the
-    row grows between the server's answer and the script's fetch a moment later
-    — the flash this whole file exists to remove.
-
-    The probe moved from `/library` to `/how-it-works`. `/library` marked
-    `explored_stack`, which is no longer a counted step, so it can no longer
-    demonstrate anything here; `/how-it-works` marks `use_anywhere`, which is.
-    The property under test is unchanged — only the page that still exhibits
-    it."""
-    card = _card(chat_rail, admin_cookie, path="/how-it-works")
-    assert "is-complete" not in _opening_tag(card)
-    assert ">Getting started<" in card
-    assert 'id="rail-getstarted-count" aria-hidden="true">2</span>' in card
-
 
 def test_an_unreadable_journey_falls_back_to_the_blank_the_script_fills(chat_rail, admin_cookie, monkeypatch):
     """A failed read is "we could not check", never "you are done" — the card
