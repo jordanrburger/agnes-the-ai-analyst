@@ -7655,6 +7655,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and chat user memory."
             ),
         },
+        "personal_notes_sensitive_screen": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_notes_sensitive_screen", False),
+            "hint": (
+                "Admins can screen the notes saved automatically about people for sensitive topics with "
+                "agnes admin memory notes screen, and archive the ones a model labels sensitive; owners can "
+                "restore them. OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
         "agent_memory_capture": {
             "kind": "bool",
             "default": _flag_default("features", "agent_memory_capture", False),
