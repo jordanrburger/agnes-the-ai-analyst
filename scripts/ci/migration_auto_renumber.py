@@ -94,7 +94,14 @@ def select(repo: str, checkout: Path, base: str, base_branch: str) -> list[dict[
     return targets
 
 
+def _bot_identity() -> None:
+    for role in ("AUTHOR", "COMMITTER"):
+        os.environ[f"GIT_{role}_NAME"] = BOT_NAME
+        os.environ[f"GIT_{role}_EMAIL"] = BOT_EMAIL
+
+
 def prepare(checkout: Path, branch: str, head_sha: str, base_sha: str) -> dict[str, Any]:
+    _bot_identity()
     _git(checkout, "check-ref-format", "--branch", branch)
     remote = _git(checkout, "rev-parse", f"refs/remotes/origin/{branch}").strip()
     if remote != head_sha:
@@ -281,7 +288,7 @@ def _push_ready(
     message = f"Renumber migration onto main's head {again['base_head']}\n\n" + "\n".join(
         f"{move['old']} -> {move['new']}" for move in again["moves"]
     )
-    _git(checkout, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}", "commit", "-q", "-m", message)
+    _git(checkout, "commit", "-q", "-m", message)
     parents = _git(checkout, "rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
     if parents != [head_sha, base_sha] or _git(checkout, "rev-parse", "HEAD^{tree}").strip() != again["tree"]:
         raise RenumberError(f"the commit has parents {parents} and is not the proven tree")

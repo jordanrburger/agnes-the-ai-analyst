@@ -33,6 +33,7 @@ SHIPPED_DIR = "migrations/shipped"
 HEAD_FILE = "migrations/HEAD"
 REPAIRS_DIR = "migrations/renumbered"
 NUMBER_PREFIX = re.compile(r"^(\d+)_")
+OWN_REVISION_ID = re.compile(r"^\d+_[A-Za-z0-9_]+$")
 IDENTITY_NAMES = frozenset({"revision", "down_revision", "branch_labels", "depends_on"})
 
 
@@ -146,6 +147,9 @@ def _number(revision_id: str) -> int:
 
 def own_chain(base: dict[str, Revision], working: dict[str, Revision]) -> list[Revision]:
     own = {rid: rev for rid, rev in working.items() if rid not in base}
+    malformed = sorted(rid for rid in own if not OWN_REVISION_ID.match(rid))
+    if malformed:
+        raise RenumberError(f"revision ids must look like 0123_name: {malformed}")
     roots = [rev for rev in own.values() if not any(parent in own for parent in rev.parents)]
     chain = roots[:1] if len(roots) == 1 else []
     while chain and len(chain) < len(own):
@@ -224,7 +228,10 @@ def _own_remote_refs(repo: Path) -> list[str]:
 
 def _carries(repo: Path, ref: str, path: str) -> bool:
     return (
-        subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True).returncode == 0
+        subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True, check=False
+        ).returncode
+        == 0
     )
 
 
@@ -456,9 +463,24 @@ def merge_base_branch(repo: Path, base: str) -> None:
     blocking = conflicts_beyond_renumber(repo, "HEAD", base)
     if blocking:
         raise RenumberError(f"merging {base} conflicts outside {HEAD_FILE}, resolve these by hand: {blocking}")
-    subprocess.run(
-        ["git", "-C", str(repo), "merge", "--no-ff", "--no-commit", "--no-edit", base], capture_output=True, check=False
+    merged = subprocess.run(
+        ["git", "-C", str(repo), "merge", "--no-ff", "--no-commit", "--no-edit", base],
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    in_progress = (
+        subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "-q", "--verify", "MERGE_HEAD"], capture_output=True, check=False
+        ).returncode
+        == 0
+    )
+    already = (
+        subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, "HEAD"], check=False).returncode
+        == 0
+    )
+    if not (in_progress or already):
+        raise RenumberError(f"git merge {base} failed: {(merged.stderr or merged.stdout).strip()}")
     if HEAD_FILE in _git(repo, "diff", "--name-only", "--diff-filter=U").split():
         (repo / HEAD_FILE).write_text(_git(repo, "show", f"{base}:{HEAD_FILE}"), encoding="utf-8")
         _git(repo, "add", "--", HEAD_FILE)
