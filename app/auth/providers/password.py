@@ -474,7 +474,7 @@ async def password_login_web(
     # same open-redirect guard PLUS the `_is_own_data_app_origin` exception,
     # without which signing in with a password lands on the home route while
     # OAuth and magic-link return you to the app you came from. `user_id`
-    # lets it send a not-yet-onboarded person to /how-it-works#connect instead
+    # lets it send a not-yet-onboarded person to /home#connect instead
     # of the home route.
     from app.auth._common import safe_next_path
 

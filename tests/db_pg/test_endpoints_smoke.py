@@ -1093,6 +1093,11 @@ class TestMeSmoke:
         r = seeded_app_both["client"].post("/api/me/onboarded", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 204)
 
+    def test_me_journey_use_anywhere(self, seeded_app_both):
+        r = seeded_app_both["client"].post("/api/me/journey/use-anywhere", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json() == {"use_anywhere": True}
+
     def test_me_elevation_toggle(self, seeded_app_both):
         c = seeded_app_both["client"]
         r = c.post(
