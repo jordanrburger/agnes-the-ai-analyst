@@ -1,4 +1,4 @@
-import type { CommentThread, CommentsResponse } from './api'
+import type { CommentThread } from './api'
 
 export const COMMENT_TITLE_MAX = 200
 export const COMMENT_BODY_MAX = 204800
@@ -44,9 +44,6 @@ export const commentMeta = (row: CommentThread) => {
     ...(replies ? [`${replies} ${replies === 1 ? 'reply' : 'replies'}`] : []),
   ].join(' · ')
 }
-
-export const countsText = (counts: CommentsResponse['counts']) =>
-  `${counts.open} open · ${counts.addressed} addressed · ${counts.dismissed} dismissed`
 
 export const emptyText = (filter: string, scope: string) =>
   `${filter === 'open' ? 'No open comments.' : 'No comments here.'}${scope === 'own' ? ' You see only your own comments.' : ''}`

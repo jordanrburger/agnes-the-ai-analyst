@@ -1,7 +1,15 @@
 import { Badge, Button, Label, Select, Tooltip } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
-import { AppLink, CollapsibleList, ConfirmAction, Note } from '../../patterns'
+import {
+  CollapsibleList,
+  ConfirmAction,
+  ListSearch,
+  LongList,
+  Note,
+  QUICK_FILTER_THRESHOLD,
+  matchesAllTerms,
+} from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import {
@@ -15,7 +23,6 @@ import { commentHeading } from './comments'
 import {
   OUTCOME_COLOR,
   createBody,
-  decisionMeta,
   emptyForm,
   formFromDecision,
   formFromDraft,
@@ -23,6 +30,7 @@ import {
   type DecisionForm,
 } from './decisions'
 import { DecisionFormDialog } from './DecisionFormDialog'
+import { DecisionRow, decisionAnchor } from './DecisionRow'
 
 const AI_ON = 'Draft decisions from what changed in a version — you review before saving'
 const AI_OFF = 'No server-side model is configured — an admin sets one in the AI config'
@@ -54,6 +62,9 @@ export function DecisionsSection({
   const [from, setFrom] = useState(String(head ?? liveVersions[0] ?? ''))
   const [drafts, setDrafts] = useState<{ version: number; drafts: DecisionDraft[] } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const [term, setTerm] = useState('')
+  const [reviewing, setReviewing] = useState<number | null>(null)
   const byId = new Map(data.data.map((d) => [d.id, d]))
   const threads = useQuery({
     queryKey: KEYS.comments(artifactId, 'all'),
@@ -73,6 +84,9 @@ export function DecisionsSection({
     onSuccess: () => {
       toast.success('Decision saved')
       setEditing(null)
+      if (drafts && reviewing !== null)
+        setDrafts({ ...drafts, drafts: drafts.drafts.filter((_, i) => i !== reviewing) })
+      setReviewing(null)
       onChanged()
     },
   })
@@ -99,88 +113,15 @@ export function DecisionsSection({
     onError: (error) => setProblem(`Could not get suggestions: ${error.message}`),
   })
 
-  const items = data.data.map((d) => {
-    const replaced = d.superseded_by_id ? byId.get(d.superseded_by_id) : undefined
-    const replaces = d.supersedes_id ? byId.get(d.supersedes_id) : undefined
-    return {
-      id: d.id,
-      summary: (
-        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          <span className="tw:font-semibold">{d.title}</span>
-          <Badge variant="pill" color={OUTCOME_COLOR[d.outcome]}>
-            {d.outcome}
-          </Badge>
-          {d.superseded && (
-            <Badge variant="pill" color="gray-inverse">
-              superseded
-            </Badge>
-          )}
-          {d.version_number && (
-            <Badge variant="pill" color="blue-inverse">
-              v{d.version_number}
-            </Badge>
-          )}
-          <span className="tw:text-sm tw:text-muted-foreground">{decisionMeta(d)}</span>
-        </span>
-      ),
-      detail: (
-        <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
-          {d.statement && <ProseBlock source={d.statement} />}
-          {d.rationale && (
-            <>
-              <p className="tw:m-0 tw:font-semibold">Rationale</p>
-              <ProseBlock source={d.rationale} />
-            </>
-          )}
-          {d.superseded_by_id && (
-            <p className="tw:m-0">Superseded by {replaced?.title ?? 'a newer decision'}.</p>
-          )}
-          {d.supersedes_id && (
-            <p className="tw:m-0">Replaces {replaces?.title ?? 'an earlier decision'}.</p>
-          )}
-          {d.source_threads.length > 0 && (
-            <>
-              <p className="tw:m-0 tw:font-semibold">Comments it came from</p>
-              <ul className="tw:m-0 tw:pl-4">
-                {d.source_threads.map((source, index) => (
-                  <li key={source.id ?? index}>
-                    {!source.available ? (
-                      'Source comment unavailable'
-                    ) : source.url ? (
-                      <AppLink href={source.url}>{source.label ?? 'Comment'}</AppLink>
-                    ) : (
-                      (source.label ?? 'Comment')
-                    )}
-                    {source.available && source.version_number
-                      ? ` · on v${source.version_number}`
-                      : ''}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {d.recorded_by_name && (
-            <p className="tw:m-0 tw:text-muted-foreground">Recorded by {d.recorded_by_name}.</p>
-          )}
-          {canWrite && (
-            <div className="tw:flex tw:gap-2">
-              <Button
-                variant="secondary"
-                size="small"
-                disabled={load.isPending}
-                onClick={() => load.mutate(d)}
-              >
-                Edit
-              </Button>
-              <Button variant="danger" size="small" onClick={() => setDeleting(d)}>
-                Delete
-              </Button>
-            </div>
-          )}
-        </div>
-      ),
-    }
-  })
+  const jump = (id: string) => {
+    setOpen((current) => new Set(current).add(id))
+    setTerm('')
+    requestAnimationFrame(() =>
+      document
+        .getElementById(decisionAnchor(id))
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    )
+  }
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
@@ -188,10 +129,54 @@ export function DecisionsSection({
         What was decided about this artifact, by whom and why. Decisions are a record beside the
         versions: they can be added after it is final, and never change the document.
       </p>
-      {items.length === 0 ? (
+      {data.data.length === 0 ? (
         <p className="tw:m-0 tw:text-muted-foreground">No decisions recorded yet.</p>
       ) : (
-        <CollapsibleList label="Decisions" items={items} />
+        <LongList
+          rows={data.data}
+          term={term}
+          noun={{ one: 'decision', other: 'decisions' }}
+          matches={(d, query) => matchesAllTerms([d.title, d.statement, d.rationale], query)}
+          searchFrom={QUICK_FILTER_THRESHOLD + 1}
+        >
+          {(visible, state) => (
+            <div className="tw:flex tw:flex-col">
+              {data.data.length > QUICK_FILTER_THRESHOLD && (
+                <ListSearch
+                  count={data.data.length}
+                  noun={{ one: 'decision', other: 'decisions' }}
+                  value={term}
+                  onChange={setTerm}
+                />
+              )}
+              {state === 'nothing_found' ? (
+                <p className="tw:m-0 tw:text-muted-foreground">No decision matches.</p>
+              ) : (
+                visible.map((d) => (
+                  <DecisionRow
+                    key={d.id}
+                    decision={d}
+                    byId={byId}
+                    open={open.has(d.id)}
+                    canWrite={canWrite}
+                    loading={load.isPending}
+                    onOpenChange={(next) =>
+                      setOpen((current) => {
+                        const copy = new Set(current)
+                        if (next) copy.add(d.id)
+                        else copy.delete(d.id)
+                        return copy
+                      })
+                    }
+                    onJump={jump}
+                    onEdit={() => load.mutate(d)}
+                    onDelete={() => setDeleting(d)}
+                  />
+                ))
+              )}
+            </div>
+          )}
+        </LongList>
       )}
       {canWrite && (
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -268,7 +253,10 @@ export function DecisionsSection({
               <div className="tw:flex tw:gap-2">
                 <Button
                   size="small"
-                  onClick={() => setEditing(formFromDraft(draft, drafts.version))}
+                  onClick={() => {
+                    setReviewing(index)
+                    setEditing(formFromDraft(draft, drafts.version))
+                  }}
                 >
                   Review and accept
                 </Button>
@@ -296,6 +284,7 @@ export function DecisionsSection({
           error={save.error ? `Could not save the decision: ${save.error.message}` : undefined}
           onCancel={() => {
             save.reset()
+            setReviewing(null)
             setEditing(null)
           }}
           onSave={(form) => save.mutate(form)}
