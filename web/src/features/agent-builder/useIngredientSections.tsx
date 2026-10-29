@@ -4,7 +4,13 @@ import type { ApiClient } from '../../api/client'
 import { CapabilitiesSection } from './CapabilitiesSection'
 import { CapabilitiesPicker, KnowledgePicker, type PickerKind } from './IngredientPicker'
 import { KnowledgeSection } from './KnowledgeSection'
-import { NEW_AGENT_ID, type BuilderAgent, type IndexRow, type PageContext, type WorkingCopy } from './model'
+import {
+  NEW_AGENT_ID,
+  type BuilderAgent,
+  type IndexRow,
+  type PageContext,
+  type WorkingCopy,
+} from './model'
 import { SurfacesSection } from './SurfacesSection'
 import { useIngredients } from './useIngredients'
 

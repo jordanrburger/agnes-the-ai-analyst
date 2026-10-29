@@ -113,7 +113,9 @@ function RecipientLine({
       </RowText>
     )
   if (mode === 'owner_only')
-    return <RowText>Kept to its owner — these tools are not available to you in this agent.</RowText>
+    return (
+      <RowText>Kept to its owner — these tools are not available to you in this agent.</RowText>
+    )
   return (
     <RowText>
       Signs in with <strong>your own account</strong>. If it does not work, connect your account in{' '}

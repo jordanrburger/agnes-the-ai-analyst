@@ -16,8 +16,7 @@ export interface IngredientRowProps {
 }
 
 function StateMark({ state }: { state: string }) {
-  if (state === 'Loading')
-    return <Skeleton className="tw:h-3 tw:w-16" aria-label="Checking" />
+  if (state === 'Loading') return <Skeleton className="tw:h-3 tw:w-16" aria-label="Checking" />
   if (state === 'Sign in needed' || state === 'Sign-in expired') {
     const sign = signInStatus(state === 'Sign in needed' ? 'needed' : 'expired')
     return (
@@ -58,9 +57,7 @@ export function IngredientRow({ name, kind, state, meta, children, action }: Ing
 
 export function RowText({ children, warn = false }: { children: ReactNode; warn?: boolean }) {
   return (
-    <p
-      className={`tw:m-0 tw:text-sm ${warn ? 'tw:text-warning' : 'tw:text-muted-foreground'}`}
-    >
+    <p className={`tw:m-0 tw:text-sm ${warn ? 'tw:text-warning' : 'tw:text-muted-foreground'}`}>
       {children}
     </p>
   )

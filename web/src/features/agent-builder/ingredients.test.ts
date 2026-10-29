@@ -60,7 +60,7 @@ const access = (over: Partial<WalletAccess>): WalletAccess => ({
   mutating_tools: ['run'],
   purchase_id: null,
   purchase_state: null,
-  sharing: { groups: [], visibility: 'private' },
+  sharing: { everyone: false, group_ids: [], locked: false },
   status: 'active',
   tools: ['run', 'read'],
   ...over,
@@ -141,7 +141,7 @@ describe('unknown attachments', () => {
   })
 
   it('counts deleted knowledge out for the owner only', () => {
-    const pool = [{ id: 'a', kind: 'data' as const, name: 'A' }]
+    const pool = [{ id: 'a', kind: 'data' as const, name: 'A', description: '', meta: '' }]
     expect(
       knowledgeCount(['a', 'b', 'gone'], { owned: true, pool, attachedNames: { b: 'B' } }),
     ).toBe(2)

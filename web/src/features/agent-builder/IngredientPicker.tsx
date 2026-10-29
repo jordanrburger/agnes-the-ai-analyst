@@ -112,7 +112,8 @@ export function KnowledgePicker({ pool, attached, onChange, onClose }: Knowledge
       {pool.length === 0 ? (
         <RowText>
           Nothing you can access yet — add data or memory from the{' '}
-          <AppLink href="/catalog">Catalog</AppLink>, or upload files in <AppLink href="/artefacts">Files</AppLink>.
+          <AppLink href="/catalog">Catalog</AppLink>, or upload files in{' '}
+          <AppLink href="/artefacts">Files</AppLink>.
         </RowText>
       ) : (
         <>
@@ -193,7 +194,8 @@ export interface CapabilitiesPickerProps {
 }
 
 function ConnectionEmpty({ failed, isAdmin }: { failed: boolean; isAdmin: boolean }) {
-  if (failed) return <RowText>Could not load connections right now — try reloading the page.</RowText>
+  if (failed)
+    return <RowText>Could not load connections right now — try reloading the page.</RowText>
   return isAdmin ? (
     <RowText>
       No connections yet. Register an MCP server in{' '}
@@ -244,7 +246,10 @@ export function CapabilitiesPicker({
             key={item.id}
             name={item.name}
             kind={{ label: TYPE_LABEL[item.type], color: TYPE_COLOR[item.type] }}
-            meta={[...(item.installed ? ['Agents can use this'] : []), ...(item.category ? [item.category] : [])]}
+            meta={[
+              ...(item.installed ? ['Agents can use this'] : []),
+              ...(item.category ? [item.category] : []),
+            ]}
             action={
               <ToggleButton
                 on={on}
@@ -266,10 +271,7 @@ export function CapabilitiesPicker({
           ) : (
             <>
               No plugins or skills are available to you yet — browse the{' '}
-              <AppLink href="/catalog?kind=plugins">
-                Catalog
-              </AppLink>
-              .
+              <AppLink href="/catalog?kind=plugins">Catalog</AppLink>.
             </>
           )}
         </RowText>
@@ -300,11 +302,7 @@ export function CapabilitiesPicker({
         <ConnectionEmpty failed={connectionsFailed} isAdmin={isAdmin} />
       )}
       <RowText>
-        Browse the full set in the{' '}
-        <AppLink href="/catalog?kind=plugins">
-          Catalog
-        </AppLink>
-        .
+        Browse the full set in the <AppLink href="/catalog?kind=plugins">Catalog</AppLink>.
       </RowText>
     </PickerShell>
   )

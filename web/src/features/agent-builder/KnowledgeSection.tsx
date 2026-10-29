@@ -97,7 +97,9 @@ export function KnowledgeSection({
               name={source.name}
               kind={{ label: KIND_LABEL[source.kind], color: KIND_COLOR[source.kind] }}
               meta={source.meta ? [source.meta] : undefined}
-              action={!readOnly && <RemoveButton label={source.name} onClick={() => remove(source.id)} />}
+              action={
+                !readOnly && <RemoveButton label={source.name} onClick={() => remove(source.id)} />
+              }
             >
               {source.description && <RowText>{source.description}</RowText>}
             </IngredientRow>

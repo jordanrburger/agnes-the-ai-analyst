@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
 import { ApiError, unwrap } from '../../api/errors'
 import {
   groupConnections,
@@ -12,6 +13,8 @@ import {
   type WalletAccess,
 } from './ingredients'
 
+type AccessList = components['schemas']['AccessList']
+
 const WALLET_PAGES = 25
 
 export function ingredientsApi(api: ApiClient) {
@@ -24,7 +27,7 @@ export function ingredientsApi(api: ApiClient) {
     const seen: WalletAccess[] = []
     let offset: number | null | undefined = 0
     for (let page = 0; page < WALLET_PAGES && offset !== null && offset !== undefined; page += 1) {
-      const result = await unwrap(
+      const result: AccessList | null = await unwrap(
         api.GET('/api/v1/wallet/access', { params: { query: { limit: 200, offset } } }),
       ).catch(() => null)
       if (!result) break

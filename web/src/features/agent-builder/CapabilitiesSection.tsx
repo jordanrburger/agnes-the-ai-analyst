@@ -246,9 +246,7 @@ export function CapabilitiesSection({
                 <span className="tw:inline-flex tw:items-center tw:gap-2">
                   {row.action && (
                     <Button asChild variant="secondary" size="small">
-                      <AppLink href={row.action.href}>
-                        {row.action.label}
-                      </AppLink>
+                      <AppLink href={row.action.href}>{row.action.label}</AppLink>
                     </Button>
                   )}
                   {!readOnly && (
