@@ -117,7 +117,9 @@ describe('Saved version bar', () => {
   it('shows nothing before a save event, including after a turn ends or a save without a version', async () => {
     await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID })
     await screen.findByText('Version 2, not active · version 1 is active')
-    expect(screen.queryAllByRole('status').filter((el) => /saved/i.test(el.textContent ?? ''))).toHaveLength(0)
+    expect(
+      screen.queryAllByRole('status').filter((el) => /saved/i.test(el.textContent ?? '')),
+    ).toHaveLength(0)
   })
 
   it('names the saved version and leaves the designer for its readiness and activation', async () => {
@@ -140,8 +142,7 @@ describe('Saved version bar', () => {
 
   it('offers no activation while the workflow is paused, but keeps the readiness check', async () => {
     await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OWNER, {
-      [`GET /api/workflows/${WF_ID}`]: () =>
-        json({ ...SHOW, paused: { reason: 'owner_request' } }),
+      [`GET /api/workflows/${WF_ID}`]: () => json({ ...SHOW, paused: { reason: 'owner_request' } }),
     })
     expect((await savedBar()).textContent).toMatch(/paused/i)
     expect(link('Review and activate')).toBeNull()

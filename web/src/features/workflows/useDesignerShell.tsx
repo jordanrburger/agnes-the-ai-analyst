@@ -98,7 +98,9 @@ export function useDesignerShell({
             {bar.newer
               ? `Version ${saved?.version} was saved (not active). Version ${barVersion} is newer.`
               : `Version ${barVersion} saved (not active).`}
-            {roleKnown && paused && ' The workflow is paused, so no version can be activated until it is resumed.'}
+            {roleKnown &&
+              paused &&
+              ' The workflow is paused, so no version can be activated until it is resumed.'}
             {roleKnown &&
               !paused &&
               role !== 'owner' &&
