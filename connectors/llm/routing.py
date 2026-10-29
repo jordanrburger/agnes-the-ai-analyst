@@ -19,6 +19,17 @@ CLAUDE_ONLY_WORKLOADS: frozenset[str] = frozenset(
     {"auto_title", "readiness", "extraction", "ocr", "vision", "anonymization", "store_guardrails"}
 )
 _TIER_FALLBACK_KEYS = {"light": "haiku", "standard": "sonnet", "heavy": "opus"}
+CONTEXT_WINDOWS: dict[str, int] = {
+    "claude-haiku-4-5": 200000,
+    "claude-haiku-5-5": 1000000,
+    "claude-sonnet-5": 1000000,
+    "claude-sonnet-4-6": 1000000,
+    "claude-opus-4-6": 1000000,
+    "claude-opus-4-7": 1000000,
+    "claude-opus-4-8": 1000000,
+    "claude-opus-5": 1000000,
+    "claude-fable-5": 1000000,
+}
 
 
 @dataclass(frozen=True)
@@ -101,6 +112,15 @@ def _canonical_tier(name: str) -> str | None:
     if lowered in TIERS:
         return lowered
     return TIER_ALIASES.get(lowered)
+
+
+def context_window(model: str) -> int | None:
+    matches = [key for key in CONTEXT_WINDOWS if model.startswith(key)]
+    return CONTEXT_WINDOWS[max(matches, key=len)] if matches else None
+
+
+def tier_of(name: str) -> str | None:
+    return _canonical_tier(name)
 
 
 def resolve_tier(name: str, ai_config: dict | None) -> str | None:

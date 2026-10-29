@@ -75,6 +75,8 @@ _CHUNK_ROWS = 500
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
+_FORMAT_FAILURE_TYPES = ("LLMFormatError", "LLMTruncatedError", "LLMRefusalError")
+
 #: ``by`` -> the SQL group-by expression. A fixed lookup table, never a
 #: user-supplied string spliced into SQL: an unknown ``by`` raises
 #: ``ValueError`` before any query is built.
@@ -296,6 +298,37 @@ class LlmCallsPgRepository:
             row["priced_models"] = sorted(row.get("priced_models") or [])
             out.append(row)
         return out
+
+    def route_stats(self, *, since: datetime | None) -> list[dict[str, Any]]:
+        clauses = ["workload IS NOT NULL"]
+        params: dict[str, Any] = {"format_failure_types": list(_FORMAT_FAILURE_TYPES)}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        where = " AND ".join(clauses)
+        sql = (
+            "SELECT workload, purpose, COUNT(*) AS calls, "
+            "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+            "COALESCE(MAX(input_tokens + cache_read_tokens + cache_creation_tokens), 0) AS max_input_tokens, "
+            "COUNT(*) FILTER (WHERE status = 'error' AND error_type = ANY(:format_failure_types)) "
+            "AS format_failures, "
+            "array_remove(array_agg(DISTINCT COALESCE(model_response, model_requested)), NULL) AS models "
+            f"FROM llm_calls WHERE {where} GROUP BY workload, purpose ORDER BY workload, purpose"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [
+            {
+                "workload": r["workload"],
+                "purpose": r["purpose"],
+                "calls": int(r["calls"]),
+                "cost_usd": float(r["cost_usd"]),
+                "max_input_tokens": int(r["max_input_tokens"]),
+                "format_failures": int(r["format_failures"]),
+                "models": sorted(r["models"] or []),
+            }
+            for r in rows
+        ]
 
     def scrub_user_identity(self, user_id: str) -> int:
         """Drop the identity columns from every row this user's id appears
