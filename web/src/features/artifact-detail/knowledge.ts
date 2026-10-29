@@ -45,3 +45,27 @@ export const nodeCaption = (graph: ContextGraph, id: string): string => {
       .join(' · ')
   return `Artifact · ${node.status === 'final' ? 'Final' : 'Draft'}`
 }
+
+export type KnowledgeView = 'map' | 'list'
+
+const VIEW_KEY = 'agnes.artifact.connections.view'
+
+export const isKnowledgeView = (value: unknown): value is KnowledgeView =>
+  value === 'map' || value === 'list'
+
+export function rememberedView(): KnowledgeView {
+  try {
+    const stored = window.localStorage.getItem(VIEW_KEY)
+    return isKnowledgeView(stored) ? stored : 'map'
+  } catch {
+    return 'map'
+  }
+}
+
+export function rememberView(view: KnowledgeView): void {
+  try {
+    window.localStorage.setItem(VIEW_KEY, view)
+  } catch {
+    return
+  }
+}

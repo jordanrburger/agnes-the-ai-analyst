@@ -1,14 +1,22 @@
-import { Badge, Button, TextInput, ToggleGroup } from '@keboola/design'
+import { Badge, Button, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { AppLink, KnowledgeMap, Note } from '../../patterns'
+import { AppLink, KnowledgeMap, Note, Segmented } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { LinkRows } from './LinkRows'
-import { MAP_GROUPS, hasConnections, mapLinks, mapNodes, nodeCaption } from './knowledge'
-
-type View = 'map' | 'list'
+import {
+  MAP_GROUPS,
+  hasConnections,
+  isKnowledgeView,
+  mapLinks,
+  mapNodes,
+  nodeCaption,
+  rememberView,
+  rememberedView,
+  type KnowledgeView,
+} from './knowledge'
 
 export interface KnowledgeSectionProps {
   client: ArtifactDetailApi
@@ -24,7 +32,7 @@ export function KnowledgeSection({
   onShowDecision,
 }: KnowledgeSectionProps) {
   const queryClient = useQueryClient()
-  const [view, setView] = useState<View>('map')
+  const [view, setView] = useState<KnowledgeView>(rememberedView)
   const [selected, setSelected] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const graph = useQuery({
@@ -68,15 +76,19 @@ export function KnowledgeSection({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
-      <ToggleGroup
+      <Segmented
         type="single"
         aria-label="Knowledge map view"
         value={view}
-        onValueChange={(value: string) => (value === 'map' || value === 'list') && setView(value)}
+        onValueChange={(value: string) => {
+          if (!isKnowledgeView(value)) return
+          setView(value)
+          rememberView(value)
+        }}
       >
-        <ToggleGroup.Item value="map">Map</ToggleGroup.Item>
-        <ToggleGroup.Item value="list">List</ToggleGroup.Item>
-      </ToggleGroup>
+        <Segmented.Item value="map">Map</Segmented.Item>
+        <Segmented.Item value="list">List</Segmented.Item>
+      </Segmented>
       {view === 'map' ? (
         graph.isError ? (
           <Note tone="danger">Could not load the context map.</Note>
