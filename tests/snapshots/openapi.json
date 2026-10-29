@@ -186118,6 +186118,18 @@
             }
           },
           {
+            "description": "False for an access check that is not a visit, so no view is recorded",
+            "in": "query",
+            "name": "track",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "False for an access check that is not a visit, so no view is recorded",
+              "title": "Track",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
