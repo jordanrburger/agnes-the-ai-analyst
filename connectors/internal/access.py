@@ -638,6 +638,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "cost_usd": "Summed USD cost as priced at write time.",
             "p50_ms": "Median call latency in milliseconds; NULL when no call in the bucket measured it.",
             "p95_ms": "95th percentile call latency in milliseconds; NULL when no call in the bucket measured it.",
+            "cache_read_tokens": "Summed prompt-cache READ tokens (input served from cache, billed far below input_tokens).",
+            "cache_creation_tokens": "Summed prompt-cache WRITE tokens (input written into the cache, billed above input_tokens).",
+            "provider": "Provider the bucket's calls went through; `mixed` when the bucket spans more than one.",
+            "batch_calls": "Calls in the bucket priced at a batch discount.",
+            "cache_cost_usd": "Estimated USD share of cost_usd that came from cache reads and writes, derived from each call's recorded rates.",
         },
     ),
     InternalTable(
@@ -841,6 +846,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "turn_id": "Chat turn id, when known.",
             "session_id": "Chat session id, when the call happened inside one.",
             "job_id": "Worker job id, when the call ran inside a background job.",
+            "cache_read_tokens": "Prompt-cache READ tokens (input served from cache, billed far below input_tokens).",
+            "cache_creation_tokens": "Prompt-cache WRITE tokens (input written into the cache, billed above input_tokens).",
+            "provider": "Provider the call went through.",
+            "batch": "Whether the call was priced at a batch discount.",
         },
     ),
     _ops_table(
@@ -979,6 +988,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "check_status": "Latest memory-check result: verified or unverified; NULL when none.",
             "baseline_rate": "Share of check runs that passed without the proposal.",
             "candidate_rate": "Share of check runs that passed with the proposal.",
+            "check_evaluations": "How many memory-check evaluations have run for the proposal.",
+            "check_runs_per_arm": "Runs per arm of the latest evaluation; the sample size behind both rates.",
+            "check_attempts": "Check attempts the latest evaluation's runs made, both arms together.",
+            "check_cost_usd": "USD cost of the latest evaluation, drafting included, recorded when it finishes; NULL while it runs.",
+            "check_samples_baseline": "Check attempts behind baseline_rate: the sample size of the arm without the proposal.",
+            "check_samples_candidate": "Check attempts behind candidate_rate: the sample size of the arm with the proposal.",
         },
     ),
     _ops_table(
@@ -1024,6 +1039,22 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "kind": "Pipeline stage: session-facets, corporate-memory-improve, corporate-memory-check, corporate-memory-recheck.",
             "status": "queued, running, succeeded, failed, …",
             "runs": "Runs in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_checks_daily",
+        "Ops: memory check evaluations per day",
+        "Memory-check evaluations of organisation-wide proposals and items per UTC day, trigger and status over the "
+        "last 90 days, with how many ended with both arms at 0 %, the attempts they made and what those cost. "
+        "Counts and cost only.",
+        {
+            "day": "UTC day the evaluation started.",
+            "trigger_kind": "What started it: proposal, manual or recheck.",
+            "status": "running, verified, unverified or abandoned.",
+            "evaluations": "Evaluations in the bucket.",
+            "no_signal": "Of those, evaluations whose baseline and candidate rate were both 0.",
+            "attempts": "Summed check attempts the evaluations' runs made.",
+            "cost_usd": "Summed USD cost of the finished evaluations, drafting included.",
         },
     ),
     _ops_table(

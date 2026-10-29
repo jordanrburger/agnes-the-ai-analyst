@@ -1877,9 +1877,7 @@ def render_shell(
     dev_server = dev_server_from_env()
     siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-    react_chrome = (
-        user is not None and route.chrome != "bare" and ctx.get("nav_style") != "topbar" and client_navigation_enabled()
-    )
+    react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
     admin_inbox = request.url.path == "/inbox" and request.query_params.get("from") == "admin"
     nav = rail_model(ctx, admin_attention=route.chrome == "admin" or admin_inbox) if react_chrome else None
     ctx.update(
