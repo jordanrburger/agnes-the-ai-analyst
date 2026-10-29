@@ -108,8 +108,12 @@ export function useAgentBuilder(
     const fresh = newAgent(prefill?.fields)
     setAgent(fresh)
     setBaseline(snapshot(fresh))
-    if (prefill?.error) toast.error(`That template can't be used: ${prefill.error}`)
-  }, [creatingNew, context.data])
+    if (search.template && !prefill?.fields)
+      toast.error(
+        `Could not open that template: ${prefill?.error || 'it is not available to you.'}`,
+        { timeout: 0 },
+      )
+  }, [creatingNew, context.data, search.template])
 
   useEffect(() => {
     if (openId || creatingNew) return
@@ -139,6 +143,9 @@ export function useAgentBuilder(
   const isNew = agent?.id === NEW_AGENT_ID
   const dirty = !!agent && baseline !== null && snapshot(agent) !== baseline
   const editable = isNew || (row.data?.editable ?? true)
+
+  const apply = (writes: Partial<WorkingCopy>) =>
+    setAgent((current) => (current ? { ...current, ...writes } : current))
 
   const edit = <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) =>
     setAgent((current) => (current ? { ...current, [field]: value } : current))
@@ -271,6 +278,7 @@ export function useAgentBuilder(
     readyBlocker: agent ? readyBlocker(agent) : null,
     deleteBody,
     edit,
+    apply,
     save: () => (agent ? save(agent) : Promise.resolve(null)),
     toggleStatus,
     remove,

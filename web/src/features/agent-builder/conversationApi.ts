@@ -5,6 +5,7 @@ import { formBody } from '../store-upload/api'
 import { SessionRefused, type EngineDeps } from './builderEngine'
 import { IMAGE_UPLOAD_TIMEOUT_MS } from './attachments'
 import { MAX_MSG_CHARS, trimHistory } from './conversation'
+import type { MarketplaceItem } from './ingredients'
 
 export type TurnRequest = components['schemas']['BuilderTurnRequest']
 export type TurnReply = components['schemas']['AgentBuilderTurnOut']
@@ -233,29 +234,6 @@ export function engineDeps(api: ApiClient): EngineDeps {
     onPageHide: (listener) => window.addEventListener('pagehide', listener),
     submitId,
   }
-}
-
-export type MarketplaceItem = components['schemas']['MarketplaceItem']
-
-export async function marketplacePlugins(api: ApiClient): Promise<MarketplaceItem[]> {
-  const pull = async (tab: 'curated' | 'flea') => {
-    const { data, response } = await api.GET('/api/marketplace/items', {
-      params: { query: { tab, page_size: 100 } },
-    })
-    return response.ok && data ? data.items : null
-  }
-  const [curated, flea] = await Promise.all([pull('curated'), pull('flea')])
-  const seen = new Set<string>()
-  return [...(curated ?? []), ...(flea ?? [])]
-    .filter((item) => {
-      if (!item.id || seen.has(item.id)) return false
-      seen.add(item.id)
-      return true
-    })
-    .sort(
-      (a, b) =>
-        Number(b.installed) - Number(a.installed) || (a.name || '').localeCompare(b.name || ''),
-    )
 }
 
 export const pluginCandidates = (items: readonly MarketplaceItem[]): PluginCandidate[] =>
