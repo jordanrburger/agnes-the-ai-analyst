@@ -7341,6 +7341,144 @@
         "title": "AgentRunTranscriptOut",
         "type": "object"
       },
+      "AgentScheduleListItemOut": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "next_run_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run Local"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "schedule",
+          "timezone",
+          "prompt",
+          "enabled"
+        ],
+        "title": "AgentScheduleListItemOut",
+        "type": "object"
+      },
+      "AgentScheduleListOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "owner_timezone": {
+            "title": "Owner Timezone",
+            "type": "string"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleProposalOut"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/AgentScheduleListItemOut"
+            },
+            "title": "Schedules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "owner_timezone",
+          "schedules",
+          "proposals"
+        ],
+        "title": "AgentScheduleListOut",
+        "type": "object"
+      },
       "AgentScheduleRowOut": {
         "properties": {
           "agent_id": {
@@ -28628,8 +28766,8 @@
       },
       "ConfirmScheduleProposalOut": {
         "properties": {
-          "created": {
-            "title": "Created",
+          "applied": {
+            "title": "Applied",
             "type": "boolean"
           },
           "proposal": {
@@ -28648,7 +28786,7 @@
         },
         "required": [
           "proposal",
-          "created"
+          "applied"
         ],
         "title": "ConfirmScheduleProposalOut",
         "type": "object"
@@ -75762,17 +75900,61 @@
       },
       "ProposeScheduleRequest": {
         "properties": {
-          "name": {
-            "title": "Name",
+          "action": {
+            "default": "create",
+            "enum": [
+              "create",
+              "update",
+              "pause",
+              "resume",
+              "delete"
+            ],
+            "title": "Action",
             "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "prompt": {
-            "title": "Prompt",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
           },
           "schedule": {
-            "title": "Schedule",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
           },
           "timezone": {
             "anyOf": [
@@ -75786,11 +75968,6 @@
             "title": "Timezone"
           }
         },
-        "required": [
-          "name",
-          "schedule",
-          "prompt"
-        ],
         "title": "ProposeScheduleRequest",
         "type": "object"
       },
@@ -83374,6 +83551,21 @@
       },
       "ScheduleProposalOut": {
         "properties": {
+          "action": {
+            "default": "create",
+            "title": "Action",
+            "type": "string"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleTermsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
@@ -83399,6 +83591,24 @@
               }
             ],
             "title": "Agent Slug"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleTermsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changed_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed Fields",
+            "type": "array"
           },
           "confirm_url": {
             "anyOf": [
@@ -83487,9 +83697,25 @@
             ],
             "title": "Session Id"
           },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "target_schedule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Schedule Id"
           },
           "timezone": {
             "title": "Timezone",
@@ -83895,6 +84121,50 @@
           "needs_attention"
         ],
         "title": "ScheduleRunOut",
+        "type": "object"
+      },
+      "ScheduleTermsOut": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "timezone",
+          "prompt"
+        ],
+        "title": "ScheduleTermsOut",
         "type": "object"
       },
       "ScopeCollectionRef": {
@@ -199330,7 +199600,7 @@
     },
     "/api/v1/agent-schedule-proposals": {
       "post": {
-        "description": "Record a recurring run the agent proposes for its owner, from inside the owner's live web chat. Nothing is scheduled: the proposal is inert until the owner opens `confirm_url` in a browser and presses Create schedule. The agent and the owner come from the session, never from the body. The time zone is the one given, else the owner's, else the instance default, and is frozen into the proposal. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent`, `429 too_many_pending_proposals`.",
+        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
         "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
         "parameters": [
           {
@@ -199389,6 +199659,62 @@
           }
         },
         "summary": "Propose Schedule",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
+    "/api/v1/agent-schedule-proposals/schedules": {
+      "get": {
+        "description": "This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off.",
+        "operationId": "list_agent_schedules_api_v1_agent_schedule_proposals_schedules_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentScheduleListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Schedules",
         "tags": [
           "agent-schedule-proposals"
         ]
@@ -208519,7 +208845,7 @@
     },
     "/api/v1/schedule-proposals/{proposal_id}": {
       "get": {
-        "description": "One schedule proposal an agent made for the caller, with its exact terms, the next run times in its time zone and its state (`pending`, `created`, `declined` or `expired`). Anyone but the owner gets `404 proposal_not_found`.",
+        "description": "One schedule proposal an agent made for the caller: its `action` (`create`, `update`, `pause`, `resume`, `delete`), the exact terms before and after, the next run times after the change in its time zone, whether the schedule `stale`d since the proposal and its state (`pending`, `applied`, `declined`, `expired` or `superseded`). Anyone but the owner gets `404 proposal_not_found`.",
         "operationId": "get_schedule_proposal_api_v1_schedule_proposals__proposal_id__get",
         "parameters": [
           {
@@ -208584,7 +208910,7 @@
     },
     "/api/v1/schedule-proposals/{proposal_id}/confirm": {
       "post": {
-        "description": "Create the schedule a proposal describes, running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the same schedule without creating another. `409 proposal_expired` / `proposal_declined` / `schedule_name_taken`, `400 schedule_limit`.",
+        "description": "Apply the change a proposal describes (create, update, pause, resume or delete a schedule), running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the recorded outcome and changes nothing more. `409 schedule_changed` when the schedule was edited or deleted after the proposal, `409 proposal_expired` / `proposal_declined` / `proposal_superseded` / `schedule_name_taken` / `schedule_management_disabled`, `400 schedule_limit`.",
         "operationId": "confirm_schedule_proposal_api_v1_schedule_proposals__proposal_id__confirm_post",
         "parameters": [
           {
@@ -208649,7 +208975,7 @@
     },
     "/api/v1/schedule-proposals/{proposal_id}/decline": {
       "post": {
-        "description": "Decline a schedule proposal; nothing is scheduled. Only the owner's own browser session can do this. Declining twice is harmless; `409 proposal_already_created` once the schedule exists.",
+        "description": "Decline a schedule proposal; nothing changes. Only the owner's own browser session can do this. Declining twice is harmless; `409 proposal_already_applied` once it was applied.",
         "operationId": "decline_schedule_proposal_api_v1_schedule_proposals__proposal_id__decline_post",
         "parameters": [
           {
