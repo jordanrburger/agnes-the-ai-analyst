@@ -33,7 +33,7 @@ def _plan(text):
     return EffectPlan(
         contract_name="slack.post_message",
         effect="write",
-        retry="never",
+        retry="once",
         payload={"contract": "slack.post_message", "input": {"text": text}},
         destination={"channel": "C1"},
     )
