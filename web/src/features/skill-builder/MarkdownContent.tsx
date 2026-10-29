@@ -2,6 +2,7 @@ import { FormGroup, Label, Textarea } from '@keboola/design'
 import { AppLink, Note } from '../../patterns'
 import { Segmented } from '../../patterns/Segmented'
 import { DropZone } from './DropZone'
+import { HintedField } from './HintedField'
 import { FieldProblem } from './FieldProblem'
 import { problemText } from './problemText'
 import { FileCard } from './FileCard'
@@ -80,19 +81,22 @@ export function MarkdownContent({ builder }: { builder: SkillBuilder }) {
       ) : (
         <>
           <FormGroup>
-            <Label htmlFor={fieldId('body')}>
-              {config.bodyLabel} (required) — {config.bodyNote}
-            </Label>
-            <Textarea
-              id={fieldId('body')}
-              minRows={14}
-              className="tw:font-mono"
-              value={draft.body}
-              placeholder={config.bodyPlaceholder}
-              state={problemText(problems, 'body') ? 'error' : undefined}
-              onValueChange={(value) => edit('body', value)}
-            />
-            <FormGroup.Help>{bodyCount(draft, floors)}</FormGroup.Help>
+            <HintedField
+              label={config.bodyLabel}
+              required
+              note={config.bodyNote ? `— ${config.bodyNote}` : undefined}
+              hint={bodyCount(draft, floors)}
+            >
+              <Textarea
+                id={fieldId('body')}
+                minRows={14}
+                className="tw:font-mono"
+                value={draft.body}
+                placeholder={config.bodyPlaceholder}
+                state={problemText(problems, 'body') ? 'error' : undefined}
+                onValueChange={(value) => edit('body', value)}
+              />
+            </HintedField>
             {source && (
               <FormGroup.Help>
                 From {source.name}. Editing here does not touch the file on your computer.
