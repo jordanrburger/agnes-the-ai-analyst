@@ -240,7 +240,9 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   you want and when, for example "warn me every working day at 9:00". The
   agent writes a proposal in your time zone and gives you a link. Open it to
   see the exact cadence, the next run times and the full prompt, then press
-  **Create schedule**, or **Decline**. Nothing is scheduled until you press
+  **Create schedule**, or **Decline**. Where the chat card is switched on, the
+  same terms appear in a card under the agent's reply and you press the
+  buttons there. The proposal page links back to the conversation. Nothing is scheduled until you press
   Create, only you can do it, and a proposal expires after a day. The agent
   must be ready (not a draft or paused), and proposals work in a web chat
   only, not in Slack or Teams. Your time zone is the one in your personal

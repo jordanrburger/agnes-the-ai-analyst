@@ -73,6 +73,7 @@ from app.instance_config import (
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_named_browse_destinations_enabled,
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
@@ -321,6 +322,17 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _skill_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    return "/agents?view=templates" if request.query_params.get("type") == "agent" else None
+
+
+def _agent_builder_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.web.router import _is_default_agent
+
+    open_id = request.query_params.get("open")
+    return "/chat" if open_id and _is_default_agent(open_id) else None
+
+
 def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
     if user is None:
         return None
@@ -556,6 +568,8 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "password_setup": _password_setup_redirect,
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
+    "skill_builder": _skill_builder_redirect,
+    "agent_builder": _agent_builder_redirect,
     "chat_conversation": _chat_conversation_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
@@ -1636,6 +1650,7 @@ def build_bootstrap(
         "plugins_destination": get_plugins_destination_enabled(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "named_browse_destinations": get_named_browse_destinations_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

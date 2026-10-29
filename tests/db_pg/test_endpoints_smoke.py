@@ -5429,3 +5429,14 @@ class TestAgentInstructionRevisionsSmoke:
         )
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "agent_instruction_history_disabled"
+
+
+class TestAgentBuilderPageContextSmoke:
+    def test_page_context_answers_the_callers_own_context(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        r = c.get("/api/v1/agent-builder/page-context", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["viewer"]["is_admin"] is False
+        assert isinstance(body["knowledge"], list)
+        assert body["template_prefill"] is None

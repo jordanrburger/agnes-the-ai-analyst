@@ -1553,6 +1553,72 @@ def test_a_recorded_acknowledgement_is_shown_only_for_the_same_version_and_diges
     assert "disclosure_acknowledged" not in {c.code for c in second.checks}
 
 
+def _newer_version(world, aid):
+    workflows.add_version(
+        actor={"id": OWNER},
+        artifact_id=aid,
+        raw=_definition(usd=6),
+        base_version=1,
+        note=None,
+        artifacts_service=world.svc,
+    )
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("untouched", "active_ok"),
+        ("never_activated", "ready_to_activate"),
+        ("deactivated", "ready_to_activate"),
+        ("newer_version_checked", "ready_to_activate"),
+        ("authority_epoch_changed", "ready_to_activate"),
+        ("recorded_acknowledgements_incomplete", "ready_to_activate"),
+        ("paused", "needs_attention"),
+        ("tool_grant_removed", "needs_attention"),
+    ],
+)
+def test_the_readiness_state_summarises_the_checked_version(world, scenario, expected):
+    from app.api.workflows_authority import _reduced_readiness
+
+    aid = _save(world)
+    prober = Prober()
+    version = 1
+    if scenario != "never_activated":
+        _activate(aid, prober)
+    if scenario == "deactivated":
+        act.deactivate(user_id=OWNER, artifact_id=aid)
+    if scenario == "newer_version_checked":
+        _newer_version(world, aid)
+        version = 2
+    if scenario == "authority_epoch_changed":
+        _sql(world, "UPDATE workflows SET authority_epoch = authority_epoch + 1 WHERE artifact_id = :a", a=aid)
+    if scenario == "recorded_acknowledgements_incomplete":
+        _sql(world, "UPDATE workflow_activations SET acknowledgements = '[]'::jsonb WHERE artifact_id = :a", a=aid)
+    if scenario == "paused":
+        _sql(
+            world,
+            "UPDATE workflows SET paused_at = now(), paused_reason = 'owner_request' WHERE artifact_id = :a",
+            a=aid,
+        )
+    if scenario == "tool_grant_removed":
+        _sql(world, "UPDATE tool_grants SET allow_mutating = FALSE WHERE tool_id = 't-slack'")
+
+    supplied = _acks(aid, prober)
+    reports = []
+    for given in ((), supplied):
+        report = act.check_readiness(artifact_id=aid, version_number=version, acknowledged=given, probe=False)
+        reports.append(report)
+        assert report.readiness_state == expected
+        public = report.public()
+        assert public["readiness_state"] == expected
+        assert _reduced_readiness(public)["readiness_state"] == expected
+    if scenario == "untouched":
+        assert not reports[0].ready
+        with pytest.raises(act.NotReady) as refused:
+            act.activate(user_id=OWNER, artifact_id=aid, version_number=1, acknowledged=[], prober=prober)
+        assert refused.value.report.public()["readiness_state"] == "active_ok"
+
+
 def test_the_recorded_acknowledgements_come_from_the_activation_the_report_names(world, monkeypatch):
     from src.repositories import workflow_activations_repo
 

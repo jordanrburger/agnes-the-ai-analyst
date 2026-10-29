@@ -165,7 +165,11 @@ function ChatsRoute() {
     (v) => (v.id !== 'pinned' && v.id !== 'shared') || counts[v.id] > 0 || v.id === view,
   )
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
+    ])
 
   const run = async (
     targets: ChatRow[],

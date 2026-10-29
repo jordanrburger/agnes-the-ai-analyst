@@ -4207,7 +4207,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def agent_schedule_propose(name: str, cadence: str, prompt: str, timezone: str = "") -> dict:
-        """Propose a recurring run of this agent for the person you are working for. Use it only when that person asked, in this conversation, for something to run repeatedly ("warn me every working day at 9:00"). It records a proposal and nothing else: no schedule exists until the person opens the returned link and presses Create schedule on that page. Give them the link in your reply, state the exact terms you proposed, and say the schedule exists only after they press Create; never say it is created or running. Runs without a prompt.
+        """Propose a recurring run of this agent for the person you are working for. Use it only when that person asked, in this conversation, for something to run repeatedly ("warn me every working day at 9:00"). It records a proposal and nothing else: no schedule exists until the person presses Create schedule. When the result has `confirm_in_chat` true, the web chat shows the person a card under your reply with the exact terms and a Create schedule button: tell them to review it and press Create schedule on that card, state the terms briefly, and do not paste the link. Otherwise give them the returned `confirm_url` link in your reply and state the exact terms you proposed. Either way say the schedule exists only after they press Create; never say it is created or running. Runs without a prompt.
 
         Write `cadence` in the person's local time: `daily HH:MM` (several times: `daily 09:00,15:00`), `cron m h dom mon dow` with 0 for Sunday (weekdays at 9:00 is `cron 0 9 * * 1-5`), or `every Nm` / `every Nh`. Leave `timezone` empty to use the person's own time zone, else the instance default; pass an IANA name such as `Europe/Prague` only when the person named a place. `prompt` is what the agent is asked on every run, written as a complete instruction because nobody is there to answer questions.
 
@@ -4217,15 +4217,19 @@ def register_foundation_tools(
             prompt: The instruction sent to the agent on every run.
             timezone: IANA time zone of the cadence; empty for the person's own.
 
-        Returns `{"status": "proposed", "confirm_url", "expires_at", "timezone", "schedule_label", "next_runs"}`. When refused (`{"status": "denied", "reason", "message"}`) tell the person the message: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
+        Returns `{"status": "proposed", "proposal_id", "confirm_in_chat", "confirm_url", "expires_at", "timezone", "schedule_label", "next_runs"}`. When refused (`{"status": "denied", "reason", "message"}`) tell the person the message: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
         """
         payload: dict[str, Any] = {"name": name, "schedule": cadence, "prompt": prompt}
         if timezone.strip():
             payload["timezone"] = timezone.strip()
         status, data = await _wallet_call("POST", "/api/v1/agent-schedule-proposals", json_body=payload)
         if status in (200, 201):
+            from app.agent_autonomy import autonomous_agent_enabled
+
             return {
                 "status": "proposed",
+                "proposal_id": data.get("id"),
+                "confirm_in_chat": autonomous_agent_enabled(),
                 "confirm_url": data.get("confirm_url"),
                 "expires_at": data.get("expires_at"),
                 "timezone": data.get("timezone"),
@@ -14719,7 +14723,8 @@ def register_foundation_tools(
     ) -> dict:
         """Check whether a workflow can be activated: local checks plus bounded live checks of its connections.
 
-        Owner and active deputies. Costs no model tokens. Every red or unknown check blocks activation.
+        Owner and active deputies. Costs no model tokens. Every red or unknown check blocks activation,
+        except a disclosure the owner still has to acknowledge, which the activation asks for.
 
         Args:
             artifact_id:  The workflow's artifact id, share id, or reader link.
@@ -14727,7 +14732,14 @@ def register_foundation_tools(
             probe:        Also check the connections live (default true).
             acknowledged: pair_id of each disclosure the owner acknowledges, as listed in ``disclosure``.
 
-        Returns ``{"ready", "version_number", "digest", "authority_epoch", "current_activation_id",
+        Summarise the result with ``readiness_state``, never ``ready``: ``active_ok`` (this is the active version,
+        its authority is current and all performed readiness checks pass), ``ready_to_activate`` (nothing blocks
+        activating this version; disclosures may still need confirming, or the activation needs renewing) or
+        ``needs_attention`` (a check blocks activation). ``ready`` only says whether activating now would need
+        no new acknowledgement.
+
+        Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
+        "current_activation_id",
         "changes": {"against_version", "against_activation_id", "steps": [{"name", "change"}], "other"},
         "checks": [{"code", "status", "kind", "message", "path", "subject"}], "disclosure", "duration_ms",
         "probed_connections"}``. ``changes`` lists the steps added, removed or changed against the active
