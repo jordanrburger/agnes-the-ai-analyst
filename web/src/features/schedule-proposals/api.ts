@@ -28,19 +28,91 @@ export function proposalErrorText(error: unknown): string {
   return 'Could not complete that action.'
 }
 
+export type ProposalAction = 'create' | 'update' | 'pause' | 'resume' | 'delete'
+
+export const ACTIONS: Record<
+  ProposalAction,
+  {
+    noun: string
+    heading: string
+    button: string
+    applied: string
+    toast: string
+    tone: StatusTone
+  }
+> = {
+  create: {
+    noun: 'New schedule',
+    heading: 'proposes a new schedule',
+    button: 'Create schedule',
+    applied: 'Created',
+    toast: 'Schedule created.',
+    tone: 'ready',
+  },
+  update: {
+    noun: 'Change schedule',
+    heading: 'proposes a change to a schedule',
+    button: 'Apply change',
+    applied: 'Changed',
+    toast: 'Schedule changed.',
+    tone: 'ready',
+  },
+  pause: {
+    noun: 'Pause schedule',
+    heading: 'proposes to pause a schedule',
+    button: 'Pause',
+    applied: 'Paused',
+    toast: 'Schedule paused.',
+    tone: 'paused',
+  },
+  resume: {
+    noun: 'Resume schedule',
+    heading: 'proposes to resume a schedule',
+    button: 'Resume',
+    applied: 'Resumed',
+    toast: 'Schedule resumed.',
+    tone: 'ready',
+  },
+  delete: {
+    noun: 'Delete schedule',
+    heading: 'proposes to delete a schedule',
+    button: 'Delete schedule',
+    applied: 'Deleted',
+    toast: 'Schedule deleted.',
+    tone: 'stopped',
+  },
+}
+
+export const actionOf = (proposal: Pick<ScheduleProposal, 'action'>): ProposalAction =>
+  proposal.action in ACTIONS ? (proposal.action as ProposalAction) : 'create'
+
+export const isActionable = (proposal: Pick<ScheduleProposal, 'status' | 'stale'>): boolean =>
+  proposal.status === 'pending' && !proposal.stale
+
 export function agentSchedulesPath(proposal: Pick<ScheduleProposal, 'agent_id' | 'schedule_id'>) {
   const query = new URLSearchParams({ view: 'scheduled', open: proposal.agent_id })
   if (proposal.schedule_id) query.set('schedule', proposal.schedule_id)
   return `/agents?${query.toString()}`
 }
 
+export const agentPath = (proposal: Pick<ScheduleProposal, 'agent_id'>) =>
+  `/agents?${new URLSearchParams({ open: proposal.agent_id }).toString()}`
+
 const STATUS: Record<string, { label: string; tone: StatusTone }> = {
   pending: { label: 'Needs you', tone: 'needs-you' },
-  created: { label: 'Created', tone: 'ready' },
   declined: { label: 'Declined', tone: 'stopped' },
   expired: { label: 'Expired', tone: 'stopped' },
+  superseded: { label: 'Replaced', tone: 'stopped' },
 }
 
-export function proposalStatusBadge(status: string): { label: string; tone: StatusTone } {
-  return STATUS[status] ?? { label: sentenceWord(status), tone: 'draft' }
+export function proposalStatusBadge(
+  proposal: Pick<ScheduleProposal, 'status' | 'action' | 'stale'>,
+): { label: string; tone: StatusTone } {
+  if (proposal.status === 'applied') {
+    const done = ACTIONS[actionOf(proposal)]
+    return { label: done.applied, tone: done.tone }
+  }
+  if (proposal.status === 'pending' && proposal.stale)
+    return { label: 'Out of date', tone: 'stopped' }
+  return STATUS[proposal.status] ?? { label: sentenceWord(proposal.status), tone: 'draft' }
 }

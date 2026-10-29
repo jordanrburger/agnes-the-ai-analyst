@@ -1,0 +1,153 @@
+import { ButtonInline } from '@keboola/design'
+import { useState } from 'react'
+import { dateTime, Note } from '../../patterns'
+import { actionOf, type ScheduleProposal } from './api'
+
+const PROMPT_PREVIEW_CHARS = 280
+
+type Terms = NonNullable<ScheduleProposal['after']>
+
+const FIELD_LABEL: Record<string, string> = {
+  name: 'Name',
+  schedule: 'Cadence',
+  timezone: 'Time zone',
+  prompt: 'Prompt',
+}
+
+export function PromptText({ prompt }: { prompt: string }) {
+  const [open, setOpen] = useState(false)
+  const long = prompt.length > PROMPT_PREVIEW_CHARS
+  const shown = long && !open ? `${prompt.slice(0, PROMPT_PREVIEW_CHARS).trimEnd()}…` : prompt
+  return (
+    <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+      <p className="tw:m-0 tw:whitespace-pre-wrap tw:text-sm">{shown}</p>
+      {long && (
+        <ButtonInline onClick={() => setOpen((value) => !value)} aria-expanded={open}>
+          {open ? 'Show less' : 'Show the full prompt'}
+        </ButtonInline>
+      )}
+    </div>
+  )
+}
+
+function fieldText(terms: Terms, field: string): string {
+  if (field === 'schedule') return terms.schedule_label ?? terms.schedule
+  return String(terms[field as keyof Terms] ?? '')
+}
+
+function FieldChange({ field, before, after }: { field: string; before: Terms; after: Terms }) {
+  if (field === 'prompt') {
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-1">
+        <span className="tw:text-sm tw:font-semibold">{FIELD_LABEL[field]}</span>
+        <div className="tw:flex tw:flex-col tw:gap-0.5 tw:text-muted-foreground">
+          <span className="tw:text-xs">Before</span>
+          <PromptText prompt={before.prompt} />
+        </div>
+        <div className="tw:flex tw:flex-col tw:gap-0.5">
+          <span className="tw:text-xs tw:text-muted-foreground">After</span>
+          <PromptText prompt={after.prompt} />
+        </div>
+      </div>
+    )
+  }
+  return (
+    <p className="tw:m-0 tw:text-sm">
+      <span className="tw:font-semibold">{FIELD_LABEL[field] ?? field}: </span>
+      <span className="tw:text-muted-foreground">{fieldText(before, field)}</span>
+      <span aria-hidden> → </span>
+      <span className="tw:sr-only"> becomes </span>
+      <span>{fieldText(after, field)}</span>
+    </p>
+  )
+}
+
+function NextRuns({ row }: { row: ScheduleProposal }) {
+  if (row.next_runs.length === 0) return null
+  return (
+    <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+      Next runs after the change (your time): {row.next_runs.map((at) => dateTime(at)).join(' · ')}
+    </p>
+  )
+}
+
+export function ProposalChanges({ row }: { row: ScheduleProposal }) {
+  const action = actionOf(row)
+  const target = row.before ?? row.after
+  if (action === 'create' || !target) {
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        <p className="tw:m-0 tw:text-sm">
+          <span className="tw:font-semibold">{row.schedule_label ?? row.schedule}</span>
+          <span className="tw:text-muted-foreground"> · {row.timezone}</span>
+        </p>
+        <PromptText prompt={row.prompt} />
+        <NextRuns row={row} />
+      </div>
+    )
+  }
+  if (action === 'update' && row.before && row.after) {
+    const before = row.before
+    const after = row.after
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Changing “{before.name}”</p>
+        {row.changed_fields.map((field) => (
+          <FieldChange key={field} field={field} before={before} after={after} />
+        ))}
+        <NextRuns row={row} />
+      </div>
+    )
+  }
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <p className="tw:m-0 tw:text-sm">
+        <span className="tw:font-semibold">{target.name}</span>
+        <span className="tw:text-muted-foreground">
+          {' '}
+          · {target.schedule_label ?? target.schedule} · {target.timezone}
+        </span>
+      </p>
+      {action === 'pause' && (
+        <p className="tw:m-0 tw:text-sm">It stops running until you resume it.</p>
+      )}
+      {action === 'resume' && (
+        <p className="tw:m-0 tw:text-sm">
+          It runs again from the next slot after you press Resume; missed runs are not made up.
+        </p>
+      )}
+      {action === 'delete' && (
+        <p className="tw:m-0 tw:text-sm">
+          Future runs stop. A run already queued or running finishes, and the run history stays.
+        </p>
+      )}
+      <NextRuns row={row} />
+    </div>
+  )
+}
+
+export function ProposalStateNote({ row }: { row: ScheduleProposal }) {
+  if (row.status === 'superseded') {
+    return (
+      <Note tone="neutral">
+        Replaced by a newer proposal for this schedule. Use the newer card, or ask your agent again.
+      </Note>
+    )
+  }
+  if (row.status === 'pending' && row.stale) {
+    return (
+      <Note tone="neutral">
+        This schedule changed after the agent proposed this, so nothing can be applied from here.
+        Ask your agent again and it will propose the change on the current version.
+      </Note>
+    )
+  }
+  if (row.status === 'expired') {
+    return (
+      <Note tone="neutral">
+        This proposal expired before anyone applied it. Ask your agent to propose it again.
+      </Note>
+    )
+  }
+  return null
+}

@@ -20,27 +20,40 @@ const part = (result: unknown): ToolPart => ({
   result: result as ToolPart['result'],
 })
 
-const row = (status: string): ScheduleProposal => ({
+const row = (status: string, extra: Partial<ScheduleProposal> = {}): ScheduleProposal => ({
   id: 'p1',
   agent_id: 'a1',
   agent_name: 'Reporter',
+  action: 'create',
   name: 'Daily report',
   schedule: 'daily 09:00',
   schedule_label: 'Every day at 09:00',
   timezone: 'Europe/Prague',
   prompt: 'Summarise yesterday',
   status,
-  schedule_id: status === 'created' ? 's1' : null,
+  schedule_id: status === 'applied' ? 's1' : null,
+  changed_fields: [],
+  stale: false,
   created_at: '2026-10-29T08:00:00Z',
   expires_at: '2026-10-30T08:00:00Z',
   next_runs: [],
+  ...extra,
 })
 
-const renderCard = (status: string) => {
-  let current = row(status)
+const terms = (schedule: string, label: string) => ({
+  name: 'Daily report',
+  schedule,
+  schedule_label: label,
+  timezone: 'Europe/Prague',
+  prompt: 'Summarise yesterday',
+  enabled: true,
+})
+
+const renderCard = (status: string, extra: Partial<ScheduleProposal> = {}) => {
+  let current = row(status, extra)
   const confirm = vi.fn(async () => {
-    current = row('created')
-    return { proposal: current, schedule: null, created: true }
+    current = row('applied', extra)
+    return { proposal: current, schedule: null, applied: true }
   })
   const client = {
     detail: async () => current,
@@ -77,6 +90,33 @@ describe('ScheduleProposalCard', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('p1'))
     await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
     expect(screen.getByRole('link').getAttribute('href')).toContain('schedule=s1')
+  })
+
+  it('shows what changes and applies it with the action button', async () => {
+    const { confirm } = renderCard('pending', {
+      action: 'update',
+      target_schedule_id: 's1',
+      schedule: 'daily 08:16',
+      schedule_label: 'Every day at 08:16',
+      changed_fields: ['schedule'],
+      before: terms('daily 09:00', 'Every day at 09:00'),
+      after: terms('daily 08:16', 'Every day at 08:16'),
+    })
+    await screen.findByText('Every day at 08:16')
+    expect(screen.getByText('Every day at 09:00')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply change' }))
+    await waitFor(() => expect(confirm).toHaveBeenCalled())
+  })
+
+  it('offers nothing to press when the schedule changed since the proposal', async () => {
+    renderCard('pending', {
+      action: 'pause',
+      target_schedule_id: 's1',
+      stale: true,
+      before: terms('daily 09:00', 'Every day at 09:00'),
+    })
+    await screen.findByText(/changed after the agent proposed/)
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
 
   it('offers nothing to press once declined', async () => {
