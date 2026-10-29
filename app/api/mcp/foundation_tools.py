@@ -4745,7 +4745,7 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def collections_reingest(collection_id: str, file_id: str) -> dict:
-        """Re-run ingestion for one file in a Collection (requires access to the collection).
+        """Re-run ingestion for one file in a Collection (needs the Editor level on it, or owning it).
 
         Use after the file or extraction config was fixed — e.g. a file stuck
         in ``needs_review`` (empty extraction) or ``rejected``. Returns the file

@@ -380,6 +380,39 @@ and grants that package to a group, same as any other table — a caller who
 can query it that way then shows up in `get_accessible_tables` regardless of
 whether they can open the app itself.
 
+### Collection access levels: read and edit
+
+A `resource_grants` row on a `collection` carries `access_level`: `read`
+(the column default, and every grant written before migration
+`0436_grants_access_level`) or `edit`. A CHECK constraint allows
+`edit` on collection rows only.
+
+| Action on a collection's files | read grant | edit grant | owner (`created_by`) | admin |
+|---|---|---|---|---|
+| list, show, search, preview, download, publish as an artifact, SharePoint folder reindex | yes | yes | yes | yes |
+| upload, replace in place (re-upload to the same path), move out of or into, delete, re-ingest | no | yes | yes | yes |
+| rename, edit the description, delete the collection, change its sharing | no | no | yes | yes |
+
+The read gate is `require_collection_access`; the write routes
+(`POST /api/collections/{id}/files`, `POST …/files/{fid}/move` for both the
+source and the target, `DELETE …/files/{fid}`, `POST …/files/{fid}/reingest`)
+use `require_collection_edit`, which runs the read gate first and then
+`can_user_edit_collection`. A refusal is `403` with
+`{"reason": "collection_edit_required", "collection_id", "hint"}`. The MCP
+tools reach these routes through REST and inherit the gate.
+
+Restricted principals: an `AgentPrincipal` may edit only when the collection
+is in its intersection and its owner (and its caller, when it has one) can
+edit without the admin short-circuit; every other principal is read-only.
+
+Who sets it: an admin with `POST /api/admin/grants` / `PUT
+/api/admin/grants/{grant_id}` (`access_level`, also `agnes admin grant create
+… --level edit`), and the owner in the Share dialog (`PUT
+/api/sharing/collection/{id}` with `levels: {group_id: "read"|"edit"}`). An
+everyone-scoped grant is always `read`. On the DuckDB app-state backend the
+column does not exist: every grant is `read`, owners and admins keep edit, and
+asking for `edit` answers the typed `501`.
+
 ### Auto-share for admin uploads (opt-in)
 
 Collections are private to their creator by default — without a grant, only
