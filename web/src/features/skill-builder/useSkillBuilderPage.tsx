@@ -11,7 +11,7 @@ export function useSkillBuilderPage(
   search: { type?: BuilderType; edit?: string },
 ) {
   const pluginsNext = bootstrap.switches?.plugins_destination === true
-  const home = homeFor(bootstrap.nav?.can.named_browse_destinations === true, pluginsNext)
+  const home = homeFor(bootstrap.switches?.named_browse_destinations === true, pluginsNext)
   const builder = useSkillBuilder({
     api,
     userId: bootstrap.user.id ?? '',
