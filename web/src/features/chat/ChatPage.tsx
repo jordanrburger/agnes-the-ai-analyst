@@ -982,12 +982,12 @@ export const ChatPage = ({
         lookingForMain
           ? 'Opening your conversation…'
           : topicClosed
-          ? 'This topic is done'
-          : mode === 'designer'
-            ? 'Describe the change you want…'
-            : showLanding
-              ? landing.view.placeholder
-              : null
+            ? 'This topic is done'
+            : mode === 'designer'
+              ? 'Describe the change you want…'
+              : showLanding
+                ? landing.view.placeholder
+                : null
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
