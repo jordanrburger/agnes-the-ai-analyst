@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ApiClient } from '../../api/client'
+import { localTimeZone } from '../../patterns/moment'
 import { toast } from '../../patterns/toast'
 import { BUILDER_BRIEF_KEY } from '../agents-list/builderBrief'
 import {
@@ -111,14 +112,6 @@ export function takeBuilderBrief(): string {
     const brief = sessionStorage.getItem(BUILDER_BRIEF_KEY) ?? ''
     sessionStorage.removeItem(BUILDER_BRIEF_KEY)
     return brief
-  } catch {
-    return ''
-  }
-}
-
-const localZone = (): string => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
   } catch {
     return ''
   }
@@ -439,7 +432,7 @@ export function useBuildConversation(input: BuildConversationInput) {
           name: schedule.name,
           cadence: schedule.cadence,
           prompt: schedule.prompt,
-          timezone: localZone(),
+          timezone: localTimeZone(),
         }).catch((failure: unknown) =>
           toast.error(
             `Saved, but the suggested schedule could not be added: ${errorText(failure)}`,

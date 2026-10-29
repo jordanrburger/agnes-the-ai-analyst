@@ -34,7 +34,7 @@ const DIFF_TONE = {
 function Row({ mark, children }: { mark: string; children: ReactNode }) {
   return (
     <div className="tw:flex tw:gap-2">
-      <span aria-hidden className="tw:w-4 tw:shrink-0 tw:text-muted-foreground">
+      <span aria-hidden style={{ width: 16 }} className="tw:shrink-0 tw:text-muted-foreground">
         {mark}
       </span>
       <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-1">{children}</div>
