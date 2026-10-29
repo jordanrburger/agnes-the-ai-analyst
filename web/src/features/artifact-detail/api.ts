@@ -8,6 +8,21 @@ export type ArtifactVersion = components['schemas']['ArtifactVersion']
 export type VersionsResponse = components['schemas']['ArtifactVersionsResponse']
 export type DiffJson = components['schemas']['ArtifactDiffJson']
 export type TagCount = components['schemas']['ArtifactTagCount']
+export type CommentsResponse = components['schemas']['ArtifactCommentsResponse']
+export type CommentThread = components['schemas']['ArtifactCommentThread']
+export type CommentStatus = components['schemas']['CommentStatusUpdate']['status']
+export type CommentFilter = CommentStatus | 'all'
+export type Decision = components['schemas']['app__api__artifact_decisions__DecisionOut']
+export type DecisionsResponse = components['schemas']['DecisionsResponse']
+export type DecisionCreate = components['schemas']['DecisionCreate']
+export type DecisionUpdate = components['schemas']['DecisionUpdate']
+export type DecisionDraft = components['schemas']['DecisionDraft']
+export type Outcome = DecisionCreate['outcome']
+export type SettingsUpdate = components['schemas']['SettingsUpdate']
+export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
+export type ContextGraph = components['schemas']['ArtifactContextResponse']
+export type LinksResponse = components['schemas']['ArtifactLinksResponse']
+export type LinkItem = components['schemas']['ArtifactLinkItem']
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -19,6 +34,11 @@ export const KEYS = {
   context: (id: string) => ['artifact-detail', id, 'context'] as const,
   versions: (id: string) => ['artifact-detail', id, 'versions'] as const,
   tagCounts: ['artifact-detail', 'tag-counts'] as const,
+  decisions: (id: string) => ['artifact-detail', id, 'decisions'] as const,
+  comments: (id: string, filter: CommentFilter) =>
+    ['artifact-detail', id, 'comments', filter] as const,
+  graph: (id: string) => ['artifact-detail', id, 'graph'] as const,
+  links: (id: string) => ['artifact-detail', id, 'links'] as const,
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
@@ -31,6 +51,27 @@ export const artifactDetailApi = (api: ApiClient) => ({
   tagCounts: async (): Promise<TagCount[]> => (await unwrap(api.GET('/api/artifacts/tags'))).data,
   setTags: (id: string, body: { add?: string[]; remove?: string[] }) =>
     unwrap(api.PUT('/api/artifacts/{artifact_id}/tags', { ...path(id), body })),
+  graph: (id: string): Promise<ContextGraph> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/context', path(id))),
+  links: (id: string): Promise<LinksResponse> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/links', path(id))),
+  addRelated: (id: string, target: string) =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/related', { ...path(id), body: { target } })),
+  removeRelated: async (id: string, target: string) => {
+    await unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/related/{target_id}', {
+        params: { path: { artifact_id: id, target_id: target } },
+      }),
+    )
+  },
+  searchArtifacts: async (q: string) =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts', { params: { query: { q, limit: 25, include_trashed: false } } }),
+      )
+    ).data,
+  updateSettings: (id: string, body: SettingsUpdate) =>
+    unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body })),
   rename: (id: string, title: string) =>
     unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body: { title } })),
   restore: (id: string) => unwrap(api.POST('/api/artifacts/{artifact_id}/restore', path(id))),
@@ -89,6 +130,59 @@ export const artifactDetailApi = (api: ApiClient) => ({
         params: { path: { artifact_id: id } },
         body: { versions, purpose: 'embed' },
       }),
+    ),
+  comments: (id: string, filter: CommentFilter): Promise<CommentsResponse> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/comments', {
+        params: {
+          path: { artifact_id: id },
+          query: filter === 'all' ? {} : { status: filter },
+        },
+      }),
+    ),
+  setCommentStatus: (
+    id: string,
+    threadId: string,
+    body: { status: CommentStatus; addressed_in_version?: number },
+  ) =>
+    unwrap(
+      api.PATCH('/api/artifacts/{artifact_id}/comments/{thread_id}', {
+        params: { path: { artifact_id: id, thread_id: threadId } },
+        body,
+      }),
+    ),
+  postComment: (id: string, body: { body: string; title?: string; version?: number }) =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/comments', { ...path(id), body })),
+  decisions: (id: string): Promise<DecisionsResponse> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/decisions', path(id))),
+  decision: (id: string, decisionId: string): Promise<Decision> =>
+    unwrap(
+      api.GET('/api/artifacts/{artifact_id}/decisions/{decision_id}', {
+        params: { path: { artifact_id: id, decision_id: decisionId } },
+      }),
+    ),
+  createDecision: (id: string, body: DecisionCreate) =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/decisions', { ...path(id), body })),
+  updateDecision: (id: string, decisionId: string, body: DecisionUpdate) =>
+    unwrap(
+      api.PATCH('/api/artifacts/{artifact_id}/decisions/{decision_id}', {
+        params: { path: { artifact_id: id, decision_id: decisionId } },
+        body,
+      }),
+    ),
+  deleteDecision: async (id: string, decisionId: string) => {
+    await unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/decisions/{decision_id}', {
+        params: { path: { artifact_id: id, decision_id: decisionId } },
+      }),
+    )
+  },
+  suggestDecisions: (id: string, number: number) =>
+    unwrap(
+      api.POST(
+        '/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions',
+        versionPath(id, number),
+      ),
     ),
   openEditor: (id: string) =>
     unwrap(api.POST('/api/artifacts/working-copies', { body: { artifact_id: id } })),

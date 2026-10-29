@@ -58,7 +58,7 @@ def test_page_2_of_26_files_still_renders_as_collection(seeded_app):
         _seed_file(corpus_id, f"file-{i:02d}.csv", status="indexed")
 
     r = seeded_app["client"].get(
-        "/library/big-collection", params={"files_page": 2}, headers=_auth(seeded_app["admin_token"])
+        "/_legacy/library/big-collection", params={"files_page": 2}, headers=_auth(seeded_app["admin_token"])
     )
     assert r.status_code == 200, r.text
     # Collection identity: kind='library', never 'file'.
@@ -87,7 +87,7 @@ def test_default_files_order_is_newest_first(seeded_app):
     finally:
         conn.close()
 
-    r = seeded_app["client"].get("/library/order-corpus", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get("/_legacy/library/order-corpus", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     assert r.text.index("newer.csv") < r.text.index("older.csv")
 

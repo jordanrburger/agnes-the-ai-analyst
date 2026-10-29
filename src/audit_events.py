@@ -2577,8 +2577,8 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.proposal_decide",
         "mutation",
         "A memory proposal was approved or rejected, by a reviewer, by a decision owner answering a memory "
-        "conflict request, or automatically by the approval policy for a contradiction its owner resolved; "
-        "an approval changed the item store.",
+        "conflict request, or automatically by the approval policy for a contradiction its owner resolved or "
+        "a new item the checks showed was already known; an approval changed the item store.",
     ),
     "memory.proposal_statement_edited": AuditEvent(
         "memory.proposal_statement_edited",

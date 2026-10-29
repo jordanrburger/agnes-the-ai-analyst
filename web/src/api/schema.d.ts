@@ -21064,6 +21064,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/collections/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Collection Page
+         * @description What the collection page shows to this caller: its files (searched by name
+         *     or folder with `q`, narrowed by processing `status`, paged by `files_page`),
+         *     the counts, sharing, what the caller may change and the folder reindex panel.
+         *     404 for a missing collection and for one the caller cannot open.
+         */
+        get: operations["get_collection_page_api_library_collections__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/collections/{slug}/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Collection Facts
+         * @description The Facts section of the collection page: the caller's readable facts
+         *     evidenced by this collection, paged by `facts_page`, with their conflicts
+         *     and review items. `section` is null when the knowledge graph is off, the
+         *     backend has none, or the caller can read no facts here.
+         */
+        get: operations["get_collection_facts_api_library_collections__slug__facts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/collections/{slug}/files/{file_id}": {
         parameters: {
             query?: never;
@@ -34532,10 +34578,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Library Detail
-         * @description Collection detail — files + per-file processing status + search box.
-         */
+        /** Library Detail */
         get: operations["library_detail_library__slug__get"];
         put?: never;
         post?: never;
@@ -38729,6 +38772,20 @@ export interface components {
              */
             share: boolean;
         };
+        /** ArtifactChatAgentOption */
+        ArtifactChatAgentOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** ArtifactChatQuestionsLimits */
+        ArtifactChatQuestionsLimits: {
+            /** Max */
+            max: number;
+            /** Max Chars */
+            max_chars: number;
+        };
         /** ArtifactChatState */
         ArtifactChatState: {
             /** Bound */
@@ -40063,9 +40120,27 @@ export interface components {
         ArtifactPageContext: {
             /** Ask Url */
             ask_url?: string | null;
+            /**
+             * Author Slides
+             * @description Editors only: slides the head version marks itself; 0 when it marks none.
+             */
+            author_slides?: number | null;
             /** Can Edit Summary */
             can_edit_summary: boolean;
+            /** Chat Agent Options */
+            chat_agent_options?: components["schemas"]["ArtifactChatAgentOption"][];
+            chat_questions_limits?: components["schemas"]["ArtifactChatQuestionsLimits"] | null;
+            /**
+             * Chat Switch
+             * @default false
+             */
+            chat_switch: boolean;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            /**
+             * Fold Url
+             * @description Chat that folds a comment into a new version; Editors on a live artifact only.
+             */
+            fold_url?: string | null;
             /** Is Owner */
             is_owner: boolean;
             /** Is Page Admin */
@@ -40085,6 +40160,13 @@ export interface components {
             /** Public Links */
             public_links: boolean;
             reach: components["schemas"]["ArtifactReach"];
+            /** Reader Menu Items */
+            reader_menu_items?: components["schemas"]["ArtifactReaderMenuItem"][];
+            /**
+             * Remind Agent Ref
+             * @description Editors only: the reminder agent's slug.
+             */
+            remind_agent_ref?: string | null;
             /** Summary Ai Available */
             summary_ai_available: boolean;
             /** Tags Link To List */
@@ -40245,6 +40327,21 @@ export interface components {
             user_id?: string | null;
             /** Version Number */
             version_number?: number | null;
+        };
+        /** ArtifactReaderMenuItem */
+        ArtifactReaderMenuItem: {
+            /** Checked */
+            checked: boolean;
+            /** Group */
+            group: string;
+            /** Group Label */
+            group_label: string;
+            /** Hint */
+            hint?: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
         };
         /** ArtifactReadsResponse */
         ArtifactReadsResponse: {
@@ -44220,6 +44317,58 @@ export interface components {
             /** Collaborators */
             collaborators: components["schemas"]["CollaboratorOut"][];
         };
+        /** CollectionFact */
+        CollectionFact: {
+            /** Claim Count */
+            claim_count: number;
+            /** Conflicts */
+            conflicts: components["schemas"]["CollectionFactConflict"][];
+            /** Name */
+            name: string;
+            /** Quote Count */
+            quote_count: number;
+            /** Revealed */
+            revealed: boolean;
+            /** Type Label */
+            type_label: string;
+        };
+        /** CollectionFactConflict */
+        CollectionFactConflict: {
+            /** Entries */
+            entries: components["schemas"]["CollectionFactConflictEntry"][];
+            /** Key Label */
+            key_label: string;
+        };
+        /** CollectionFactConflictEntry */
+        CollectionFactConflictEntry: {
+            /** Document Date */
+            document_date?: string | null;
+            /** Document Name */
+            document_name: string;
+            /** Value */
+            value: string;
+        };
+        /** CollectionFactsResponse */
+        CollectionFactsResponse: {
+            section?: components["schemas"]["CollectionFactsSection"] | null;
+        };
+        /** CollectionFactsSection */
+        CollectionFactsSection: {
+            /** Facts */
+            facts: components["schemas"]["CollectionFact"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Review Items */
+            review_items: string[];
+            /** Total */
+            total: number;
+            /** Total Pages */
+            total_pages: number;
+            /** Type Counts */
+            type_counts: string[];
+        };
         /** CollectionFileListOut */
         CollectionFileListOut: {
             /** Files */
@@ -44301,6 +44450,21 @@ export interface components {
             /** Visibility */
             visibility: string;
         };
+        /** CollectionFolderReindex */
+        CollectionFolderReindex: {
+            /** Active Job Id */
+            active_job_id?: string | null;
+            /** Files In Folder */
+            files_in_folder: number;
+            /** Link */
+            link?: string | null;
+            /** Path */
+            path: string;
+            /** Size Level */
+            size_level?: ("notice" | "warning") | null;
+            /** Up To Date As Of */
+            up_to_date_as_of?: string | null;
+        };
         /** CollectionListOut */
         CollectionListOut: {
             /** Items */
@@ -44326,6 +44490,108 @@ export interface components {
             } | null;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /** CollectionPageFile */
+        CollectionPageFile: {
+            /** Bundle Children */
+            bundle_children?: number | null;
+            /** Bundle Indexed */
+            bundle_indexed?: number | null;
+            /** Download Href */
+            download_href?: string | null;
+            /** File Type */
+            file_type: string;
+            /** Filename */
+            filename: string;
+            /**
+             * From Archive
+             * @default false
+             */
+            from_archive: boolean;
+            /** Id */
+            id: string;
+            /** Path */
+            path?: string | null;
+            /**
+             * Path Segments
+             * @default []
+             */
+            path_segments: string[];
+            /** Processing Status */
+            processing_status: string;
+            /** Reason */
+            reason?: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Size Label */
+            size_label: string;
+        };
+        /** CollectionPageResponse */
+        CollectionPageResponse: {
+            /** Can Edit */
+            can_edit: boolean;
+            /** Can Manage */
+            can_manage: boolean;
+            /** Can Share */
+            can_share: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Facts Available */
+            facts_available: boolean;
+            /** Files */
+            files: components["schemas"]["CollectionPageFile"][];
+            /** Files Indexed Total */
+            files_indexed_total: number;
+            /** Files Page */
+            files_page: number;
+            /** Files Page Size */
+            files_page_size: number;
+            /** Files Total */
+            files_total: number;
+            /** Files Total All */
+            files_total_all: number;
+            /** Files Total Pages */
+            files_total_pages: number;
+            /** Folder Link Refused */
+            folder_link_refused: boolean;
+            folder_reindex?: components["schemas"]["CollectionFolderReindex"] | null;
+            /** Id */
+            id: string;
+            /** Is Admin */
+            is_admin: boolean;
+            /** Name */
+            name: string;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Q */
+            q: string;
+            /** Sharepoint Visible To */
+            sharepoint_visible_to?: string[] | null;
+            single_file?: components["schemas"]["CollectionPageFile"] | null;
+            /** Slug */
+            slug: string;
+            /** Source Label */
+            source_label?: string | null;
+            /** Source Managed By */
+            source_managed_by?: string | null;
+            /** Status */
+            status: string;
+            /** Status Counts */
+            status_counts: components["schemas"]["CollectionStatusCount"][];
+            /** Visibility */
+            visibility: string;
+        };
+        /** CollectionStatusCount */
+        CollectionStatusCount: {
+            /** Count */
+            count: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "indexed" | "processing" | "pending" | "needs_review" | "rejected";
         };
         /** ColumnMetadataItem */
         ColumnMetadataItem: {
@@ -117151,6 +117417,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_collection_page_api_library_collections__slug__get: {
+        parameters: {
+            query?: {
+                files_page?: number;
+                q?: string | null;
+                status?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionPageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_collection_facts_api_library_collections__slug__facts_get: {
+        parameters: {
+            query?: {
+                facts_page?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionFactsResponse"];
                 };
             };
             /** @description Not authenticated */

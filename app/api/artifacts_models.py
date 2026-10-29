@@ -1234,6 +1234,25 @@ class ArtifactEditEntry(_Out):
     agnes_url: str | None = None
 
 
+class ArtifactChatAgentOption(_Out):
+    value: str
+    label: str
+
+
+class ArtifactChatQuestionsLimits(_Out):
+    max: int
+    max_chars: int
+
+
+class ArtifactReaderMenuItem(_Out):
+    key: str
+    group: str
+    group_label: str
+    label: str
+    hint: str | None = None
+    checked: bool
+
+
 class ArtifactPageContext(_Out):
     level: Literal["read", "contribute", "manage", "owner", "admin"]
     is_owner: bool
@@ -1248,5 +1267,16 @@ class ArtifactPageContext(_Out):
     tags_link_to_list: bool
     public_links: bool
     ask_url: str | None = None
+    fold_url: str | None = Field(
+        default=None, description="Chat that folds a comment into a new version; Editors on a live artifact only."
+    )
     edit: ArtifactEditEntry | None = None
     reach: ArtifactReach
+    chat_switch: bool = False
+    remind_agent_ref: str | None = Field(default=None, description="Editors only: the reminder agent's slug.")
+    author_slides: int | None = Field(
+        default=None, description="Editors only: slides the head version marks itself; 0 when it marks none."
+    )
+    chat_agent_options: list[ArtifactChatAgentOption] = Field(default_factory=list)
+    chat_questions_limits: ArtifactChatQuestionsLimits | None = None
+    reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)

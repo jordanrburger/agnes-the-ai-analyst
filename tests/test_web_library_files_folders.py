@@ -200,7 +200,7 @@ def test_sharing_badge_is_a_read_out_when_the_caller_cannot_reshare(seeded_app, 
         group_id=grp["id"], resource_type="collection", resource_id=col["id"], assigned_by="admin1"
     )
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"])).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(seeded_app["analyst_token"])).text
     # A plain read-out (`<span>`), not the control (`<button>`) — matched on the
     # markup, since the scaffold's stylesheet always carries the editable rule.
     chip = re.search(r'<(span|button)[^>]*class="detail-vis[^"]*"', text)

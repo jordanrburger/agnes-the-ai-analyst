@@ -8602,6 +8602,15 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   RBAC as the page; each row is the wire row plus a `page` object projected
   from an explicit allowlist. Visiting it records the "explored your library"
   onboarding step, as the page does.
+- `GET /api/library/collections/{slug}` — the render model of the collection
+  page `/library/{slug}`: its files (`q` matches a file name or folder,
+  `status` narrows by processing status, `files_page` pages by 25), the
+  total and per-status counts, sharing, `can_share` / `can_manage`, the
+  source connection that manages it and the folder reindex panel. `404` for a
+  missing collection and for one the caller cannot open.
+- `GET /api/library/collections/{slug}/facts` — the page's Facts section
+  (`facts_page`, 20 per page): `{section: null}` when the knowledge graph is
+  off or the caller can read no facts here.
 - `GET /api/library/collections/{slug}/files/{file_id}` — the render model of
   the file page `/library/{slug}/f/{file_id}`: the file, its indexing state,
   its own sharing, its source link and what the caller may do (`can_share`,

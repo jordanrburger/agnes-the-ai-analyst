@@ -3007,37 +3007,40 @@ async def library_matching_file_rows(
     return _library_child_rows_response(request, user, conn, col, files)
 
 
-@router.get("/library/{slug}", response_class=HTMLResponse)
-def library_detail(
-    slug: str,
-    request: Request,
-    facts_page: int = 1,
-    files_page: int = 1,
-    q: str | None = None,
-    status: str | None = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-    scope: ReadScope = Depends(get_read_scope),
-):
-    """Collection detail — files + per-file processing status + search box."""
-    from app.api.store import _resolve_owner_display
-    from app.auth.access import can_user_access_collection, can_user_edit_collection
-    from app.resource_types import ResourceType
-    from app.services.library_sharing import visibility_for
+def readable_collection_by_slug(
+    slug: str, user: dict, conn: duckdb.DuckDBPyConnection, scope: ReadScope
+) -> tuple[dict, bool]:
+    from app.auth.access import can_user_access_collection
 
     _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
-    # Return 404 for both "missing" and "access denied" so an unprivileged
-    # caller can't distinguish the two and probe for collection existence
-    # (matches the GET /api/collections/{id} contract).
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    # Owner-aware: the creator can open their private upload without a grant.
     if (
         not is_unrestricted_admin(user, conn) and not can_user_access_collection(user, col["id"], conn)
     ) or not scope.can_read_corpus(col["id"]):
         raise HTTPException(status_code=404, detail="collection_not_found")
+    return col, is_admin
+
+
+def collection_page_state(
+    slug: str,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    scope: ReadScope,
+    *,
+    facts_page: int = 1,
+    files_page: int = 1,
+    q: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    from app.api.store import _resolve_owner_display
+    from app.auth.access import can_user_edit_collection
+    from app.resource_types import ResourceType
+    from app.services.library_sharing import visibility_for
+
+    col, is_admin = readable_collection_by_slug(slug, user, conn, scope)
 
     cf_repo = corpus_files_repo()
     q_norm = (q or "").strip() or None
@@ -3187,10 +3190,7 @@ def library_detail(
         "facts_page": facts_page_clamped,
     }
 
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
+    return dict(
         is_admin=is_admin,
         collection=col,
         folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link, scope),
@@ -3229,7 +3229,59 @@ def library_detail(
         collection_source=collection_source(col["id"], scope) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
+
+
+@router.get(f"{LEGACY_MIRROR_PREFIX}/library/{{slug}}", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/library/{slug}", response_class=HTMLResponse)
+def library_detail(
+    slug: str,
+    request: Request,
+    facts_page: int = 1,
+    files_page: int = 1,
+    q: str | None = None,
+    status: str | None = None,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
+):
+    state = collection_page_state(
+        slug, user, conn, scope, facts_page=facts_page, files_page=files_page, q=q, status=status
+    )
+    ctx = _build_context(request, user=user, conn=conn, **state)
     return templates.TemplateResponse(request, "library_detail.html", ctx)
+
+
+def collection_facts_state(col: dict, user: dict, scope: ReadScope, facts_page: int) -> tuple[dict, int] | None:
+    facts_repo_ = _facts_repo_if_available()
+    if facts_repo_ is None:
+        return None
+    facts_page_clamped = max(1, facts_page)
+    try:
+        summary = _cached_collection_facts_summary(
+            facts_repo_,
+            user,
+            scope,
+            col["id"],
+            limit=_FACTS_SECTION_PAGE_SIZE,
+            offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
+        )
+        if summary["total"] <= 0:
+            return None
+        last_page = max(1, -(-summary["total"] // _FACTS_SECTION_PAGE_SIZE))
+        if facts_page_clamped > last_page:
+            facts_page_clamped = last_page
+            summary = _cached_collection_facts_summary(
+                facts_repo_,
+                user,
+                scope,
+                col["id"],
+                limit=_FACTS_SECTION_PAGE_SIZE,
+                offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
+            )
+    except Exception as e:
+        logger.warning("/library/%s/facts: facts summary failed: %s", col.get("slug"), e)
+        return None
+    return summary, facts_page_clamped
 
 
 @router.get("/library/{slug}/facts", response_class=HTMLResponse)
@@ -3269,60 +3321,13 @@ def library_graph_section(
     `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
     in the thread pool rather than on the single event loop.
     """
-    from app.auth.access import can_user_access_collection
-
-    _refuse_restricted_principal(user, "collection_not_found")
-    col = file_corpora_repo().get_by_slug(slug)
-    if not col:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-    is_admin = is_user_admin(user["id"], conn)
-    if (
-        not is_unrestricted_admin(user, conn) and not can_user_access_collection(user, col["id"], conn)
-    ) or not scope.can_read_corpus(col["id"]):
-        raise HTTPException(status_code=404, detail="collection_not_found")
-
-    facts_repo_ = _facts_repo_if_available()
-    if facts_repo_ is None:
+    col, is_admin = readable_collection_by_slug(slug, user, conn, scope)
+    facts = collection_facts_state(col, user, scope, facts_page)
+    if facts is None:
         return HTMLResponse("")
-
+    summary, facts_page_clamped = facts
     q_norm = (q or "").strip() or None
     status_norm = (status or "").strip() or None
-    facts_page_clamped = max(1, facts_page)
-    try:
-        # Cached (see `_cached_collection_facts_summary`) so the Files
-        # section's own pager — which re-renders the page and re-requests
-        # this fragment without ever changing `facts_page` — reuses the same
-        # read instead of re-running it on every click.
-        summary = _cached_collection_facts_summary(
-            facts_repo_,
-            user,
-            scope,
-            col["id"],
-            limit=_FACTS_SECTION_PAGE_SIZE,
-            offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
-        )
-        if summary["total"] <= 0:
-            return HTMLResponse("")
-        # `?facts_page=999` used to render an empty list under "Page 999 of
-        # 3" with no way back — the total (always computed in full by
-        # `collection_graph_summary`, independent of the requested offset)
-        # is what lets us catch that and re-fetch the real last page.
-        last_page = max(1, -(-summary["total"] // _FACTS_SECTION_PAGE_SIZE))
-        if facts_page_clamped > last_page:
-            facts_page_clamped = last_page
-            summary = _cached_collection_facts_summary(
-                facts_repo_,
-                user,
-                scope,
-                col["id"],
-                limit=_FACTS_SECTION_PAGE_SIZE,
-                offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
-            )
-    except Exception as e:
-        # The section is a read-out on a page that already rendered; a graph
-        # that cannot answer costs the reader this block, never the page.
-        logger.warning("/library/%s/facts: facts summary failed: %s", slug, e)
-        return HTMLResponse("")
 
     ctx = _build_context(
         request,

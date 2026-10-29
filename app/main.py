@@ -815,6 +815,7 @@ from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_la
 from app.api.knowledge_digests import router as knowledge_digests_router
 from app.api.knowledge_search import router as knowledge_search_router
 from app.api.library import router as library_router
+from app.api.library_collection import router as library_collection_router
 from app.api.library_collection_file import router as library_collection_file_router
 from app.api.llms_txt import router as llms_txt_router
 from app.api.login_options import router as login_options_router
@@ -3810,6 +3811,7 @@ def create_app() -> FastAPI:
     app.include_router(scripts_router)
     app.include_router(settings_router)
     app.include_router(catalog_router)
+    app.include_router(library_collection_router)
     app.include_router(library_collection_file_router)
     app.include_router(library_router)
     app.include_router(telegram_router)
