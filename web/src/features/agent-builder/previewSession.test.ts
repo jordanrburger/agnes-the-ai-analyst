@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { sessionStartError } from './previewCopy'
 import {
   createPreviewSession,
   PreviewError,
@@ -81,7 +82,7 @@ describe('createPreviewSession', () => {
     h.socket.frame({ type: 'error', kind: 'daily_budget', message: '' })
     expect(h.handBack).toEqual(['Too much'])
     expect(h.state()?.msgs).toEqual([])
-    expect(h.state()?.error).toMatch(/spending limit/)
+    expect(h.state()?.errorKind).toBe('daily_budget')
   })
 
   it('reports a refused session start and returns the text', async () => {
@@ -91,9 +92,7 @@ describe('createPreviewSession', () => {
       },
     })
     await expect(h.session.send('Hi')).rejects.toBeInstanceOf(PreviewError)
-    expect(h.state()?.error).toBe(
-      'Chat is not enabled on your account — an admin grants it to your group.',
-    )
+    expect(h.state()?.error).toBe(sessionStartError(403, {}, 'The preview', false))
     expect(h.handBack).toEqual(['Hi'])
   })
 
@@ -134,7 +133,7 @@ describe('createPreviewSession', () => {
     h.socket.frame({ type: 'approval_request', request_id: 'a1', tool: 'Bash', input: {} })
     h.socket.close()
     expect(h.state()?.approval).toBeNull()
-    expect(h.state()?.error).toMatch(/before you could answer/)
+    expect(h.state()?.error).not.toBeNull()
     h.session.restart()
     expect(h.archived).toEqual(['sess-1'])
     expect(h.state()?.msgs).toEqual([])

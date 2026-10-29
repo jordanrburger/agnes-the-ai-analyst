@@ -7,6 +7,8 @@ import { unwrap } from '../../api/errors'
 import { CodeBlock, Note, StateView, type DetailPageProps } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { agentsListApi } from '../agents-list/api'
+import { StandingInstructions } from '../personal-agent/StandingInstructions'
+import { standingApi } from '../personal-agent/standing'
 import { AboutReach } from './AboutReach'
 import {
   chatBlocked,
@@ -186,6 +188,27 @@ export function useAboutPage(
           <AboutReach reach={reach} info={info} />
         ),
       },
+      ...(context.switches.standing_instructions
+        ? [
+            {
+              id: 'standing',
+              title: 'Your standing instructions',
+              body: (
+                <StandingInstructions
+                  api={standingApi(api)}
+                  agentId={agent.id}
+                  inPanel
+                  canShare={false}
+                  intro={
+                    <p className={muted}>
+                      What this agent does for you every time. Only you can see your own.
+                    </p>
+                  }
+                />
+              ),
+            },
+          ]
+        : []),
       {
         id: 'instructions',
         title: 'How it’s instructed',

@@ -42,11 +42,13 @@ export function usePreviewSession(options: PreviewHookOptions) {
   }
   const engine = session.current
   const archiveOnLeave = options.archiveOnLeave === true
+  const handedOff = useRef(false)
 
   useEffect(() => {
     if (!archiveOnLeave) return
     const leave = () => {
-      if (engine.state().sessionId) engine.restart()
+      if (handedOff.current) engine.reset()
+      else if (engine.state().sessionId) engine.restart()
     }
     window.addEventListener('pagehide', leave)
     return () => {
@@ -69,6 +71,9 @@ export function usePreviewSession(options: PreviewHookOptions) {
     send,
     stop: () => void engine.cancel(),
     restart: engine.restart,
+    handOff: () => {
+      handedOff.current = true
+    },
     answerQuestion: engine.answerQuestion,
     decideApproval: engine.decideApproval,
   }

@@ -876,7 +876,7 @@ deletes the template.
 - [x] "still working — the first start on an instance is the slow one" revealed after 8 s on a phase-only busy row — `BuilderShell.message` (`slow`), `builder.css` `.ag-msg-slow`
 - [x] Namespaced MCP tools shown by bare name ("Running {tool}…") — `bareTool`
 - [x] Note line under the transcript: owner "A real session with this agent, using the configuration on the right."; new agent "A real session with this agent. Your first message saves it as a draft."; recipient "A real session with this agent, as its owner saved it." — `previewPaneParts` `noteText`, `BuilderShell.previewNote`
-- [x] "Open in full chat →" link to `/chat?session={id}` once a session exists — `BuilderShell.previewNote`
+- [x] "Open in full chat →" link to `/chat?session={id}` once a session exists — `BuilderShell.previewNote` (decided: following it hands the session to chat instead of archiving it as the builder unmounts)
 - [x] "Restart preview" button once there is a session or a message — `BuilderShell.previewNote`, `data-ag-restart`
 - [x] Stale banner "Configuration changed since this preview started." with link and Restart, same height as the normal note (no layout shift) — `BuilderShell.previewNote` (`data-stale`), `previewStale`, `runtimeFingerprint`
 - [x] Stale is judged on slug, name, instructions, tone, greeting, knowledge, plugins (not role, surfaces, status) — `runtimeFingerprint`
@@ -1054,7 +1054,7 @@ deletes the template.
 - [x] Section shown only when the switch is on (`#ag-standing-config` present) (decided: `switches.standing_instructions` from page context) — `STANDING_ON`, `loadStanding`
 - [x] Section summary: "…" while loading, "" on failure, "N instruction(s)" or "None yet" — `standingSummary`, `[data-sec="standing"] .ag-sec-sum`
 - [x] Section inserted after Identity once a new agent is first saved (not for a new agent or a recipient), section numbers renumbered (decided: the first save navigates to `?open=<id>`, which renders the section in place) — `addStandingSectionAfterFirstSave`
-- [ ] Recipient About view shows "Your standing instructions" with "What this agent does for you every time. Only you can see your own." — `standingAboutHtml`, `renderAbout`
+- [x] Recipient About view shows "Your standing instructions" with "What this agent does for you every time. Only you can see your own." — `standingAboutHtml`, `renderAbout`
 - [x] Stale load results ignored after switching agent (generation counter) (decided: one React Query per agent) — `loadStanding`, `standingGen`, `resetStanding`
 
 #### Load and error states
