@@ -670,6 +670,8 @@ def test_page_context_describes_the_detail_page(client: TestClient, auth_headers
     assert body["level"] == "owner" and body["is_owner"] is True and body["threads_open"] == 0
     assert body["owner_label"] and body["reach"]["who"]["text"]
     assert body["can_edit_summary"] is True
+    assert body["data_panel"]["settings"]["data_mode"] == "none"
+    assert {c["seconds"] for c in body["data_panel"]["cadence_choices"]} >= {3600, 86400}
 
 
 def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
