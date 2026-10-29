@@ -710,12 +710,19 @@ settlement do not read the switch, and a step whose call is in flight still obse
   parameters `heard` (first words), `answer` (the reply to the check question) and `silent`; each is cleaned
   (control characters removed, angle brackets escaped, 200 characters at most) and stored once as a callee line of the
   transcript, and the model gets one text turn with them as untrusted data: a yes continues with the first question, a
-  no or refusal ends the call politely, an empty answer leaves the silence recovery to repeat once. The disclosure says the caller is an AI assistant calling on behalf of the workflow owner, that a
-  written transcript is kept (no audio is recorded), and ends with the check question "Is now a good time for a short
+  no or refusal ends the call politely, an empty answer leaves the silence recovery to repeat once. The disclosure says the caller is an AI assistant calling on behalf of the workflow owner (it does not
+  mention the written transcript; no audio is recorded), and ends with the check question "Is now a good time for a short
   call?". The approved payload holds that exact text, the effective voice (agent override, else `voice.default_voice`)
   and its grammatical gender; the model instruction receives the stored text, never a re-rendering. Czech wording
   follows the gender in `src/voice/gender.py` (female "asistentka", male "asistent", any other voice "systém"); the
-  `<Say>` voice stays `Google.cs-CZ-Wavenet-B` because Twilio has no male Czech voice. The owner and agent names, the
+  `<Say>` voice stays `Google.cs-CZ-Wavenet-B` because Twilio has no male Czech voice, unless the admin key
+  `voice.say_voice_follow_agent` is `true` (default `false`, read on every call): the opening lines then use
+  `Google.<locale>-Chirp3-HD-<Persona>` for the pinned voice when it is one of the 30 Chirp 3 HD personas listed in
+  `src/voice/twilio.py`, without `<prosody>`, and any other voice keeps `Google.cs-CZ-Wavenet-B`. The hello `<Gather>`
+  ends on a fixed 1 second of speech silence (`speechTimeout="1"`), the answer `<Gather>` stays on `auto`. With `voice.transcription_language_hint` on (default `false`; it applies to every voice call, inbound included), Czech and
+  English calls send `inputAudioTranscription.languageCodes` (`cs-CZ`, `en-US`) in the Gemini setup. After the first
+  question has been asked, an agent turn that is a short goodbye with no question hangs up the call once its audio has
+  played and 2.5 seconds have passed without the callee speaking (`ended` / `agent_hangup`). The owner and agent names, the
   voice, and the duration and cost limits are pinned at the first plan of the step so a rename or a config change
   while the approval is pending does not change the approved payload. The model gets no generation-triggering opening
   turn: it listens. If nobody answers the check question, the session says one short repeat after about 6 seconds
