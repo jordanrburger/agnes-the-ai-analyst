@@ -67,6 +67,7 @@ from typer.core import TyperGroup
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
+from cli.lib.user_input import read_user_text
 from cli.session_handoff import announce_session, session_files
 from cli.toolset_render import render_toolset
 from cli.v2_client import V2ClientError, api_get_stream
@@ -640,7 +641,7 @@ def edit_agent_template(
         if value is not None:
             body[key] = value
     if instructions_file is not None:
-        body["instructions"] = instructions_file.read_text(encoding="utf-8")
+        body["instructions"] = read_user_text(instructions_file)
     if data or clear_data:
         body["suggested_data"] = [] if clear_data else list(data)
     if not body:
@@ -711,7 +712,7 @@ def _read_prompt_file(prompt_file: str) -> str:
     if not path.exists():
         typer.echo(f"Error: prompt file not found: {path}", err=True)
         raise typer.Exit(2)
-    return path.read_text(encoding="utf-8").strip()
+    return read_user_text(path).strip()
 
 
 @agent_app.command("create", rich_help_panel=_SECTION_AGENTS)

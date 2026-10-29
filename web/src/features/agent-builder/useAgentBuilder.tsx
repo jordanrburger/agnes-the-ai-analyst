@@ -89,6 +89,8 @@ export function useAgentBuilder(
   const [deleting, setDeleting] = useState(false)
   const [exitTo, setExitTo] = useState<string | null>(null)
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
+  const createdId = useRef<string | null>(null)
+  const handoff = useRef<string | null>(null)
 
   const latest = useRef({ agent, baseline })
   latest.current = { agent, baseline }
@@ -98,6 +100,10 @@ export function useAgentBuilder(
     const fetched = loaded.data
     const { agent: held, baseline: agreed } = latest.current
     const editing = held?.id === fetched.id && agreed !== null && snapshot(held) !== agreed
+    if (handoff.current === fetched.id && held?.id === fetched.id) {
+      handoff.current = null
+      return
+    }
     if (editing) return
     setAgent(fetched)
     setBaseline(snapshot(fetched))
@@ -109,8 +115,12 @@ export function useAgentBuilder(
     const fresh = newAgent(prefill?.fields)
     setAgent(fresh)
     setBaseline(snapshot(fresh))
-    if (prefill?.error) toast.error(`That template can't be used: ${prefill.error}`)
-  }, [creatingNew, context.data])
+    if (search.template && !prefill?.fields)
+      toast.error(
+        `Could not open that template: ${prefill?.error || 'it is not available to you.'}`,
+        { timeout: 0 },
+      )
+  }, [creatingNew, context.data, search.template])
 
   useEffect(() => {
     if (openId || creatingNew) return
@@ -141,6 +151,9 @@ export function useAgentBuilder(
   const dirty = !!agent && baseline !== null && snapshot(agent) !== baseline
   const editable = isNew || (row.data?.editable ?? true)
 
+  const apply = (writes: Partial<WorkingCopy>) =>
+    setAgent((current) => (current ? { ...current, ...writes } : current))
+
   const edit = <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) =>
     setAgent((current) => (current ? { ...current, [field]: value } : current))
 
@@ -168,6 +181,8 @@ export function useAgentBuilder(
         return Promise.resolve(onCreated?.(created)).then(() => created)
       })
       .then((created) => {
+        createdId.current = created.id
+        handoff.current = created.id
         setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
         return created
       })
@@ -257,7 +272,9 @@ export function useAgentBuilder(
   const load: BuilderLoad =
     context.error || loaded.error
       ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
-      : agent && context.data && (!openId || (agent.id === openId && row.isFetched))
+      : agent &&
+          context.data &&
+          (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
         ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
         : { kind: 'loading' }
 
@@ -272,6 +289,7 @@ export function useAgentBuilder(
     readyBlocker: agent ? readyBlocker(agent) : null,
     deleteBody,
     edit,
+    apply,
     save: (options?: { quiet?: boolean }) => (agent ? save(agent, options) : Promise.resolve(null)),
     savedToast: () => toast.success(savedToastText(row.data ?? undefined)),
     toggleStatus,

@@ -26,6 +26,7 @@ import typer
 import yaml
 
 from cli.client import api_get, api_post
+from cli.lib.user_input import read_user_text
 
 admin_config_app = typer.Typer(help="Export/apply the server-config overlay as reviewable YAML", no_args_is_help=True)
 
@@ -162,7 +163,7 @@ def export_config(
             ] + [f"#   - {key}" for key in omitted_keys]
             text = "\n".join(header_lines) + "\n" + text
     if out:
-        out.write_text(text)
+        out.write_text(text, encoding="utf-8")
         typer.echo(f"Wrote {out}")
     else:
         typer.echo(text, nl=False)
@@ -219,7 +220,7 @@ def apply_config(
         typer.echo(f"Error: {file} is not a file", err=True)
         raise typer.Exit(1)
     try:
-        raw = yaml.safe_load(resolved.read_text())
+        raw = yaml.safe_load(read_user_text(resolved))
     except yaml.YAMLError as e:
         typer.echo(f"Error: {file} is not valid YAML: {e}", err=True)
         raise typer.Exit(1) from e

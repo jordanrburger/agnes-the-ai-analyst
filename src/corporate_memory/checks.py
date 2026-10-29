@@ -13,6 +13,7 @@ from src.repository_errors import RequiresPostgresBackend
 logger = logging.getLogger(__name__)
 
 BUDGET_REASON = "budget_exhausted"
+AUDIENCE_REASON = "audience_not_checkable"
 RETRY_REASONS = frozenset({"error", "stale", "no_checks"})
 MAX_EVALUATIONS_WAITING_ON_BUDGET = 3
 
@@ -78,6 +79,37 @@ def requeue_budget_waiting(limit: int) -> list[str]:
     proposals = improvement_proposals_repo()
     head = [row["id"] for row in check_queue() if row["status"] == STATUS_UNVERIFIED][:limit]
     return [pid for pid in head if proposals.requeue_for_evaluation(pid, statuses=(STATUS_UNVERIFIED,))]
+
+
+def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
+    from src.corporate_memory.check_sessions import check_audience, runner_domain_ids
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED
+
+    proposals = improvement_proposals_repo()
+    waiting = [
+        row["id"]
+        for row in proposals.check_queue(
+            waiting_reason=AUDIENCE_REASON, max_evaluations=max_evaluations, reader=MemoryReader.organisation()
+        )
+        if row["status"] == STATUS_UNVERIFIED
+    ]
+    if not waiting:
+        return []
+    domain_ids = runner_domain_ids()
+    requeued: list[str] = []
+    for proposal_id in waiting:
+        if len(requeued) >= limit:
+            break
+        proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
+        if (
+            proposal is not None
+            and check_audience(proposal.get("payload") or {}, domain_ids=domain_ids) is not None
+            and proposals.requeue_for_evaluation(proposal_id, statuses=(STATUS_UNVERIFIED,))
+        ):
+            logger.info("memory checks: %s can now be checked; requeued", proposal_id)
+            requeued.append(proposal_id)
+    return requeued
 
 
 def check_waits(proposal_ids: Sequence[str], config: Mapping, now: datetime) -> dict[str, dict]:
