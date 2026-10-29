@@ -46,8 +46,9 @@ foreground as uvicorn).
 
 Run dir: `$TMPDIR/agnes-verify-<port>/` — `state/` (Postgres, `DATA_DIR`,
 config, artifact blobs, CLI home and token) is disposable, `evidence/` is
-kept. A second, parallel instance: `AGNES_VERIFY_PORT=9101` (Postgres moves to
-`55101`, run dir to `agnes-verify-9101`) on every helper call; the Browser pane
+kept. A second, parallel instance: `AGNES_VERIFY_PORT=9102` (Postgres moves to
+`55102`, run dir to `agnes-verify-9102`; not `9101`, which a chat launch on
+`9100` takes for its stub) on every helper call; the Browser pane
 entry is fixed to `9100`. One launch per port at a time: two launches racing on
 the same port share one run dir. `AGNES_VERIFY_PORT=auto` derives the port
 from the checkout path (`9110`-`9900`, step 10, printed by `scripts/port.sh`),

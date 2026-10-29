@@ -15,13 +15,20 @@ if [[ -f "$RUN_DIR/bootstrap.pid" ]]; then
   rm -f "$RUN_DIR/bootstrap.pid"
 fi
 
+descendants() {
+  local child
+  for child in $(pgrep -P "$1"); do
+    echo "$child"
+    descendants "$child"
+  done
+}
+
 stop_recorded() {
   local file="$RUN_DIR/$1.pid" pattern="$2" pid
   [[ -f "$file" ]] || return 0
   pid="$(cat "$file")"
   if ps -p "$pid" -o command= 2>/dev/null | grep -q -- "$pattern"; then
-    pkill -TERM -P "$pid" 2>/dev/null || true
-    kill "$pid" 2>/dev/null || true
+    kill $(descendants "$pid") "$pid" 2>/dev/null || true
   fi
   rm -f "$file"
 }
