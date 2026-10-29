@@ -271,6 +271,7 @@ export function KnowledgeExplorer({
   const { trail, expectPush, expectBack } = useTrail(entityId, name)
   const previous = trail.length > 1 ? trail[trail.length - 2] : undefined
   const select = (id: string | null) => {
+    if (id === (entityId ?? null)) return
     if (id) expectPush()
     onSelect(id)
   }

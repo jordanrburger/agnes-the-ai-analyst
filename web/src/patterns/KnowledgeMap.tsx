@@ -839,6 +839,7 @@ export function KnowledgeMapExplorer({
   }
   const [active, setActive] = useState(0)
   const [command, setCommand] = useState<KnowledgeMapCommand | null>(null)
+  const frame = useRef<HTMLDivElement>(null)
   const groupLabel = useMemo(() => new Map(groups.map((g) => [g.key, g.one ?? g.label])), [groups])
   const term = query.trim()
   const results = useMemo(
@@ -871,6 +872,7 @@ export function KnowledgeMapExplorer({
       aria-label={typeof title === 'string' ? title : label}
       onEscapeKeyDown={(event) => {
         event.preventDefault()
+        if (!frame.current?.contains(document.activeElement)) return
         if (term) {
           setQuery('')
           return
@@ -881,6 +883,7 @@ export function KnowledgeMapExplorer({
       }}
     >
       <div
+        ref={frame}
         className="knowledge-explorer__frame"
         style={{ '--knowledge-explorer-inset': `${inset}px` } as CSSProperties}
         onKeyDown={keepFocusInside}

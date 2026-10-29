@@ -157,6 +157,11 @@ function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string 
 
 const STORAGE_PREFIX: Record<Surface, string> = { library: '', plugins: 'plugins-' }
 
+function historyIndex(): number | null {
+  const index = (window.history.state as { __TSR_index?: unknown } | null)?.__TSR_index
+  return typeof index === 'number' ? index : null
+}
+
 export function useLibraryPage({
   surface = 'library',
   api,
@@ -292,6 +297,7 @@ export function useLibraryPage({
   const lookup = (key: string | undefined) =>
     key === undefined ? undefined : (byKey.get(key) ?? folderRows.childOf(key))
 
+  const mapOpenedAt = useRef<number | null>(null)
   const change = useCallback(
     (patch: Partial<LibrarySearch>, options?: { push?: boolean }) =>
       onSearch((previous) => {
@@ -651,11 +657,20 @@ export function useLibraryPage({
   const selected = lookup(search.sel)
   const overview = knowledge.overview.data
   const exploring = knowledgeOn && search.map === 'open'
-  const explore = (entity: string | null) =>
+  const explore = (entity: string | null) => {
+    mapOpenedAt.current = historyIndex()
     change(
       { map: 'open', entity: entity ?? undefined, doc: undefined, sel: undefined },
       { push: true },
     )
+  }
+  const closeMap = () => {
+    const opened = mapOpenedAt.current
+    const now = historyIndex()
+    mapOpenedAt.current = null
+    if (opened !== null && now !== null && now > opened) window.history.go(opened - now)
+    else change({ map: undefined, entity: undefined, doc: undefined })
+  }
   const knowledgeCard =
     knowledgeOn && (overview === undefined || overview.nodes.length > 0) ? (
       <KnowledgeMapCard
@@ -932,7 +947,7 @@ export function useLibraryPage({
           ).includes(value),
         )
       }
-      onClose={() => change({ map: undefined, entity: undefined, doc: undefined })}
+      onClose={closeMap}
     />
   ) : null
 
