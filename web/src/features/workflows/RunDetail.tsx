@@ -529,7 +529,9 @@ export function RunDetail({
                   usedVersion != null ? `&version=${usedVersion}` : ''
                 }`}
               >
-                {usedVersion != null ? `Check readiness of version ${usedVersion}` : 'Check readiness'}
+                {usedVersion != null
+                  ? `Check readiness of version ${usedVersion}`
+                  : 'Check readiness'}
               </AppLink>
             )}
           </div>
