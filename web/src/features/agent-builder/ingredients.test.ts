@@ -11,6 +11,7 @@ import {
   toolsHealthLine,
   unknownConnection,
   unknownKnowledge,
+  unknownPlugin,
   withSignInMode,
   type MarketplaceItem,
   type MyConnection,
@@ -125,6 +126,7 @@ describe('marketplace pool', () => {
   it('humanises an unknown plugin id', () => {
     expect(pluginLabel('mkt/curated-sales_report')).toBe('Sales report')
     expect(pluginLabel('')).toBe('A plugin')
+    expect(unknownPlugin('x', false, true).state).toBe('Not checked')
   })
 })
 

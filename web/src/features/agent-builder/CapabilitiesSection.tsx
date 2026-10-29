@@ -152,7 +152,7 @@ export function CapabilitiesSection({
           </IngredientRow>
         ))}
         {unknown.map((id) => {
-          const row = unknownPlugin(id, plugins === null)
+          const row = unknownPlugin(id, plugins === null, ingredients.pluginsPartial)
           return (
             <IngredientRow
               key={id}
@@ -306,6 +306,12 @@ export function CapabilitiesSection({
         The tools it can use — plugins, skills and connected systems.
       </p>
       {health && <Note tone="warn">{health}</Note>}
+      {ingredients.pluginsPartial && (
+        <Note tone="warn">
+          Part of the marketplace could not load, so some plugins and skills may be missing — try
+          reloading the page.
+        </Note>
+      )}
       {body}
       {saved && <ToolsetList body={ingredients.toolset.body} failed={ingredients.toolset.failed} />}
       <ConfirmAction

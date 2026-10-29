@@ -16,6 +16,16 @@ import {
 type AccessList = components['schemas']['AccessList']
 type ItemList = components['schemas']['ItemListResponse']
 
+interface MarketplaceTab {
+  items: MarketplaceItem[]
+  complete: boolean
+}
+
+export interface Marketplace {
+  items: MarketplaceItem[]
+  complete: boolean
+}
+
 const MARKETPLACE_PAGE_SIZE = 100
 const MARKETPLACE_PAGES = 50
 
@@ -29,14 +39,18 @@ export function ingredientsApi(api: ApiClient) {
       }),
     )
 
-  const marketplaceTab = async (tab: 'curated' | 'flea'): Promise<MarketplaceItem[] | null> => {
+  const marketplaceTab = async (tab: 'curated' | 'flea'): Promise<MarketplaceTab | null> => {
     const first = await marketplacePage(tab, 1).catch(() => null)
     if (!first) return null
     const pages = Math.min(MARKETPLACE_PAGES, Math.ceil(first.total / MARKETPLACE_PAGE_SIZE))
-    const rest = await Promise.all(
+    const rest = await Promise.allSettled(
       Array.from({ length: Math.max(0, pages - 1) }, (_, index) => marketplacePage(tab, index + 2)),
     )
-    return [first, ...rest].flatMap((page) => page.items)
+    const loaded = rest.flatMap((page) => (page.status === 'fulfilled' ? [page.value] : []))
+    return {
+      items: [first, ...loaded].flatMap((page) => page.items),
+      complete: loaded.length === rest.length,
+    }
   }
 
   const walletAccesses = async (): Promise<WalletAccess[]> => {
@@ -58,14 +72,17 @@ export function ingredientsApi(api: ApiClient) {
   })
 
   return {
-    marketplace: async (): Promise<MarketplaceItem[]> => {
+    marketplace: async (): Promise<Marketplace> => {
       const [curated, community] = await Promise.all([
         marketplaceTab('curated'),
         marketplaceTab('flea'),
       ])
-      const merged = mergeMarketplace(curated, community)
+      const merged = mergeMarketplace(curated?.items ?? null, community?.items ?? null)
       if (merged === null) throw new Error('marketplace unavailable')
-      return merged
+      return {
+        items: merged,
+        complete: curated?.complete !== false && community?.complete !== false,
+      }
     },
     connections: async (): Promise<Connection[]> => {
       const [tools, accesses] = await Promise.all([

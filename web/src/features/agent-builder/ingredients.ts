@@ -191,14 +191,20 @@ export function knowledgeCount(
   return ids.filter((id) => pool.some((source) => source.id === id) || id in attachedNames).length
 }
 
-export function unknownPlugin(id: string, loading: boolean): UnknownRow {
-  return loading
-    ? { name: pluginLabel(id), state: 'Loading' }
-    : {
-        name: pluginLabel(id),
-        state: 'Not available',
-        description: GONE_OR_UNSHARED,
-      }
+export function unknownPlugin(id: string, loading: boolean, partial = false): UnknownRow {
+  if (loading) return { name: pluginLabel(id), state: 'Loading' }
+  if (partial)
+    return {
+      name: pluginLabel(id),
+      state: 'Not checked',
+      description:
+        'Part of the marketplace could not load, so this could not be checked — try reloading the page.',
+    }
+  return {
+    name: pluginLabel(id),
+    state: 'Not available',
+    description: GONE_OR_UNSHARED,
+  }
 }
 
 export function unknownConnection(id: string, mine: MyConnection[] | null | 'failed'): UnknownRow {
