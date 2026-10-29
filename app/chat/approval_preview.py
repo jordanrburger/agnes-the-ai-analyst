@@ -41,8 +41,9 @@ tools named ``mcp__agnes__<tool>``) and the kai engine provider
 (``app/chat/kai_engine_provider.py``, ``mcp__host__<tool>``) each put the
 raw ``arguments`` on their ``approval_request`` frame — though today only
 the kai engine can ask about these three tools: its ``/api/kai/mcp`` serves
-the HTTP foundation surface, while the native runner's stdio ``agnes mcp``
-server (``cli/mcp/server.py``) does not register ``artifact_comment``,
+the HTTP foundation surface, and the native runner reaches that same surface
+through its ``agnes-foundation`` server (``mcp__agnes-foundation__<tool>``),
+while its stdio ``agnes mcp`` server (``cli/mcp/server.py``) does not register ``artifact_comment``,
 ``artifact_comment_reply`` or ``artifact_update`` (a native-runner agent
 reaches artifacts through the ``agnes artifact`` CLI in Bash, whose
 approval is the plain Bash card). The native naming is handled so that

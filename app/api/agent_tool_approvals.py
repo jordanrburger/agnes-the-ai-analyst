@@ -19,7 +19,8 @@ manager then answers the card ``allow`` (``app/chat/tool_approvals.py``).
 
 Validation is on write, for keys being ADDED: ``tool:<id>`` must be an
 enabled passthrough tool the agent can reach; ``source:<id>`` a registered
-MCP source; ``agnes:<name>`` a foundation MCP tool that is not read-only. A
+MCP source; ``agnes:<name>`` an Agnes MCP tool that can raise a card on the
+agent's runtime. A
 key the agent already holds is kept as-is even if it no longer validates
 (the tool left the agent's scope) — it is inert because approvals never
 widen reach, and refusing it would leave the owner unable to save any other
@@ -123,14 +124,16 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     """Agnes tools worth offering: ones that can actually ask on this
     runtime (see ``tool_approvals.approvable_agnes_tool_names``), not
     admin-only (an agent never holds the admin short-circuit), not hidden on
-    this instance."""
+    this instance. A native agent is also offered the tools its
+    ``agnes-foundation`` server asks about, while that server is on."""
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
 
     hidden = feature_hidden_tool_names()
+    names = ta.approvable_agnes_tool_names(engine)
+    if not engine and ta.native_foundation_approvals_available():
+        names = names | ta.approvable_native_foundation_tool_names()
     return sorted(
-        n
-        for n in ta.approvable_agnes_tool_names(engine)
-        if n not in ADMIN_TOOL_NAMES and n not in hidden and n not in ta.AUTO_ALLOWED_TOOL_NAMES
+        n for n in names if n not in ADMIN_TOOL_NAMES and n not in hidden and n not in ta.AUTO_ALLOWED_TOOL_NAMES
     )
 
 
