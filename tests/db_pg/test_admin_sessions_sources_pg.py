@@ -38,7 +38,9 @@ def populated(seeded_app_both):
 
     engine = db_pg.get_engine()
     users_repo().create_service_account("svc1", "svc@test.com", "Svc")
-    claude = _ingest_and_project(engine, "claude_rich", {"id": "analyst1", "email": "analyst@test.com", "kind": "human"})
+    claude = _ingest_and_project(
+        engine, "claude_rich", {"id": "analyst1", "email": "analyst@test.com", "kind": "human"}
+    )
     codex = _ingest_and_project(engine, "codex_basic", {"id": "svc1", "email": "svc@test.com", "kind": "service"})
     now = datetime.now(UTC)
     for session_file, session_id in (("analyst1/up-1.jsonl", "up-1"), ("analyst1/chat-c1.jsonl", "c1")):
@@ -131,7 +133,9 @@ def test_a_merged_session_is_one_row_labelled_telemetry_plus_upload(populated):
     sid = "1ebb6a15-81a1-4d05-91af-2f48c14ed36d"
     key = f"analyst1/{sid}.jsonl"
     with engine.connect() as conn:
-        store_id = conn.execute(sa.text("select id from client_sessions where client_session_id = :s"), {"s": sid}).scalar_one()
+        store_id = conn.execute(
+            sa.text("select id from client_sessions where client_session_id = :s"), {"s": sid}
+        ).scalar_one()
     before = _get(populated, "list", limit=200)["total"]
     assert merge_file_into_store(key, f"{sid}.jsonl", "analyst1", transcript_lines("claude_subagent_tool")) is not None
     project_session(store_id)

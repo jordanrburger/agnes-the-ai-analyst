@@ -12,7 +12,6 @@ import pytest
 import sqlalchemy as sa
 
 
-
 @pytest.fixture
 def world(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")

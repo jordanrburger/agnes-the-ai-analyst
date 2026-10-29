@@ -22,7 +22,6 @@ import sqlalchemy as sa
 @pytest.fixture
 def pg_repos(pg_engine_at_head, monkeypatch):
 
-
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
@@ -40,10 +39,7 @@ def _collection(engine) -> str:
     cid = "col_" + uuid.uuid4().hex[:12]
     with engine.begin() as c:
         c.execute(
-            sa.text(
-                "INSERT INTO file_corpora (id, name, slug, created_by) "
-                "VALUES (:id, :n, :s, 'admin@x.com')"
-            ),
+            sa.text("INSERT INTO file_corpora (id, name, slug, created_by) VALUES (:id, :n, :s, 'admin@x.com')"),
             {"id": cid, "n": "SharePoint scope", "s": cid},
         )
     return cid
@@ -113,11 +109,7 @@ def test_a_wizard_grant_on_the_same_collection_is_left_alone(pg_repos):
     )
     acl_sync._reconcile_grants(col, [mirrored["id"]], "scope-1")
 
-    by_group = {
-        g["group_id"]: g
-        for g in grants.list_all(resource_type="collection")
-        if g["resource_id"] == col
-    }
+    by_group = {g["group_id"]: g for g in grants.list_all(resource_type="collection") if g["resource_id"] == col}
     assert by_group[manual["id"]]["source"] == "sharepoint_wizard", "the wizard's row is untouched"
     assert by_group[mirrored["id"]]["source"] == "sharepoint_acl_sync"
 

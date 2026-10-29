@@ -220,9 +220,7 @@ class TestServe:
         repo.mark_attachment_stored(ref["id"], stored_path=path)
         return row
 
-    def test_a_stored_attachment_is_served_to_its_reporter(
-        self, state_backend, seeded_app_both, tmp_path, monkeypatch
-    ):
+    def test_a_stored_attachment_is_served_to_its_reporter(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = self._stored(c, tok, tmp_path, monkeypatch)
@@ -284,9 +282,7 @@ class TestServe:
         assert _push(c, [_change(theirs["id"], [_attachment()])]).status_code == 200
 
         ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == theirs["id"])
-        repo.mark_attachment_stored(
-            ref["id"], stored_path=store_attachment_bytes(theirs["id"], "26793", PNG)
-        )
+        repo.mark_attachment_stored(ref["id"], stored_path=store_attachment_bytes(theirs["id"], "26793", PNG))
 
         url = f"/api/issues/{theirs['id']}/attachments/26793"
         assert c.get(url, headers=_auth(tok)).status_code == 404
@@ -309,18 +305,14 @@ class TestServe:
 
         repo = issue_reports_repo()
         stored = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
-        repo.mark_attachment_stored(
-            stored["id"], stored_path=store_attachment_bytes(row["id"], "26794", b"<svg/>")
-        )
+        repo.mark_attachment_stored(stored["id"], stored_path=store_attachment_bytes(row["id"], "26794", b"<svg/>"))
 
         got = c.get(f"/api/issues/{row['id']}/attachments/26794", headers=_auth(tok))
         assert got.status_code == 200, got.text
         assert got.headers["content-type"].startswith("application/octet-stream")
         assert got.headers["content-disposition"].startswith("attachment;")
 
-    def test_a_filename_cannot_inject_a_response_header(
-        self, state_backend, seeded_app_both, tmp_path, monkeypatch
-    ):
+    def test_a_filename_cannot_inject_a_response_header(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         """The name is the tracker's, which got it from whoever uploaded the
         file — so a quote or a newline in it is header injection rather than
         a cosmetic problem."""
@@ -335,9 +327,7 @@ class TestServe:
 
         repo = issue_reports_repo()
         stored = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
-        repo.mark_attachment_stored(
-            stored["id"], stored_path=store_attachment_bytes(row["id"], "26795", PNG)
-        )
+        repo.mark_attachment_stored(stored["id"], stored_path=store_attachment_bytes(row["id"], "26795", PNG))
 
         got = c.get(f"/api/issues/{row['id']}/attachments/26795", headers=_auth(tok))
         assert got.status_code == 200, got.text
@@ -546,9 +536,7 @@ class TestFetchGuards:
         got = c.get(f"/api/issues/{row['id']}/attachments/26799", headers=_auth(tok))
         assert got.status_code == 200 and got.content == b""
 
-    def test_a_nonempty_file_that_comes_back_empty_is_not_believed(
-        self, state_backend, seeded_app_both, monkeypatch
-    ):
+    def test_a_nonempty_file_that_comes_back_empty_is_not_believed(self, state_backend, seeded_app_both, monkeypatch):
         """The counterpart to the test above, and the reason it needs one:
         accepting every empty payload would store a real screenshot as a
         zero-byte file and mark it delivered, erasing it with nothing left to
@@ -570,9 +558,7 @@ class TestFetchGuards:
         assert stored["stored_path"] is None, "nothing may be recorded as delivered"
         assert stored["fetch_error"] is None, "and it stays retryable"
 
-    def test_a_send_that_never_left_does_not_burn_the_backoff(
-        self, state_backend, seeded_app_both, monkeypatch
-    ):
+    def test_a_send_that_never_left_does_not_burn_the_backoff(self, state_backend, seeded_app_both, monkeypatch):
         """Configuration went away between the queue's gate and this row.
         Counting it would push a backlog into the future, exponentially, for a
         typo the operator is in the middle of fixing."""
@@ -594,9 +580,7 @@ class TestFetchGuards:
         assert again["attempts"] == 0
         assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
 
-    def test_the_drain_stops_at_its_deadline_BETWEEN_files(
-        self, state_backend, seeded_app_both, monkeypatch
-    ):
+    def test_the_drain_stops_at_its_deadline_BETWEEN_files(self, state_backend, seeded_app_both, monkeypatch):
         """Each fetch is a whole file against a 30 s timeout, so a batch
         entered just before the deadline would run minutes past it.
 
@@ -744,7 +728,6 @@ class TestChunkedFetch:
         assert self._left_on_disk(row["id"]) == []
         assert ref["id"] not in {p["id"] for p in repo.list_pending_attachments()}
         assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
-
 
     def test_the_first_file_of_a_drain_lands_whole_however_short_the_budget(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
@@ -975,7 +958,9 @@ class TestDrainPacing:
 
         monkeypatch.setattr(sender.support_config, "outbound_can_reach_tracker", lambda: True)
         rows = [{"id": f"ica_{n}"} for n in range(3)]
-        monkeypatch.setattr(sender, "_repo", lambda: type("R", (), {"list_pending_attachments": staticmethod(lambda **k: rows)})())
+        monkeypatch.setattr(
+            sender, "_repo", lambda: type("R", (), {"list_pending_attachments": staticmethod(lambda **k: rows)})()
+        )
         calls = []
         monkeypatch.setattr(sender, "fetch_attachment", lambda r, **k: calls.append(r["id"]) or True)
 

@@ -430,7 +430,9 @@ def test_merchant_published_max_tightens_a_capped_mandate(repo, wallet, merchant
 def test_capped_mandate_binds_below_a_higher_merchant_max(repo, wallet, merchant):
     mandate = _setup(repo, wallet, per_purchase_cap_atomic=3)
     with repo._engine.begin() as conn:
-        conn.execute(sa.text("UPDATE merchants SET published_max_atomic = :m WHERE id = :i"), {"m": USD, "i": merchant["id"]})
+        conn.execute(
+            sa.text("UPDATE merchants SET published_max_atomic = :m WHERE id = :i"), {"m": USD, "i": merchant["id"]}
+        )
     assert _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=4)) is Refusal.over_purchase_cap
 
 

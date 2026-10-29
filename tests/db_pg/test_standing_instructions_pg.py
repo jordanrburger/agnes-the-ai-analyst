@@ -673,7 +673,9 @@ def test_an_edit_made_against_a_stale_revision_is_refused_and_a_chat_edit_stays_
     headers = _auth(world.grantee)
     session, _turn_id, message_id = _human_turn(world, text="Odpovídej vždy česky")
     item = world.client.post(_url(world), json={"text": "Answer in Czech"}, headers=headers).json()
-    newer = world.client.patch(_url(world, f"/{item['id']}"), json={"text": "Answer in Czech, briefly"}, headers=headers)
+    newer = world.client.patch(
+        _url(world, f"/{item['id']}"), json={"text": "Answer in Czech, briefly"}, headers=headers
+    )
     assert newer.status_code == 200
 
     stale = world.client.patch(

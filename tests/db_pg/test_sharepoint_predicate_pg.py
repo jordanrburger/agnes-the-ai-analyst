@@ -304,7 +304,9 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     chunks_rule = scope.readable_chunks("c")
     with get_engine().connect() as conn:
         listed = {r[0] for r in conn.execute(sa.text(f"SELECT f.id FROM {files.text}"), files.params)}
-        chunk_files = {r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)}
+        chunk_files = {
+            r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)
+        }
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed

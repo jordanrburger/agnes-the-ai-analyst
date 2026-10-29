@@ -34,9 +34,16 @@ def _knowledge(response):
 
 def test_search_finds_an_item_in_the_audience_and_hides_it_from_others(world):
     item_id = world.approve(STATEMENT, domains=["md_finance"])
-    hits = _knowledge(world.client.get("/api/knowledge/search", params={"q": "bench flag"}, headers=world.headers("fin1")))
+    hits = _knowledge(
+        world.client.get("/api/knowledge/search", params={"q": "bench flag"}, headers=world.headers("fin1"))
+    )
     assert [(h["id"], h["revision"]) for h in hits] == [(item_id, 1)]
-    assert _knowledge(world.client.get("/api/knowledge/search", params={"q": "bench flag"}, headers=world.headers("sales1"))) == []
+    assert (
+        _knowledge(
+            world.client.get("/api/knowledge/search", params={"q": "bench flag"}, headers=world.headers("sales1"))
+        )
+        == []
+    )
 
 
 def test_a_chat_sandbox_search_records_what_it_retrieved(world):
@@ -59,7 +66,9 @@ def test_an_analyst_cli_search_records_retrieval_against_its_claude_code_session
     rows = memory_item_usage_repo().list_for_thread("analyst", "sess-cli-1", reader=MemoryReader.organisation())
     assert [(r["kind"], r["item_id"], r["user_id"]) for r in rows] == [("retrieved", item_id, "fin1")]
     bad_params = {"q": "bench", "client_session_id": "../x"}
-    assert world.client.get("/api/knowledge/search", params=bad_params, headers=world.headers("fin1")).status_code == 422
+    assert (
+        world.client.get("/api/knowledge/search", params=bad_params, headers=world.headers("fin1")).status_code == 422
+    )
 
 
 def test_an_analyst_session_id_is_bound_to_its_first_user_and_private_marking_erases_it(world):
@@ -72,8 +81,12 @@ def test_an_analyst_session_id_is_bound_to_its_first_user_and_private_marking_er
     world.client.get("/api/knowledge/search", params=params, headers=world.headers("fin2"))
     rows = memory_item_usage_repo().list_for_thread("analyst", "sess-cli-2", reader=MemoryReader.organisation())
     assert [(r["item_id"], r["user_id"]) for r in rows] == [(item_id, "fin1")]
-    assert world.client.delete("/api/upload/sessions/sess-cli-2.jsonl", headers=world.headers("fin2")).status_code == 200
-    assert len(memory_item_usage_repo().list_for_thread("analyst", "sess-cli-2", reader=MemoryReader.organisation())) == 1
+    assert (
+        world.client.delete("/api/upload/sessions/sess-cli-2.jsonl", headers=world.headers("fin2")).status_code == 200
+    )
+    assert (
+        len(memory_item_usage_repo().list_for_thread("analyst", "sess-cli-2", reader=MemoryReader.organisation())) == 1
+    )
     response = world.client.delete("/api/upload/sessions/sess-cli-2.jsonl", headers=world.headers("fin1"))
     assert response.json()["removed"]["memory_usage"] == 1
     assert memory_item_usage_repo().list_for_thread("analyst", "sess-cli-2", reader=MemoryReader.organisation()) == []

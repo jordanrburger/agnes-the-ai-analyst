@@ -13,6 +13,7 @@ The fix reorders to:
   3. ADD CONSTRAINT … CHECK   ← every row now satisfies the constraint
   4. CREATE FOREIGN KEY
 """
+
 from __future__ import annotations
 
 import uuid
@@ -55,19 +56,11 @@ def test_alembic_0013_upgrades_with_existing_typed_grants(pg_engine):
         # Seed the parent table_registry row so the FK can resolve after
         # the backfill sets resource_id_table = resource_id.
         conn.execute(
-            sa.text(
-                "INSERT INTO table_registry (id, name) "
-                "VALUES (:tid, 'sessions') "
-                "ON CONFLICT DO NOTHING"
-            ),
+            sa.text("INSERT INTO table_registry (id, name) VALUES (:tid, 'sessions') ON CONFLICT DO NOTHING"),
             {"tid": table_id},
         )
         conn.execute(
-            sa.text(
-                "INSERT INTO user_groups (id, name) "
-                "VALUES (:gid, 'finance') "
-                "ON CONFLICT DO NOTHING"
-            ),
+            sa.text("INSERT INTO user_groups (id, name) VALUES (:gid, 'finance') ON CONFLICT DO NOTHING"),
             {"gid": "grp-test-1"},
         )
         # Pre-seed a resource_grants row in the pre-0013 v59 shape:
@@ -98,9 +91,7 @@ def test_alembic_0013_upgrades_with_existing_typed_grants(pg_engine):
         ).fetchone()
 
     assert row is not None, "0013 dropped the grant row!"
-    assert row.resource_id_table == table_id, (
-        f"Expected resource_id_table={table_id!r}, got {row.resource_id_table!r}"
-    )
+    assert row.resource_id_table == table_id, f"Expected resource_id_table={table_id!r}, got {row.resource_id_table!r}"
 
 
 def test_alembic_0013_backfills_all_typed_columns(pg_engine):
@@ -117,47 +108,46 @@ def test_alembic_0013_backfills_all_typed_columns(pg_engine):
 
     # Use unique IDs to avoid collisions between parameterised test runs.
     sfx = uuid.uuid4().hex[:8]
-    tbl_id  = f"tbl-{sfx}"
-    pkg_id  = f"pkg-{sfx}"
-    md_id   = f"md-{sfx}"
-    ki_id   = f"ki-{sfx}"
-    rec_id  = f"rec-{sfx}"
+    tbl_id = f"tbl-{sfx}"
+    pkg_id = f"pkg-{sfx}"
+    md_id = f"md-{sfx}"
+    ki_id = f"ki-{sfx}"
+    rec_id = f"rec-{sfx}"
 
     typed_grants = [
-        ("grp-t1", "table",          tbl_id),
-        ("grp-t2", "data_package",   pkg_id),
-        ("grp-t3", "memory_domain",  md_id),
-        ("grp-t4", "memory_item",    ki_id),
-        ("grp-t5", "recipe",         rec_id),
+        ("grp-t1", "table", tbl_id),
+        ("grp-t2", "data_package", pkg_id),
+        ("grp-t3", "memory_domain", md_id),
+        ("grp-t4", "memory_item", ki_id),
+        ("grp-t5", "recipe", rec_id),
     ]
 
     with pg_engine.begin() as conn:
         # Seed parent domain rows so the FK constraints added in Step 4
         # of the migration can resolve after backfill.
-        conn.execute(sa.text(
-            "INSERT INTO table_registry (id, name) VALUES (:id, 'T') ON CONFLICT DO NOTHING"
-        ), {"id": tbl_id})
-        conn.execute(sa.text(
-            "INSERT INTO data_packages (id, slug, name) VALUES (:id, :slug, 'P') ON CONFLICT DO NOTHING"
-        ), {"id": pkg_id, "slug": f"pkg-slug-{sfx}"})
-        conn.execute(sa.text(
-            "INSERT INTO memory_domains (id, slug, name) VALUES (:id, :slug, 'MD') ON CONFLICT DO NOTHING"
-        ), {"id": md_id, "slug": f"md-slug-{sfx}"})
-        conn.execute(sa.text(
-            "INSERT INTO knowledge_items (id, title) VALUES (:id, 'KI') ON CONFLICT DO NOTHING"
-        ), {"id": ki_id})
-        conn.execute(sa.text(
-            "INSERT INTO recipes (id, slug, title) VALUES (:id, :slug, 'R') ON CONFLICT DO NOTHING"
-        ), {"id": rec_id, "slug": f"rec-slug-{sfx}"})
+        conn.execute(
+            sa.text("INSERT INTO table_registry (id, name) VALUES (:id, 'T') ON CONFLICT DO NOTHING"), {"id": tbl_id}
+        )
+        conn.execute(
+            sa.text("INSERT INTO data_packages (id, slug, name) VALUES (:id, :slug, 'P') ON CONFLICT DO NOTHING"),
+            {"id": pkg_id, "slug": f"pkg-slug-{sfx}"},
+        )
+        conn.execute(
+            sa.text("INSERT INTO memory_domains (id, slug, name) VALUES (:id, :slug, 'MD') ON CONFLICT DO NOTHING"),
+            {"id": md_id, "slug": f"md-slug-{sfx}"},
+        )
+        conn.execute(
+            sa.text("INSERT INTO knowledge_items (id, title) VALUES (:id, 'KI') ON CONFLICT DO NOTHING"), {"id": ki_id}
+        )
+        conn.execute(
+            sa.text("INSERT INTO recipes (id, slug, title) VALUES (:id, :slug, 'R') ON CONFLICT DO NOTHING"),
+            {"id": rec_id, "slug": f"rec-slug-{sfx}"},
+        )
 
         # Seed one group per grant.
         for gid, _rtype, _rid in typed_grants:
             conn.execute(
-                sa.text(
-                    "INSERT INTO user_groups (id, name) "
-                    "VALUES (:gid, :name) "
-                    "ON CONFLICT DO NOTHING"
-                ),
+                sa.text("INSERT INTO user_groups (id, name) VALUES (:gid, :name) ON CONFLICT DO NOTHING"),
                 {"gid": gid, "name": gid},
             )
         # Seed resource_grants in the pre-0013 shape (no typed FK columns yet).
@@ -176,25 +166,21 @@ def test_alembic_0013_backfills_all_typed_columns(pg_engine):
 
     # Each typed column must carry the original resource_id value.
     checks = [
-        ("grp-t1", "resource_id_table",          tbl_id),
-        ("grp-t2", "resource_id_data_package",   pkg_id),
-        ("grp-t3", "resource_id_memory_domain",  md_id),
-        ("grp-t4", "resource_id_memory_item",    ki_id),
-        ("grp-t5", "resource_id_recipe",         rec_id),
+        ("grp-t1", "resource_id_table", tbl_id),
+        ("grp-t2", "resource_id_data_package", pkg_id),
+        ("grp-t3", "resource_id_memory_domain", md_id),
+        ("grp-t4", "resource_id_memory_item", ki_id),
+        ("grp-t5", "resource_id_recipe", rec_id),
     ]
     with pg_engine.connect() as conn:
         for gid, col, expected in checks:
             row = conn.execute(
-                sa.text(
-                    f"SELECT {col} FROM resource_grants WHERE group_id = :gid"
-                ),
+                sa.text(f"SELECT {col} FROM resource_grants WHERE group_id = :gid"),
                 {"gid": gid},
             ).fetchone()
             assert row is not None, f"grant for {gid!r} disappeared after upgrade!"
             actual = getattr(row, col)
-            assert actual == expected, (
-                f"After 0013 backfill: expected {col}={expected!r}, got {actual!r}"
-            )
+            assert actual == expected, f"After 0013 backfill: expected {col}={expected!r}, got {actual!r}"
 
 
 def test_alembic_0013_marketplace_plugin_rows_survive(pg_engine):
@@ -211,10 +197,7 @@ def test_alembic_0013_marketplace_plugin_rows_survive(pg_engine):
 
     with pg_engine.begin() as conn:
         conn.execute(
-            sa.text(
-                "INSERT INTO user_groups (id, name) "
-                "VALUES ('grp-mp', 'marketplace') ON CONFLICT DO NOTHING"
-            )
+            sa.text("INSERT INTO user_groups (id, name) VALUES ('grp-mp', 'marketplace') ON CONFLICT DO NOTHING")
         )
         conn.execute(
             sa.text(

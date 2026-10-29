@@ -172,17 +172,13 @@ def test_delete_removes_the_row_entirely(pg_engine_at_head, monkeypatch):
     import src.db_pg as db_pg
 
     with db_pg.get_engine().connect() as conn:
-        row = conn.execute(
-            sa.text("SELECT 1 FROM instance_templates WHERE key = 'agent:agent-1'")
-        ).first()
+        row = conn.execute(sa.text("SELECT 1 FROM instance_templates WHERE key = 'agent:agent-1'")).first()
     assert row is None
 
     repo.bind("agent-2", git_path="agents/b.md", base_sha="bbb", updated_by="admin@example.com")
     repo.unbind("agent-2", updated_by="admin@example.com")
     with db_pg.get_engine().connect() as conn:
-        row = conn.execute(
-            sa.text("SELECT 1 FROM instance_templates WHERE key = 'agent:agent-2'")
-        ).first()
+        row = conn.execute(sa.text("SELECT 1 FROM instance_templates WHERE key = 'agent:agent-2'")).first()
     assert row is not None, "unbind keeps the row for a live agent (audit breadcrumb)"
 
 

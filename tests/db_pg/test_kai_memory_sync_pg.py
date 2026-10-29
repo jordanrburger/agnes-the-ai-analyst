@@ -263,7 +263,10 @@ def test_evidence_stranded_by_a_failed_withdrawal_is_withdrawn_on_the_next_sync(
     healed = _sync(FakeClient(_without(SECOND)))
     assert healed["withdrawn"] == 0
     assert healed["retire_proposals"] == 1
-    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    assert (
+        proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"]
+        is not None
+    )
     (retire,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["action"] == "retire"]
     assert retire["target_id"] == item["id"]
 
@@ -314,7 +317,10 @@ def test_a_deleted_note_opens_a_retire_and_reading_it_again_restores_the_evidenc
     assert withdrawn["recheck_items"] == 0
     (retire,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["action"] == "retire"]
     assert retire["target_id"] == item["id"]
-    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    assert (
+        proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"]
+        is not None
+    )
 
     restored = _sync(FakeClient(FIXTURE["data"]))
     assert restored["created"] == 0
@@ -362,7 +368,10 @@ def test_a_returning_note_with_new_text_is_changed_and_restores_nothing(env):
     assert result["restored"] == 0
     assert result["superseded"] == 0
     assert env["enqueues"] == 2
-    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    assert (
+        proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"]
+        is not None
+    )
     assert proposals.get(retire["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
@@ -374,7 +383,9 @@ def test_an_edited_note_withdraws_its_old_text_and_opens_a_changed_upstream_reti
     item = _approve_with_kai_evidence(SECOND)
     with env["engine"].begin() as conn:
         conn.execute(
-            sa.text("UPDATE memory_signals SET consumed_at = now(), consumed_by_proposal_id = :p WHERE external_id = :e"),
+            sa.text(
+                "UPDATE memory_signals SET consumed_at = now(), consumed_by_proposal_id = :p WHERE external_id = :e"
+            ),
             {"p": item["proposal_id"], "e": SECOND},
         )
     new_text = "An active customer ordered in the last 60 days."
@@ -382,7 +393,10 @@ def test_an_edited_note_withdraws_its_old_text_and_opens_a_changed_upstream_reti
     assert result["changed"] == 1
     assert result["withdrawn"] == 0
     assert result["retire_proposals"] == 1
-    assert proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    assert (
+        proposals.get(item["proposal_id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"]
+        is not None
+    )
     (retire,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["action"] == "retire"]
     assert retire["target_id"] == item["id"]
     assert retire["payload"]["reason"] == RETIRE_REASON_CHANGED

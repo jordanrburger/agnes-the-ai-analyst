@@ -12,6 +12,7 @@ This is the behavioural complement to ``tests/test_backend_split_guard.py``
 startup path + a couple of request handlers so a future ungated
 ``get_system_db()`` on the request/boot path fails here.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -32,15 +33,11 @@ def _seed_admin() -> str:
         from src.db_pg import get_engine
 
         with get_engine().connect() as c:
-            admin_gid = c.execute(
-                sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")
-            ).scalar()
+            admin_gid = c.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar()
     else:
         from src.db import get_system_db
 
-        admin_gid = get_system_db().execute(
-            "SELECT id FROM user_groups WHERE name = 'Admin'"
-        ).fetchone()[0]
+        admin_gid = get_system_db().execute("SELECT id FROM user_groups WHERE name = 'Admin'").fetchone()[0]
     user_group_members_repo().add_member("boot_admin", admin_gid, source="system_seed")
     return create_access_token("boot_admin", "boot-admin@example.com")
 
@@ -84,8 +81,7 @@ def test_full_boot_and_auth_respects_system_duckdb_invariant(state_backend, tmp_
 
     if state_backend == "pg":
         assert not system_duckdb.exists(), (
-            "system.duckdb was created on a Postgres instance during full boot "
-            f"+ auth at {system_duckdb}"
+            f"system.duckdb was created on a Postgres instance during full boot + auth at {system_duckdb}"
         )
     else:
         assert system_duckdb.exists(), (

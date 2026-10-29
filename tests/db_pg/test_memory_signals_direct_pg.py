@@ -91,7 +91,9 @@ def test_a_conversations_signals_exclude_its_captures(repo, pg_engine_with_schem
     repo.replace_for_conversation(
         source="chat", thread_id="s1", conversation_end=T0, prompt_version=SIGNALS_PROMPT_VERSION, rows=[_analysed()]
     )
-    rows = repo.signals_for_conversation(source="chat", thread_id="s1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+    rows = repo.signals_for_conversation(
+        source="chat", thread_id="s1", prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+    )
     assert [r["origin"] for r in rows] == ["session_analysis"]
 
 
@@ -203,5 +205,15 @@ def test_count_direct_since_counts_one_users_recent_captures(repo):
             capture_id=call,
         )
     since = datetime.now(UTC) - timedelta(hours=1)
-    assert repo.count_direct_since(origin="explicit_capture", user_id="u1", since=since, reader=MemoryReader.organisation()) == 2
-    assert repo.count_direct_since(origin="explicit_capture", user_id="u2", since=since, reader=MemoryReader.organisation()) == 0
+    assert (
+        repo.count_direct_since(
+            origin="explicit_capture", user_id="u1", since=since, reader=MemoryReader.organisation()
+        )
+        == 2
+    )
+    assert (
+        repo.count_direct_since(
+            origin="explicit_capture", user_id="u2", since=since, reader=MemoryReader.organisation()
+        )
+        == 0
+    )

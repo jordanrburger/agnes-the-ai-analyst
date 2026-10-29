@@ -114,9 +114,7 @@ def test_a_non_admin_reads_no_request(env):
     assert client.get(QUEUE, headers=_h(analyst)).status_code == 403
     assert client.get(f"{QUEUE}/{request['id']}", headers=_h(analyst)).status_code == 403
     assert (
-        client.post(
-            f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(analyst)
-        ).status_code
+        client.post(f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(analyst)).status_code
         == 403
     )
 

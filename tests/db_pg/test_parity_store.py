@@ -16,6 +16,7 @@ defaults the upload pipeline OFF, but these tests never upload — they
 seed the registry row directly through the repo and hit read endpoints,
 so guardrail state is irrelevant here.
 """
+
 from __future__ import annotations
 
 
@@ -23,11 +24,20 @@ def _auth(seeded_app_both, who="admin"):
     return {"Authorization": f"Bearer {seeded_app_both[f'{who}_token']}"}
 
 
-def _seed_entity(seeded_app_both, *, id, owner_user_id, owner_username,
-                 name, type="skill", category="Other",
-                 visibility_status="approved"):
+def _seed_entity(
+    seeded_app_both,
+    *,
+    id,
+    owner_user_id,
+    owner_username,
+    name,
+    type="skill",
+    category="Other",
+    visibility_status="approved",
+):
     """Seed one store_entities row through the backend-aware factory."""
     from src.repositories import store_entities_repo
+
     return store_entities_repo().create(
         id=id,
         owner_user_id=owner_user_id,
@@ -48,6 +58,7 @@ def _seed_entity(seeded_app_both, *, id, owner_user_id, owner_username,
 # for the listing read.
 # ---------------------------------------------------------------------------
 
+
 def test_store_list_reflects_seeded_entity(seeded_app_both):
     _seed_entity(
         seeded_app_both,
@@ -57,14 +68,11 @@ def test_store_list_reflects_seeded_entity(seeded_app_both):
         name="parity-probe-list",
         visibility_status="approved",
     )
-    r = seeded_app_both["client"].get(
-        "/api/store/entities", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/api/store/entities", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     ids = {e["id"] for e in r.json()["items"]}
     assert "ent_list1" in ids, (
-        f"[{seeded_app_both['backend']}] seeded store entity missing from "
-        f"/api/store/entities: {r.json()}"
+        f"[{seeded_app_both['backend']}] seeded store entity missing from /api/store/entities: {r.json()}"
     )
 
 
@@ -75,6 +83,7 @@ def test_store_list_reflects_seeded_entity(seeded_app_both):
 # ``conn`` (``_resolve_owner_display``) — asserted separately below.
 # ---------------------------------------------------------------------------
 
+
 def test_store_detail_reflects_seeded_entity(seeded_app_both):
     _seed_entity(
         seeded_app_both,
@@ -84,9 +93,7 @@ def test_store_detail_reflects_seeded_entity(seeded_app_both):
         name="parity-probe-detail",
         visibility_status="approved",
     )
-    r = seeded_app_both["client"].get(
-        "/api/store/entities/ent_detail1", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/api/store/entities/ent_detail1", headers=_auth(seeded_app_both))
     assert r.status_code == 200, (
         f"[{seeded_app_both['backend']}] GET /api/store/entities/ent_detail1 "
         f"returned {r.status_code} for an entity seeded through the factory: "
@@ -107,6 +114,7 @@ def test_store_detail_reflects_seeded_entity(seeded_app_both):
 # exists in the active backend. Clean duck-pass / pg-fail discriminator.
 # ---------------------------------------------------------------------------
 
+
 def test_store_detail_owner_display_name_resolves(seeded_app_both):
     # admin1 (email admin@test.com, name "Admin") is seeded via users_repo()
     # by the seeded_app_both fixture, into whichever backend is active.
@@ -118,9 +126,7 @@ def test_store_detail_owner_display_name_resolves(seeded_app_both):
         name="parity-probe-owner",
         visibility_status="approved",
     )
-    r = seeded_app_both["client"].get(
-        "/api/store/entities/ent_owner1", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/api/store/entities/ent_owner1", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["owner_display_name"] == "Admin", (
@@ -140,6 +146,7 @@ def test_store_detail_owner_display_name_resolves(seeded_app_both):
 # Clean duck-pass / pg-fail discriminator.
 # ---------------------------------------------------------------------------
 
+
 def test_store_owners_reflects_seeded_owner(seeded_app_both):
     _seed_entity(
         seeded_app_both,
@@ -149,9 +156,7 @@ def test_store_owners_reflects_seeded_owner(seeded_app_both):
         name="parity-probe-owners",
         visibility_status="approved",
     )
-    r = seeded_app_both["client"].get(
-        "/api/store/owners", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/api/store/owners", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     owner_ids = {o["user_id"] for o in r.json()}
     assert "admin1" in owner_ids, (

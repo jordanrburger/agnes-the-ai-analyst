@@ -364,7 +364,9 @@ def test_resolve_target_except_users_handles_rows_of_everyone_else(repo):
     _item(repo, "u1", "a")
     _item(repo, "u2", "a")
     _item(repo, "u2", "b", queue="issue_reports")
-    assert repo.resolve_target_except_users("admin_queue", "studio_suggestions", ["u1"], "You are no longer an admin") == 1
+    assert (
+        repo.resolve_target_except_users("admin_queue", "studio_suggestions", ["u1"], "You are no longer an admin") == 1
+    )
     assert repo.open_target_pairs("admin_queue", "studio_suggestions") == [("u1", "a")]
     assert repo.open_target_pairs("admin_queue", "issue_reports") == [("u2", "b")]
     [row] = [r for r in repo.list_for_user("u2") if r["target_type"] == "studio_suggestions"]

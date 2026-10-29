@@ -243,7 +243,9 @@ def test_an_update_without_checks_keeps_the_targets_existing_checks(world):
     decide(proposal["id"], decision="approve", actor_id="admin1")
 
     assert checks.get_check(existing["id"], reader=MemoryReader.organisation())["status"] == "active"
-    assert [c["id"] for c in checks.list_checks(item_id="mem_1", reader=MemoryReader.organisation())] == [existing["id"]]
+    assert [c["id"] for c in checks.list_checks(item_id="mem_1", reader=MemoryReader.organisation())] == [
+        existing["id"]
+    ]
 
 
 def test_auto_applying_a_proposal_adopts_its_checks(world, monkeypatch, pg_engine_with_schema):

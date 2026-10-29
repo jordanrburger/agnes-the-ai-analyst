@@ -13,6 +13,7 @@ bug at the endpoint that has it.
 
 Batch 1: read-list endpoints that are clean pass/fail discriminators.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -36,8 +37,10 @@ def _as_items(payload):
 # GET /api/metrics — seeded via metric_repo()
 # ---------------------------------------------------------------------------
 
+
 def test_metrics_list_reflects_seeded_metric(seeded_app_both):
     from src.repositories import metric_repo
+
     metric_repo().create(
         id="revenue/parity_probe",
         name="parity_probe",
@@ -57,8 +60,10 @@ def test_metrics_list_reflects_seeded_metric(seeded_app_both):
 # GET /api/recipes — seeded via recipes_repo()
 # ---------------------------------------------------------------------------
 
+
 def test_recipes_list_reflects_seeded_recipe(seeded_app_both):
     from src.repositories import recipes_repo
+
     recipes_repo().create(
         slug="parity-probe",
         title="Parity Probe",
@@ -81,8 +86,10 @@ def test_recipes_list_reflects_seeded_recipe(seeded_app_both):
 # GET /api/v2/catalog — seeded via table_registry_repo()
 # ---------------------------------------------------------------------------
 
+
 def test_v2_catalog_reflects_seeded_table(seeded_app_both):
     from src.repositories import table_registry_repo
+
     table_registry_repo().register(
         id="parity_probe_tbl",
         name="Parity Probe Table",
@@ -105,8 +112,10 @@ def test_v2_catalog_reflects_seeded_table(seeded_app_both):
 # → HTTP 404 for a table that exists. Seeded via the factory.
 # ---------------------------------------------------------------------------
 
+
 def test_web_catalog_table_detail_renders_seeded_table(seeded_app_both):
     from src.repositories import table_registry_repo
+
     table_registry_repo().register(
         id="probe_detail_tbl",
         name="Probe Detail Table",
@@ -115,9 +124,7 @@ def test_web_catalog_table_detail_renders_seeded_table(seeded_app_both):
         bucket="in.c-main",
         description="probe",
     )
-    r = seeded_app_both["client"].get(
-        "/catalog/t/probe_detail_tbl", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/catalog/t/probe_detail_tbl", headers=_auth(seeded_app_both))
     assert r.status_code == 200, (
         f"[{seeded_app_both['backend']}] /catalog/t/{{id}} returned {r.status_code} "
         f"for a table seeded through the factory — the route reads table_registry "

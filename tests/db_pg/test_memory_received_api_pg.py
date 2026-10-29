@@ -49,7 +49,9 @@ def test_a_person_lists_dismisses_and_restores_what_they_receive(world):
 
 
 def test_an_item_outside_the_callers_audience_is_404(world):
-    item_id = world.approve("Payroll closes on the 25th.", domains=["md_finance"], audience=f"group:{world.groups['Finance']}")
+    item_id = world.approve(
+        "Payroll closes on the 25th.", domains=["md_finance"], audience=f"group:{world.groups['Finance']}"
+    )
     headers = world.headers("sales1")
     assert world.client.put(f"/api/memory/received/{item_id}/dismissal", headers=headers).status_code == 404
     report = world.client.post(f"/api/memory/received/{item_id}/reports", json={"note": "wrong"}, headers=headers)
@@ -89,7 +91,11 @@ def test_a_report_becomes_one_correction_and_then_a_proposal_against_the_item(wo
     assert "returns@example.com" not in signals[0]["statement"]
 
     run_improvement(_UpdateTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
-    proposals = [p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"]
+    proposals = [
+        p
+        for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
+        if p["status"] != "applied"
+    ]
     assert [(p["action"], p["target_id"]) for p in proposals] == [("update", item_id)]
 
     for _ in range(4):
@@ -109,7 +115,11 @@ def test_two_people_filing_the_same_report_are_two_supporters(world):
         assert response.status_code == 202, response.text
 
     run_improvement(_UpdateTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
-    proposals = [p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"]
+    proposals = [
+        p
+        for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
+        if p["status"] != "applied"
+    ]
     assert [p["support_distinct_users"] for p in proposals] == [2]
 
 
@@ -145,7 +155,9 @@ def test_an_owner_report_is_their_own_words_and_a_same_correction_joins_its_prop
 
     run_improvement(_ContradictTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
     proposals = [
-        p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
+        p
+        for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
+        if p["status"] != "applied"
     ]
     assert [(p["action"], p["target_id"], p["support_distinct_users"]) for p in proposals] == [
         ("resolve_conflict", item_id, 2)
@@ -163,7 +175,9 @@ def test_a_decision_owner_report_never_joins_a_correction_someone_else_wrote(wor
     item_id = world.approve("The returns window is thirty days.", domains=["md_company"], title="returns window")
     url = f"/api/memory/received/{item_id}/reports"
     for person in ("sales1", "fin1"):
-        response = world.client.post(url, json={"note": "The returns window is fourteen days."}, headers=world.headers(person))
+        response = world.client.post(
+            url, json={"note": "The returns window is fourteen days."}, headers=world.headers(person)
+        )
         assert response.status_code == 202, response.text
         run_improvement(_ContradictTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
 
@@ -184,7 +198,9 @@ def test_an_owner_report_joins_a_correction_the_owner_path_could_never_settle(wo
     item_id = world.approve("The returns window is thirty days.", domains=["md_company"], title="returns window")
     url = f"/api/memory/received/{item_id}/reports"
     for person in ("sales1", "fin1"):
-        response = world.client.post(url, json={"note": "The returns window is fourteen days."}, headers=world.headers(person))
+        response = world.client.post(
+            url, json={"note": "The returns window is fourteen days."}, headers=world.headers(person)
+        )
         assert response.status_code == 202, response.text
         run_improvement(
             _ContradictTheReportedItem(item_id, ["md_company", "md_finance"]),
@@ -193,7 +209,9 @@ def test_an_owner_report_joins_a_correction_the_owner_path_could_never_settle(wo
         )
 
     proposals = [
-        p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
+        p
+        for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
+        if p["status"] != "applied"
     ]
     assert [p["support_distinct_users"] for p in proposals] == [2]
 
@@ -227,7 +245,9 @@ def test_the_same_note_on_two_items_never_joins_one_items_proposal(world):
 
     run_improvement(_UpdateWhicheverItemIsReported(), deadline=time.monotonic() + 60, direct_only=True)
     proposals = [
-        p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
+        p
+        for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
+        if p["status"] != "applied"
     ]
     assert sorted((p["target_id"], p["support_distinct_users"]) for p in proposals) == sorted([(first, 1), (second, 1)])
 
@@ -237,7 +257,9 @@ def test_the_same_note_on_two_items_never_joins_one_items_proposal(world):
     assert again.status_code == 202, again.text
     run_improvement(_UpdateWhicheverItemIsReported(), deadline=time.monotonic() + 60, direct_only=True)
     proposals = [
-        p for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation()) if p["status"] != "applied"
+        p
+        for p in improvement_proposals_repo().list(limit=10, reader=MemoryReader.organisation())
+        if p["status"] != "applied"
     ]
     assert sorted((p["target_id"], p["support_distinct_users"]) for p in proposals) == sorted([(first, 1), (second, 2)])
 

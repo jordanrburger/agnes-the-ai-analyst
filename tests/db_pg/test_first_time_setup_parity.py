@@ -11,6 +11,7 @@ instead of redirecting to /login (302). The count now goes through
 `seeded_app_both` seeds an admin + analyst, so the wizard must redirect (302)
 on whichever backend is active.
 """
+
 from __future__ import annotations
 
 
@@ -26,6 +27,5 @@ def test_first_time_setup_redirects_when_users_exist(seeded_app_both):
         f"this is a fresh install."
     )
     assert r.headers.get("location", "").endswith("/login"), (
-        f"[{backend}] /first-time-setup redirected to "
-        f"{r.headers.get('location')!r}, expected /login"
+        f"[{backend}] /first-time-setup redirected to {r.headers.get('location')!r}, expected /login"
     )

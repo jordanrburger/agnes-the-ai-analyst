@@ -29,7 +29,12 @@ def _process(path: Path, key: str) -> None:
 
 def _expected(path: Path, key: str):
     from services.session_pipeline.lib import parse_jsonl
-    from services.session_processors.usage_lib import MarketplaceItemLookup, compute_summary, iter_events, usage_event_rows
+    from services.session_processors.usage_lib import (
+        MarketplaceItemLookup,
+        compute_summary,
+        iter_events,
+        usage_event_rows,
+    )
 
     turns = parse_jsonl(path)
     rows = usage_event_rows(

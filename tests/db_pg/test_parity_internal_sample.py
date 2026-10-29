@@ -9,6 +9,7 @@ always-DuckDB connection, so on a Postgres instance the preview came back empty.
 These tests seed an ``audit_log`` row through the factory and assert
 ``sample_internal_rows`` returns it under the RBAC filter on DuckDB AND Postgres.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -41,9 +42,7 @@ def test_sample_internal_rows_scopes_to_user_on_both_backends(_env):
     audit_repo().log(user_id="someone_else", action="probe.theirs", resource="r2")
 
     audit_def = INTERNAL_TABLES_BY_ID["agnes_audit"]
-    where = build_filter_clause(
-        audit_def, {"id": "analyst1", "email": "analyst@test.com"}, is_admin=False
-    )
+    where = build_filter_clause(audit_def, {"id": "analyst1", "email": "analyst@test.com"}, is_admin=False)
     rows = sample_internal_rows(audit_def, where, 50)
 
     actions = {r.get("action") for r in rows}
@@ -52,9 +51,7 @@ def test_sample_internal_rows_scopes_to_user_on_both_backends(_env):
         f"[{_env}] seeded audit row missing from internal sample — "
         f"sample_internal_rows read the wrong backend. got actions={actions}"
     )
-    assert "probe.theirs" not in actions, (
-        f"[{_env}] RBAC filter leaked another user's row: {actions}"
-    )
+    assert "probe.theirs" not in actions, f"[{_env}] RBAC filter leaked another user's row: {actions}"
     assert user_ids == {"analyst1"}, f"[{_env}] unexpected user_ids: {user_ids}"
 
 
@@ -75,6 +72,4 @@ def test_sample_internal_rows_admin_sees_all_on_both_backends(_env):
     assert where == ""
     rows = sample_internal_rows(audit_def, where, 50)
     actions = {r.get("action") for r in rows}
-    assert {"probe.a", "probe.b"} <= actions, (
-        f"[{_env}] admin unscoped sample missing rows: {actions}"
-    )
+    assert {"probe.a", "probe.b"} <= actions, f"[{_env}] admin unscoped sample missing rows: {actions}"

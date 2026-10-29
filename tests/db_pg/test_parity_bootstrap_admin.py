@@ -9,6 +9,7 @@ the membership row written to PG referenced an id absent from PG, so the
 bootstrapped first admin had NO admin access. The lookup now goes through
 `user_groups_repo().get_by_name(...)`.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -30,7 +31,6 @@ def _fresh_app(state_backend, tmp_path, monkeypatch, shared_app):
         get_system_db()
 
     from fastapi.testclient import TestClient
-
 
     return TestClient(shared_app), state_backend
 

@@ -2,6 +2,7 @@
 
 PG-side smoke. Cross-engine parity covered in Task 1D.4 contract test.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,6 +17,7 @@ def repo(pg_engine_at_head):
     """Per-test repo bound to a freshly-migrated PG schema."""
 
     from src.repositories.recipes_pg import RecipesPgRepository
+
     return RecipesPgRepository(pg_engine_at_head)
 
 

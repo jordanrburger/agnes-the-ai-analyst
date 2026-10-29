@@ -14,6 +14,7 @@ Covered:
   - ``MarketplacePluginsRepository.get``                        (PG port)
   - ``StoreSubmissionsRepository.set_inline_result``            (PG port)
 """
+
 from __future__ import annotations
 
 import json
@@ -37,43 +38,55 @@ class _Ctx:
     def metrics(self):
         if self.backend == "duckdb":
             from src.repositories.metrics import MetricRepository
+
             return MetricRepository(self._conn)
         from src.repositories.metrics_pg import MetricPgRepository
+
         return MetricPgRepository(self._engine)
 
     def column_metadata(self):
         if self.backend == "duckdb":
             from src.repositories.column_metadata import ColumnMetadataRepository
+
             return ColumnMetadataRepository(self._conn)
         from src.repositories.column_metadata_pg import ColumnMetadataPgRepository
+
         return ColumnMetadataPgRepository(self._engine)
 
     def usage(self):
         if self.backend == "duckdb":
             from src.repositories.usage import UsageRepository
+
             return UsageRepository(self._conn)
         from src.repositories.usage_pg import UsagePgRepository
+
         return UsagePgRepository(self._engine)
 
     def table_registry(self):
         if self.backend == "duckdb":
             from src.repositories.table_registry import TableRegistryRepository
+
             return TableRegistryRepository(self._conn)
         from src.repositories.table_registry_pg import TableRegistryPgRepository
+
         return TableRegistryPgRepository(self._engine)
 
     def marketplace_plugins(self):
         if self.backend == "duckdb":
             from src.repositories.marketplace_plugins import MarketplacePluginsRepository
+
             return MarketplacePluginsRepository(self._conn)
         from src.repositories.marketplace_plugins_pg import MarketplacePluginsPgRepository
+
         return MarketplacePluginsPgRepository(self._engine)
 
     def store_submissions(self):
         if self.backend == "duckdb":
             from src.repositories.store_submissions import StoreSubmissionsRepository
+
             return StoreSubmissionsRepository(self._conn)
         from src.repositories.store_submissions_pg import StoreSubmissionsPgRepository
+
         return StoreSubmissionsPgRepository(self._engine)
 
     def scalar(self, sql: str, **params):
@@ -106,6 +119,7 @@ def ctx(request, tmp_path, monkeypatch):
 
         monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
         import src.db_pg as db_pg
+
         db_pg.dispose()
         db_pg.get_engine()
 
@@ -115,6 +129,7 @@ def ctx(request, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # metrics — import_from_yaml / export_to_yaml (shared MetricYamlMixin)
 # ---------------------------------------------------------------------------
+
 
 def test_metrics_yaml_import_then_list(ctx, tmp_path):
     """`agnes admin metrics import <dir>` round-trip — the documented
@@ -164,6 +179,7 @@ def test_metrics_yaml_export_round_trip(ctx, tmp_path):
 # ---------------------------------------------------------------------------
 # column_metadata — import_proposal (shared ColumnMetadataImportMixin)
 # ---------------------------------------------------------------------------
+
 
 def test_column_metadata_import_proposal(ctx, tmp_path):
     repo = ctx.column_metadata()
@@ -255,6 +271,7 @@ def test_column_metadata_list_all_empty_is_empty_list(ctx):
 # usage — emit_server_event (PG port)
 # ---------------------------------------------------------------------------
 
+
 def test_usage_emit_server_event(ctx):
     repo = ctx.usage()
     event_id = repo.emit_server_event(
@@ -270,27 +287,22 @@ def test_usage_emit_server_event(ctx):
         id=event_id,
     )
     assert cnt == 1
-    etype = ctx.scalar(
-        "SELECT event_type FROM usage_events WHERE id = :id", id=event_id
-    )
+    etype = ctx.scalar("SELECT event_type FROM usage_events WHERE id = :id", id=event_id)
     assert etype == "data_package.view"
 
 
 def test_usage_emit_server_event_null_props(ctx):
     """props=None must not break the JSONB/cast path on either backend."""
     repo = ctx.usage()
-    event_id = repo.emit_server_event(
-        event_type="memory.dismiss", user_id=None, props=None
-    )
-    cnt = ctx.scalar(
-        "SELECT COUNT(*) FROM usage_events WHERE id = :id", id=event_id
-    )
+    event_id = repo.emit_server_event(event_type="memory.dismiss", user_id=None, props=None)
+    cnt = ctx.scalar("SELECT COUNT(*) FROM usage_events WHERE id = :id", id=event_id)
     assert cnt == 1
 
 
 # ---------------------------------------------------------------------------
 # table_registry — set_description (PG port)
 # ---------------------------------------------------------------------------
+
 
 def test_table_registry_set_description_is_surgical(ctx):
     """set_description() updates only `description`, leaving other fields."""
@@ -316,6 +328,7 @@ def test_table_registry_set_description_is_surgical(ctx):
 # ---------------------------------------------------------------------------
 # marketplace_plugins — get(marketplace_id, name) (PG port)
 # ---------------------------------------------------------------------------
+
 
 def test_marketplace_plugins_get(ctx):
     """get() backs the curated install/uninstall existence + admin-disabled
@@ -346,6 +359,7 @@ def test_marketplace_plugins_get(ctx):
 # ---------------------------------------------------------------------------
 # store_submissions — set_inline_result (PG port; was raw subs.conn.execute)
 # ---------------------------------------------------------------------------
+
 
 def test_store_submissions_set_inline_result(ctx):
     """Admin rescan writeback — replace inline_checks, clear llm_findings, set

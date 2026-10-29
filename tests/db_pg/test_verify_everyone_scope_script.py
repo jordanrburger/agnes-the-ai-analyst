@@ -45,15 +45,10 @@ def _seed(engine) -> None:
             ),
             {"id": everyone},
         )
-        everyone = conn.execute(
-            sa.text("SELECT id FROM user_groups WHERE name = 'Everyone'")
-        ).scalar_one()
+        everyone = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Everyone'")).scalar_one()
         team = uuid.uuid4().hex
         conn.execute(
-            sa.text(
-                "INSERT INTO user_groups (id, name, is_system, created_by) "
-                "VALUES (:id, 'team', FALSE, 'admin')"
-            ),
+            sa.text("INSERT INTO user_groups (id, name, is_system, created_by) VALUES (:id, 'team', FALSE, 'admin')"),
             {"id": team},
         )
         for uid in ("u1", "u2", "u3"):
@@ -87,8 +82,7 @@ def _seed(engine) -> None:
         )
         conn.execute(
             sa.text(
-                "INSERT INTO marketplace_registry (id, name, url) "
-                "VALUES ('mk', 'mk', 'https://example.test/mk.git')"
+                "INSERT INTO marketplace_registry (id, name, url) VALUES ('mk', 'mk', 'https://example.test/mk.git')"
             )
         )
         conn.execute(

@@ -382,7 +382,7 @@ def test_flagless_regrant_preserves_an_existing_optin(repo):
 
 def test_mutating_check_any_of_several_groups(repo):
     _register_tool(repo, "t-g4")
-    repo.add_grant("t-g4", "grp-a")                       # read-only grant
+    repo.add_grant("t-g4", "grp-a")  # read-only grant
     repo.add_grant("t-g4", "grp-b", allow_mutating=True)  # opt-in grant
     assert repo.is_mutating_granted_to_groups("t-g4", ["grp-a"]) is False
     assert repo.is_mutating_granted_to_groups("t-g4", ["grp-a", "grp-b"]) is True

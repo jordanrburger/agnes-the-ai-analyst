@@ -13,6 +13,7 @@ Discriminator: state is SEEDED THROUGH THE FACTORY (setup_tokens_repo()), then
 the endpoint is exercised via ``seeded_app_both``. duck PASS + pg FAIL pinpoints
 a backend-split bug at that endpoint.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -49,12 +50,11 @@ def _seed_token(user_id: str, *, raw: str | None = None):
 # GET /api/user/setup-tokens — list active tokens for the caller
 # ---------------------------------------------------------------------------
 
+
 def test_list_setup_tokens_reflects_seeded_token(seeded_app_both):
     token_id, _ = _seed_token("admin1")
 
-    r = seeded_app_both["client"].get(
-        "/api/user/setup-tokens", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/api/user/setup-tokens", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     ids = {row["id"] for row in r.json()}
     assert token_id in ids, (
@@ -72,12 +72,11 @@ def test_list_setup_tokens_reflects_seeded_token(seeded_app_both):
 # has gets a 404 instead of a 204.
 # ---------------------------------------------------------------------------
 
+
 def test_revoke_owned_setup_token_succeeds(seeded_app_both):
     token_id, _ = _seed_token("admin1")
 
-    r = seeded_app_both["client"].delete(
-        f"/api/user/setup-tokens/{token_id}", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].delete(f"/api/user/setup-tokens/{token_id}", headers=_auth(seeded_app_both))
     assert r.status_code == 204, (
         f"[{seeded_app_both['backend']}] DELETE /api/user/setup-tokens/{{id}} "
         f"returned {r.status_code} for a token seeded through the factory and "
@@ -117,6 +116,7 @@ def test_revoke_after_exchange_disarms_the_bundle_access_token(seeded_app_both):
 # UserRepository(conn), both off the raw DuckDB conn. On PG the seeded token is
 # invisible → 401 instead of 200.
 # ---------------------------------------------------------------------------
+
 
 def test_exchange_setup_token_returns_pat(seeded_app_both):
     _, raw = _seed_token("admin1")

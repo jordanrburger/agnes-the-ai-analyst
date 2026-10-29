@@ -1,6 +1,7 @@
 """Postgres-side smoke + invariant tests for the ops triad:
 table_registry, sync_state, sync_history.
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def ops_engine(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
+
     db_pg.dispose()
     return db_pg.get_engine()
 
@@ -23,6 +25,7 @@ def ops_engine(pg_engine_at_head, monkeypatch):
 # ---------------------------------------------------------------------------
 # table_registry
 # ---------------------------------------------------------------------------
+
 
 def test_table_registry_register_and_get(ops_engine):
     from src.repositories.table_registry_pg import TableRegistryPgRepository
@@ -103,6 +106,7 @@ def test_table_registry_unregister(ops_engine):
 # sync_state + sync_history
 # ---------------------------------------------------------------------------
 
+
 def test_sync_state_upsert_writes_history(ops_engine):
     from src.repositories.sync_state_pg import SyncStatePgRepository
 
@@ -172,7 +176,5 @@ def test_sync_history_list_recent_filters(ops_engine):
     assert len(rows) == 3
 
     # Future since: no rows
-    rows = repo.list_recent(
-        since=datetime.now(timezone.utc) + timedelta(hours=1), limit=10
-    )
+    rows = repo.list_recent(since=datetime.now(timezone.utc) + timedelta(hours=1), limit=10)
     assert rows == []

@@ -88,9 +88,7 @@ def _write_analyst_session(root, user_dir: str, name: str, session_id: str) -> N
     (d / name).write_text("\n".join(json.dumps(t) for t in turns), encoding="utf-8")
 
 
-def test_the_analyst_driver_produces_rows_through_the_real_runner(
-    pg_engine_with_schema, tmp_path, monkeypatch
-):
+def test_the_analyst_driver_produces_rows_through_the_real_runner(pg_engine_with_schema, tmp_path, monkeypatch):
     """The whole analyst path: runner -> processor -> real Postgres row.
 
     Goes through ``run_processor``, not ``process_session``, because the
@@ -115,15 +113,11 @@ def test_the_analyst_driver_produces_rows_through_the_real_runner(
     users_repo().create(id="alice", email="alice@test.com", name="Alice")
 
     extractor = ScriptedExtractor()
-    proc = FacetsProcessor(
-        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo
-    )
+    proc = FacetsProcessor(extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo)
 
     run_processor(None, proc, session_data_dir=sessions)
 
-    rows = session_facets_repo().list_facets(
-        source="analyst", category=None, succeeded=None, limit=10, offset=0
-    )
+    rows = session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)
     assert len(rows) == 1, f"the analyst driver produced no row: {rows}"
     row = rows[0]
     assert row["thread_id"] == "sess-analyst-1"
@@ -145,9 +139,7 @@ def test_the_analyst_driver_produces_rows_through_the_real_runner(
     assert relocated.user_id == "alice"
 
 
-def test_an_exported_chat_session_is_not_also_analysed_as_analyst(
-    pg_engine_with_schema, tmp_path, monkeypatch
-):
+def test_an_exported_chat_session_is_not_also_analysed_as_analyst(pg_engine_with_schema, tmp_path, monkeypatch):
     """The double-extraction bug, end to end.
 
     An exported chat file sits in the same directory the runner scans. If the
@@ -173,16 +165,12 @@ def test_an_exported_chat_session_is_not_also_analysed_as_analyst(
     from src.repositories import session_facets_repo
 
     extractor = ScriptedExtractor()
-    proc = FacetsProcessor(
-        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo
-    )
+    proc = FacetsProcessor(extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo)
     run_processor(None, proc, session_data_dir=sessions)
 
     ids = {
         r["thread_id"]
-        for r in session_facets_repo().list_facets(
-            source="analyst", category=None, succeeded=None, limit=10, offset=0
-        )
+        for r in session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)
     }
     assert "cs_abc123" not in ids, "an exported chat session was analysed as an analyst session"
     assert "sess-real" in ids, "a genuine upload named chat-* was silently dropped"
@@ -207,9 +195,7 @@ def test_the_incremental_cache_skips_an_unchanged_session_on_the_next_tick(
     from src.repositories import session_facets_repo, session_processor_state_repo
 
     extractor = ScriptedExtractor()
-    proc = FacetsProcessor(
-        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo
-    )
+    proc = FacetsProcessor(extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo)
 
     run_processor(None, proc, session_data_dir=sessions)
     assert len(extractor.calls) == 1
@@ -222,9 +208,7 @@ def test_the_incremental_cache_skips_an_unchanged_session_on_the_next_tick(
     assert len(extractor.calls) == 1, "an unchanged conversation was re-sent to the LLM"
 
 
-def test_the_admin_api_reports_the_aggregate_over_real_rows(
-    pg_engine_with_schema, tmp_path, monkeypatch
-):
+def test_the_admin_api_reports_the_aggregate_over_real_rows(pg_engine_with_schema, tmp_path, monkeypatch):
     """Storage -> repo -> API, against real Postgres."""
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

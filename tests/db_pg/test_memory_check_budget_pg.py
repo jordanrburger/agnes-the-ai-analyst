@@ -178,7 +178,9 @@ def test_concurrent_attempts_reserve_atomically(ledger, monkeypatch):
     assert budget.has_room()
 
 
-def test_a_finished_attempt_holds_its_estimate_until_its_cost_reaches_the_ledger(stores, check_session, now, monkeypatch):
+def test_a_finished_attempt_holds_its_estimate_until_its_cost_reaches_the_ledger(
+    stores, check_session, now, monkeypatch
+):
     from src.corporate_memory import check_budget
 
     _, checks, ledger = stores
@@ -186,7 +188,9 @@ def test_a_finished_attempt_holds_its_estimate_until_its_cost_reaches_the_ledger
     config = {"check_daily_budget_usd": 0.45}
     checks.finish_attempt(check_session, status="passed", detail={}, cost_usd=0.0)
     assert not check_budget.CheckBudget(config).has_room()
-    ledger.insert_batch([_row(workload="chat", purpose="chat_turn", created_at=now, cost=0.2, session_id=check_session)])
+    ledger.insert_batch(
+        [_row(workload="chat", purpose="chat_turn", created_at=now, cost=0.2, session_id=check_session)]
+    )
     assert check_budget.CheckBudget(config).has_room()
 
 

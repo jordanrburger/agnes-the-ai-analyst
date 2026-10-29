@@ -200,9 +200,7 @@ def test_a_failing_mark_signed_releases_the_reservation(repo, shared, account):
     with pytest.raises(RuntimeError):
         asyncio.run(service.purchase(_spender_of(), _request()))
     with repo._engine.connect() as conn:
-        row = conn.execute(
-            sa.text("SELECT state, refusal FROM wallet_purchases WHERE spent_by_user_id = 'u2'")
-        ).one()
+        row = conn.execute(sa.text("SELECT state, refusal FROM wallet_purchases WHERE spent_by_user_id = 'u2'")).one()
     assert (row.state, row.refusal) == ("released", "sign_failed")
 
 

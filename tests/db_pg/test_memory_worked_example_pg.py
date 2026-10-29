@@ -111,7 +111,11 @@ def _attempts(evaluation_id):
     from src.repositories import memory_checks_repo
 
     checks = memory_checks_repo()
-    return [a for run in checks.runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation()) for a in checks.attempts_for_run(run["id"], reader=MemoryReader.organisation())]
+    return [
+        a
+        for run in checks.runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation())
+        for a in checks.attempts_for_run(run["id"], reader=MemoryReader.organisation())
+    ]
 
 
 def test_the_bench_example_end_to_end(world):
@@ -142,9 +146,11 @@ def test_the_bench_example_end_to_end(world):
     assert (evaluation["baseline_rate"], evaluation["candidate_rate"]) == (0.0, 1.0)
     candidates = [a for a in _attempts(evaluation["id"]) if a["arm"] == "candidate"]
     assert candidates and all(a["overlay_fingerprint"] for a in candidates)
-    assert drafting.labels == [("corporate_memory", "memory_check_draft", proposal["id"])] + [
-        ("corporate_memory", "memory_check_grade", None)
-    ] * 6
+    assert (
+        drafting.labels
+        == [("corporate_memory", "memory_check_draft", proposal["id"])]
+        + [("corporate_memory", "memory_check_grade", None)] * 6
+    )
     assert executor.calls == 4
 
     decided = decide(proposal["id"], decision="approve", actor_id="admin1")
@@ -191,5 +197,9 @@ def test_the_bench_example_under_auto_policy(world):
     assert decided["status"] == "applied"
     assert decided["policy_decision"] == "auto"
     assert decided["decided_by"] is None
-    [item] = [i for i in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation()) if i.get("proposal_id") == proposal["id"]]
+    [item] = [
+        i
+        for i in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation())
+        if i.get("proposal_id") == proposal["id"]
+    ]
     assert item["statement"] == TAUGHT

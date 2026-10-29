@@ -306,7 +306,6 @@ def test_patch_approve_flips_pending_to_active(owner_client, env):
     assert resp.status_code == 200, resp.text
     assert resp.json()["status"] == "active"
 
-
     row = note(env["agent_id"], memory_id)
     assert row["status"] == "active"
     assert row["activated_at"] is not None
@@ -499,7 +498,6 @@ def test_delete_memory_returns_204(owner_client, env):
     resp = owner_client.delete(f"/api/v1/agents/{env['agent_id']}/memories/{memory_id}")
     assert resp.status_code == 204
 
-
     assert note(env["agent_id"], memory_id) is None
 
 
@@ -517,7 +515,6 @@ def test_delete_cross_owner_agent_returns_404(other_client, env):
     assert resp.status_code == 404
     assert resp.json()["detail"]["code"] == "agent_not_found"
 
-
     assert note(env["agent_id"], memory_id) is not None
 
 
@@ -531,7 +528,9 @@ def test_list_memories_flags_a_note_with_contact_details(owner_client, env):
 
 
 def test_owner_adds_a_note_that_is_active_at_once(owner_client, env):
-    r = owner_client.post(f"/api/v1/agents/{env['agent_id']}/memories", json={"content": "Report volumes in hectolitres"})
+    r = owner_client.post(
+        f"/api/v1/agents/{env['agent_id']}/memories", json={"content": "Report volumes in hectolitres"}
+    )
     assert r.status_code == 201, r.text
     body = r.json()
     assert (body["status"], body["content"]) == ("active", "Report volumes in hectolitres")

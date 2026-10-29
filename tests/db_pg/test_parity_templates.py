@@ -8,6 +8,7 @@ Discriminator: duck-pass + pg-fail pinpoints a route that reads system state
 through a raw DuckDB conn instead of the factory. duck-pass + pg-pass means the
 route is correctly factory-routed (clean).
 """
+
 from __future__ import annotations
 
 
@@ -20,15 +21,15 @@ def _auth(seeded_app_both, who="admin"):
 # publish_draft. Returns the latest published version.
 # ---------------------------------------------------------------------------
 
+
 def test_news_current_reflects_published_version(seeded_app_both):
     from src.repositories import news_template_repo
+
     repo = news_template_repo()
     repo.save_draft(intro="Parity intro", content="Parity content", by="admin@test.com")
     repo.publish_draft(by="admin@test.com")
 
-    r = seeded_app_both["client"].get(
-        "/api/admin/news/current", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/api/admin/news/current", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body.get("published") is not False, (
@@ -45,15 +46,13 @@ def test_news_current_reflects_published_version(seeded_app_both):
 # 404 when no draft exists; should surface the seeded draft on both backends.
 # ---------------------------------------------------------------------------
 
+
 def test_news_draft_reflects_seeded_draft(seeded_app_both):
     from src.repositories import news_template_repo
-    news_template_repo().save_draft(
-        intro="Draft intro", content="Draft content", by="admin@test.com"
-    )
 
-    r = seeded_app_both["client"].get(
-        "/api/admin/news/draft", headers=_auth(seeded_app_both)
-    )
+    news_template_repo().save_draft(intro="Draft intro", content="Draft content", by="admin@test.com")
+
+    r = seeded_app_both["client"].get("/api/admin/news/draft", headers=_auth(seeded_app_both))
     assert r.status_code == 200, (
         f"[{seeded_app_both['backend']}] /api/admin/news/draft returned "
         f"{r.status_code} for a draft seeded through the factory: {r.text}"
@@ -68,21 +67,18 @@ def test_news_draft_reflects_seeded_draft(seeded_app_both):
 # Lists all versions (admin browse).
 # ---------------------------------------------------------------------------
 
+
 def test_news_versions_lists_seeded_version(seeded_app_both):
     from src.repositories import news_template_repo
-    news_template_repo().save_draft(
-        intro="Versioned intro", content="Versioned content", by="admin@test.com"
-    )
 
-    r = seeded_app_both["client"].get(
-        "/api/admin/news/versions", headers=_auth(seeded_app_both)
-    )
+    news_template_repo().save_draft(intro="Versioned intro", content="Versioned content", by="admin@test.com")
+
+    r = seeded_app_both["client"].get("/api/admin/news/versions", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     versions = r.json().get("versions", [])
     intros = {v.get("intro") for v in versions}
     assert any("Versioned intro" in (i or "") for i in intros), (
-        f"[{seeded_app_both['backend']}] seeded version missing from "
-        f"/api/admin/news/versions: {r.json()}"
+        f"[{seeded_app_both['backend']}] seeded version missing from /api/admin/news/versions: {r.json()}"
     )
 
 
@@ -91,15 +87,13 @@ def test_news_versions_lists_seeded_version(seeded_app_both):
 # Returns the override content in the `content` field.
 # ---------------------------------------------------------------------------
 
+
 def test_welcome_template_reflects_override(seeded_app_both):
     from src.repositories import welcome_template_repo
-    welcome_template_repo().set(
-        "PARITY_WELCOME_OVERRIDE", updated_by="admin@test.com"
-    )
 
-    r = seeded_app_both["client"].get(
-        "/api/admin/welcome-template", headers=_auth(seeded_app_both)
-    )
+    welcome_template_repo().set("PARITY_WELCOME_OVERRIDE", updated_by="admin@test.com")
+
+    r = seeded_app_both["client"].get("/api/admin/welcome-template", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body.get("content") == "PARITY_WELCOME_OVERRIDE", (
@@ -113,15 +107,13 @@ def test_welcome_template_reflects_override(seeded_app_both):
 # claude_md_template_repo().set(). Returns the override content.
 # ---------------------------------------------------------------------------
 
+
 def test_workspace_prompt_template_reflects_override(seeded_app_both):
     from src.repositories import claude_md_template_repo
-    claude_md_template_repo().set(
-        "PARITY_CLAUDE_MD_OVERRIDE", updated_by="admin@test.com"
-    )
 
-    r = seeded_app_both["client"].get(
-        "/api/admin/workspace-prompt-template", headers=_auth(seeded_app_both)
-    )
+    claude_md_template_repo().set("PARITY_CLAUDE_MD_OVERRIDE", updated_by="admin@test.com")
+
+    r = seeded_app_both["client"].get("/api/admin/workspace-prompt-template", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body.get("content") == "PARITY_CLAUDE_MD_OVERRIDE", (
@@ -136,6 +128,7 @@ def test_workspace_prompt_template_reflects_override(seeded_app_both):
 # (no HTTP): the cluster's HTTP routes are covered above; this locks the new
 # methods' SQL semantics (UPSERT, NULL-coercion to 'editor') into parity.
 # ---------------------------------------------------------------------------
+
 
 def test_prompt_meta_roundtrip_parity(seeded_app_both):
     from src.repositories import claude_md_template_repo, welcome_template_repo

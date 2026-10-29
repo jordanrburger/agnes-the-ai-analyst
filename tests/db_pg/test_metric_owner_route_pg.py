@@ -9,7 +9,7 @@ import yaml
 
 from tests.test_semantic_addresses import DOC
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 METRIC_A = "git/repo-a/retail/revenue"
 METRIC_B = "git/repo-a/wholesale/revenue"
@@ -150,7 +150,10 @@ def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     )
     detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).json()
     summary = detail["evidence_summary"]
-    assert (detail["evidence_conversations"], detail["evidence_people"]) == (summary["conversations"], summary["people"])
+    assert (detail["evidence_conversations"], detail["evidence_people"]) == (
+        summary["conversations"],
+        summary["people"],
+    )
     assert (summary["conversations"], summary["people"], detail["evidence_added_by"]) == (1, 2, [])
     admin_detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["admin"]).json()
     assert admin_detail["evidence_added_by"] == ["Owner B"]
@@ -206,9 +209,7 @@ def test_owner_counts_and_search_never_reach_a_finding_the_owner_may_not_open(ow
     with repo._engine.begin() as conn:
         for row_id in (narrowed, other_metric):
             conn.execute(
-                sa.text(
-                    "UPDATE improvement_proposals SET payload = payload || CAST(:patch AS jsonb) WHERE id = :id"
-                ),
+                sa.text("UPDATE improvement_proposals SET payload = payload || CAST(:patch AS jsonb) WHERE id = :id"),
                 {"patch": '{"metric_id": "%s"}' % METRIC_A, "id": row_id},
             )
 
@@ -263,13 +264,10 @@ def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_report
     for who in ("analyst", "owner_b"):
         assert c.get(page, headers=owners[who]).status_code == 403
     assert c.get(f"/admin/improvement/proposals/{narrowed}", headers=owners["owner_a"]).status_code == 403
-    shell = c.get("/admin/improvement", headers=owners["owner_a"])
-    assert shell.status_code == 200
-    assert '"memory_review":{"curator":false,"metric_owner":true}' in shell.text.replace(" ", "")
-    detail_shell = c.get(page, headers=owners["owner_a"])
-    assert '"metric_owner":true' in detail_shell.text.replace(" ", "")
-    admin_shell = c.get("/admin/improvement", headers=owners["admin"])
-    assert '"curator":true' in admin_shell.text.replace(" ", "")
+    assert c.get("/admin/improvement", headers=owners["owner_a"]).status_code == 200
+    roles = c.get("/api/page-data/memory-review", headers=owners["owner_a"]).json()
+    assert (roles["curator"], roles["metric_owner"]) == (False, True)
+    assert c.get("/api/page-data/memory-review", headers=owners["admin"]).json()["curator"] is True
     assert c.get("/admin/improvement", headers=owners["analyst"]).status_code == 403
     assert c.get("/api/metric-catalog/no/such/metric/waiting", headers=owners["admin"]).status_code == 404
     listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=owners["owner_b"])
@@ -309,7 +307,12 @@ def _gap(kind="fix", metric_id=METRIC_A, **payload):
     return improvement_proposals_repo().create(
         action="create",
         subject="Client deck uses a placeholder logo",
-        payload={"statement": "The client deck still uses a placeholder logo.", "gap_kind": kind, "metric_id": metric_id, **payload},
+        payload={
+            "statement": "The client deck still uses a placeholder logo.",
+            "gap_kind": kind,
+            "metric_id": metric_id,
+            **payload,
+        },
         target_kind="source_gap",
         created_by="improvement-agent",
         evidence=[
@@ -348,6 +351,8 @@ def test_a_fix_gap_on_an_owned_metric_goes_to_its_owner_and_never_into_memory(ow
     assert c.get(f"/api/memory/proposals/{fix}", headers=owners["owner_b"]).status_code == 403
     promoted = c.post(f"/api/memory/proposals/{fix}/promotion", json={"to": "memory"}, headers=owners["admin"])
     assert (promoted.status_code, promoted.json()["detail"]["error"]) == (422, "fix_gap_not_knowledge")
-    dismissed = c.patch(f"/api/memory/proposals/{fix}", json={"decision": "reject", "note": "logo replaced"}, headers=owners["owner_a"])
+    dismissed = c.patch(
+        f"/api/memory/proposals/{fix}", json={"decision": "reject", "note": "logo replaced"}, headers=owners["owner_a"]
+    )
     assert dismissed.status_code == 200, dismissed.text
     assert dismissed.json()["proposal"]["status"] == "rejected"

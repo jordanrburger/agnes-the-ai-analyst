@@ -80,9 +80,7 @@ def test_the_two_columns_survive_being_added_twice(pg_engine, revision, column):
     with pg_engine.begin() as conn:
         conn.execute(sa.text(f"DROP TABLE IF EXISTS {TARGET_TABLE}"))
         # The column is ALREADY here — the state a branch build leaves behind.
-        conn.execute(
-            sa.text(f"CREATE TABLE {TARGET_TABLE} (id VARCHAR PRIMARY KEY, {column} VARCHAR)")
-        )
+        conn.execute(sa.text(f"CREATE TABLE {TARGET_TABLE} (id VARCHAR PRIMARY KEY, {column} VARCHAR)"))
 
     with pg_engine.begin() as conn:
         ctx = MigrationContext.configure(conn)

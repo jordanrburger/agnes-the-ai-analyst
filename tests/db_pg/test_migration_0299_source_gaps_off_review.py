@@ -44,7 +44,9 @@ def test_upgrade_moves_only_open_or_dismissed_gap_only_agent_proposals(pg_engine
     with pg_engine.begin() as conn:
         _proposal(conn, "gap", status="drafted", created_by="improvement-agent", kinds=["source_gap", "source_gap"])
         _proposal(conn, "gap_verified", status="verified", created_by="improvement-agent", kinds=["source_gap"])
-        _proposal(conn, "mixed", status="unverified", created_by="improvement-agent", kinds=["source_gap", "user_taught"])
+        _proposal(
+            conn, "mixed", status="unverified", created_by="improvement-agent", kinds=["source_gap", "user_taught"]
+        )
         _proposal(conn, "decided", status="rejected", created_by="improvement-agent", kinds=["source_gap"])
         _proposal(conn, "applied", status="applied", created_by="improvement-agent", kinds=["source_gap"])
         _proposal(conn, "taught", status="drafted", created_by="improvement-agent", kinds=["user_taught"])

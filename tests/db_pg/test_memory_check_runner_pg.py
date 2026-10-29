@@ -106,7 +106,11 @@ def _attempts(evaluation_id):
     from src.repositories import memory_checks_repo
 
     checks = memory_checks_repo()
-    return [a for run in checks.runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation()) for a in checks.attempts_for_run(run["id"], reader=MemoryReader.organisation())]
+    return [
+        a
+        for run in checks.runs_for_evaluation(evaluation_id, reader=MemoryReader.organisation())
+        for a in checks.attempts_for_run(run["id"], reader=MemoryReader.organisation())
+    ]
 
 
 def _seed_llm_call(
@@ -1061,7 +1065,11 @@ def _two_user_evidence(world):
 def _items_with(text):
     from src.repositories import memory_items_repo
 
-    return [row for row in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation()) if text in str(row.get("statement"))]
+    return [
+        row
+        for row in memory_items_repo().list_active_for_delivery(reader=MemoryReader.organisation())
+        if text in str(row.get("statement"))
+    ]
 
 
 def test_verified_with_auto_policy_applies_the_proposal(world):
@@ -1106,7 +1114,10 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
     assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 1.0)
     assert _status(proposal["id"]) == "unverified"
     assert executor.calls == 2 * PLANNED_ONE_CHECK
-    roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in checks.runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
+    roles = {
+        (r["check_id"], r["arm"]): (r["role"], r["verdict"])
+        for r in checks.runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())
+    }
     assert roles[(own["id"], "baseline")] == ("regression", "pass")
     assert roles[(own["id"], "candidate")] == ("regression", "fail")
 
@@ -1171,7 +1182,10 @@ def test_a_correction_that_breaks_another_items_check_is_still_refused(world, mo
     assert latest["regression_check_ids"] == [other["id"]]
     assert (latest["status"], latest["reason"]) == ("unverified", "regression")
     assert _status(proposal["id"]) == "unverified"
-    roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
+    roles = {
+        (r["check_id"], r["arm"]): (r["role"], r["verdict"])
+        for r in memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())
+    }
     assert roles[(other["id"], "baseline")] == ("regression", "pass")
     assert roles[(other["id"], "candidate")] == ("regression", "fail")
     assert memory_checks_repo().get_check(own["id"], reader=MemoryReader.organisation())["status"] == "active"
@@ -1204,7 +1218,10 @@ def test_the_nearest_items_newest_check_joins_as_a_regression_check(world):
     latest = _latest(proposal["id"])
     assert latest["regression_check_ids"] == [newest["id"]]
     assert executor.calls == 2 * PLANNED_ONE_CHECK
-    roles = {(r["check_id"], r["arm"]): r["role"] for r in memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
+    roles = {
+        (r["check_id"], r["arm"]): r["role"]
+        for r in memory_checks_repo().runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())
+    }
     assert roles[(newest["id"], "baseline")] == roles[(newest["id"], "candidate")] == "regression"
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
 
@@ -1597,7 +1614,10 @@ def test_a_literal_check_drafted_before_the_judge_is_redrafted_on_a_fresh_evalua
     [check] = checks.list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())
     assert check["id"] != legacy["id"]
     assert check["expectations"]["must_state"] == DRAFT["must_state"]
-    assert [c["id"] for c in checks.list_checks(proposal_id=proposal["id"], status="retired", reader=MemoryReader.organisation())] == [legacy["id"]]
+    assert [
+        c["id"]
+        for c in checks.list_checks(proposal_id=proposal["id"], status="retired", reader=MemoryReader.organisation())
+    ] == [legacy["id"]]
     assert extractor.calls == 1
     assert _latest(proposal["id"])["reason"] == "verified"
 
@@ -1614,5 +1634,8 @@ def test_a_redraft_that_yields_nothing_keeps_the_existing_checks(world):
         proposal_id=proposal["id"],
     )
     _run(_executor(), extractor=DraftingExtractor(checks=[]))
-    assert [c["id"] for c in memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())] == [legacy["id"]]
+    assert [
+        c["id"]
+        for c in memory_checks_repo().list_checks(proposal_id=proposal["id"], reader=MemoryReader.organisation())
+    ] == [legacy["id"]]
     assert _latest(proposal["id"])["reason"] == "verified"

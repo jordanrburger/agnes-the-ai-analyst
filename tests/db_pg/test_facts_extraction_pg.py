@@ -2559,7 +2559,9 @@ def _seed_two_documents_one_in_a_data_room() -> None:
     _seed_collection()
     _seed_connection()
     _seed_ontology()
-    _seed_document(file_id="cf_own", doc_id="doc_own", text="The Northwind rollout began in March.", path="Acme/Notes/a.md")
+    _seed_document(
+        file_id="cf_own", doc_id="doc_own", text="The Northwind rollout began in March.", path="Acme/Notes/a.md"
+    )
     _seed_document(
         file_id="cf_room", doc_id="doc_room", text="Customer list: Contoso renewed in May.", path="Acme/Data Room/b.md"
     )
@@ -2699,7 +2701,10 @@ def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_secon
     _seed_connection()
     _seed_ontology()
     _seed_document(
-        file_id="cf_dated", doc_id="doc_dated", text="The Northwind rollout began in March.", path="Acme/202605_Rollout/a.md"
+        file_id="cf_dated",
+        doc_id="doc_dated",
+        text="The Northwind rollout began in March.",
+        path="Acme/202605_Rollout/a.md",
     )
     _seed_document(file_id="cf_plain", doc_id="doc_plain", text="Contoso renewed in May.", path="Acme/Notes/b.md")
     with pg_env.begin() as conn:

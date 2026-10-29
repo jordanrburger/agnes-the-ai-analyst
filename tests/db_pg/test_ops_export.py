@@ -165,7 +165,10 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
 
     assert env.storage.order("users_summary") == ["describe", "import"]
     summary_header, summary = env.storage.of("import", "users_summary")[0]["csv"]
-    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {today_before.isoformat(), today_after.isoformat()}
+    assert dict(zip(summary_header, summary, strict=True))["as_of"] in {
+        today_before.isoformat(),
+        today_after.isoformat(),
+    }
     assert env.storage.of("import", "users_summary")[0]["host"] == "import.stack.keboola.com"
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()

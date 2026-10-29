@@ -27,7 +27,12 @@ def test_the_builder_and_the_schedules_tab_report_the_same_outcome(pg_env):
     agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Parity", slug="parity", status="ready")
     agent_schedules_repo().create(id="sch_p", agent_id=agent_id, name="Nightly", schedule="daily 02:00", prompt="p")
     agent_runs_repo().open_run(
-        id="run_p", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="schedule", prompt="p", trigger_ref="sch_p"
+        id="run_p",
+        agent_id=agent_id,
+        owner_user_id="analyst1",
+        trigger_kind="schedule",
+        prompt="p",
+        trigger_ref="sch_p",
     )
     agent_runs_repo().close_run("run_p", "failed", error_code="boom", error_message="it broke")
     headers = {"Authorization": f"Bearer {pg_env['analyst_token']}"}

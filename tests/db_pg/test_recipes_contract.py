@@ -9,6 +9,7 @@ Follows the pattern established in ``test_memory_domain_suggestions_contract.py`
 ``related_table_ids`` JSONB array is just a list of opaque table-id
 strings, with no enforced bridge to another table.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -23,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # repo construction helpers — one per backend
 # ---------------------------------------------------------------------------
 
+
 def _make_duckdb_repo(tmp_path):
     from src.db import _ensure_schema
     from src.repositories.recipes import RecipesRepository
@@ -35,10 +37,12 @@ def _make_duckdb_repo(tmp_path):
 def _make_pg_repo(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
+
     db_pg.dispose()
     db_pg.get_engine()
 
     from src.repositories.recipes_pg import RecipesPgRepository
+
     return RecipesPgRepository(db_pg.get_engine()), None
 
 
@@ -60,6 +64,7 @@ def repo(request, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # contract tests — same calls, same answers from both engines
 # ---------------------------------------------------------------------------
+
 
 def test_create_then_get(repo):
     rid = repo.create(

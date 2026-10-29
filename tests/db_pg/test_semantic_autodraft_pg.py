@@ -27,6 +27,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+
 def _doc(slug: str) -> str:
     """A minimal valid document with a PER-TEST-UNIQUE model name.
 

@@ -25,6 +25,7 @@ is the read path exercised and the backends comparable. They take
 ``seeded_app_both_fresh``: its app is their own, while ``seeded_app_both``'s
 is session-shared and may run its lifespan only once.
 """
+
 from __future__ import annotations
 
 
@@ -50,14 +51,13 @@ def _seed_session(title="parity probe"):
 # test itself (seed signature / wiring) is wrong, not the product.
 # ---------------------------------------------------------------------------
 
+
 def test_factory_roundtrip_reads_seeded_session(seeded_app_both_fresh):
     from src.repositories import chat_session_repo
 
     sess = _seed_session(title="roundtrip")
     fetched = chat_session_repo().get_session(sess.id)
-    assert fetched is not None, (
-        f"[{seeded_app_both_fresh['backend']}] factory get_session lost the seeded row"
-    )
+    assert fetched is not None, f"[{seeded_app_both_fresh['backend']}] factory get_session lost the seeded row"
     assert fetched.id == sess.id
     assert fetched.user_email == "analyst@test.com"
 
@@ -69,6 +69,7 @@ def test_factory_roundtrip_reads_seeded_session(seeded_app_both_fresh):
 # exists (200), else 404. The read discriminator for the cluster.
 # Must enter the lifespan so app.state.chat_repo is wired (see module docstring).
 # ---------------------------------------------------------------------------
+
 
 def test_tail_ticket_finds_seeded_session(seeded_app_both_fresh):
     sess = _seed_session()
@@ -96,8 +97,7 @@ def test_tail_ticket_missing_session_is_404(seeded_app_both_fresh):
             headers=_auth(seeded_app_both_fresh),
         )
     assert r.status_code == 404, (
-        f"[{seeded_app_both_fresh['backend']}] expected 404 for unknown session, "
-        f"got {r.status_code}: {r.text}"
+        f"[{seeded_app_both_fresh['backend']}] expected 404 for unknown session, got {r.status_code}: {r.text}"
     )
 
 
@@ -109,6 +109,7 @@ def test_tail_ticket_missing_session_is_404(seeded_app_both_fresh):
 # NOT regress into a persisted-state read without a factory route).
 # ---------------------------------------------------------------------------
 
+
 def test_list_active_reachable_both_backends(seeded_app_both_fresh):
     client = seeded_app_both_fresh["client"]
     with client as c:
@@ -117,7 +118,6 @@ def test_list_active_reachable_both_backends(seeded_app_both_fresh):
             headers={**_auth(seeded_app_both_fresh), "Accept": "application/json"},
         )
     assert r.status_code == 200, (
-        f"[{seeded_app_both_fresh['backend']}] /admin/chat should be reachable: "
-        f"{r.status_code} {r.text}"
+        f"[{seeded_app_both_fresh['backend']}] /admin/chat should be reachable: {r.status_code} {r.text}"
     )
     assert "sessions" in r.json(), r.json()

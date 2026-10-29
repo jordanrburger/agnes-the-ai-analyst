@@ -1,6 +1,7 @@
 """Postgres-side tests for the miscellaneous cluster:
 profiles, welcome_template, notifications (telegram/pending/script), news_template.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,6 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def misc_engine(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
+
     db_pg.dispose()
     return db_pg.get_engine()
 
@@ -22,6 +24,7 @@ def misc_engine(pg_engine_at_head, monkeypatch):
 # ---------------------------------------------------------------------------
 # profiles
 # ---------------------------------------------------------------------------
+
 
 def test_profile_save_and_get(misc_engine):
     from src.repositories.profiles_pg import ProfilePgRepository
@@ -57,6 +60,7 @@ def test_profile_upsert(misc_engine):
 # welcome_template
 # ---------------------------------------------------------------------------
 
+
 def test_welcome_template_seed_and_set(misc_engine):
     from src.repositories.welcome_template_pg import WelcomeTemplatePgRepository
 
@@ -71,6 +75,7 @@ def test_welcome_template_seed_and_set(misc_engine):
 # ---------------------------------------------------------------------------
 # notifications
 # ---------------------------------------------------------------------------
+
 
 def test_telegram_link_upsert(misc_engine):
     from src.repositories.notifications_pg import TelegramPgRepository
@@ -110,6 +115,7 @@ def test_script_record_run_result_validates_status(misc_engine):
 # ---------------------------------------------------------------------------
 # news_template
 # ---------------------------------------------------------------------------
+
 
 def test_news_save_draft_creates_first_version(misc_engine):
     from src.repositories.news_template_pg import NewsTemplatePgRepository

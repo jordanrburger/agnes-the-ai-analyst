@@ -300,6 +300,8 @@ def test_list_for_owner_excludes_a_deleted_agents_schedules(repo_and_agents):
     agents.soft_delete("a1")
 
     assert repo.list_for_owner("u1") == []
+
+
 # ---------------------------------------------------------------------------
 # response_format — PG-only column on this frozen pre-A3 pair: a scheduled
 # run had no way to request structured output, so nothing durable survived

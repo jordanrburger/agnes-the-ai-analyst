@@ -3,7 +3,14 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule, run_state_machine_as_test
+from hypothesis.stateful import (
+    RuleBasedStateMachine,
+    initialize,
+    invariant,
+    precondition,
+    rule,
+    run_state_machine_as_test,
+)
 
 from tests.db_pg._stateful import STATEFUL_SETTINGS
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg

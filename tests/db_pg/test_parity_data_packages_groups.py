@@ -17,6 +17,7 @@ DuckDB, so:
 These reproduce on a live Postgres instance (observed on a PG-backed VM) and are
 caught here by driving the real endpoints on both backends.
 """
+
 from __future__ import annotations
 
 
@@ -30,20 +31,24 @@ def test_attach_table_to_package_parity(seeded_app_both):
     from src.repositories import table_registry_repo
 
     table_registry_repo().register(
-        id="parity_tbl", name="parity_tbl",
-        source_type="keboola", query_mode="materialized",
+        id="parity_tbl",
+        name="parity_tbl",
+        source_type="keboola",
+        query_mode="materialized",
     )
 
     r = client.post(
         "/api/admin/data-packages",
-        json={"name": "Parity pkg", "slug": "parity-pkg"}, headers=auth,
+        json={"name": "Parity pkg", "slug": "parity-pkg"},
+        headers=auth,
     )
     assert r.status_code in (200, 201), f"[{backend}] pkg create: {r.status_code} {r.text}"
     pkg_id = r.json()["id"]
 
     r = client.post(
         f"/api/admin/data-packages/{pkg_id}/tables",
-        json={"table_id": "parity_tbl"}, headers=auth,
+        json={"table_id": "parity_tbl"},
+        headers=auth,
     )
     assert r.status_code in (200, 201), (
         f"[{backend}] attach failed: {r.status_code} {r.text} — the handler likely "
@@ -64,15 +69,18 @@ def test_delete_group_with_grant_parity(seeded_app_both):
     # Give the group a grant so the delete must cascade resource_grants.
     r = client.post(
         "/api/admin/data-packages",
-        json={"name": "Grp pkg", "slug": "grp-pkg"}, headers=auth,
+        json={"name": "Grp pkg", "slug": "grp-pkg"},
+        headers=auth,
     )
     assert r.status_code in (200, 201), f"[{backend}] pkg create: {r.status_code} {r.text}"
     pkg_id = r.json()["id"]
     r = client.post(
         "/api/admin/grants",
         json={
-            "group_id": gid, "resource_type": "data_package",
-            "resource_id": pkg_id, "requirement": "required",
+            "group_id": gid,
+            "resource_type": "data_package",
+            "resource_id": pkg_id,
+            "requirement": "required",
         },
         headers=auth,
     )

@@ -4,6 +4,7 @@ PG-side smoke covering CRUD, soft-delete round-trip, the M:N junction with
 table_registry, and the bulk-listing fast path. Cross-engine parity is
 covered separately in ``tests/test_data_packages_contract.py`` (Task 1D.1).
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -28,13 +29,12 @@ def repo(pg_engine_at_head):
     with pg_engine_at_head.begin() as conn:
         for tid, name in (("t1", "orders"), ("t2", "customers"), ("t3", "events")):
             conn.execute(
-                sa.text(
-                    "INSERT INTO table_registry (id, name) VALUES (:id, :name)"
-                ),
+                sa.text("INSERT INTO table_registry (id, name) VALUES (:id, :name)"),
                 {"id": tid, "name": name},
             )
 
     from src.repositories.data_packages_pg import DataPackagesPgRepository
+
     return DataPackagesPgRepository(pg_engine_at_head)
 
 
@@ -60,8 +60,12 @@ def test_create_and_get_by_id_returns_row(repo):
 
 def test_delete_then_restore_round_trip(repo):
     pkg_id = repo.create(
-        name="X", slug="x", description=None,
-        icon=None, color=None, created_by="u",
+        name="X",
+        slug="x",
+        description=None,
+        icon=None,
+        color=None,
+        created_by="u",
     )
     repo.delete(pkg_id)
     assert repo.get(pkg_id) is None
@@ -72,8 +76,12 @@ def test_delete_then_restore_round_trip(repo):
 
 def test_add_table_then_list_tables(repo):
     pkg_id = repo.create(
-        name="X", slug="x", description=None,
-        icon=None, color=None, created_by="u",
+        name="X",
+        slug="x",
+        description=None,
+        icon=None,
+        color=None,
+        created_by="u",
     )
     added = repo.add_table(pkg_id, "t1", added_by="u")
     assert added is True
@@ -87,12 +95,20 @@ def test_add_table_then_list_tables(repo):
 
 def test_list_member_ids_bulk_returns_per_package_lists(repo):
     a = repo.create(
-        name="A", slug="a", description=None,
-        icon=None, color=None, created_by="u",
+        name="A",
+        slug="a",
+        description=None,
+        icon=None,
+        color=None,
+        created_by="u",
     )
     b = repo.create(
-        name="B", slug="b", description=None,
-        icon=None, color=None, created_by="u",
+        name="B",
+        slug="b",
+        description=None,
+        icon=None,
+        color=None,
+        created_by="u",
     )
     repo.add_table(a, "t1", added_by="u")
     repo.add_table(a, "t2", added_by="u")
@@ -104,8 +120,12 @@ def test_list_member_ids_bulk_returns_per_package_lists(repo):
 
 def test_update_partial_fields(repo):
     pkg_id = repo.create(
-        name="A", slug="a", description="old",
-        icon=None, color=None, created_by="u",
+        name="A",
+        slug="a",
+        description="old",
+        icon=None,
+        color=None,
+        created_by="u",
     )
     repo.update(pkg_id, description="new", tags=["x"])
     row = repo.get(pkg_id)

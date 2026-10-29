@@ -41,7 +41,10 @@ def repos(pg_engine_with_schema, monkeypatch, tmp_path):
 
 def test_recording_is_idempotent_per_thread_item_revision_and_kind(repos):
     usage, _ = repos
-    assert usage.record(source="chat", thread_id="t1", kind="delivered", refs=[("mem_a", 1), ("mem_a", 1)], user_id="u1") == 1
+    assert (
+        usage.record(source="chat", thread_id="t1", kind="delivered", refs=[("mem_a", 1), ("mem_a", 1)], user_id="u1")
+        == 1
+    )
     assert usage.record(source="chat", thread_id="t1", kind="delivered", refs=[("mem_a", 1)], user_id="u1") == 0
     assert usage.record(source="chat", thread_id="t1", kind="retrieved", refs=[("mem_a", 1)], user_id="u1") == 1
     rows = usage.list_for_thread("chat", "t1", reader=MemoryReader.organisation())
@@ -83,7 +86,9 @@ def test_recent_use_counts_distinct_conversations_inside_the_window(repos):
         )
     usage.record(source="chat", thread_id="t4", kind="delivered", refs=[("mem_c", 1)])
     since = datetime.now(UTC) - timedelta(days=30)
-    counts = usage.recent_use_counts(["mem_a", "mem_b", "mem_c"], since=since, kinds=(DELIVERED, RETRIEVED), reader=MemoryReader.organisation())
+    counts = usage.recent_use_counts(
+        ["mem_a", "mem_b", "mem_c"], since=since, kinds=(DELIVERED, RETRIEVED), reader=MemoryReader.organisation()
+    )
     assert counts == {"mem_a": 3, "mem_c": 1}
     default = usage.recent_use_counts(["mem_a", "mem_b", "mem_c"], since=since, reader=MemoryReader.organisation())
     assert default == {"mem_a": 1}
@@ -102,5 +107,7 @@ def test_recent_use_counts_ignore_use_after_the_upper_bound(repos):
             {"at": started - timedelta(hours=1)},
         )
     since = started - timedelta(days=30)
-    assert usage.recent_use_counts(["mem_a"], since=since, until=started, reader=MemoryReader.organisation()) == {"mem_a": 1}
+    assert usage.recent_use_counts(["mem_a"], since=since, until=started, reader=MemoryReader.organisation()) == {
+        "mem_a": 1
+    }
     assert usage.recent_use_counts(["mem_a"], since=since, reader=MemoryReader.organisation()) == {"mem_a": 2}

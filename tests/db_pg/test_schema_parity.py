@@ -18,6 +18,7 @@ Tolerated drift — these intentional asymmetries are not failures:
     INSERT path (the migrator never tries to write them, so PG defaults
     them to NULL — harmless).
 """
+
 from __future__ import annotations
 
 import duckdb
@@ -53,10 +54,7 @@ def _duckdb_schema_snapshot(tmp_path) -> dict[str, set[str]]:
     try:
         db_module._ensure_schema(conn)
         tables = [
-            r[0]
-            for r in conn.execute(
-                "SELECT table_name FROM duckdb_tables() WHERE schema_name='main'"
-            ).fetchall()
+            r[0] for r in conn.execute("SELECT table_name FROM duckdb_tables() WHERE schema_name='main'").fetchall()
         ]
         out: dict[str, set[str]] = {}
         for t in tables:
@@ -96,9 +94,7 @@ def test_no_duckdb_columns_missing_from_pg_models(tmp_path):
             continue
         missing = duck_cols - pg[tbl]
         if missing:
-            errors.append(
-                f"  Table '{tbl}': PG model is missing columns {sorted(missing)}"
-            )
+            errors.append(f"  Table '{tbl}': PG model is missing columns {sorted(missing)}")
 
     if errors:
         pytest.fail(
@@ -139,9 +135,7 @@ def test_no_pg_only_required_columns(tmp_path):
                 )
 
     if errors:
-        pytest.fail(
-            "PG schema has NOT NULL columns absent from DuckDB:\n" + "\n".join(errors)
-        )
+        pytest.fail("PG schema has NOT NULL columns absent from DuckDB:\n" + "\n".join(errors))
 
 
 def test_alembic_head_materializes_every_model(pg_engine_with_schema):
@@ -177,10 +171,7 @@ def test_alembic_head_materializes_every_model(pg_engine_with_schema):
     errors: list[str] = []
     for table in Base.metadata.sorted_tables:
         if table.name not in pg_tables:
-            errors.append(
-                f"  Table '{table.name}' is in Base.metadata but NO alembic "
-                f"revision creates it"
-            )
+            errors.append(f"  Table '{table.name}' is in Base.metadata but NO alembic revision creates it")
             continue
         pg_cols = {c["name"] for c in inspector.get_columns(table.name)}
         missing = {c.name for c in table.columns} - pg_cols
@@ -194,9 +185,7 @@ def test_alembic_head_materializes_every_model(pg_engine_with_schema):
         pytest.fail(
             "Base.metadata has tables/columns the alembic chain never creates "
             "(would wedge `data-migrate` → app boot on a fresh Postgres "
-            "instance):\n"
-            + "\n".join(errors)
-            + "\n\nFix: add an alembic revision under migrations/versions/ that "
+            "instance):\n" + "\n".join(errors) + "\n\nFix: add an alembic revision under migrations/versions/ that "
             "creates the missing table/column (and the matching DuckDB "
             "_vN_to_v(N+1) step in src/db.py — both ladders must reach the "
             "same endpoint)."

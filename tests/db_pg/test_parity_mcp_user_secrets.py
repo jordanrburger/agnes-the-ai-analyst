@@ -27,9 +27,7 @@ def _vault_key(monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode("ascii"))
 
 
-def _seed_source(
-    scope: str = "per_user", grant_to: str | None = "analyst1", source_id: str = "notion"
-) -> str:
+def _seed_source(scope: str = "per_user", grant_to: str | None = "analyst1", source_id: str = "notion") -> str:
     """Create an MCP source through the factory and return its id.
 
     Also seeds one passthrough tool granted to ``grant_to`` — the my-secret

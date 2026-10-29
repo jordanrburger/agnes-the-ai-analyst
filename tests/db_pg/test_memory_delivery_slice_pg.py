@@ -20,7 +20,9 @@ from tests.db_pg._memory_delivery_util import consumer_texts, manifest_hashes_ma
 
 pytestmark = pytest.mark.pg
 
-SLICE = yaml.safe_load((Path(__file__).parents[1] / "fixtures" / "memory_delivery" / "regression_slice.yaml").read_text())
+SLICE = yaml.safe_load(
+    (Path(__file__).parents[1] / "fixtures" / "memory_delivery" / "regression_slice.yaml").read_text()
+)
 
 
 def _audience(audience, groups):
@@ -37,7 +39,10 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
         w.add_group(group["name"], group["members"], group["domains"])
     for lesson in SLICE["lessons"]:
         lesson["item_id"] = w.approve(
-            lesson["statement"], domains=lesson["domains"], audience=_audience(lesson["audience"], w.groups), title=lesson["id"]
+            lesson["statement"],
+            domains=lesson["domains"],
+            audience=_audience(lesson["audience"], w.groups),
+            title=lesson["id"],
         )
     for lesson in SLICE["lessons"]:
         for user_id in lesson.get("dismissed_by") or []:
@@ -93,7 +98,9 @@ def test_a_scoped_agent_receives_only_its_scope(world):
             caller_user_id=agent["owner"],
             caller_email=f"{agent['owner']}@example.com",
         )
-        text = "\n".join((render_memory_rule_files(f"{agent['owner']}@example.com", principal=principal) or {}).values())
+        text = "\n".join(
+            (render_memory_rule_files(f"{agent['owner']}@example.com", principal=principal) or {}).values()
+        )
         for lesson in SLICE["lessons"]:
             assert (lesson["marker"] in text) is (lesson["id"] in agent["receivers_of"]), (agent["id"], lesson["id"])
 
@@ -344,7 +351,9 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     )
     evaluation = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
     assert (evaluation["status"], evaluation["reason"]) == ("unverified", "audience_not_checkable")
-    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
+    assert (
+        improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "unverified"
+    )
     assert executor.calls == 0 and extractor.calls == 0
     with get_engine().connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM llm_calls")).scalar() == 0
@@ -353,7 +362,10 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     _register_attempt(proposal, "chk-group-base", arm="baseline", evaluation=evaluation)
     assert _runner_rules("chk-group") is None
     assert _runner_rules("chk-group-base") is None
-    assert memory_checks_repo().attempt_for_session("chk-group", reader=MemoryReader.organisation())["rules_fingerprint"] is None
+    assert (
+        memory_checks_repo().attempt_for_session("chk-group", reader=MemoryReader.organisation())["rules_fingerprint"]
+        is None
+    )
 
     workspace = tmp_path / "runner-workspace"
     materialize_memory_rules(RUNNER, workspace)

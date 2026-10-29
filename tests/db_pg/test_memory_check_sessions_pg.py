@@ -116,7 +116,10 @@ def test_a_baseline_session_gets_the_real_bundle_and_no_overlay(world):
     _attempt("s-base", proposal, check, evaluation, "baseline")
     text = "\n".join(render_check_session_rules(_session("s-base")).values())
     assert "BENCH-OLD" in text and "BENCH-NEW" not in text
-    assert memory_checks_repo().attempt_for_session("s-base", reader=MemoryReader.organisation())["overlay_fingerprint"] is None
+    assert (
+        memory_checks_repo().attempt_for_session("s-base", reader=MemoryReader.organisation())["overlay_fingerprint"]
+        is None
+    )
 
 
 def test_a_person_cannot_borrow_a_check_session_id(world):
@@ -130,7 +133,10 @@ def test_a_person_cannot_borrow_a_check_session_id(world):
     assert render_check_session_rules(_session("s-stolen", email="fin1@example.com")) is None
     assert check_delivery_for_session("s-stolen", "fin1@example.com") is None
     assert check_delivery_for_session("s-stolen", "semantic-drafter@system.local") is None
-    assert memory_checks_repo().attempt_for_session("s-stolen", reader=MemoryReader.organisation())["rules_fingerprint"] is None
+    assert (
+        memory_checks_repo().attempt_for_session("s-stolen", reader=MemoryReader.organisation())["rules_fingerprint"]
+        is None
+    )
 
 
 def test_no_overlay_once_the_proposal_is_decided(world):
@@ -143,7 +149,10 @@ def test_no_overlay_once_the_proposal_is_decided(world):
     _attempt("s-late", proposal, check, evaluation, "candidate")
     text = "\n".join((render_check_session_rules(_session("s-late")) or {}).values())
     assert "BENCH-NEW" not in text
-    assert memory_checks_repo().attempt_for_session("s-late", reader=MemoryReader.organisation())["overlay_fingerprint"] is None
+    assert (
+        memory_checks_repo().attempt_for_session("s-late", reader=MemoryReader.organisation())["overlay_fingerprint"]
+        is None
+    )
 
 
 def test_a_repeated_proposal_id_still_builds_the_overlay(world):

@@ -54,9 +54,12 @@ def test_form_responses_defaults_false_and_is_settable_by_editor(svc, artifact):
         actor={"id": EDITOR, "level": "manage"}, artifact_id=artifact["id"], form_responses=True
     )
     assert updated["form_responses"] is True
-    assert svc.update_settings(
-        actor={"id": EDITOR, "level": "manage"}, artifact_id=artifact["id"], form_responses=False
-    )["form_responses"] is False
+    assert (
+        svc.update_settings(actor={"id": EDITOR, "level": "manage"}, artifact_id=artifact["id"], form_responses=False)[
+            "form_responses"
+        ]
+        is False
+    )
 
 
 def test_create_comment_default_origin_is_comment(svc, artifact):
@@ -77,9 +80,7 @@ def test_create_comment_form_origin_persisted_and_listed(svc, artifact):
 
 def test_create_comment_rejects_unknown_origin(svc, artifact):
     with pytest.raises(ArtifactError) as err:
-        svc.create_comment(
-            actor={"id": OWNER, "level": "owner"}, artifact_id=artifact["id"], body="x", origin="x"
-        )
+        svc.create_comment(actor={"id": OWNER, "level": "owner"}, artifact_id=artifact["id"], body="x", origin="x")
     assert err.value.code == "invalid_origin" and err.value.status == 422
 
 

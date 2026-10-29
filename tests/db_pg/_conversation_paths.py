@@ -30,12 +30,8 @@ def place(engine: Engine, placements: dict[tuple[str, str], str | None], *, them
     clusters = [{"run_id": run_id, "topic_id": topic_ids[name], "node_id": topics[name]} for name in names]
     clusters.append({"run_id": run_id, "topic_id": MISC_TOPIC_ID, "node_id": None, "is_misc": True})
     with engine.begin() as conn:
-        conn.execute(
-            sa.update(SessionTopicRun).where(SessionTopicRun.status == "active").values(status="superseded")
-        )
-        conn.execute(
-            sa.insert(SessionTopicRun).values(id=run_id, created_at=now, completed_at=now, status="active")
-        )
+        conn.execute(sa.update(SessionTopicRun).where(SessionTopicRun.status == "active").values(status="superseded"))
+        conn.execute(sa.insert(SessionTopicRun).values(id=run_id, created_at=now, completed_at=now, status="active"))
         conn.execute(sa.insert(SessionTaxonomyNode), nodes)
         conn.execute(
             sa.insert(SessionTopic),

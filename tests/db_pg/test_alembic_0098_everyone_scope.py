@@ -645,8 +645,7 @@ def test_0098_leaves_the_is_system_column_in_place_but_inert(pg_engine, monkeypa
     )
     assert "admin_disabled" in cols, "availability is a different question and stays"
     assert still_flagged == 0, (
-        "a plugin is still flagged after the cutover, so the column and the grants "
-        "disagree about who gets it"
+        "a plugin is still flagged after the cutover, so the column and the grants disagree about who gets it"
     )
 
 
@@ -767,11 +766,7 @@ def test_0098_converts_on_an_instance_carrying_the_seeded_system_identities(pg_e
                 {"g": ids["everyone"]},
             ).all()
         }
-        kinds = dict(
-            conn.execute(
-                sa.text("SELECT email, kind FROM users WHERE email LIKE '%@system.local'")
-            ).all()
-        )
+        kinds = dict(conn.execute(sa.text("SELECT email, kind FROM users WHERE email LIKE '%@system.local'")).all())
 
     assert scopes["chat"] == "everyone", "the guard fired on the seeded identities and converted nothing"
     assert scopes["data_package"] == "everyone"
@@ -788,9 +783,7 @@ def test_0098_refuses_to_convert_when_a_service_account_holds_the_group(pg_engin
     access away, and the redesigned Access page no longer draws this group's
     roster to put it back from. Refusing beats narrowing.
     """
-    before, after, ids = _run(
-        pg_engine, monkeypatch, everyone_email=None, service_account_in_everyone=True
-    )
+    before, after, ids = _run(pg_engine, monkeypatch, everyone_email=None, service_account_in_everyone=True)
     people_before, _ = _split_non_person(before, {"u-svc-etl"})
     people_after, machines_after = _split_non_person(after, {"u-svc-etl"})
     assert people_after == people_before, _diff_message(people_before, people_after)

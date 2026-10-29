@@ -69,9 +69,7 @@ def _executor(**kwargs):
 def _run(executor, deadline=None):
     from src.corporate_memory.recheck_runner import run_rechecks
 
-    return run_rechecks(
-        executor=executor, deadline=deadline or time.monotonic() + 3600, extractor=DraftingExtractor()
-    )
+    return run_rechecks(executor=executor, deadline=deadline or time.monotonic() + 3600, extractor=DraftingExtractor())
 
 
 def _open(item_id, action=None):
@@ -95,7 +93,12 @@ def _get(item_id):
 def _due():
     from src.repositories import memory_items_repo
 
-    return [r["id"] for r in memory_items_repo().due_for_recheck(interval_days=14, limit=5, now=datetime.now(UTC), reader=MemoryReader.organisation())]
+    return [
+        r["id"]
+        for r in memory_items_repo().due_for_recheck(
+            interval_days=14, limit=5, now=datetime.now(UTC), reader=MemoryReader.organisation()
+        )
+    ]
 
 
 def test_a_failing_check_opens_one_update_proposal_with_the_run_as_evidence(world):
@@ -149,7 +152,10 @@ def test_a_group_item_is_never_rechecked(world):
     _request(item_id)
     _run(executor)
     assert executor.calls == 0
-    assert memory_checks_repo().latest_recheck(item_id, reader=MemoryReader.organisation())["reason"] == "audience_not_checkable"
+    assert (
+        memory_checks_repo().latest_recheck(item_id, reader=MemoryReader.organisation())["reason"]
+        == "audience_not_checkable"
+    )
     with world.engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM memory_check_evaluations")).scalar() == 1
 
@@ -229,7 +235,9 @@ def test_one_recheck_runs_every_check_the_item_has(world):
     _request(item_id)
     _run(_executor())
     checks = memory_checks_repo().list_checks(item_id=item_id, reader=MemoryReader.organisation())
-    assert len(checks) == 3 and all(memory_checks_repo().runs_for_check(c["id"], reader=MemoryReader.organisation()) for c in checks)
+    assert len(checks) == 3 and all(
+        memory_checks_repo().runs_for_check(c["id"], reader=MemoryReader.organisation()) for c in checks
+    )
 
 
 def test_a_verdict_never_lands_on_a_revision_approved_mid_run(world):

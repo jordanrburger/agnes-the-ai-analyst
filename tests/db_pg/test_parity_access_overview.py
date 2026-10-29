@@ -13,6 +13,7 @@ access-overview payload contains it on BOTH backends.
 
 Discriminator (pre-fix): duck PASS + pg FAIL => the backend-split bug.
 """
+
 from __future__ import annotations
 
 
@@ -49,9 +50,7 @@ def _marketplace_block(payload, marketplace_id):
 def test_access_overview_lists_seeded_marketplace_on_both_backends(seeded_app_both):
     slug, plugin = _seed_marketplace_with_plugin()
 
-    r = seeded_app_both["client"].get(
-        "/api/admin/access-overview", headers=_auth(seeded_app_both)
-    )
+    r = seeded_app_both["client"].get("/api/admin/access-overview", headers=_auth(seeded_app_both))
     assert r.status_code == 200, r.text
     block = _marketplace_block(r.json(), slug)
     assert block is not None, (

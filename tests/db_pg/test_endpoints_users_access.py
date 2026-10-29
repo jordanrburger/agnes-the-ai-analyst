@@ -17,6 +17,7 @@ Covered endpoints (load-bearing, not exhaustive):
   * GET   /api/admin/groups/{id}/members      — lists group members
   * POST  /api/me/onboarded                   — flips users.onboarded
 """
+
 from __future__ import annotations
 
 import pytest
@@ -25,6 +26,7 @@ import pytest
 # ---------------------------------------------------------------------------
 # /api/users (admin-only)
 # ---------------------------------------------------------------------------
+
 
 def test_get_users_lists_seeded_users_for_admin(seeded_app_both):
     """GET /api/users returns the seeded users for an admin caller."""
@@ -72,6 +74,7 @@ def test_get_user_by_id(seeded_app_both):
 # /api/me/onboarded — exercises both auth lookup AND a state mutation
 # ---------------------------------------------------------------------------
 
+
 def test_post_onboarded_flips_flag(seeded_app_both):
     """POST /api/me/onboarded persists the flag for the authenticated user."""
     client = seeded_app_both["client"]
@@ -87,6 +90,7 @@ def test_post_onboarded_flips_flag(seeded_app_both):
 
     # Verify via the repo factory — backend-correct lookup
     from src.repositories import users_repo
+
     row = users_repo().get_by_id("analyst1")
     assert row["onboarded"] is True
 
@@ -94,6 +98,7 @@ def test_post_onboarded_flips_flag(seeded_app_both):
 # ---------------------------------------------------------------------------
 # /api/admin/groups
 # ---------------------------------------------------------------------------
+
 
 def test_list_groups_returns_system_seeds(seeded_app_both):
     """The seed step (DuckDB _seed_system_groups OR the PG fixture seed)
@@ -171,6 +176,7 @@ def test_get_group_by_id(seeded_app_both):
 # group memberships
 # ---------------------------------------------------------------------------
 
+
 def test_add_user_to_group_then_membership_visible(seeded_app_both):
     """End-to-end: create group, add analyst, verify membership."""
     client = seeded_app_both["client"]
@@ -204,6 +210,7 @@ def test_add_user_to_group_then_membership_visible(seeded_app_both):
 
     # Cross-check via factory — agnostic to backend
     from src.repositories import user_group_members_repo
+
     factory_members = user_group_members_repo().list_members_for_group(gid)
     factory_ids = {m.get("user_id") or m.get("id") for m in factory_members}
     assert "analyst1" in factory_ids
@@ -212,6 +219,7 @@ def test_add_user_to_group_then_membership_visible(seeded_app_both):
 # ---------------------------------------------------------------------------
 # audit_log written by endpoint mutations
 # ---------------------------------------------------------------------------
+
 
 def test_create_group_writes_audit_entry(seeded_app_both):
     """Mutations land in audit_log regardless of backend."""
@@ -226,8 +234,7 @@ def test_create_group_writes_audit_entry(seeded_app_both):
     assert r.status_code in (200, 201), r.text
 
     from src.repositories import audit_repo
+
     rows, _ = audit_repo().query(action_prefix="user_group.", limit=20)
     actions = [r_["action"] for r_ in rows]
-    assert any(a.startswith("user_group.") for a in actions), (
-        f"no user_group.* audit row found in {actions}"
-    )
+    assert any(a.startswith("user_group.") for a in actions), f"no user_group.* audit row found in {actions}"

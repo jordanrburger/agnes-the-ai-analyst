@@ -481,9 +481,7 @@ class TestApplying:
         assert thread[0]["author_kind"] == "support"
 
     @pytest.mark.parametrize("kind", [["admin"], {"kind": "admin"}, 12, True])
-    def test_an_author_kind_that_is_not_a_string_is_400_not_500(
-        self, state_backend, seeded_app_both, kind
-    ):
+    def test_an_author_kind_that_is_not_a_string_is_400_not_500(self, state_backend, seeded_app_both, kind):
         """The lookup that replaced a tuple membership test would raise
         `TypeError` on an unhashable value, and a bare 500 is not what an
         ordinary bad payload deserves."""
@@ -830,10 +828,8 @@ class TestConcurrentInsertConflict:
         after = c.get(f"/api/issues/{survivor['id']}", headers=_auth(tok)).json()
         assert after["status"] == "resolved", "the change after the conflict never ran"
 
-
     def test_an_unrelated_integrity_error_is_not_called_a_conflict(self, state_backend, seeded_app_both, monkeypatch):
-        """Devin review on #2611 — one diagnosis for every IntegrityError.
-        """
+        """Devin review on #2611 — one diagnosis for every IntegrityError."""
         _pg_only(state_backend)
         from sqlalchemy.exc import IntegrityError
 
