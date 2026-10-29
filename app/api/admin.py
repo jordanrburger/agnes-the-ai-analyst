@@ -6293,7 +6293,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "say_voice_follow_agent": {
             "kind": "bool",
             "default": False,
-            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Google offers it for the phone line.",
+            "hint": "Speak a workflow call's opening lines in the same voice the agent talks with, when Twilio offers it for the call's language (not Czech).",
         },
         "transcription_language_hint": {
             "kind": "bool",
