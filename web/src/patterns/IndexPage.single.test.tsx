@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { NothingFound } from './NothingFound'
 import { describe, expect, it, vi } from 'vitest'
 import type { Facet, FacetSelection } from './facets'
 import { IndexPage, type IndexAside, type IndexViewsModel, type QueryLike } from '.'
@@ -115,9 +116,9 @@ describe('IndexPage — nothing found', () => {
         }}
       />,
     )
-    expect(
-      screen.getByText('Nothing matches “alpha” with these filters in Rows.'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('alpha', { selector: 'bdi' }).parentElement).toHaveTextContent(
+      'Nothing matches “alpha” with these filters in Rows.',
+    )
     expect(screen.getByText('Extra from the page')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Remove “Kind: Dataset” — shows 1' }))
     expect(onChange).toHaveBeenCalledWith({})
@@ -206,4 +207,22 @@ describe('IndexPage — aside', () => {
     await userEvent.click(panel.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalled()
   })
+})
+
+describe('NothingFound query isolation', () => {
+  it.each(['مرحبا\u202eevil', 'ordinary LTR query', 'x'.repeat(2000)])(
+    'TEAG-928 contains query direction controls without changing surrounding text: %s',
+    (term) => {
+      const { container } = render(
+        <NothingFound term={term} filtered where="in Library" tail="Try another search." />,
+      )
+      const isolated = container.querySelector('bdi')
+      expect(isolated?.textContent).toBe(term)
+      expect(isolated?.parentElement?.textContent).toBe(
+        `Nothing matches “${term}” with these filters in Library. Try another search.`,
+      )
+      expect(isolated?.previousSibling?.textContent).toBe('Nothing matches “')
+      expect(isolated?.nextSibling?.textContent).toBe('” with these filters')
+    },
+  )
 })

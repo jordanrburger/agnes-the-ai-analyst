@@ -16,7 +16,9 @@ export const SearchOnly: Story = {
   args: { term: 'zzzz' },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(canvas.getByText('Nothing matches “zzzz” in Library.')).toBeInTheDocument()
+    await expect(canvas.getByText('zzzz').parentElement).toHaveTextContent(
+      'Nothing matches “zzzz” in Library.',
+    )
     await expect(canvas.getByRole('button', { name: 'Clear search' })).toBeInTheDocument()
   },
 }
