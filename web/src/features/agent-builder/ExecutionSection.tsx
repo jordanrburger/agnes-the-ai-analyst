@@ -1,0 +1,270 @@
+import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
+import { useId } from 'react'
+import { Note, StateView } from '../../patterns'
+import { BuilderSection } from '../../patterns/BuilderShell'
+import { ChipField } from './ChipField'
+import {
+  canResetExec,
+  effectiveDiffs,
+  executionSummary,
+  loadFailure,
+  loadFailureSummary,
+  runtimeHint,
+  type ExecForm,
+  type Runtime,
+} from './autonomyModel'
+import { SectionLoadFailure, type SectionChrome } from './SectionLoadFailure'
+import type { Autonomy } from './useAutonomy'
+
+const RUNTIMES: { value: Runtime; label: string }[] = [
+  { value: 'sandbox', label: 'Sandbox (shell and files)' },
+  { value: 'tools', label: 'Tools only (no sandbox)' },
+]
+
+const DEFAULT_TEMPLATE = '__default__'
+
+function ReadOnlyField({ label, value, hint }: { label: string; value: string; hint: string }) {
+  const id = useId()
+  return (
+    <FormGroup>
+      <Label htmlFor={id}>{label}</Label>
+      <TextInput id={id} value={value} readOnly />
+      <FormGroup.Help>{hint}</FormGroup.Help>
+    </FormGroup>
+  )
+}
+
+function NumberField({
+  label,
+  value,
+  ceiling,
+  unit,
+  hint,
+  disabled,
+  onChange,
+}: {
+  label: string
+  value: string
+  ceiling: number
+  unit?: string
+  hint?: string
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
+  const id = useId()
+  return (
+    <FormGroup>
+      <Label htmlFor={id}>
+        {label} — at most {ceiling}
+        {unit ? ` ${unit}` : ''}
+      </Label>
+      <TextInput
+        id={id}
+        value={value}
+        inputMode="decimal"
+        placeholder="Instance default"
+        autoComplete="off"
+        disabled={disabled}
+        onValueChange={onChange}
+      />
+      {hint && <FormGroup.Help>{hint}</FormGroup.Help>}
+    </FormGroup>
+  )
+}
+
+export function ExecutionSection({
+  chrome,
+  autonomy,
+  toolsRuntime,
+}: {
+  chrome: SectionChrome
+  autonomy: Autonomy
+  toolsRuntime: boolean
+}) {
+  const execution = autonomy.execution
+  const ids = { runtime: useId(), template: useId() }
+  const failure = execution.error ? loadFailure(execution.error) : null
+  const data = execution.data
+  const form = execution.form
+  const set = <K extends keyof ExecForm>(key: K, value: ExecForm[K]) =>
+    form && execution.setForm({ ...form, [key]: value })
+  const policy = data?.policy
+  const diffs = data ? effectiveDiffs(data) : []
+  const resettable = !!form && !!data && canResetExec(form, data)
+  return (
+    <BuilderSection
+      {...chrome}
+      title="Execution"
+      note={
+        toolsRuntime
+          ? 'where its runs execute and how they are bounded'
+          : 'how its runs are bounded'
+      }
+      summary={
+        failure
+          ? loadFailureSummary(failure)
+          : executionSummary(
+              data,
+              form?.runtime ?? execution.runtime,
+              toolsRuntime,
+              execution.dirty,
+            )
+      }
+    >
+      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+        {toolsRuntime ? 'Runtime, sandbox' : 'Sandbox'} image, extra network egress and per-run
+        limits — always inside the bounds your admin sets.
+      </p>
+      {failure ? (
+        <SectionLoadFailure kind={failure} what="Execution settings" />
+      ) : !data || !form || !policy ? (
+        <StateView state="loading" message="Loading execution settings…" />
+      ) : (
+        <>
+          {toolsRuntime ? (
+            <FormGroup>
+              <Label id={ids.runtime}>Runtime — unattended runs</Label>
+              <Select
+                aria-labelledby={ids.runtime}
+                items={RUNTIMES}
+                value={form.runtime}
+                disabled={execution.busy}
+                onValueChange={(value) => {
+                  const runtime = RUNTIMES.find((option) => option.value === value)?.value
+                  if (runtime) set('runtime', runtime)
+                }}
+              />
+              <FormGroup.Help>{runtimeHint(form.runtime)}</FormGroup.Help>
+            </FormGroup>
+          ) : (
+            execution.runtime === 'tools' && (
+              <ReadOnlyField
+                label="Runtime"
+                value="Sandbox"
+                hint="It is set to tools only, which is off on this instance, so its unattended runs use a sandbox."
+              />
+            )
+          )}
+          {policy.allowed_templates.length ? (
+            <FormGroup>
+              <Label id={ids.template}>Sandbox template</Label>
+              <Select
+                aria-labelledby={ids.template}
+                items={[
+                  { value: DEFAULT_TEMPLATE, label: 'Default image' },
+                  ...policy.allowed_templates.map((name) => ({ value: name, label: name })),
+                ]}
+                value={form.template || DEFAULT_TEMPLATE}
+                disabled={execution.busy}
+                onValueChange={(value) =>
+                  set('template', !value || value === DEFAULT_TEMPLATE ? '' : value)
+                }
+              />
+            </FormGroup>
+          ) : (
+            <ReadOnlyField
+              label="Sandbox template"
+              value="Default image"
+              hint="Your admin has not allowed any other template."
+            />
+          )}
+          {policy.allowed_egress_hosts.length ? (
+            <ChipField
+              label="Extra egress hosts — kai engine only"
+              values={form.hosts}
+              draft={form.hostsDraft}
+              placeholder="e.g. api.github.com"
+              disabled={execution.busy}
+              help={`Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
+              onChange={(hosts, hostsDraft) => execution.setForm({ ...form, hosts, hostsDraft })}
+            />
+          ) : (
+            <ReadOnlyField
+              label="Extra egress hosts"
+              value="None"
+              hint="Your admin allows no extra egress."
+            />
+          )}
+          <NumberField
+            label="Max turns per message"
+            value={form.maxTurns}
+            ceiling={policy.max_turns_ceiling}
+            disabled={execution.busy}
+            onChange={(value) => set('maxTurns', value)}
+          />
+          <NumberField
+            label="Tool timeout"
+            value={form.toolTimeout}
+            ceiling={policy.tool_timeout_s_ceiling}
+            unit="seconds"
+            hint={
+              toolsRuntime
+                ? 'Per tool call on the kai engine and on tools only; a per-turn allowance on the native runner.'
+                : 'Per tool call on the kai engine; a per-turn allowance on the native runner.'
+            }
+            disabled={execution.busy}
+            onChange={(value) => set('toolTimeout', value)}
+          />
+          <NumberField
+            label="Run budget"
+            value={form.budget}
+            ceiling={policy.run_budget_usd_ceiling}
+            unit="USD"
+            hint="Per session: a scheduled or triggered run is one session; a chat shares it across its messages."
+            disabled={execution.busy}
+            onChange={(value) => set('budget', value)}
+          />
+          <NumberField
+            label="Run duration"
+            value={form.runMinutes}
+            ceiling={policy.max_run_minutes_ceiling}
+            unit="minutes"
+            hint="How long one agent API, schedule or trigger run may take. Applies only while the agent runtime that enforces it is on."
+            disabled={execution.busy}
+            onChange={(value) => set('runMinutes', value)}
+          />
+          {diffs.length > 0 && (
+            <Note tone="warn">
+              Your admin has tightened the bounds since this was saved. Runs get:{' '}
+              {diffs.join(' · ')}.
+            </Note>
+          )}
+          {execution.message && (
+            <Note tone="danger" role="alert">
+              {execution.message}
+            </Note>
+          )}
+          {(execution.dirty || resettable) && (
+            <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+              {execution.dirty && (
+                <span className="tw:text-sm tw:text-muted-foreground">
+                  Not saved yet. Use Save at the top.
+                </span>
+              )}
+              {resettable && (
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabled={execution.busy}
+                  onClick={execution.reset}
+                >
+                  Reset to defaults
+                </Button>
+              )}
+              {execution.dirty && (
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabled={execution.busy}
+                  onClick={execution.revert}
+                >
+                  Revert
+                </Button>
+              )}
+            </span>
+          )}
+        </>
+      )}
+    </BuilderSection>
+  )
+}

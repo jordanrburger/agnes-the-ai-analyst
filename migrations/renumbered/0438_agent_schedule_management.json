@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0438_memory_item_links"
+    "0438_memory_item_links",
+    "0439_audit_capture_opaque"
   ],
-  "stamp": "0439_agent_schedule_management"
+  "stamp": "0440_agent_schedule_management"
 }

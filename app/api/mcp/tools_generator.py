@@ -856,6 +856,7 @@ def install_tool_call_audit(
 
     async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind
+        from src.audit_events import OWNER_ONLY_TOOLS
         from src.audit_helpers import hash_args, identity_for_audit, log_safe
 
         set_client_kind("mcp")
@@ -867,7 +868,7 @@ def install_tool_call_audit(
             driven_by = getattr(caller, "caller_user_id", None)
         except Exception:
             caller_user_id = None
-        if not caller_user_id:
+        if not caller_user_id or name in OWNER_ONLY_TOOLS:
             return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
