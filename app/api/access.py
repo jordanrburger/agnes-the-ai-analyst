@@ -1471,7 +1471,7 @@ class GrantResponse(BaseModel):
     # row the scope is stored on and must not be read as the audience.
     scope: str | None = None
     access_level: str = Field(
-        "read",
+        default="read",
         description='Collections only: "read" (list, open, search, download) or "edit" (also upload, replace, '
         'move, delete and re-ingest files). Every other resource type is "read".',
     )
@@ -1509,7 +1509,7 @@ class CreateGrantRequest(BaseModel):
     # (``grant_scopes.SCOPE_WITHHELD_TYPES``).
     scope: str | None = None
     access_level: str | None = Field(
-        None,
+        default=None,
         description='Collections only: "read" (the default) or "edit"; "reader" and "editor" are accepted too.',
     )
 
@@ -1935,7 +1935,7 @@ def _reject_required_on_user_published(rt: ResourceType, resource_id: str) -> No
 class UpdateGrantRequirementRequest(BaseModel):
     requirement: str | None = None
     access_level: str | None = Field(
-        None, description='Collections only: "read" or "edit" ("reader" and "editor" are accepted too).'
+        default=None, description='Collections only: "read" or "edit" ("reader" and "editor" are accepted too).'
     )
 
 
