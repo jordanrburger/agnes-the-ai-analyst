@@ -13,7 +13,7 @@ import { StateView } from '../../patterns/StateView'
 import { AddFiles } from './AddFiles'
 import { FactsBody } from './FactsBody'
 import type { CollectionFacts, CollectionPage } from './types'
-import { noun, shareNote } from './words'
+import { noun, shareNote, sharingActionLabel } from './words'
 
 const ICON = 16
 
@@ -112,7 +112,7 @@ export const asideSections = (page: CollectionPage, ctx: AsideSectionsContext): 
           level={level}
           label={SHARING_LABEL[level]}
           size="panel"
-          actionLabel={page.can_share ? 'Change' : undefined}
+          actionLabel={page.can_share ? sharingActionLabel(page, SHARING_LABEL[level]) : undefined}
           onChange={page.can_share ? ctx.onShare : undefined}
         />
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{shareNote(page)}</p>

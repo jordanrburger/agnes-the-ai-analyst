@@ -91,7 +91,7 @@ function CollectionRoute() {
     if (next.status) params.set('status', next.status)
     if (search.facts_page) params.set('facts_page', String(search.facts_page))
     const qs = params.toString()
-    return `/library/${encodeURIComponent(slug)}${qs ? `?${qs}` : ''}`
+    return `/library/${encodeURIComponent(slug)}${qs ? `?${qs}` : ''}#files-section`
   }
 
   const onSearch = (next: CollectionSearch) =>
@@ -153,10 +153,14 @@ function CollectionRoute() {
       header={(p) => ({
         eyebrow: isSingle(p) ? 'File' : 'Collection',
         title: pageTitle(p),
-        subtitle: pageDescription(p),
+        subtitle: (
+          <>
+            {pageDescription(p)}
+            <span className="tw:block">{headerMeta(p)}</span>
+          </>
+        ),
         back,
         kind: isSingle(p) ? 'doc' : 'collection',
-        facts: [{ label: isSingle(p) ? 'File' : 'Files', value: headerMeta(p) }],
         secondaryAction: canChat ? <AskButton href={chatHref(askPrompt(p))} brand={brand} /> : undefined,
       })}
       sections={(p) =>

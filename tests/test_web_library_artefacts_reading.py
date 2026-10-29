@@ -413,7 +413,7 @@ def test_the_source_path_is_navigable_on_both_page_bodies(seeded_app, monkeypatc
     col = _collection(seeded_app, f"Path Both {theme}", tok)
     assert _upload(seeded_app, col["id"], "deep.md", tok, path="Docs/2026/deep.md").status_code in (200, 201)
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(tok)).text
     assert f'data-theme="{theme}"' in text
     labels = [lbl for _h, lbl in re.findall(r'<a class="file__pathseg"\s+href="([^"]+)"[^>]*>([^<]+)</a>', text)]
     assert labels == ["Docs", "2026"], f"path not navigable on the {theme} body: {labels}"
@@ -435,7 +435,7 @@ def test_a_source_path_renders_as_links_that_narrow_the_file_list(seeded_app):
         201,
     )
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(tok)).text
 
     segs = re.findall(r'<a class="file__pathseg"\s+href="([^"]+)"[^>]*>([^<]+)</a>', text)
     assert [label for _href, label in segs] == ["Shared Documents", "Reports", "2026"], segs
@@ -453,7 +453,7 @@ def test_the_filename_is_not_offered_as_a_folder_to_browse(seeded_app):
     col = _collection(seeded_app, "Trailing Folder", tok)
     assert _upload(seeded_app, col["id"], "leaf.md", tok, path="Docs/leaf.md").status_code in (200, 201)
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}", headers=_auth(tok)).text
     labels = [label for _h, label in re.findall(r'<a class="file__pathseg"\s+href="([^"]+)"[^>]*>([^<]+)</a>', text)]
     assert labels == ["Docs"]
 
@@ -467,7 +467,7 @@ def test_the_path_narrowing_actually_narrows(seeded_app):
     for path in ("A/2026/one.md", "A/2026/two.md", "A/2025/old.md", "B/other.md"):
         assert _upload(seeded_app, col["id"], path.rsplit("/", 1)[-1], tok, path=path).status_code in (200, 201)
 
-    text = seeded_app["client"].get(f"/library/{col['slug']}?q=A/2026", headers=_auth(tok)).text
+    text = seeded_app["client"].get(f"/_legacy/library/{col['slug']}?q=A/2026", headers=_auth(tok)).text
     assert "2 of 4 files" in text
     assert "one.md" in text and "two.md" in text
     assert "old.md" not in text and "other.md" not in text

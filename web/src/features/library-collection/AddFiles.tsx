@@ -65,6 +65,7 @@ export const AddFiles = ({ page, busy, onUpload }: AddFilesProps) => {
           <span className="tw:text-sm tw:text-muted-foreground">{filesCount(files.length)} ready</span>
         )}
         <Button
+          id="lib-upload-btn"
           type="button"
           variant="primary"
           disabled={busy || files.length === 0}

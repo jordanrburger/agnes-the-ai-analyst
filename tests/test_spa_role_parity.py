@@ -87,6 +87,8 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_recipe())
     if route.entity == "data_app":
         return route.path.replace(match.group(0), _mk_data_app())
+    if route.entity == "collection_by_slug":
+        return route.path.replace(match.group(0), _mk_collection())
     pytest.fail(f"no seed factory for {route.entity!r} — add one")
 
 
@@ -166,6 +168,14 @@ def _mk_data_app() -> str:
 
     slug = f"parity-{uuid.uuid4().hex[:8]}"
     data_apps_repo().create(slug=slug, name="Parity app", owner_user_id="admin1")
+    return slug
+
+
+def _mk_collection() -> str:
+    from src.repositories import file_corpora_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    file_corpora_repo().create(name="Parity collection", slug=slug, description=None, created_by="analyst1")
     return slug
 
 

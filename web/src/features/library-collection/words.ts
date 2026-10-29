@@ -102,3 +102,13 @@ export const reindexSizeText = (level: string, files: number): string => {
     ? `This folder has about ${n} files. Reindexing it may take hours. Reindex a subfolder instead if you can.`
     : `This folder has about ${n} files. Reindexing it may take several minutes. A subfolder is faster.`
 }
+
+const VISIBILITY_HINT: Record<string, string> = {
+  private: 'only you can see this',
+  shared: 'shared with specific groups',
+  workspace: 'everyone in the organization can see this',
+  public: 'anyone with the link can open this',
+}
+
+export const sharingActionLabel = (page: CollectionPage, label: string): string =>
+  `Sharing: ${label} — ${VISIBILITY_HINT[page.visibility] ?? VISIBILITY_HINT.private}. Change who can see ${pageTitle(page) || 'this item'}.`

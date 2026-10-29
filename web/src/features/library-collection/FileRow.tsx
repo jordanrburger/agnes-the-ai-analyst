@@ -56,8 +56,7 @@ export const FileRow = ({
         <>
           {fileMeta(file)}
           {segments.length > 0 && (
-            <span title={file.path ?? undefined}>
-              {' · '}
+            <span className="tw:block" title={file.path ?? undefined}>
               {segments.map((segment, index) => {
                 const prefix = segments.slice(0, index + 1).join('/')
                 return (

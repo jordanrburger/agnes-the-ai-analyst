@@ -1,0 +1,195 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../../api/client'
+import type { Bootstrap } from '../../../bootstrap'
+import { createAppRouter } from '../../../router'
+
+const PAGE = '/library/q3-reports'
+
+type Handler = (req: Request) => Response | Promise<Response>
+const handlers = new Map<string, Handler>()
+const calls: { method: string; path: string; search: string; body: unknown }[] = []
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const FILE = {
+  id: 'f1',
+  filename: 'plan.pdf',
+  file_type: 'pdf',
+  size_bytes: 2048,
+  size_label: '2.0 KB',
+  processing_status: 'rejected',
+  reason: 'unsupported layout',
+  from_archive: false,
+  path: 'Reports/2026/plan.pdf',
+  path_segments: ['Reports', '2026'],
+  download_href: '/api/collections/col_1/files/f1/raw?download=true',
+}
+
+const pageBody = (over: Record<string, unknown> = {}) => ({
+  id: 'col_1',
+  slug: 'q3-reports',
+  name: 'Q3 reports',
+  description: 'Quarterly reporting pack.',
+  created_at: '2026-10-01T10:00:00Z',
+  files_total_all: 2,
+  files_indexed_total: 1,
+  single_file: null,
+  files: [FILE],
+  files_total: 2,
+  files_page: 1,
+  files_page_size: 25,
+  files_total_pages: 1,
+  q: '',
+  status: '',
+  status_counts: [
+    { status: 'indexed', count: 1 },
+    { status: 'rejected', count: 1 },
+  ],
+  folder_link_refused: false,
+  folder_reindex: null,
+  owner_name: 'Ada',
+  visibility: 'private',
+  can_share: true,
+  can_manage: true,
+  is_admin: true,
+  source_managed_by: null,
+  source_label: null,
+  sharepoint_visible_to: null,
+  facts_available: false,
+  ...over,
+})
+
+beforeEach(() => {
+  handlers.clear()
+  calls.length = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = typeof input === 'string' ? new URL(input, 'http://localhost').href : input
+    const req = new Request(target, init ? { ...init, signal: undefined } : init)
+    const url = new URL(req.url)
+    const text = req.method === 'GET' || req.method === 'DELETE' ? '' : await req.clone().text()
+    calls.push({ method: req.method, path: url.pathname, search: url.search, body: text || null })
+    const handler = handlers.get(`${req.method} ${url.pathname}`)
+    if (!handler) return json({ detail: `unhandled ${req.method} ${url.pathname}` }, 500)
+    return handler(req)
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const mount = (overrides: Record<string, Handler> = {}, entry = PAGE) => {
+  handlers.set('GET /api/library/collections/q3-reports', () => json(pageBody()))
+  for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const api = createApiClient('csrf-test', 'http://localhost')
+  const bootstrap: Bootstrap = {
+    user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: true, can_chat: true },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    route: '/library/{slug}',
+    routes: [
+      {
+        path: '/library/{slug}',
+        spa: true,
+        detail_back: { href: '/knowledge?tab=files', label: 'Knowledge' },
+      },
+    ],
+  }
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('/library/{slug}', () => {
+  it('shows the collection, its files and the rail facts', async () => {
+    mount()
+    expect(await screen.findByRole('heading', { name: 'Q3 reports' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Knowledge' })).toHaveAttribute('href', '/knowledge?tab=files')
+    expect(screen.getByText('2 files')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'plan.pdf' })).toHaveAttribute(
+      'href',
+      '/library/q3-reports/f/f1',
+    )
+    expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute(
+      'href',
+      '/library/q3-reports?q=Reports#files-section',
+    )
+    expect(screen.getByText('unsupported layout')).toBeInTheDocument()
+    expect(screen.getByText('Rejected')).toBeInTheDocument()
+    expect(screen.getByText('1 of 2')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: 'Sharing: Private — only you can see this. Change who can see Q3 reports.',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Ask Agnes/ })).toHaveAttribute(
+      'href',
+      `/chat?q=${encodeURIComponent('Search the Q3 reports collection and answer from its files.')}`,
+    )
+  })
+
+  it('reads a one-file collection as the file', async () => {
+    const single = { ...FILE, processing_status: 'indexed', reason: null, path_segments: [] }
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(pageBody({ files_total_all: 1, files_total: 1, single_file: single, files: [single] })),
+    })
+    expect(await screen.findByText('plan.pdf · 2.0 KB')).toBeInTheDocument()
+    expect(screen.getByText('File')).toBeInTheDocument()
+    expect(screen.getByText(/Adding more files turns this file into a/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete file' })).toBeInTheDocument()
+  })
+
+  it('passes the search and status to the API and offers to clear them', async () => {
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(pageBody({ q: 'plan', status: 'rejected', files_total: 1 })),
+      'GET /api/collections/search': () => json({ results: [], hint: 'Try fewer words.' }),
+    }, `${PAGE}?q=plan&status=rejected`)
+    expect(await screen.findByText(/1 of 2 files matches “plan” with status rejected\./)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Clear' })).toHaveAttribute('href', '/library/q3-reports#files-section')
+    expect(calls.find((c) => c.path === '/api/library/collections/q3-reports')?.search).toBe(
+      '?q=plan&status=rejected',
+    )
+    expect(await screen.findByText('No document contents matched “plan”.')).toBeInTheDocument()
+  })
+
+  it('deletes a file after confirming', async () => {
+    const user = userEvent.setup()
+    mount({
+      'DELETE /api/collections/col_1/files/f1': () => new Response(null, { status: 204 }),
+    })
+    await user.click(await screen.findByRole('button', { name: 'Delete plan.pdf' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete “plan.pdf”?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/collections/col_1/files/f1')).toBe(true),
+    )
+  })
+
+  it('shows the source note instead of the drop zone for a managed collection', async () => {
+    mount({
+      'GET /api/library/collections/q3-reports': () =>
+        json(pageBody({ source_managed_by: 'Finance SharePoint', sharepoint_visible_to: ['Finance', 'Ops'] })),
+    })
+    expect(await screen.findByText('Finance SharePoint')).toBeInTheDocument()
+    expect(screen.getByText(/In SharePoint, this folder is visible to/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit details' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete plan.pdf' })).not.toBeInTheDocument()
+  })
+
+  it('shows the not-found state for a 404', async () => {
+    mount({
+      'GET /api/library/collections/q3-reports': () => json({ detail: 'collection_not_found' }, 404),
+    })
+    expect(await screen.findByText('This collection no longer exists.')).toBeInTheDocument()
+  })
+})
