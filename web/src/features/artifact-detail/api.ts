@@ -30,6 +30,13 @@ export type WebhookCreate = components['schemas']['WebhookCreate']
 export type ArtifactWatch = components['schemas']['ArtifactWatch']
 export type DeliveryTestResult = components['schemas']['DeliveryTestResult']
 export type AuthHeader = components['schemas']['AuthHeaderIn']
+export type DataPanel = components['schemas']['ArtifactDataPanel']
+export type DataSettings = components['schemas']['ArtifactDataSettings']
+export type DataSettingsUpdate = components['schemas']['DataSettingsUpdate']
+export type DataManifest = components['schemas']['ArtifactDataResponse']
+export type DataQuery = components['schemas']['ArtifactDataQuery']
+export type CodeReview = components['schemas']['ArtifactCodeReview']
+export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
 
 const path = (id: string) => ({ params: { path: { artifact_id: id } } })
 const versionPath = (id: string, number: number) => ({
@@ -49,6 +56,8 @@ export const KEYS = {
   accessRequests: (id: string) => ['artifact-detail', id, 'access-requests'] as const,
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
   webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
+  data: (id: string) => ['artifact-detail', id, 'data'] as const,
+  codeReview: (id: string) => ['artifact-detail', id, 'code-review'] as const,
   watches: (id: string) => ['artifact-detail', id, 'watches'] as const,
 }
 
@@ -140,6 +149,18 @@ export const artifactDetailApi = (api: ApiClient) => ({
         params: { path: { channel_id: channelId } },
       }),
     ),
+  saveDataSettings: (id: string, body: DataSettingsUpdate): Promise<DataSettings> =>
+    unwrap(api.PUT('/api/artifacts/{artifact_id}/data-settings', { ...path(id), body })),
+  data: (id: string): Promise<DataManifest> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/data', path(id))),
+  refreshData: (id: string) =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/data/refresh', path(id))),
+  codeReview: (id: string): Promise<CodeReview> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/code-review', path(id))),
+  rerunCodeReview: (id: string): Promise<CodeReview> =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/code-review/rerun', { ...path(id), body: null })),
+  decideCodeReview: (id: string, body: CodeReviewDecision): Promise<CodeReview> =>
+    unwrap(api.POST('/api/admin/artifacts/{artifact_id}/code-review', { ...path(id), body })),
   updateSettings: (id: string, body: SettingsUpdate) =>
     unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path(id), body })),
   rename: (id: string, title: string) =>

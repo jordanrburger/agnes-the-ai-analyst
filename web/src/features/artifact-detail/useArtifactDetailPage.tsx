@@ -11,6 +11,8 @@ import { AccessRequestsSection } from './AccessRequestsSection'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
+import { DataSection } from './DataSection'
+import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
@@ -42,6 +44,11 @@ const copy = (text: string) =>
     () => toast.success('Link copied'),
     () => toast('Could not copy — select and copy manually', 'error'),
   )
+
+const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
+  const mode = panel.settings?.data_mode
+  return isDataMode(mode) ? mode : 'none'
+}
 
 export function useArtifactDetailPage(
   api: ApiClient,
@@ -408,6 +415,27 @@ export function useArtifactDetailPage(
             ]
           : []),
         ...(can.manage && !can.trashed ? settings.sections(artifact, context, brand) : []),
+        ...(can.manage && !can.trashed && context.data_panel
+          ? [
+              {
+                id: 'pd-data',
+                title: 'Data',
+                meta: dataMeta(dataModeOf(context.data_panel), undefined),
+                collapsible:
+                  dataModeOf(context.data_panel) === 'none'
+                    ? ('closed' as const)
+                    : ('open' as const),
+                body: (
+                  <DataSection
+                    client={client}
+                    artifactId={artifactId}
+                    panel={context.data_panel}
+                    pageAdmin={context.is_page_admin}
+                  />
+                ),
+              },
+            ]
+          : []),
         ...(can.owner && !can.trashed && (requests.data ?? []).length > 0
           ? [
               {
