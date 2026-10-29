@@ -549,8 +549,13 @@ function pathWords(path: readonly string[] | null | undefined): string {
   return (path ?? []).map((part) => humanize(part).toLowerCase()).join(' › ')
 }
 
-function inStep(prefix: string, step: string, path: readonly string[] | null | undefined): string {
-  const words = pathWords((path ?? []).slice(1))
+function inStep(
+  prefix: string,
+  step: string,
+  path: readonly string[] | null | undefined,
+  plain = false,
+): string {
+  const words = plain ? '' : pathWords((path ?? []).slice(1))
   return `${prefix} ${humanize(step)}${words ? ` (${words})` : ''}`
 }
 
@@ -563,13 +568,13 @@ const ADDED_WORDS = new Map([
   ['agnes', 'added by Agnes when it prepared the action'],
 ])
 
-function reworkText(path: readonly string[]): string {
+function reworkText(path: readonly string[], plain = false): string {
   const [head, ...rest] = path
   const more = pathWords(rest)
   if (head === 'feedback') {
     const [kind, ...tail] = rest
     if (kind === 'payload') {
-      const words = pathWords(tail)
+      const words = plain ? '' : pathWords(tail)
       return words ? `from the rejected draft (${words})` : 'from the rejected draft'
     }
     if (kind === 'reason') return "from the reviewer's reason"
@@ -582,7 +587,7 @@ function reworkText(path: readonly string[]): string {
   return 'from the rework feedback'
 }
 
-export function originText(source: OriginSource): string {
+export function originText(source: OriginSource, plain = false): string {
   const path = source.path ?? []
   switch (source.kind) {
     case 'fixed':
@@ -592,21 +597,25 @@ export function originText(source: OriginSource): string {
     case 'step': {
       const step = source.step ?? ''
       if (path[0] !== 'output') return `from the state of step ${humanize(step)}`
-      if (source.producer === 'agent') return inStep('written by the agent in step', step, path)
-      if (source.producer === 'person') return inStep('answered by a person in step', step, path)
-      return inStep('from step', step, path)
+      if (source.producer === 'agent')
+        return inStep('written by the agent in step', step, path, plain)
+      if (source.producer === 'person')
+        return inStep('answered by a person in step', step, path, plain)
+      return inStep('from step', step, path, plain)
     }
     case 'run_input':
-      return path.length > 0 ? `from the run input (${pathWords(path)})` : 'from the run input'
+      return !plain && path.length > 0
+        ? `from the run input (${pathWords(path)})`
+        : 'from the run input'
     case 'run':
-      return path.length > 0 ? `from the run (${pathWords(path)})` : 'from the run'
+      return !plain && path.length > 0 ? `from the run (${pathWords(path)})` : 'from the run'
     case 'loop':
       if (source.loop === 'iteration') return "the loop's round number"
-      return path.length > 0
+      return !plain && path.length > 0
         ? `from the current item of the loop (${pathWords(path)})`
         : 'from the current item of the loop'
     case 'rework':
-      return reworkText(path)
+      return reworkText(path, plain)
     case 'added':
       return ADDED_WORDS.get(source.by ?? 'agnes') ?? ADDED_WORDS.get('agnes')!
     case 'more_fields':
@@ -622,6 +631,6 @@ export function fieldOriginFacts(entries: readonly FieldOrigin[]): Fact[] {
     value:
       entry.sent === false
         ? 'Not sent: it was left empty'
-        : `${entry.sources.map(originText).join('; ')}${entry.truncated ? '; and more' : ''}`,
+        : `${entry.sources.map((source) => originText(source)).join('; ')}${entry.truncated ? '; and more' : ''}`,
   }))
 }

@@ -84,9 +84,6 @@ user sees there, and when to send them.
   that reach the user (title, text, revision) — read-only, no vote or
   dismiss. With corporate memory off (`corporate_memory_v2`, the default)
   every domain is empty and no memory reaches the agent.
-  The old address `/corporate-memory` forwards to `/memory` (switch on) or
-  to the Library's Memory band, and shows the Memory listing's empty state
-  when no domain has anything for the user.
 - `/agents` — the user's agents as a list; picking one opens the
   conversation with it beside the list. The *Needs you* view lists agents
   with a scheduled run that failed, asked a question or is stuck; the

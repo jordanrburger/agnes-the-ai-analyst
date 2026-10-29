@@ -1,5 +1,6 @@
 import { Badge, Button } from '@keboola/design'
-import { AppLink } from '../../patterns'
+import { useState } from 'react'
+import { AppLink, ListSearch, QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns'
 import type { LinkItem } from './api'
 
 export function LinkRows({
@@ -13,15 +14,28 @@ export function LinkRows({
   rows: LinkItem[]
   onRemove?: (row: LinkItem) => void
 }) {
+  const [term, setTerm] = useState('')
+  const searchable = rows.length > QUICK_FILTER_THRESHOLD
+  const shown = searchable ? rows.filter((row) => matchesAllTerms([row.title], term)) : rows
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <p className="tw:m-0 tw:font-semibold">
         {title} · {rows.length}
       </p>
+      {searchable && (
+        <ListSearch
+          count={rows.length}
+          noun={{ one: 'link', other: 'links' }}
+          value={term}
+          onChange={setTerm}
+        />
+      )}
       {rows.length === 0 ? (
         <p className="tw:m-0 tw:text-muted-foreground">{empty}</p>
+      ) : shown.length === 0 ? (
+        <p className="tw:m-0 tw:text-muted-foreground">No link matches.</p>
       ) : (
-        rows.map((row) => (
+        shown.map((row) => (
           <div key={`${row.kind}-${row.id}`} className="tw:flex tw:items-center tw:gap-2">
             <AppLink href={`/artifacts/${encodeURIComponent(row.id)}`}>{row.title}</AppLink>
             <Badge variant="pill" color="gray-inverse">

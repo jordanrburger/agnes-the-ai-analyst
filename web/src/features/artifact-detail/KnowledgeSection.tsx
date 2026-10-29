@@ -22,7 +22,7 @@ export interface KnowledgeSectionProps {
   client: ArtifactDetailApi
   artifactId: string
   canEdit: boolean
-  onShowDecision: () => void
+  onShowDecision: (id: string) => void
 }
 
 export function KnowledgeSection({
@@ -114,7 +114,7 @@ export function KnowledgeSection({
                 <span className="tw:text-muted-foreground">{nodeCaption(graph.data, node.id)}</span>
                 <span className="tw:font-semibold">{node.title}</span>
                 {node.type === 'decision' ? (
-                  <Button variant="invisible" size="small" onClick={onShowDecision}>
+                  <Button variant="invisible" size="small" onClick={() => onShowDecision(node.id)}>
                     Show in Decisions
                   </Button>
                 ) : (

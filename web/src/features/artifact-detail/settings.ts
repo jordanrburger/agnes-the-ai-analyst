@@ -46,12 +46,12 @@ export const lifecycleBody = (
 
 export const PRESENTATION_OPTIONS = [
   { value: 'off', label: 'Off' },
-  { value: 'menu', label: 'Available from the menu' },
+  { value: 'available', label: 'Available from the menu' },
   { value: 'start', label: 'Open as a presentation' },
 ]
 
 export const readersValues = (artifact: ArtifactDetail, items: ReaderMenuItem[]): FormValues => ({
-  presentation: artifact.presentation ?? 'menu',
+  presentation: artifact.presentation ?? 'available',
   reader_menu: artifact.reader_menu !== false,
   ...Object.fromEntries(items.map((item) => [`${MENU_FIELD}${item.key}`, item.checked])),
 })
@@ -59,9 +59,13 @@ export const readersValues = (artifact: ArtifactDetail, items: ReaderMenuItem[])
 export const readersBody = (values: FormValues, items: ReaderMenuItem[]): SettingsUpdate => ({
   presentation: text(values.presentation),
   reader_menu: flag(values.reader_menu),
-  reader_menu_hidden: items
-    .filter((item) => !flag(values[`${MENU_FIELD}${item.key}`]))
-    .map((item) => item.key),
+  ...(flag(values.reader_menu)
+    ? {
+        reader_menu_hidden: items
+          .filter((item) => !flag(values[`${MENU_FIELD}${item.key}`]))
+          .map((item) => item.key),
+      }
+    : {}),
 })
 
 export const readersStatus = (

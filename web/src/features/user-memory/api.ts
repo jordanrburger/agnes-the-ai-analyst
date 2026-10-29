@@ -3,6 +3,8 @@ import type { components } from '../../api/schema'
 import { unwrap } from '../../api/errors'
 
 export type MemoryRow = components['schemas']['MemoryRow']
+export type PromotionDraft = components['schemas']['MemoryPromotionDraft']
+export type NoteList = { rows: MemoryRow[]; canSuggest: boolean }
 export type MemoryAction = components['schemas']['MemoryActionRequest']['action']
 export type WriteMode = 'off' | 'propose' | 'auto'
 export type AgentRow = {
@@ -22,14 +24,20 @@ export function userMemoryApi(api: ApiClient) {
       const rows = Array.isArray(body) ? body : (body?.data ?? [])
       return rows.find((a) => a.is_default === true && a.owner_user_id === userId) ?? null
     },
-    list: async (agentId: string): Promise<MemoryRow[]> => {
+    list: async (agentId: string): Promise<NoteList> => {
       const body = await unwrap(
         api.GET('/api/v1/agents/{agent_id}/memories', {
           params: { path: { agent_id: agentId } },
         }),
       )
-      return body.data
+      return { rows: body.data, canSuggest: body.can_suggest === true }
     },
+    draft: (agentId: string, memoryId: string): Promise<PromotionDraft> =>
+      unwrap(
+        api.POST('/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft', {
+          params: { path: { agent_id: agentId, memory_id: memoryId } },
+        }),
+      ),
     add: (agentId: string, content: string): Promise<MemoryRow> =>
       unwrap(
         api.POST('/api/v1/agents/{agent_id}/memories', {
