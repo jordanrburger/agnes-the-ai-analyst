@@ -10,6 +10,9 @@ export interface ConfigPaneProps {
   readOnly: boolean
   moreOpenByDefault: boolean
   onEdit: <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) => void
+  standing?: (number: number) => ReactNode
+  schedules?: (number: number) => ReactNode
+  moreSections?: (first: number) => ReactNode
   children?: ReactNode
 }
 
@@ -31,12 +34,20 @@ export function ConfigPane({
   readOnly,
   moreOpenByDefault,
   onEdit,
+  standing,
+  schedules,
+  moreSections,
   children,
 }: ConfigPaneProps) {
   const [moreOpen, setMoreOpen] = useState(moreOpenByDefault)
+  const standingNo = 2
+  const schedulesNo = standing ? standingNo + 1 : standingNo
+  const moreNo = schedulesNo + 1
   return (
     <>
       <IdentitySection number={1} agent={agent} readOnly={readOnly} onEdit={onEdit} />
+      {standing?.(standingNo)}
+      {schedules?.(schedulesNo)}
       <Collapsible open={moreOpen} onOpenChange={setMoreOpen} className="builder-section">
         <div className="builder-section__head">
           <Collapsible.Trigger className="builder-section__toggle">
@@ -51,7 +62,10 @@ export function ConfigPane({
                 Triggers, approvals, credentials and run limits are here once you save the draft.
               </p>
             ) : (
-              <AddressField agent={agent} />
+              <>
+                <AddressField agent={agent} />
+                {moreSections?.(moreNo)}
+              </>
             )}
           </div>
         </Collapsible.Content>

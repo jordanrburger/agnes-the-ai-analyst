@@ -1,6 +1,6 @@
 import { Button, Tooltip, TooltipProvider } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, StateView, type OverflowMenuItem } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
@@ -11,7 +11,9 @@ import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { agentBuilderApi } from './api'
+import { ChannelsSection } from './ChannelsSection'
 import { ConfigPane } from './ConfigPane'
+import { InstructionHistorySection } from './InstructionHistorySection'
 import {
   displayName,
   isSharedOrWaiting,
@@ -20,7 +22,10 @@ import {
   type BuilderAgent,
   type IndexRow,
 } from './model'
+import { SchedulesSection } from './SchedulesSection'
+import { StandingSection } from './StandingSection'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
+import { useScheduleTemplate } from './useScheduleTemplate'
 
 const BACK = { href: '/agents', label: 'All agents' }
 
@@ -64,7 +69,18 @@ export function useAgentBuilderShell(
   search: BuilderSearch,
   isAdmin: boolean,
 ): BuilderShellProps {
-  const builder = useAgentBuilder(api, search)
+  const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
+  const builder = useAgentBuilder(api, search, {
+    onCreated: (created) => afterCreate.current(created),
+  })
+  const scheduleTemplate = useScheduleTemplate(
+    api,
+    builder.load.kind === 'ready' ? builder.load.context : undefined,
+    builder.isNew,
+  )
+  useEffect(() => {
+    afterCreate.current = scheduleTemplate.onCreated
+  })
   const queryClient = useQueryClient()
   const [sharing, setSharing] = useState(false)
   const [templating, setTemplating] = useState(false)
@@ -103,7 +119,7 @@ export function useAgentBuilderShell(
     }
   }
 
-  const { agent, row } = builder.load
+  const { agent, row, context } = builder.load
   const { isNew, editable, saving } = builder
   const name = displayName(agent, isNew ? 'New agent' : 'Untitled')
   const owner = isNew || row?.ownership.kind === 'mine'
@@ -241,6 +257,54 @@ export function useAgentBuilderShell(
         readOnly={!editable}
         moreOpenByDefault={isAdmin && !isNew}
         onEdit={builder.edit}
+        standing={
+          context.switches.standing_instructions && !isNew
+            ? (number) => (
+                <StandingSection api={api} agentId={agent.id} owner={owner} number={number} />
+              )
+            : undefined
+        }
+        schedules={(number) => (
+          <SchedulesSection
+            number={number}
+            agentId={agent.id}
+            slug={agent.slug}
+            isNew={isNew}
+            draft={agent.status === 'draft'}
+            plugins={agent.plugins}
+            defaultOpen={
+              search.section === 'schedules' || !!search.schedule || !!search.newSchedule
+            }
+            template={scheduleTemplate.template}
+            api={api}
+            enabled={!isNew && row?.ownership.kind !== 'shared'}
+            link={{
+              schedule: search.schedule,
+              newSchedule: search.newSchedule,
+              focus: search.focus,
+            }}
+          />
+        )}
+        moreSections={
+          owner
+            ? (first) => (
+                <>
+                  <ChannelsSection api={api} agentId={agent.id} number={first} />
+                  {context.switches.instruction_history && (
+                    <InstructionHistorySection
+                      api={api}
+                      agentId={agent.id}
+                      slug={agent.slug}
+                      instructions={agent.instructions}
+                      dirty={builder.dirty}
+                      number={first + 1}
+                      onRestored={builder.adoptInstructions}
+                    />
+                  )}
+                </>
+              )
+            : undefined
+        }
       >
         {dialogs}
       </ConfigPane>
