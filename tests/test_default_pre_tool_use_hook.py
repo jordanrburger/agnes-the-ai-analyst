@@ -265,6 +265,7 @@ def test_prompts_for_admin_grant():
         "agnes app collaborators add demo someone@example.com",
         "agnes collections upload col_1 ./notes.md",
         "agnes collections rm-file col_1 cf_1 --yes",
+        "agnes collections reindex-folder col_1 Shared/",
     ],
 )
 def test_prompts_for_data_app_mutations(command):

@@ -160,6 +160,8 @@ COLLECTION_WRITE_PROMPT_PREFIXES = (
     "agnes collections upload",
     "agnes collections rm",
     "agnes collections rm-file",
+    "agnes collections reingest",
+    "agnes collections reindex-folder",
 )
 
 ARTIFACT_WRITE_PROMPT_PREFIXES = (
@@ -1262,7 +1264,7 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
             verdicts.append(
                 (
                     "ask",
-                    "This command adds, changes or removes files or collections other people can read; confirm before running.",
+                    "This command adds, changes or removes documents or collections other people can read; confirm before running.",
                 )
             )
 

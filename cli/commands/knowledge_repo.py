@@ -155,20 +155,23 @@ def links(
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
     if as_json:
-        typer.echo(json.dumps(data, indent=2))
+        typer.echo(json.dumps(mark_knowledge_json(data), indent=2))
         return
     typer.echo(f"{data['path']} ({data['origin_label']})")
-    typer.echo("Links to:")
-    for link in data["outgoing"] or []:
-        typer.echo(f"  [[{link['link_text']}]] -> {link['path'] or 'unresolved'}")
+    lines = ["Links to:"]
+    lines += [f"  [[{link['link_text']}]] -> {link['path'] or 'unresolved'}" for link in data["outgoing"] or []]
     if not data["outgoing"]:
-        typer.echo("  none")
-    typer.echo("Linked from:")
-    for link in data["incoming"] or []:
-        typer.echo(f"  {link['path']}" + (f" ({link['title']})" if link.get("title") else ""))
+        lines.append("  none")
+    lines.append("Linked from:")
+    lines += [
+        f"  {link['path']}" + (f" ({link['title']})" if link.get("title") else "") for link in data["incoming"] or []
+    ]
     if not data["incoming"]:
-        typer.echo("  none")
+        lines.append("  none")
+    typer.echo(fence_knowledge_text("\n".join(lines)))
     typer.echo("source: server")
 
 

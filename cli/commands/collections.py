@@ -503,7 +503,7 @@ def cat_file(
         at = nxt
         out = _page(at, remaining)
     if raw:
-        typer.echo("".join(pages))
+        typer.echo("".join(pages), nl=False)
     else:
         typer.echo(fence_knowledge_text("".join(pages)))
 
