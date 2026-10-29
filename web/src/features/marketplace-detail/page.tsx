@@ -20,7 +20,7 @@ import {
 import { formatSize } from '../../patterns/fileSize'
 import { AuthorTrust } from '../../patterns/ResourceMarks'
 import { StateView } from '../../patterns/StateView'
-import { toast } from '../../patterns/toast'
+import { flashToast, toast } from '../../patterns/toast'
 import { detailQueryKey, marketplaceDetailApi } from './api'
 import { coverWidth, installBlockedReason, kindLabel } from './model'
 import { quarantineNote, reviewPending } from './quarantine'
@@ -315,7 +315,7 @@ export function useMarketplaceDetailPage({
     mutationFn: (hard: boolean) => client.remove(viewer!.entity_id, hard),
     onSuccess: (_d, hard) => {
       setConfirm(null)
-      toast(hard ? 'Deleted' : 'Archived', 'success')
+      flashToast(hard ? 'Deleted' : 'Archived')
       window.location.assign(back.href)
     },
     onError: (e: unknown, hard) =>
