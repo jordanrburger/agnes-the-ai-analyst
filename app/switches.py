@@ -1112,6 +1112,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_check_early_stop",
+        purpose="rollout",
+        issue=5924,
+        introduced="2026-10-29",
+        config_keys=("corporate_memory_v2", "check_early_stop"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Stops a memory check as soon as the proposal can no longer be verified, for example when the "
+            "runs with the proposal have all failed, or the runs without it have already passed, so the "
+            "remaining runs and the neighbouring-item runs are not paid for. The proposal ends as unverified "
+            "with the reason no lift, and the rates shown cover only the runs that happened. Needs "
+            "`corporate_memory_v2` on. Off: every run of every check completes, as before."
+        ),
+    ),
+    Switch(
         name="memory_proposal_merge",
         purpose="rollout",
         issue=3258,

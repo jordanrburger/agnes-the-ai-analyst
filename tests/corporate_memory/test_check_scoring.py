@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import pytest
 
-from src.corporate_memory.check_scoring import ArmResult, run_verdict, score_evaluation, score_recheck
+from src.corporate_memory.check_scoring import (
+    ArmResult,
+    cannot_verify,
+    futile_verdict,
+    run_verdict,
+    score_evaluation,
+    score_recheck,
+)
 
 
 def _pair(check, base, cand, *, role="proposal", k=3, base_err=0, cand_err=0):
@@ -111,3 +118,33 @@ def test_an_errored_or_incomplete_recheck_is_unverified_whatever_else_passed():
     assert score_recheck([_recheck("c1", 0, 2, errors=1)]).status == "unverified"
     assert score_recheck([_recheck("c1", 0, 2)]).reason == "incomplete"
     assert score_recheck([]).reason == "no_checks"
+
+
+def _open(check, arm, passes, attempts, k=3, role="proposal"):
+    return ArmResult(check, role, arm, passes, attempts, 0, k)
+
+
+@pytest.mark.parametrize(
+    ("results", "futile"),
+    [
+        ([_open("c1", "candidate", 0, 0), _open("c1", "baseline", 0, 0)], False),
+        ([_open("c1", "candidate", 0, 2), _open("c1", "baseline", 0, 0)], True),
+        ([_open("c1", "candidate", 0, 1), _open("c1", "baseline", 0, 0)], False),
+        ([_open("c1", "candidate", 3, 3), _open("c1", "baseline", 3, 3)], True),
+        ([_open("c1", "candidate", 3, 3), _open("c1", "baseline", 1, 1)], False),
+        ([_open("c1", "candidate", 0, 3), _open("c1", "baseline", 0, 3), *_pair("r1", 3, 3, role="regression")], True),
+        ([_open("c1", "candidate", 0, 3), _open("c2", "candidate", 0, 0), _open("c1", "baseline", 0, 0), _open("c2", "baseline", 0, 0)], False),
+    ],
+)
+def test_an_evaluation_stops_only_when_even_the_best_remaining_outcome_misses_the_margin(results, futile):
+    assert cannot_verify(results, margin=0.5) is futile
+
+
+def test_a_futile_verdict_reports_the_rates_of_the_runs_that_happened():
+    verdict = futile_verdict([_open("c1", "candidate", 0, 2), _open("c1", "baseline", 0, 0)])
+    assert (verdict.status, verdict.reason, verdict.baseline_rate, verdict.candidate_rate) == (
+        "unverified",
+        "no_lift",
+        None,
+        0.0,
+    )

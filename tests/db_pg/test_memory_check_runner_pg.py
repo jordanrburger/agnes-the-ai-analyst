@@ -1111,6 +1111,36 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
     assert roles[(own["id"], "candidate")] == ("regression", "fail")
 
 
+def test_early_stop_skips_the_neighbouring_runs_once_the_proposal_cannot_be_verified(world, monkeypatch):
+    from app import instance_config
+    from src.repositories import memory_checks_repo
+
+    real = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: True if keys == ("corporate_memory_v2", "check_early_stop") else real(*keys, default=default),
+    )
+    proposal, item_id = _update_proposal(world)
+    checks = memory_checks_repo()
+    own = checks.create_check(
+        question="Who did we count as on bench last year?",
+        expectations=_expectations(must_contain=["zero billable hours"]),
+        runs_per_check=2,
+        created_by="admin1",
+        item_id=item_id,
+        origin="authored",
+    )
+    executor = _executor(marker="NEVER-DELIVERED")
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "no_lift")
+    assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 0.0)
+    assert executor.calls == PLANNED_ONE_CHECK
+    verdicts = {(r["check_id"], r["arm"]): r["verdict"] for r in checks.runs_for_evaluation(latest["id"], reader=MemoryReader.organisation())}
+    assert verdicts[(own["id"], "baseline")] is None and verdicts[(own["id"], "candidate")] is None
+
+
 REVISED = {"check": 1, "must_state": "Bench is counted with the is_bench flag.", "must_not_contain": []}
 
 

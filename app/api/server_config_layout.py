@@ -4688,6 +4688,15 @@ FIELDS: dict[str, _Field] = {
         "once its memory check passes.",
         "control": "toggle",
     },
+    "corporate_memory_v2.check_early_stop": {
+        "label": "Stop memory checks that cannot succeed",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
+        "remaining attempt. The proposal ends as unverified with the reason no lift.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",

@@ -129,6 +129,34 @@ def score_evaluation(results: Sequence[ArmResult], *, margin: float, revised: Co
     return Verdict(STATUS_VERIFIED, "verified", baseline_rate, candidate_rate)
 
 
+def _best_rate(result: ArmResult) -> float:
+    open_positions = max(0, result.expected - result.attempts)
+    return (result.passes + open_positions) / (result.attempts + open_positions)
+
+
+def _worst_rate(result: ArmResult) -> float:
+    open_positions = max(0, result.expected - result.attempts)
+    return result.passes / (result.attempts + open_positions)
+
+
+def cannot_verify(results: Sequence[ArmResult], *, margin: float) -> bool:
+    arms = _pairs([r for r in results if r.role == ROLE_PROPOSAL])
+    pairs = [p for p in arms.values() if ARM_BASELINE in p and ARM_CANDIDATE in p]
+    if not pairs:
+        return False
+    best_lift = sum(_best_rate(p[ARM_CANDIDATE]) - _worst_rate(p[ARM_BASELINE]) for p in pairs) / len(pairs)
+    return best_lift < margin - _TOLERANCE
+
+
+def _arm_rate(results: Sequence[ArmResult], arm: str) -> float | None:
+    rates = [_rate(r) for r in results if r.arm == arm and r.role == ROLE_PROPOSAL and r.attempts]
+    return sum(rates) / len(rates) if rates else None
+
+
+def futile_verdict(results: Sequence[ArmResult]) -> Verdict:
+    return _unverified("no_lift", _arm_rate(results, ARM_BASELINE), _arm_rate(results, ARM_CANDIDATE))
+
+
 def score_recheck(results: Sequence[ArmResult]) -> RecheckVerdict:
     if not results:
         return RecheckVerdict(STATUS_UNVERIFIED, "no_checks", (), None)
