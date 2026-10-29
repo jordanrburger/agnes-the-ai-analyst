@@ -81,7 +81,7 @@ export function originPath(source: {
   path?: readonly string[] | null
 }): string {
   const path = source.path ?? []
-  if (path.length === 0 || (path.length === 1 && path[0] === 'output')) return ''
+  if (path.length === 0 || (source.kind === 'step' && path.length === 1 && path[0] === 'output')) return ''
   const where = source.kind === 'step' ? `step ${source.step ?? ''}` : source.kind
   return `${where}: ${path.join(' › ')}`
 }

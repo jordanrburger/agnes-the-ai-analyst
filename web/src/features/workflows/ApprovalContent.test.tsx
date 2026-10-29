@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ApprovalDetail } from './ApprovalDecision'
-import { actionLabel, approvalTitle, escapeHidden, hasHiddenChars } from './approvalContent'
+import { actionLabel, approvalTitle, escapeHidden, hasHiddenChars, originPath } from './approvalContent'
 import { APPROVAL } from './testing/fixtures'
 import type { WorkflowApproval } from './types'
 
@@ -213,5 +213,13 @@ describe('where the values come from', () => {
     expect(main).toHaveAttribute('title', expect.stringContaining('rows › 0 › 2'))
     expect(main.textContent).not.toContain(';')
     expect(main.textContent).not.toContain('›')
+  })
+})
+
+describe('origin paths', () => {
+  it('keeps a run input key named output and drops only a bare step output', () => {
+    expect(originPath({ kind: 'run_input', path: ['output'] })).toBe('run_input: output')
+    expect(originPath({ kind: 'step', step: 'costs', path: ['output'] })).toBe('')
+    expect(originPath({ kind: 'step', step: 'costs', path: ['output', 'Gross_USD'] })).toBe('step costs: output › Gross_USD')
   })
 })
