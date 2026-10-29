@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { runReadingOn } from '../../patterns/runReading'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
@@ -683,9 +684,16 @@ function AgentsRoute() {
     setSearch({ run: run.id })
     if (!agentPanel.docked) agentPanel.set(false)
   }
-  const openRunDetails = (runId: string) => {
+  const openRunDetails = (runId: string, inChat = false) => {
     if (!openAgent) return
-    setDetail({ agentId: openAgent.id, runId })
+    if (inChat && runReadingOn() && !isRecipient(openAgent)) {
+      setDetail(null)
+      setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
+      setSearch({ run: runId })
+    } else {
+      if (search.run === runId) setSearch({ run: undefined })
+      setDetail({ agentId: openAgent.id, runId })
+    }
     agentPanel.set(true)
   }
   useRailHold(openAgent !== null && !nextLook)
@@ -1264,6 +1272,7 @@ function AgentsRoute() {
         onSelectRun={selectRun}
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
+        onClearRun={() => setSearch({ run: undefined })}
         onDuplicate={() => duplicate.mutate(openAgent)}
         duplicating={duplicate.isPending}
       />
@@ -1283,6 +1292,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
+          resizableAside={agentsNext}
           list={list}
           pane={
             templatesView

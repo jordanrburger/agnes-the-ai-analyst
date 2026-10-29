@@ -100,6 +100,24 @@ def test_ask_allow_roundtrip(tmp_path):
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("shadowed", [(), ("agnes",)])
+def test_the_request_frame_carries_shadowed_only_when_a_reserved_server_is_shadowed(tmp_path, monkeypatch, shadowed):
+    monkeypatch.setattr(runner, "_AUTO_APPROVAL_SHADOWED_BY", shadowed)
+
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_bash("askme now"), None, {}))
+        assert await _wait_until(lambda: emitted)
+        req = emitted[0]
+        assert req.get("shadowed", False) is bool(shadowed)
+        assert ("shadowed" in req) is bool(shadowed)
+        gate.resolve(req["request_id"], "allow")
+        await task
+
+    asyncio.run(_run())
+
+
 def test_an_answer_that_lands_while_the_request_is_being_emitted_is_not_dropped(tmp_path):
     """Devin review round 3: the request frame is what makes the card
     answerable, so the future must exist BEFORE it is published — `resolve()`

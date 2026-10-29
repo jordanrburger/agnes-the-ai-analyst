@@ -56,6 +56,11 @@ The token never expires, so `agnes telemetry enable` sends it only to an
 `http://localhost:8000`). For any other plain `http://` address it refuses
 before contacting the server and changes nothing.
 
+The token stops working when you revoke it, or when you revoke the personal
+access token `agnes` used to create it or any token that one was created from
+(for `agnes init --as-admin`, the token `agnes init` signed in with). To send
+telemetry again, sign in again and run `agnes telemetry enable`.
+
 Codex has a single configuration file shared by every `agnes` profile, so
 Codex is set up only while the default profile is active; other profiles skip
 it.
@@ -160,8 +165,12 @@ days), and every section covers the same minutes:
   receiver gives, per minute, from the moment this version runs, whether or
   not the page is switched on. The verdict at the top is **Refusing
   requests** when the receiver refused requests or turned away a token it
-  knows in the period, **Close to the limit** when its slots stay busy or the
-  usage reports fall behind, and **Nothing refused** otherwise. A refused
+  knows in the period, **Events missing** when batches the receiver already
+  stored could not be processed and wait in the telemetry inbox now (a failed
+  batch is processed again after the next deploy and expires after seven
+  days, and then no longer counts), **Close to the limit** when its slots
+  stay busy or the usage reports fall behind, and **Nothing refused**
+  otherwise. A refused
   request is retried by the client, so refusing is not the same as losing
   data, and the page says that missing events are not measured yet. It never
   says that nothing was lost.

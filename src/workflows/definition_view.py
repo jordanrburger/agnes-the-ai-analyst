@@ -90,9 +90,12 @@ def used_operations_by_provider(definition: dict[str, Any]) -> dict[str, set[str
 
 def connection_ref(definition: dict[str, Any], provider: str) -> str:
     entry = (definition.get("bindings") or {}).get(provider)
-    if isinstance(entry, dict) and isinstance(entry.get("connection"), str) and entry["connection"]:
-        return entry["connection"]
-    return provider
+    bound = entry.get("connection") if isinstance(entry, dict) else None
+    return bound_connection_ref(bound, provider)
+
+
+def bound_connection_ref(bound: Any, provider: str) -> str:
+    return bound if isinstance(bound, str) and bound else provider
 
 
 def owner_connections(definition: dict[str, Any]) -> dict[str, str]:
@@ -133,7 +136,7 @@ def step_destinations(definition: dict[str, Any], step: str, contract_name: str)
         for value in _values_at(call_input, field_.path) or []:
             resolved = resolve_value(definition, value)
             if isinstance(resolved, str):
-                found.add(resolved)
+                found.add(resolved.strip().lower() if field_.binding_kinds == ("email",) else resolved)
     return found
 
 

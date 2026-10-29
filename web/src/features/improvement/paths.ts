@@ -10,6 +10,7 @@ export const SOURCE_GAPS_PATH = `${IMPROVEMENT_PATH}/source-gaps`
 export const QUESTIONS_PATH = `${IMPROVEMENT_PATH}/questions`
 export const HEALTH_PATH = `${IMPROVEMENT_PATH}/health`
 export const IMPACT_PATH = `${IMPROVEMENT_PATH}/impact`
+export const DATA_REQUESTS_PATH = `${IMPROVEMENT_PATH}/data-requests`
 export const FINDINGS_PATH = `${IMPROVEMENT_PATH}/findings`
 
 const ADMIN_ONLY_TABS = new Set([
@@ -17,6 +18,7 @@ const ADMIN_ONLY_TABS = new Set([
   QUESTIONS_PATH,
   HEALTH_PATH,
   IMPACT_PATH,
+  DATA_REQUESTS_PATH,
   FINDINGS_PATH,
 ])
 
@@ -84,6 +86,10 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
 
 export function topicFindingsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.topic_findings === true
+}
+
+export function reviewCountsOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.review_counts === true
 }
 
 export function fiveTabsOn(bootstrap: Bootstrap): boolean {

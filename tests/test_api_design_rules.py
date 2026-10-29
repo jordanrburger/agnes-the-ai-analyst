@@ -232,6 +232,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         "/api/notifications",
         "/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}",
         "/api/v1/agents/{agent_id}/avatar",
+        "/api/artifacts/working-copies/{working_copy_id}/assist/chat",
         # Symmetric with the linking POST at the same path: both return the
         # model's current `package_ids` so the CLI/UI can redraw without a
         # follow-up GET. response_model=SemanticModelPackageIds.
@@ -392,6 +393,7 @@ _PUBLIC_API_PATHS = frozenset(
         # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
         # Mirrors app/main.py's own _PUBLIC_API_PATHS.
         "/api/v1/triggers/{trigger_id}/fire",
+        "/api/v1/workflow-triggers/{artifact_id}/fire",
         "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
         "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}",
     }

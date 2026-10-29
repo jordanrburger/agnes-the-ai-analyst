@@ -1286,6 +1286,7 @@ def test_a_shared_artifact_refuses_a_version_whose_tables_its_account_cannot_rea
             base_version=1,
             title=None,
             design_system_ref=None,
+            require_head=False,
         ),
     ):
         with pytest.raises(ArtifactError) as exc:

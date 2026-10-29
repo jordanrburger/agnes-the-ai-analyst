@@ -53,7 +53,7 @@ Body in Markdown. No H1 — the title is rendered from front matter.
   it.
 - `requires` names a gate in `FEATURE_GATES` (`artifacts`, `data_apps`,
   `agent_profiles`, `issue_reports`, `mcp_connector_ui`, `metric_governance`, `news`,
-  `bigquery_passthrough`, `agent_conversations`, `agent_topics`,
+  `workflow_data_reads`, `workflow_web_reads`, `bigquery_passthrough`, `agent_conversations`, `agent_topics`,
   `autonomous_agent`, `standing_instructions`, `chat_channels`, `agent_panel`,
   `agent_instruction_history`). The page is
   listed and served only while that feature is on, read live — each gate is

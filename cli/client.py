@@ -91,7 +91,7 @@ def _reap_dead_pid_leftovers(target_path: str) -> None:
 # network issues and 5xx — 4xx (auth, 404, 400) is NOT retried. Tunable via
 # env for tests; defaults sit in the "one flaky network blip" window.
 _RETRY_ATTEMPTS = int(os.environ.get("AGNES_STREAM_RETRIES", "3"))
-_RETRY_BACKOFFS_S = (0.3, 1.0, 3.0)  # seconds before attempt 2, 3, 4
+_RETRY_BACKOFFS_S = maintenance.BLIP_BACKOFFS_S
 _IDENTITY_ENCODING = {"Accept-Encoding": "identity"}
 
 
@@ -856,9 +856,7 @@ def api_post_sse(
 
 def _is_transient(exc: Exception) -> bool:
     """Worth retrying? Network blip or 5xx — yes. Auth / 4xx — no."""
-    if isinstance(
-        exc, (httpx.ConnectError, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError, httpx.TimeoutException)
-    ):
+    if isinstance(exc, (*maintenance.BLIP_ERRORS, httpx.TimeoutException)):
         return True
     if isinstance(exc, httpx.HTTPStatusError):
         return 500 <= exc.response.status_code < 600

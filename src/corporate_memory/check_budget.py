@@ -63,8 +63,11 @@ def attempt_estimate(now: datetime) -> float:
 
 def _unsettled(now: datetime, estimate: float) -> float:
     from src.repositories import llm_calls_repo
+    from src.repositories.memory_checks_pg import SANDBOX_FULL
 
-    costs = llm_calls_repo().memory_check_costs_finished_since(since=now - LEDGER_LAG)
+    costs = llm_calls_repo().memory_check_costs_finished_since(
+        since=now - LEDGER_LAG, skip_reason=SANDBOX_FULL
+    )
     return sum(max(0.0, estimate - cost) for cost in costs)
 
 

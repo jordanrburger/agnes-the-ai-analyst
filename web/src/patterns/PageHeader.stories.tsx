@@ -44,6 +44,20 @@ export const LongUnbrokenTitleOnPhone: Story = {
   ],
 }
 
+export const LongTitleWithPrimaryActionInNarrowContainer: Story = {
+  args: {
+    title: 'Quarterly customer success review for the enterprise accounts team',
+    primaryAction: <Button>Done</Button>,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 600 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
 const COVER =
   'data:image/svg+xml,' +
   encodeURIComponent(

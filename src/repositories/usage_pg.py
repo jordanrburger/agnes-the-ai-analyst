@@ -27,6 +27,7 @@ from services.session_processors.usage_lib import (
 from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
+from src.repositories.session_taxonomy_pg import not_private_sql
 from src.repositories.usage import (
     _ACTIVE_FROM_TOKEN_GROUPS,
     _ACTIVITY_BY_DAY,
@@ -43,7 +44,7 @@ from src.repositories.usage import (
     _token_group_rows,
     _top_skill_row,
 )
-from src.repositories.usage_turns_pg import TURN_DAY_AGGREGATES
+from src.repositories.usage_turns_pg import _TOKEN_COLUMNS, TURN_DAY_AGGREGATES
 from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
@@ -121,6 +122,11 @@ _TOKENS_SUM = (
     "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) "
     "+ COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
 )
+
+
+def _long_prompt_counts(values: Sequence) -> dict[str, int]:
+    return {key: int(value or 0) for key, value in zip(_TOKEN_COLUMNS, values, strict=True)}
+
 
 #: The export's SIGNATURE: an exported web-chat session is named after the
 #: id its own turns carry (`app/chat/session_export.py`), so basename ==
@@ -402,7 +408,12 @@ class UsagePgRepository:
                 r.input_tokens,
                 r.output_tokens,
                 r.cache_read_tokens,
-                r.cache_creation_tokens
+                r.cache_creation_tokens,
+                r.long_prompt_input_tokens,
+                r.long_prompt_output_tokens,
+                r.long_prompt_cache_read_tokens,
+                r.long_prompt_cache_creation_tokens,
+                r.prompts
             FROM windowed w
             JOIN usage_turn_days r ON r.session_file = w.turn_key AND (r.user_id IS NULL OR r.user_id = w.user_id)
             UNION ALL
@@ -415,7 +426,12 @@ class UsagePgRepository:
                 t.input_tokens,
                 t.output_tokens,
                 t.cache_read_tokens,
-                t.cache_creation_tokens
+                t.cache_creation_tokens,
+                t.long_prompt_input_tokens,
+                t.long_prompt_output_tokens,
+                t.long_prompt_cache_read_tokens,
+                t.long_prompt_cache_creation_tokens,
+                t.prompts
             FROM windowed w
             CROSS JOIN LATERAL (
                 SELECT model, {TURN_DAY_AGGREGATES}
@@ -434,7 +450,8 @@ class UsagePgRepository:
                 SUM(input_tokens) AS input_tokens,
                 SUM(output_tokens) AS output_tokens,
                 SUM(cache_read_tokens) AS cache_read_tokens,
-                SUM(cache_creation_tokens) AS cache_creation_tokens
+                SUM(cache_creation_tokens) AS cache_creation_tokens,
+                BOOL_AND(prompts IS NOT NULL) AS prompts_known
             FROM turn_days
             GROUP BY session
         ),
@@ -458,7 +475,8 @@ class UsagePgRepository:
                     AND tt.cache_read_tokens = w.cache_read_tokens
                     AND tt.cache_creation_tokens = w.cache_creation_tokens,
                     FALSE
-                ) AS has_turns
+                ) AS has_turns,
+                COALESCE(tt.prompts_known, FALSE) AS prompts_known
             FROM windowed w
             LEFT JOIN turn_totals tt ON tt.session = w.session
             LEFT JOIN shared_keys k ON k.turn_key = w.turn_key
@@ -474,7 +492,12 @@ class UsagePgRepository:
                 d.input_tokens,
                 d.output_tokens,
                 d.cache_read_tokens,
-                d.cache_creation_tokens
+                d.cache_creation_tokens,
+                d.long_prompt_input_tokens,
+                d.long_prompt_output_tokens,
+                d.long_prompt_cache_read_tokens,
+                d.long_prompt_cache_creation_tokens,
+                CASE WHEN s.prompts_known THEN d.prompts ELSE 0 END AS prompts
             FROM turn_days d
             JOIN summaries s ON s.session = d.session AND s.has_turns
             WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:today AS DATE)
@@ -489,7 +512,12 @@ class UsagePgRepository:
                 CASE WHEN d.priced THEN s.input_tokens ELSE 0 END,
                 CASE WHEN d.priced THEN s.output_tokens ELSE 0 END,
                 CASE WHEN d.priced THEN s.cache_read_tokens ELSE 0 END,
-                CASE WHEN d.priced THEN s.cache_creation_tokens ELSE 0 END
+                CASE WHEN d.priced THEN s.cache_creation_tokens ELSE 0 END,
+                0,
+                0,
+                0,
+                0,
+                CASE WHEN d.priced THEN s.user_messages ELSE 0 END
             FROM summaries s
             CROSS JOIN LATERAL (
                 SELECT CAST(g AS DATE) AS day, CAST(g AS DATE) = s.start_day AND s.in_window AS priced
@@ -500,10 +528,15 @@ class UsagePgRepository:
                 ))) AS g
             ) d
             WHERE NOT s.has_turns
+            UNION ALL
+            SELECT
+                s.user_id, s.session, s.start_day, NULL, 'prompt', NULL, 0, 0, 0, 0, 0, 0, 0, 0, s.user_messages
+            FROM summaries s
+            WHERE s.has_turns AND NOT s.prompts_known AND s.in_window AND s.user_messages > 0
         ),
         {{active}},
         active_sessions AS (
-            SELECT DISTINCT user_id, session FROM active
+            SELECT DISTINCT user_id, session FROM active WHERE counted
         )
     """
 
@@ -539,13 +572,11 @@ class UsagePgRepository:
         (the rule ``_priced_contributions_sql`` prices by); a summary whose
         turns do not (not yet backfilled, partly recorded, a shared key) falls
         back to the DuckDB rule, and turns of a session with no summary do
-        not count. ``prompts`` and
-        ``prompted_sessions`` stay keyed on session start: ``usage_turns``
-        holds assistant turns only."""
+        not count."""
         ctes, params = self._active_session_days(since, user_id)
         return _activity_rows(self._activity_read(f"WITH {ctes}, {_ACTIVITY_ROLLUP}", params))
 
-    def summary_activity_by_day(self, user_id: str, since: datetime) -> list[dict]:
+    def summary_activity_by_day(self, user_id: str | None, since: datetime) -> list[dict]:
         """Mirrors ``UsageRepository.summary_activity_by_day`` with the turn
         days of :meth:`summary_active_days_by_user`."""
         ctes, params = self._active_session_days(since, user_id)
@@ -1088,6 +1119,7 @@ class UsagePgRepository:
                 if outcome in ("succeeded", "failed"):
                     terms.append("f.task_succeeded = :facet_succeeded")
                     params["facet_succeeded"] = outcome == "succeeded"
+                terms.append(not_private_sql("f"))
                 exists = "EXISTS (SELECT 1 FROM session_facets f WHERE " + " AND ".join(terms) + ")"
                 where.append(f"NOT {exists}" if outcome == "unknown" else exists)
         # A human's own reading of the session: tag, review state, thumb.
@@ -1138,7 +1170,8 @@ class UsagePgRepository:
                 flagged = (
                     "EXISTS (SELECT 1 FROM session_facets WHERE "
                     "session_facets.thread_id = usage_session_summary.session_id AND "
-                    f"session_facets.source = {corpus} AND ({any_flag_sql()}))"
+                    f"session_facets.source = {corpus} AND ({any_flag_sql()}) "
+                    f"AND {not_private_sql('session_facets')})"
                 )
                 signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
                 asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
@@ -1320,7 +1353,11 @@ class UsagePgRepository:
                        SUM(COALESCE(input_tokens, 0)) AS i,
                        SUM(COALESCE(output_tokens, 0)) AS o,
                        SUM(COALESCE(cache_read_tokens, 0)) AS cr,
-                       SUM(COALESCE(cache_creation_tokens, 0)) AS cc
+                       SUM(COALESCE(cache_creation_tokens, 0)) AS cc,
+                       SUM(CASE WHEN long_prompt THEN input_tokens ELSE 0 END) AS li,
+                       SUM(CASE WHEN long_prompt THEN output_tokens ELSE 0 END) AS lo,
+                       SUM(CASE WHEN long_prompt THEN cache_read_tokens ELSE 0 END) AS lcr,
+                       SUM(CASE WHEN long_prompt THEN cache_creation_tokens ELSE 0 END) AS lcc
                 FROM usage_turns
                 WHERE session_file IN (SELECT turn_key FROM s)
                 GROUP BY session_file, model
@@ -1346,14 +1383,14 @@ class UsagePgRepository:
             ),
             g AS (
                 SELECT s.session_file, s.bucket, t.model, 'per_model' AS basis,
-                       t.i, t.o, t.cr, t.cc
+                       t.i, t.o, t.cr, t.cc, t.li, t.lo, t.lcr, t.lcc
                 FROM ok
                 JOIN s ON s.session_file = ok.session_file
                 JOIN t ON t.turn_key = ok.turn_key
                 WHERE t.i + t.o + t.cr + t.cc > 0
                 UNION ALL
                 SELECT s.session_file, s.bucket, s.primary_model, 'primary_model' AS basis,
-                       s.i, s.o, s.cr, s.cc
+                       s.i, s.o, s.cr, s.cc, 0, 0, 0, 0
                 FROM s
                 WHERE s.session_file NOT IN (SELECT session_file FROM ok)
             )"""
@@ -1374,7 +1411,8 @@ class UsagePgRepository:
                     f"""{cte}
                         SELECT bucket, model, basis,
                                SUM(i), SUM(o), SUM(cr), SUM(cc),
-                               COUNT(DISTINCT CASE WHEN i + o + cr + cc > 0 THEN session_file END)
+                               COUNT(DISTINCT CASE WHEN i + o + cr + cc > 0 THEN session_file END),
+                               SUM(li), SUM(lo), SUM(lcr), SUM(lcc)
                         FROM g
                         GROUP BY bucket, model, basis
                         ORDER BY bucket, model, basis"""
@@ -1391,6 +1429,7 @@ class UsagePgRepository:
                 "cache_read_tokens": int(r[5] or 0),
                 "cache_creation_tokens": int(r[6] or 0),
                 "measured_sessions": int(r[7] or 0),
+                "long_prompt": _long_prompt_counts(r[8:12]),
             }
             for r in rows
         ]
@@ -1425,7 +1464,7 @@ class UsagePgRepository:
             rows = conn.execute(
                 sa.text(
                     f"""{cte}
-                        SELECT session_file, model, i, o, cr, cc
+                        SELECT session_file, model, i, o, cr, cc, li, lo, lcr, lcc
                         FROM g
                         WHERE basis = 'per_model'
                         ORDER BY session_file, i + o + cr + cc DESC, model"""
@@ -1441,6 +1480,7 @@ class UsagePgRepository:
                     "output_tokens": int(r[3] or 0),
                     "cache_read_tokens": int(r[4] or 0),
                     "cache_creation_tokens": int(r[5] or 0),
+                    "long_prompt": _long_prompt_counts(r[6:10]),
                 }
             )
         return out
@@ -1777,7 +1817,8 @@ class UsagePgRepository:
                                COUNT(*),
                                COALESCE(SUM(user_messages), 0),
                                COALESCE(SUM({self._TOKEN_SUM}), 0),
-                               COALESCE(SUM({_CALLS_SUM}), 0)
+                               COALESCE(SUM({_CALLS_SUM}), 0),
+                               COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
                           FROM usage_session_summary
                           WHERE CAST((started_at AT TIME ZONE 'UTC') AS DATE) >= :sd
                             AND {self.REAL_SESSION_PREDICATE}
@@ -1793,6 +1834,7 @@ class UsagePgRepository:
                 "prompts": int(r[4] or 0),
                 "tokens": int(r[5] or 0),
                 "tool_calls": int(r[6] or 0),
+                "unattributed_prompts": int(r[7] or 0),
             }
             for r in rows
         }
@@ -1955,7 +1997,8 @@ class UsagePgRepository:
                                COUNT(*),
                                COALESCE(SUM(user_messages), 0),
                                COALESCE(SUM({self._TOKEN_SUM}), 0),
-                               COALESCE(SUM({_CALLS_SUM}), 0)
+                               COALESCE(SUM({_CALLS_SUM}), 0),
+                               COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
                           FROM usage_session_summary
                           WHERE CAST((started_at AT TIME ZONE 'UTC') AS DATE) >= :sd
                             AND (user_id = :uid OR username = :uname)
@@ -1972,6 +2015,7 @@ class UsagePgRepository:
                 "prompts": int(r[4] or 0),
                 "tokens": int(r[5] or 0),
                 "tool_calls": int(r[6] or 0),
+                "unattributed_prompts": int(r[7] or 0),
             }
             for r in rows
         }

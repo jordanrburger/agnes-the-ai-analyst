@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -33,7 +33,10 @@ beforeEach(() => {
     return handler(req)
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 const IDLE_STATE = {
   backend: 'duckdb',
@@ -206,6 +209,7 @@ describe('AdminDatabaseRoute', () => {
   })
 
   it('keeps polling the job after a failed first fetch', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     let jobCalls = 0
     mount({
       'GET /api/admin/db/state': () => json(MIGRATING_STATE),
@@ -214,7 +218,9 @@ describe('AdminDatabaseRoute', () => {
         return jobCalls === 1 ? json({ detail: 'restarting' }, 502) : json(RUNNING_JOB)
       },
     })
-    await screen.findByText('Copying tables — users (2/5)', undefined, { timeout: 5000 })
+    await waitFor(() => expect(jobCalls).toBe(1))
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(await screen.findByText('Copying tables — users (2/5)')).toBeInTheDocument()
   })
 
   it('masks the cloud URL input', async () => {

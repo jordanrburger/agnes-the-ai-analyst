@@ -125,7 +125,7 @@ function RequestsBlock({ report, window }: { report: TelemetryHealth; window: He
   const now = new Date(report.generated_at)
   const data = report.series.map((point) => ({
     label: label(point, window, now),
-    accepted: sum(point.outcomes, ['accepted', 'processed']),
+    accepted: point.outcomes.accepted ?? 0,
     refused: sum(point.outcomes, REFUSED_GROUP),
     left: sum(point.outcomes, LEFT_GROUP),
     unauthorized: point.outcomes.unauthorized ?? 0,

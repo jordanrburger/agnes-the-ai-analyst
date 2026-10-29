@@ -7,9 +7,9 @@ import pytest
 import yaml
 
 from app.chat.types import Surface
+from tests.helpers.analytics_catalog import GateCatalog
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.source_access.test_query_passthrough import _BoomClientBqAccess, _RecordingAnalytics, _UserRunner
-from tests.helpers.analytics_catalog import GateCatalog
 
 SLUG = "viewer-app"
 TABLE_ID = "bq.fin.ue"
@@ -77,7 +77,9 @@ def world(tmp_path, monkeypatch, pg_engine):
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     monkeypatch.setattr(sa_bq, "get_bq_access", lambda: service)
     monkeypatch.setattr(sa_bq, "get_valid_access_token", lambda user_id, *, connection_key: (f"tok-{user_id}", 1))
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(_RecordingAnalytics()), raising=False)
+    monkeypatch.setattr(
+        "app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(_RecordingAnalytics()), raising=False
+    )
     runner = _UserRunner()
     monkeypatch.setattr(sa_bq, "run_user_query_to_arrow", runner)
     upstream = _Upstream()
@@ -190,7 +192,7 @@ def test_a_refused_session_gets_no_viewer_data_token_on_a_websocket(world, monke
     assert connected == []
 
 
-def _pat(name: str) -> tuple[str, str]:
+def _pat(name: str, extra_claims: dict | None = None) -> tuple[str, str]:
     import hashlib
     import uuid
     from datetime import UTC, datetime, timedelta
@@ -199,7 +201,7 @@ def _pat(name: str) -> tuple[str, str]:
     from src.repositories import access_token_repo
 
     token_id = str(uuid.uuid4())
-    token = create_access_token("owner1", "owner@test.com", token_id=token_id, typ="pat")
+    token = create_access_token("owner1", "owner@test.com", token_id=token_id, typ="pat", extra_claims=extra_claims)
     access_token_repo().create(
         id=token_id,
         user_id="owner1",
@@ -219,11 +221,14 @@ def _viewer_token_via_bearer(world, token: str) -> str:
     return world.upstream.requests[-1].headers[VIEWER_TOKEN_HEADER]
 
 
-@pytest.mark.parametrize("mint", [_viewer_token_via_bearer, _viewer_token_via_preview], ids=["pat", "preview"])
-def test_a_viewer_token_dies_with_the_pat_it_was_minted_from(world, mint):
+@pytest.mark.parametrize("rescoped", [False, True], ids=["pat", "rescoped"])
+@pytest.mark.parametrize("mint", [_viewer_token_via_bearer, _viewer_token_via_preview], ids=["direct", "preview"])
+def test_a_viewer_token_dies_with_the_pat_it_was_minted_from(world, mint, rescoped):
     from src.repositories import access_token_repo
 
     pat_id, pat = _pat("cli")
+    if rescoped:
+        _, pat = _pat("cli-admin", {"scope": "cli-login", "parent_token_id": pat_id})
     viewer_token = mint(world, pat)
     assert _query(world, viewer_token).status_code == 200
 

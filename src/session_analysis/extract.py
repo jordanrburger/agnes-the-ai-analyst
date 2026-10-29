@@ -233,7 +233,9 @@ def extract_facets(
     deterministic = compute_deterministic(record)
     if is_probe(record):
         return _probe_facets(record, deterministic, knowledge_signals=knowledge_signals)
-    prompt = build_prompt(record, deterministic, knowledge_signals=knowledge_signals)
+    prompt = build_prompt(
+        record, deterministic, knowledge_signals=knowledge_signals, personal_signals=personal_signals
+    )
 
     # Tag the ledger row this call will produce. `llm_context` is a
     # contextvar, not a client — binding it here rather than in each driver

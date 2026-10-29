@@ -810,8 +810,8 @@ class ArtifactsService:
     def _latest_version_number(self, artifact_id: str) -> int | None:
         """The newest live or in-flight version number — the pre-transaction
         view a dry run can check ``require_head`` against."""
-        numbers = [int(v["number"]) for v in self.repo.list_versions(artifact_id, states=("live", "reserved"))]
-        return max(numbers) if numbers else None
+        with self.repo.engine.begin() as conn:
+            return self.repo.newest_version_number(conn, artifact_id, states=("live", "reserved"))
 
     @staticmethod
     def _parse_selector_or_refuse(selector: Any) -> Selector:
@@ -1240,7 +1240,7 @@ class ArtifactsService:
         if state != "live":
             return
         cap = self.limits["max_live_versions"]
-        if len(self.repo.list_versions(artifact_id, states=(state,))) >= cap:
+        if self.repo.count_versions(artifact_id, states=(state,)) >= cap:
             raise RetentionFull(
                 f"this artifact already has {cap} versions",
                 hint="delete an old version (never the head, a pinned or a commented one) or trash the artifact",
@@ -1443,7 +1443,7 @@ class ArtifactsService:
         actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
-        require_head: bool = False,
+        require_head: bool = True,
         content_system_ref: Any = None,
         writing_style_ref: Any = None,
         publish_token: str | None = None,
@@ -1453,13 +1453,13 @@ class ArtifactsService:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
 
-        ``require_head`` (opt-in) refuses the publish with ``base_not_head``
-        (409, naming the current head) when ``base_version`` is no longer the
-        latest version — checked inside the write transaction, after the
-        version-number allocation that serializes concurrent publishes, so a
-        publish that lands between the caller's read and this call cannot
-        be overwritten. Off by default: a non-head base is legitimate
-        elsewhere (republishing an older version)."""
+        ``require_head`` (on by default) refuses the publish with
+        ``base_not_head`` (409, naming the current head) when ``base_version``
+        is no longer the latest live or reserved version — checked inside the
+        write transaction, after the version-number allocation that
+        serializes concurrent publishes, so a publish that lands between the
+        caller's read and this call cannot be overwritten. ``False`` is the
+        explicit override for publishing on purpose from an older base."""
         from app.artifacts.access import at_least
 
         change = RefChange.of(design_system_ref)

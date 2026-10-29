@@ -71,8 +71,10 @@ from a readable document), digests, corporate memory delivered to a person,
 agent memory notes, the workspace prompt, and `agnes pull` (which ships no
 SharePoint content in document mode). REST, CLI, MCP and the web chat agent
 reach documents through the same check. A collection in which the person can
-read no document is **not listed at all**, and every count covers only
-documents they can read. The admin guide has the full list.
+read no document is **not listed at all**, every count covers only
+documents they can read, and the SharePoint folders a collection's source
+names are only those that hold a document they can read. The admin guide has
+the full list.
 
 The check is in `src/sharepoint_access/predicate.py` and
 `src/sharepoint_access/scope.py`. Readable ACL Sets are cached per person for
@@ -115,14 +117,10 @@ not yet follow each person's SharePoint permissions in every case:
   Transcript access instead), and they show tool results with document
   passages without the document check, also to a reader whose credential is
   limited to the data stack.
-- **Collection details** — #5243 "SharePoint: collection details and file actions check
-  documents". A person who can read one document of a collection
-  sees its name, description and the full list of SharePoint folders it
-  covers, including folders with no document they can read.
-- **Moving, deleting or re-ingesting a single file** — #5243. It needs only access to
-  the collection, not to the document, for a person who knows the file's id.
-  Reindexing a folder is different: it needs a readable file in the folder
-  and access to the folder in SharePoint.
+- **Collection name and description** — #5243. A person who can read one document of a
+  collection sees its name and description in full. For a collection an admin created
+  from a SharePoint scope they carry that scope's folder path, and a collection fed
+  by several scopes can carry another scope's.
 
 In the `collection` model, Library entity facets and typeahead can show names
 from collections the person cannot read and ignore corrections — #4341
@@ -137,9 +135,11 @@ admin with the `all` surface, see below) when:
 | Case | Shows up as |
 |---|---|
 | the person has no Entra SSO link | no snapshot exists for them, so they are not counted in `membership_snapshots` |
+| their snapshot belongs to an Entra object that none of their sign-in identities names | `membership_snapshots.no_identity` |
 | their snapshot never completed | `membership_snapshots.never_complete` |
 | their snapshot is older than `max_age_hours` | `membership_snapshots.stale` |
 | their Entra account is disabled or deleted | `membership_snapshots.disabled` |
+| Agnes does not know whether their Entra account is enabled | `membership_snapshots.state_unknown` |
 | the document has no binding, or only an `unverified` one | `unbound_sharepoint_files`, `readiness.files_not_ready` |
 | its ACL Set failed to read (`partial`) or is older than `max_age_hours` | `acl_sets` by status per drive |
 | its library was never walked, or its permission data is older than `max_age_hours` | drive `not ready`, `not_walked_scopes` |
@@ -520,7 +520,7 @@ no readiness numbers. Before the switch, for every connection:
 | `not_walked_scopes` | empty |
 | `readiness.drives_walked`, `readiness.drives_fresh` | `true` |
 | `readiness.unbound_sharepoint_files`, `readiness.files_not_ready` | 0, or a number you understand |
-| `membership_snapshots` | `complete` equals the number of people who should read |
+| `membership_snapshots` | `complete` equals the number of people who should read; each snapshot is counted once, in the first state that applies (see *Fail-closed cases*), and only `complete` ones can read |
 | `entries.ignored_total`, redeemed organization links | numbers you understand (they grant nothing) |
 | `site_groups` | `forbidden` groups are expected for SharePoint system groups (sharing-link and limited-access groups) |
 | `subscriptions` | one per library, `security: true` |
@@ -617,7 +617,7 @@ admin credential with the `all` surface.
 
 1. Did they sign in through Entra SSO? Without the link there is no snapshot.
 2. `membership_snapshots` in `access status`: is theirs `complete`, or
-   `never_complete` / `stale` / `disabled`? In the `document` read model a new
+   `no_identity` / `never_complete` / `stale` / `disabled` / `state_unknown`? In the `document` read model a new
    person gets one seconds after the first SSO sign-in; otherwise within about
    15 minutes.
 3. Do they use web chat as an admin? Web chat is filtered even for admins.

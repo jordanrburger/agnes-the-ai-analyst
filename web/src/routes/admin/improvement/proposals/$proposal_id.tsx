@@ -23,9 +23,12 @@ import { RejectDialog } from '../../../../features/improvement/RejectDialog'
 import {
   itemPath,
   proposalPath,
+  reviewCountsOn,
   reviewRoles,
   reviewStatusOn,
 } from '../../../../features/improvement/paths'
+import { reviewKinds } from '../../../../features/improvement/proposalList'
+import { reviewFacets } from '../../../../features/improvement/review-facets'
 import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
@@ -115,12 +118,12 @@ function ProposalRoute() {
       queryKey: ['improvement', 'domains'],
       queryFn: client.domains,
     })
-    return nextWaitingProposal(
-      client,
-      reviewRoles(bootstrap),
-      { search, facets: proposalFacets(known, isAdmin, statusOn ? 'status' : 'check') },
-      current,
-    )
+    const roles = reviewRoles(bootstrap)
+    const stateFacet = statusOn ? 'status' : 'check'
+    const facets = reviewCountsOn(bootstrap)
+      ? reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
+      : proposalFacets(known, isAdmin, stateFacet)
+    return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['improvement'] })
@@ -182,6 +185,7 @@ function ProposalRoute() {
           : {},
       )
       void refreshAfterDecision(queryClient)
+      void client.refreshRail()
       if (gap || !proposal.data) return
       void navigate({
         href: next

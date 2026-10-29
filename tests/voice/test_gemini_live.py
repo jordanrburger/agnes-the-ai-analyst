@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
 from websockets.asyncio.server import serve
 
 from src.voice.gemini_live import GeminiLiveProvider, build_setup_message, parse_server_message
@@ -113,3 +114,15 @@ def test_session_sends_tool_response():
     assert received == [
         {"toolResponse": {"functionResponses": [{"id": "fc-1", "name": "end_call", "response": {"result": "ok"}}]}}
     ]
+
+
+@pytest.mark.parametrize("hint", [False, True])
+@pytest.mark.parametrize(
+    ("language", "hinted"),
+    [("cs", {"languageCodes": ["cs-CZ"]}), ("en", {"languageCodes": ["en-US"]}), ("de", {}), ("", {})],
+)
+def test_input_transcription_names_the_call_language_only_when_enabled_and_known(monkeypatch, hint, language, hinted):
+    monkeypatch.setattr("src.voice.gemini_live.switch_value", lambda name: hint)
+    msg = build_setup_message(cfg(language=language))["setup"]
+    assert msg["inputAudioTranscription"] == (hinted if hint else {})
+    assert msg["outputAudioTranscription"] == {}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import sqlalchemy as sa
@@ -42,6 +43,8 @@ class WorkflowActivationsPgRepository:
         pins: dict[str, Any],
         execution_snapshot: dict[str, Any],
         acknowledgements: list[Any],
+        note: str | None = None,
+        before_insert: Callable[[Any], None] | None = None,
     ) -> dict[str, Any]:
         activation_id = new_id("wfa")
         with self._engine.begin() as conn:
@@ -75,6 +78,7 @@ class WorkflowActivationsPgRepository:
                 ).first()
                 if still is None:
                     raise ActivationConflict("a consent this activation depends on has ended")
+            self._borrowed_consents_live(conn, pins)
             version = (
                 conn.execute(
                     sa.text("SELECT digest FROM workflow_versions WHERE artifact_id = :id AND version_number = :n"),
@@ -93,6 +97,9 @@ class WorkflowActivationsPgRepository:
             ).scalar()
             if expect_current != current:
                 raise ActivationConflict("the active activation changed since it was read")
+            if before_insert is not None:
+                before_insert(conn)
+                self._borrowed_consents_live(conn, pins)
             conn.execute(
                 sa.text(
                     "UPDATE workflow_activations SET state = 'superseded', retired_at = CURRENT_TIMESTAMP "
@@ -104,9 +111,9 @@ class WorkflowActivationsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO workflow_activations (id, artifact_id, version_number, definition_digest, "
-                        "owner_user_id, activated_by, authority_epoch, pins, execution_snapshot, acknowledgements) "
+                        "owner_user_id, activated_by, authority_epoch, pins, execution_snapshot, acknowledgements, note) "
                         "VALUES (:id, :artifact_id, :n, :digest, :owner, :by, :epoch, CAST(:pins AS jsonb), "
-                        "CAST(:snapshot AS jsonb), CAST(:acks AS jsonb))"
+                        "CAST(:snapshot AS jsonb), CAST(:acks AS jsonb), :note)"
                     ),
                     {
                         "id": activation_id,
@@ -119,6 +126,7 @@ class WorkflowActivationsPgRepository:
                         "pins": json.dumps(pins),
                         "snapshot": json.dumps(execution_snapshot),
                         "acks": json.dumps(acknowledgements),
+                        "note": note,
                     },
                 )
             except IntegrityError as exc:
@@ -126,6 +134,19 @@ class WorkflowActivationsPgRepository:
         created = self.get(activation_id)
         assert created is not None
         return created
+
+    @staticmethod
+    def _borrowed_consents_live(conn: Any, pins: dict[str, Any]) -> None:
+        for pinned in ((pins or {}).get("borrowed_agents") or {}).values():
+            still = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                ),
+                {"id": pinned["consent_id"]},
+            ).first()
+            if still is None:
+                raise ActivationConflict("the person who lent an agent withdrew the consent or it expired")
 
     def get(self, activation_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -145,6 +166,20 @@ class WorkflowActivationsPgRepository:
                 .mappings()
                 .first()
             )
+
+    def latest_for_versions(self, artifact_id: str, version_numbers: list[int]) -> dict[int, dict[str, Any]]:
+        if not version_numbers:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT ON (version_number) id, version_number, activated_at, activated_by, note, state "
+                    "FROM workflow_activations WHERE artifact_id = :id AND version_number = ANY(:numbers) "
+                    "ORDER BY version_number, activated_at DESC, id DESC"
+                ),
+                {"id": artifact_id, "numbers": list(version_numbers)},
+            ).mappings()
+            return {int(r["version_number"]): dict(r) for r in rows}
 
     def list_for_artifact(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

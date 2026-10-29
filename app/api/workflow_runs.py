@@ -1,17 +1,21 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import OperationalError
 
+from app.api.workflow_approvals import FieldOriginOut
 from app.api.workflows import require_workflows_enabled
+from app.api.workflows_authority import WorkflowCheckOut, _viewer
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id, require_artifact_level
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import reconcile as reconcile_rules
+from src.workflows.engine import console
 from src.workflows.engine import runs as engine_runs
 from src.workflows.engine.runs import RunRefused
 
@@ -40,6 +44,21 @@ class TestRunStart(RunStart):
     seed_run_id: str | None = Field(
         default=None, max_length=100, description="The saved run whose step outputs seed the test run."
     )
+    input: dict[str, Any] | None = Field(
+        default=None,
+        description="For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id or replay_run_id.",
+    )
+    replay_run_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="An earlier run of this workflow: the test run takes its input and event context. "
+        "Not combined with from_step or seed_run_id.",
+    )
+    expected_activation_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="With replay_run_id: refuse with version_changed if the active activation is another one.",
+    )
 
 
 class RunOut(BaseModel):
@@ -52,6 +71,9 @@ class RunOut(BaseModel):
     owner_user_id: str
     initiator_user_id: str | None = None
     seeded_from_run_id: str | None = None
+    parent_run_id: str | None = None
+    replayed_from_run_id: str | None = None
+    replay_context: dict[str, Any] | None = None
     error: str | None = None
     cancel_requested_at: datetime | None = None
     created_at: datetime
@@ -60,8 +82,74 @@ class RunOut(BaseModel):
     created: bool | None = None
 
 
-class RunListOut(BaseModel):
-    data: list[RunOut]
+class RunBudgetOut(BaseModel):
+    accounted_usd: str
+    settled_usd: str
+    reserved_usd: str
+    includes_reserved: bool
+
+
+class RunConsoleOut(RunOut):
+    initiator_name: str | None = None
+    definition_version: int | None = Field(
+        default=None, description="The saved version of the workflow this run's activation ran."
+    )
+    budget: RunBudgetOut | None = None
+
+
+class RunNextScheduleOut(BaseModel):
+    status: Literal["scheduled", "due", "paused", "inactive", "previous_open"]
+    next_at: datetime | None = None
+
+
+class RunListConsoleOut(BaseModel):
+    data: list[RunConsoleOut]
+    next_schedule: RunNextScheduleOut | None = None
+
+
+class RunsSummaryOut(BaseModel):
+    runs: int
+    steps_executed: int
+    total_usd: str
+    average_usd: str | None = None
+    includes_reserved: bool
+    has_runs: bool
+    since: datetime
+    until: datetime
+
+
+class ActivityOut(BaseModel):
+    at: datetime
+    kind: str
+    run_id: str
+    step_path: str | None = None
+    branch: str | None = None
+    state: str | None = None
+    attempts: int | None = None
+
+
+class ProgressOut(BaseModel):
+    finished: int
+    counts: dict[str, int]
+    current: list[str]
+
+
+class RunConsoleDetailOut(BaseModel):
+    initiator_name: str | None = None
+    progress: ProgressOut
+    activity: list[ActivityOut]
+    activity_truncated: bool = False
+    budget: RunBudgetOut
+    definition_version: int | None = None
+    definition: dict[str, Any] | None = None
+    blocked_checks: list[WorkflowCheckOut] = Field(
+        default_factory=list,
+        description="While the run is blocked: the readiness checks that are red now, with what to do about each.",
+    )
+    field_origins: dict[str, list[FieldOriginOut]] = Field(
+        default_factory=dict,
+        description="Per call step of this run's own pinned definition: where the workflow takes each input from.",
+    )
 
 
 class RunDetailOut(BaseModel):
@@ -74,6 +162,10 @@ class RunDetailOut(BaseModel):
         default=False,
         description="True when you may only settle actions of unknown outcome: nothing else of the run is shown.",
     )
+
+
+class RunDetailConsoleOut(RunDetailOut):
+    console: RunConsoleDetailOut | None = None
 
 
 class ReconcileBody(BaseModel):
@@ -133,7 +225,7 @@ def start_test_run(
     ctx: Any = Depends(_require_manage),
     _enabled: None = Depends(require_workflows_enabled),
 ) -> dict:
-    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step."""
+    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input."""
     user, pub, _level = ctx
     pub_access.require_person(user)
     request = body or TestRunStart()
@@ -145,6 +237,9 @@ def start_test_run(
             from_step=request.from_step,
             seed_run_id=request.seed_run_id,
             idempotency_key=request.idempotency_key,
+            input_value=request.input,
+            replay_run_id=request.replay_run_id,
+            expected_activation_id=request.expected_activation_id,
         )
     except RunRefused as exc:
         raise _refused(exc) from exc
@@ -156,30 +251,200 @@ def start_test_run(
             "artifact_id": pub["id"],
             "from_step": request.from_step,
             "seed_run_id": request.seed_run_id,
+            "replay_run_id": request.replay_run_id,
             "created": run["created"],
         },
     )
     return run
 
 
-@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListOut)
+RunStatusGroup = Literal["running", "needs_you", "failed", "stopped", "finished"]
+RunModeFilter = Literal["live", "test"]
+
+
+class RunFilter:
+    def __init__(
+        self,
+        since: datetime | None = Query(
+            default=None, description="Timezone-aware instant: only runs created at or after it."
+        ),
+        until: datetime | None = Query(
+            default=None, description="Timezone-aware instant: only runs created before it. Default: now."
+        ),
+        status: list[RunStatusGroup] | None = Query(
+            default=None,
+            description="Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished.",
+        ),
+        mode: RunModeFilter | None = Query(default=None, description="live or test; omitted: both."),
+    ):
+        self.since = since
+        self.until = until
+        self.status_groups = tuple(dict.fromkeys(status)) if status else None
+        self.mode = mode
+
+    def resolve(self, *, default_window: bool) -> tuple[datetime | None, datetime | None]:
+        for value in (self.since, self.until):
+            if value is not None and value.tzinfo is None:
+                raise _bad_filter("since and until need a timezone, for example 2026-10-01T00:00:00Z.")
+        since = self.since.astimezone(UTC) if self.since else None
+        until = self.until.astimezone(UTC) if self.until else None
+        if until is None and (since is not None or default_window):
+            until = datetime.now(UTC)
+        if since is None and until is not None and default_window:
+            since = until - console.SUMMARY_WINDOW_DEFAULT
+        if since is not None and until is not None:
+            if since >= until:
+                raise _bad_filter("since must be before until.")
+            if until - since > console.SUMMARY_WINDOW_MAX:
+                raise _bad_filter("The date range can be at most 366 days.")
+        return since, until
+
+
+def _bad_filter(message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"error": "invalid_filter", "message": message})
+
+
+class RunsSummaryTimeoutDetail(BaseModel):
+    error: Literal["summary_timeout"]
+    message: str
+
+
+class RunsSummaryTimeoutOut(BaseModel):
+    detail: RunsSummaryTimeoutDetail
+
+
+_INVALID_FILTER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "title": "InvalidFilterOut",
+    "required": ["detail"],
+    "properties": {
+        "detail": {
+            "type": "object",
+            "required": ["error", "message"],
+            "properties": {"error": {"type": "string", "const": "invalid_filter"}, "message": {"type": "string"}},
+        }
+    },
+}
+
+_FILTER_ERRORS: dict[int | str, dict[str, Any]] = {
+    422: {
+        "description": (
+            "Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or "
+            "too long date range answers `{detail: {error: invalid_filter, message}}`."
+        ),
+        "content": {
+            "application/json": {
+                "schema": {
+                    "anyOf": [
+                        {"$ref": "#/components/schemas/HTTPValidationError"},
+                        _INVALID_FILTER_SCHEMA,
+                    ]
+                }
+            },
+        },
+    },
+}
+
+
+@router.get("/api/workflows/{artifact_id}/runs", response_model=RunListConsoleOut, responses=_FILTER_ERRORS)
 def list_runs(
+    artifact_id: str,
     limit: int = Query(default=50, ge=1, le=200),
-    before: str | None = Query(default=None, max_length=100, description="A run id: only runs older than it."),
+    before: str | None = Query(
+        default=None,
+        max_length=100,
+        description="A run id: only runs older than it. An id that is not this workflow's returns no runs.",
+    ),
+    definition_version: int | None = Query(
+        default=None, ge=1, le=2147483647, description="Only runs whose activation ran this saved version."
+    ),
+    flt: RunFilter = Depends(),
     ctx: Any = Depends(_require_manage),
 ) -> dict:
-    """The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off."""
+    """The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off."""
+    from app.instance_config import get_agent_workflows_enabled
+
     _user, pub, _level = ctx
-    return {"data": engine_runs.list_runs(artifact_id=pub["id"], limit=limit, before=before)}
+    since, until = flt.resolve(default_window=False)
+    versioned = get_agent_workflows_enabled()
+    rows = engine_runs.list_runs(
+        artifact_id=pub["id"],
+        limit=limit,
+        before=before,
+        since=since,
+        until=until,
+        status_groups=flt.status_groups,
+        mode=flt.mode,
+        definition_version=definition_version if versioned else None,
+    )
+    return {
+        "data": rows if versioned else [row | {"definition_version": None} for row in rows],
+        "next_schedule": console.next_schedule(pub["id"]),
+    }
 
 
-@router.get("/api/workflow-runs/{run_id}", response_model=RunDetailOut)
+@router.get(
+    "/api/workflows/{artifact_id}/runs/summary",
+    response_model=RunsSummaryOut,
+    responses={
+        **_FILTER_ERRORS,
+        503: {
+            "model": RunsSummaryTimeoutOut,
+            "description": "The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`.",
+        },
+    },
+)
+def runs_summary(
+    artifact_id: str,
+    flt: RunFilter = Depends(),
+    ctx: Any = Depends(_require_manage),
+    _enabled: None = Depends(require_workflows_enabled),
+) -> dict:
+    """Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included."""
+    _user, pub, _level = ctx
+    since, until = flt.resolve(default_window=True)
+    assert since is not None and until is not None
+    try:
+        return console.runs_summary(pub["id"], since=since, until=until, status_groups=flt.status_groups, mode=flt.mode)
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "57014":
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "summary_timeout", "message": "The summary took too long. Narrow the date range."},
+        ) from exc
+
+
+@router.get("/api/workflow-runs/{run_id}", response_model=RunDetailConsoleOut)
 def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised."""
     try:
-        return engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
+        result = engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
     except RunRefused as exc:
         raise _refused(exc) from exc
+    _add_blocked_checks(result, user)
+    return result
+
+
+def _add_blocked_checks(result: dict, user: Any) -> None:
+    from src.repositories import workflow_activations_repo
+    from src.workflows import readiness
+
+    run = result.get("run") or {}
+    shown = result.get("console")
+    definition = (shown or {}).get("definition")
+    if shown is None or run.get("state") != "blocked" or not definition:
+        return
+    viewer = _viewer(user, run["artifact_id"])
+    viewer_id = viewer.pop("viewer_id")
+    owner = run["owner_user_id"]
+    activation = workflow_activations_repo().get(run["activation_id"]) or {}
+    shown["blocked_checks"] = [
+        check.public(
+            admin=viewer["admin"], owner=viewer_id == owner, manage=viewer["manage"], settings=viewer["settings"]
+        )
+        for check in readiness.pinned_connection_problems(run["artifact_id"], definition, owner, activation)
+    ]
 
 
 @router.post("/api/workflow-runs/{run_id}/cancel", response_model=CancelOut)

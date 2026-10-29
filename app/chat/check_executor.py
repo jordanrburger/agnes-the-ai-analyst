@@ -10,10 +10,12 @@ from typing import Any, Protocol
 
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.chat.headless import run_one_shot
+from app.chat.provider import SandboxCapacityError
+from src.repositories.memory_checks_pg import CONCURRENCY_CAP, SANDBOX_FULL
 
 logger = logging.getLogger(__name__)
 
-EXECUTOR_ERRORS = ("chat_limit", "concurrency_cap", "turn_failed", "timeout")
+EXECUTOR_ERRORS = ("chat_limit", CONCURRENCY_CAP, "turn_failed", "timeout", SANDBOX_FULL)
 CHAT_LIMIT = "chat_limit"
 TURN_FAILED = "turn_failed"
 _CODE = re.compile(r"[a-z0-9_.-]{1,64}")
@@ -56,7 +58,10 @@ def _error_code(exc: BaseException) -> str:
     from app.chat.manager import ConcurrencyCapHit
 
     if isinstance(exc, ConcurrencyCapHit):
-        return "concurrency_cap"
+        return CONCURRENCY_CAP
+    if isinstance(exc, SandboxCapacityError):
+        logger.info("memory check: no sandbox was free for the chat turn: %s", exc)
+        return SANDBOX_FULL
     if str(exc) in _LIMIT_REASONS:
         return _coded(CHAT_LIMIT, exc)
     logger.warning("memory check: the chat turn raised %s", type(exc).__name__, exc_info=exc)

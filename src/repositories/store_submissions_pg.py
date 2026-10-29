@@ -347,6 +347,18 @@ class StoreSubmissionsPgRepository:
             )
         return result.rowcount > 0
 
+    def recent_reviews(self, entity_id: str, *, exclude_id: str, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, bundle_sha256, llm_findings FROM store_submissions "
+                    "WHERE entity_id = :eid AND id <> :exclude AND llm_findings IS NOT NULL "
+                    "ORDER BY created_at DESC LIMIT :limit"
+                ),
+                {"eid": entity_id, "exclude": exclude_id, "limit": limit},
+            ).mappings().all()
+        return [self._normalize_row(dict(r)) for r in rows]
+
     def list_for_entity(self, entity_id: str) -> List[Dict[str, Any]]:
         """Parity with the DuckDB repo — every submission linked to
         ``entity_id``, newest first, fixed projection (no JSON columns)."""

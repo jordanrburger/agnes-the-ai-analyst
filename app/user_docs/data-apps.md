@@ -177,6 +177,8 @@ linked app (below) has no tabs because nothing runs here.
 
 An admin's list shows every app on the instance, with owner and state; the ones
 the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list` shows the same mark in its **VISIBILITY** column; apps you
+own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
 
@@ -189,6 +191,11 @@ collaborators and admins) can then query the collected rows like any other table
 or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
 Find the tables your apps collect in the Library, or with `agnes catalog`.
+
+A new table, or a column added to one, takes a short while to become
+queryable: the app can save rows into it right away, and the rows show up in
+queries once {{ brand }} has refreshed its catalog. `agnes app tables show
+<slug> <table>` says when that refresh is still pending.
 
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove

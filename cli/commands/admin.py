@@ -32,6 +32,7 @@ from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
+from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
@@ -117,6 +118,7 @@ admin_app.add_typer(
 admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(admin_news_app, name="news", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(memory_admin_app, name="memory", rich_help_panel=_SECTION_KNOWLEDGE)
+admin_app.add_typer(admin_data_request_app, name="data-request", rich_help_panel=_SECTION_KNOWLEDGE)
 # The module is still called `admin_usage`; the group is `telemetry`.
 admin_app.add_typer(
     admin_usage_app,
@@ -1172,6 +1174,25 @@ def update_table(
             "connection's service identity) or passthrough (read as each user's own Google credential)."
         ),
     ),
+    retire: bool | None = typer.Option(
+        None,
+        "--retire/--unretire",
+        help=(
+            "Mark the table retired: every read of it answers that it was retired, naming --replaced-by to "
+            "anyone who can read that table, plus --retired-note. --unretire clears the mark. Needs the "
+            "table_retirement switch."
+        ),
+    ),
+    replaced_by: str = typer.Option(
+        None,
+        "--replaced-by",
+        help="Id of the registered table that replaces a retired one. `--replaced-by=` (empty value) clears it.",
+    ),
+    retired_note: str = typer.Option(
+        None,
+        "--retired-note",
+        help="Short note shown with the retired refusal to everyone who reads the table (at most 500 characters).",
+    ),
     confirm_widen: bool = typer.Option(
         False,
         "--confirm-widen",
@@ -1191,6 +1212,9 @@ def update_table(
     `--policy` / `--policy-note` / `--policy-mapping` attach, replace, or
     clear the table's access policy (design doc §13.2); inspect the result
     with `agnes admin table-policy show|preview`.
+
+    `--retire --replaced-by <id> --retired-note "..."` retires a table that
+    another one replaces; `--unretire` restores it.
     """
     from pathlib import Path
 
@@ -1245,13 +1269,20 @@ def update_table(
         payload["connection_id"] = connection_id
     if enforcement_mode is not None:
         payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
+    if retire is not None:
+        payload["retired"] = retire
+    if replaced_by is not None:
+        payload["replaced_by"] = replaced_by or None
+    if retired_note is not None:
+        payload["retired_note"] = retired_note or None
 
     if not payload:
         typer.echo(
             "No fields supplied. Pass at least one of --name, --bucket, "
             "--source-table, --query-mode, --query, --description, "
             "--sync-schedule, --source-type, --server-only, --policy, "
-            "--policy-note, --policy-mapping, --connection-id, --enforcement-mode.",
+            "--policy-note, --policy-mapping, --connection-id, --enforcement-mode, "
+            "--retire/--unretire, --replaced-by, --retired-note.",
             err=True,
         )
         raise typer.Exit(2)
@@ -1276,10 +1307,17 @@ def update_table(
         if data.get("data_app_share_check") == "failed":
             typer.echo("Warning: could not check which shared data apps this policy affects", err=True)
         return
+    detail = _response_detail(resp)
+    if resp.status_code == 404 and detail == "table_retirement_disabled":
+        typer.echo(
+            "Failed: retiring tables is off on this server. An admin turns on the `table_retirement` switch "
+            "in /admin/server-config first.",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
         raise typer.Exit(1)
-    detail = _response_detail(resp)
     _echo_refusal_fix(detail, resp.status_code)
     typer.echo(f"Failed: {detail}", err=True)
     # design doc §3.1 — a policy write rejected because the table is

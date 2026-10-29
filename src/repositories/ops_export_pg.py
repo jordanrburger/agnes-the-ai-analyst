@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -157,14 +157,21 @@ class OpsExportPgRepository:
         return views
 
     def read_view(
-        self, view: str, columns: list[dict[str, str]], *, since_day: date | None = None
+        self,
+        view: str,
+        columns: list[dict[str, str]],
+        *,
+        since_day: date | None = None,
+        since_column: str = "day",
     ) -> list[dict[str, Any]]:
         if not _VIEW_RE.fullmatch(view):
             raise ValueError("not an ops view")
         statement = f"SELECT * FROM {quote_ident(view)}"
         params: dict[str, Any] = {}
-        if since_day is not None and any(c["name"] == "day" for c in columns):
-            statement += f" WHERE {quote_ident('day')} >= :since_day"
-            params["since_day"] = since_day
+        if since_day is not None and any(c["name"] == since_column for c in columns):
+            statement += f" WHERE {quote_ident(since_column)} >= :since_day"
+            params["since_day"] = (
+                since_day if since_column == "day" else datetime.combine(since_day, time.min, tzinfo=UTC)
+            )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(statement), params).mappings().all()]

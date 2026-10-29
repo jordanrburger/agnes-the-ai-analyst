@@ -28,7 +28,7 @@ def _definition(project: str = PROJECT) -> dict:
         {
             "file": {
                 "action": "jira.create_issue",
-                "input": {"project": "$bindings.ticket", "summary": "$assess.output.quotes"},
+                "input": {"project": "$bindings.ticket", "summary": "Quotes: $assess.output.quotes"},
                 "approval": "none",
             }
         }
@@ -148,7 +148,7 @@ def _send(monkeypatch, behaviour, plan=None):
 
     seen: dict = {}
 
-    def call(source, tool, arguments, *, subject_user_id):
+    def call(source, tool, arguments, *, subject_user_id, recheck=None):
         seen.update(tool=tool, arguments=arguments, subject=subject_user_id)
         if isinstance(behaviour, BaseException):
             raise behaviour
@@ -222,6 +222,7 @@ def _readiness_run(monkeypatch, outcome, definition=None):
     monkeypatch.setattr(jira, "fetch_required_fields", fetch)
     run = readiness._Run("wf", datetime.now(UTC))
     readiness._jira_checks(run, definition or _definition(), "owner", True)
+    assert run.asked == len(fetch_subjects) > 0
     return [(c.code, c.status) for c in run.checks]
 
 

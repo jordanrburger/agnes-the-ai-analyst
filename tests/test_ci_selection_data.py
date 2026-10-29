@@ -99,6 +99,10 @@ def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest()
     failures = shadow_recall.new_failures(runs)
     assert failures == {"1": {"t/test_x.py::a"}, "2": {"t/test_y.py::b"}, "3": set()}
 
+    ahead = shadow_recall.Run("4", "merge_group", "b" * 40, "c" * 40, "04", {"t/test_q.py::d"})
+    behind = shadow_recall.Run("5", "merge_group", "e" * 40, "b" * 40, "05", {"t/test_q.py::d", "t/test_r.py::e"})
+    assert shadow_recall.new_failures([ahead, behind]) == {"4": {"t/test_q.py::d"}, "5": {"t/test_r.py::e"}}
+
     replayed = [
         {"failing": {"t/test_x.py::a"}, "selected_set": {"t/test_x.py"}, "share": 0.1, "scope": "impacted"},
         {

@@ -391,6 +391,21 @@ document, "our pricing", a figure someone saw — it is not a general question,
 and the sections around this one apply in full.
 """
 
+CANT_ANSWER_RAILS = """
+When you looked and cannot answer because the data is not in Agnes, or nothing
+defines a term the question depends on, file it with `report_cant_answer`: the
+question, what is missing (`data` or `definition`), a short name for it and
+where you looked, never an answer or a guess. Then tell the person in your
+reply that you logged it for the admins. If the reply says it was not logged,
+say that instead.
+"""
+
+
+def _cant_answer_rails() -> str:
+    from app.switches import switch_value
+
+    return CANT_ANSWER_RAILS if switch_value("cant_answer_reports") else ""
+
 
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.
 #:
@@ -979,6 +994,7 @@ def build_profile(
         claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS
     claude_md += GENERAL_QUESTION_RAILS
+    claude_md += _cant_answer_rails()
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
@@ -989,6 +1005,56 @@ def build_profile(
         skill_name="agnes-agent-context",
         skill_body=_context_skill(agent_row, advertise_memory_write=advertise_memory_write),
     )
+
+
+TOOL_RUNTIME_RAILS = """
+
+---
+
+## How this run works (Agnes platform)
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above.
+
+This run has no sandbox: no shell, no file system and no `agnes` CLI. Your
+organization's data and the systems you work with are reachable only through
+the Agnes tools you were given, and nobody is watching the run, so you cannot
+ask a question. Finish with the best answer you can give, and say what you
+could not do.
+
+Before answering anything that depends on that data:
+
+- `catalog` lists the tables that exist, filtered to what you may see;
+- `schema` gives a table's columns and types, `describe` its sample rows;
+- `query` runs SQL;
+- `metrics_list` and `metric_get` hold the canonical metric definitions: read
+  one before computing a business metric, never invent one;
+- `tool_docs` gives a tool's full description when its short one is not enough.
+
+Never enumerate tables, columns or metrics from memory, and never claim you ran
+a command or wrote a file. An empty catalog means you hold no data grants: say
+so plainly. Where a section below names an `agnes` command, call the tool of
+the same name instead (`agnes graph claims` is `graph_claims`). A tool that
+changes something runs only if the agent's owner approved it for unattended
+runs; when one is refused, name the action you could not take.
+"""
+
+
+def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
+    from src.initial_workspace import resolve_agent_prompt
+
+    persona = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
+    if not persona:
+        name = agent_row.get("name") or agent_row.get("slug") or "an agent"
+        description = (agent_row.get("description") or "").strip()
+        persona = f"You are {name}, an agent in Agnes." + (f"\n\n{description}" if description else "")
+    prompt = persona + _tone_and_greeting(agent_row, Surface.API) + TOOL_RUNTIME_RAILS
+    prompt += WRITING_LOCALE_RAILS + PERIOD_BOUND_RAILS
+    if graph_enabled_for(agent_row):
+        prompt += FACTS_ACCESS_RAILS
+    prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails() + PROVENANCE_RAILS
+    prompt += _semantic_layer_section(user_email)
+    return prompt + _toolset_section(agent_row, user_email, None)
 
 
 def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
