@@ -1248,5 +1248,8 @@ class ArtifactPageContext(_Out):
     tags_link_to_list: bool
     public_links: bool
     ask_url: str | None = None
+    fold_url: str | None = Field(
+        default=None, description="Chat that folds a comment into a new version; Editors on a live artifact only."
+    )
     edit: ArtifactEditEntry | None = None
     reach: ArtifactReach

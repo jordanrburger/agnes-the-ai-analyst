@@ -7,7 +7,9 @@ import { AppLink, ConfirmAction, type DetailPageProps, type OverflowMenuItem } f
 import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
+import { CommentsSection } from './CommentsSection'
 import { CompareDialog } from './CompareDialog'
+import { DecisionsSection } from './DecisionsSection'
 import { LabelsSection } from './LabelsSection'
 import { listHref, metaLine, plural, shareLinks } from './model'
 import { ReachCard } from './ReachCard'
@@ -56,6 +58,10 @@ export function useArtifactDetailPage(
     queryKey: KEYS.versions(artifactId),
     queryFn: () => client.versions(artifactId),
   })
+  const decisions = useQuery({
+    queryKey: KEYS.decisions(artifactId),
+    queryFn: () => client.decisions(artifactId),
+  })
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null)
   const [prompt, setPrompt] = useState<Prompt>(null)
   const [compare, setCompare] = useState<[number, number] | null>(null)
@@ -64,6 +70,7 @@ export function useArtifactDetailPage(
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.versions(artifactId) })
+    void queryClient.invalidateQueries({ queryKey: KEYS.decisions(artifactId) })
   }
 
   const run = useMutation({
@@ -250,6 +257,10 @@ export function useArtifactDetailPage(
     sections: ({ artifact, context }) => {
       const can = abilities(artifact, context)
       const head = artifact.head_version
+      const liveVersions = (versions.data?.data ?? [])
+        .filter((v) => v.state === 'live')
+        .map((v) => v.number)
+        .sort((a, b) => b - a)
       return [
         {
           id: 'pd-tags',
@@ -306,6 +317,51 @@ export function useArtifactDetailPage(
               }
               onMakeCurrent={(number) => openConfirm({ kind: 'make-current', number })}
               onDelete={(number) => openConfirm({ kind: 'delete-version', number })}
+            />
+          ),
+        },
+        ...(decisions.data &&
+        (decisions.data.data.length > 0 || (decisions.data.may_manage && !can.trashed))
+          ? [
+              {
+                id: 'pd-decisions',
+                title: 'Decisions',
+                meta:
+                  decisions.data.data.length > 0
+                    ? `${decisions.data.data.length} recorded`
+                    : 'none yet',
+                collapsible: 'open' as const,
+                body: (
+                  <DecisionsSection
+                    client={client}
+                    artifactId={artifactId}
+                    data={decisions.data}
+                    canWrite={decisions.data.may_manage && !can.trashed}
+                    aiAvailable={context.summary_ai_available}
+                    head={head}
+                    liveVersions={liveVersions}
+                    onChanged={refresh}
+                  />
+                ),
+              },
+            ]
+          : []),
+        {
+          id: 'pd-comments-section',
+          title: 'Comments',
+          meta: context.threads_open > 0 ? `${context.threads_open} open` : 'none open',
+          collapsible: 'open',
+          body: (
+            <CommentsSection
+              client={client}
+              artifactId={artifactId}
+              canModerate={can.manage}
+              trashed={can.trashed}
+              head={head}
+              foldUrl={context.fold_url}
+              reviewUrl={artifact.review_url}
+              liveVersions={liveVersions}
+              onChanged={refresh}
             />
           ),
         },
