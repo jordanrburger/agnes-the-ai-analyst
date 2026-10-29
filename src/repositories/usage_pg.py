@@ -1197,26 +1197,76 @@ class UsagePgRepository:
         return int(v or 0)
 
     def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> list[dict]:
+        return self.sessions_page(filters, sort_col=sort_col, direction=direction, limit=limit, offset=offset)[0]
+
+    def sessions_page(
+        self,
+        filters: dict,
+        *,
+        sort_col: str,
+        direction: str,
+        limit: int,
+        offset: int = 0,
+        after: tuple | None = None,
+    ) -> tuple[list[dict], tuple | None]:
         where_sql, params = self._sessions_where(filters)
         col = _SESSION_SORT_KEYS.get(sort_col, "started_at")
         direction = "ASC" if direction.upper() == "ASC" else "DESC"
-        params = dict(params, lim=limit, off=offset)
+        if after is None:
+            fetched = self._session_rows(
+                where_sql,
+                params,
+                col=col,
+                order=f"{col} {direction} NULLS LAST, session_file",
+                limit=limit + 1,
+                offset=offset,
+            )
+        else:
+            value, last_file = after
+            cmp = "<" if direction == "DESC" else ">"
+            keyed = dict(params, after_value=value, after_file=last_file)
+            fetched = []
+            if value is not None:
+                fetched = self._session_rows(
+                    f"{where_sql} AND {col} {cmp}= :after_value"
+                    f" AND ({col} {cmp} :after_value OR session_file > :after_file)",
+                    keyed,
+                    col=col,
+                    order=f"{col} {direction}, session_file",
+                    limit=limit + 1,
+                )
+            if len(fetched) <= limit:
+                tail = " AND session_file > :after_file" if value is None else ""
+                fetched += self._session_rows(
+                    f"{where_sql} AND {col} IS NULL{tail}",
+                    keyed,
+                    col=col,
+                    order="session_file",
+                    limit=limit + 1 - len(fetched),
+                )
+        page = fetched[:limit]
+        next_key = (page[-1][1], page[-1][0]["session_file"]) if len(fetched) > limit else None
+        return [row for row, _ in page], next_key
+
+    def _session_rows(
+        self, where_sql: str, params: dict, *, col: str, order: str, limit: int, offset: int = 0
+    ) -> list[tuple[dict, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT {",".join(_SESSION_COLS)}, ({_CALLS_SUM}) AS tool_calls_total
+                    f"""SELECT {",".join(_SESSION_COLS)}, ({_CALLS_SUM}) AS tool_calls_total, {col} AS sort_value
                        FROM usage_session_summary WHERE {where_sql}
-                       ORDER BY {col} {direction} NULLS LAST, session_file
+                       ORDER BY {order}
                        LIMIT :lim OFFSET :off"""
                 ),
-                params,
+                dict(params, lim=limit, off=offset),
             ).fetchall()
         # `tool_calls_total` rides along as a DERIVED column: which columns
         # add up to "all tool calls" depends on the row's processor version
         # (see `_CALLS_SUM`), and that is not a rule three clients should
         # each re-derive from a projection that does not even carry the
         # version.
-        return [dict(zip([*_SESSION_COLS, "tool_calls_total"], r, strict=False)) for r in rows]
+        return [(dict(zip([*_SESSION_COLS, "tool_calls_total"], r[:-1], strict=True)), r[-1]) for r in rows]
 
     def sessions_kpis(self, filters: dict) -> dict:
         where_sql, params = self._sessions_where(filters)

@@ -54,7 +54,6 @@ import gzip
 import itertools
 import json
 import os
-import re
 from dataclasses import asdict
 from datetime import datetime, timezone
 from io import BytesIO
@@ -66,6 +65,7 @@ import typer
 from cli.client import api_get, api_post
 from cli.config import get_server_url, get_token, get_workspace_root
 from cli.error_render import render_error
+from cli.lib import upload_plan
 from cli.lib.audit_spool import commit_drain, drain_spool
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
@@ -73,7 +73,6 @@ from cli.lib.memory_manifest import manifest_for_session
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
 from cli.lib.removal_outcome import FAILED, TIMEOUT, UNSUPPORTED, Outcome, unsupported
-from cli.lib.session_paths import has_conversation, list_session_files
 from cli.lib.session_retract import (
     RETRACTED,
     pending_keys_for,
@@ -87,17 +86,13 @@ from cli.lib.upload_log import (
     mark_private_skipped,
     mark_session_skipped,
     mark_uploaded,
-    read_failed_sessions,
     read_private_failures,
     read_private_skipped_sessions,
-    read_uploaded,
     session_skip_logged,
     uploaded_log_path,
 )
 
-_CLAUDE = "claude-code"
 _SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
-_SAFE_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
 
 
 push_app = typer.Typer(help="Upload sessions and CLAUDE.local.md to the server")
@@ -202,98 +197,6 @@ def _upload_one(
     return False, {"file": transcript.name, "status": resp.status_code, "compacted": compacted}
 
 
-def _other_client_candidates(
-    workspace: Path, clients: list[str], transcript: Path | None
-) -> tuple[list[tuple[str, str, Path]], list[tuple[str, Path, str]]]:
-    from cli.clients import _codex_sessions, get
-
-    found: list[tuple[str, str, Path]] = []
-    skips: list[tuple[str, Path, str]] = []
-    for cid in clients:
-        if cid == _CLAUDE:
-            continue
-        if cid != "codex":
-            paths = [] if transcript else get(cid).session_files(workspace)
-            found.extend((f"{cid}-{p.stem}", p.stem, p) for p in paths)
-            continue
-        from cli.clients.codex import CODEX_HOME
-
-        if transcript is None:
-            mine, elsewhere = _codex_sessions.scan(workspace, CODEX_HOME())
-            found.extend((f"codex-{r.session_id}", r.session_id, r.path) for r in mine if _SAFE_ID.match(r.session_id))
-            skips.extend((r.session_id, r.path, reason) for r, reason in elsewhere if _SAFE_ID.match(r.session_id))
-            continue
-        if not _codex_sessions.is_session_path(transcript, CODEX_HOME()):
-            continue
-        r = _codex_sessions.read_rollout_meta(transcript)
-        if r is None or not _SAFE_ID.match(r.session_id):
-            continue
-        ok, reason = _codex_sessions.belongs_to(r, workspace)
-        if ok:
-            found.append((f"codex-{r.session_id}", r.session_id, transcript))
-        elif reason != "other_cwd":
-            skips.append((r.session_id, transcript, reason))
-    return found, skips
-
-
-def _partition(
-    workspace: Path,
-    clients: list[str] | None = None,
-    transcript: Path | None = None,
-    other: list[tuple[str, str, Path]] | None = None,
-) -> tuple[list[tuple[str, Path, int]], list[tuple[str, Path]], int, int]:
-    """Scan the workspace session folder and split transcripts into
-    ``(to_upload, private_hits, skipped_unchanged, skipped_failed)``.
-
-    - private (session_id on the private list) -> ``private_hits`` (skip + audit)
-    - permanently failed (session_id in the failed-log) -> skipped, never
-      retried — the scan-based equivalent of the old queue dropping a
-      permanently-rejected entry; without this the same 4xx-rejected file would
-      re-upload (and re-fail, and re-log) on every SessionEnd hook
-    - already uploaded at the same byte size -> ``skipped_unchanged``
-    """
-    clients = clients or [_CLAUDE]
-    candidates: list[tuple[str, str, Path]] = []
-    if _CLAUDE in clients:
-        if transcript is not None:
-            known = {p.resolve() for p in list_session_files(workspace)}
-            if transcript.resolve() in known:
-                candidates.append((transcript.stem, transcript.stem, transcript))
-        else:
-            candidates.extend((p.stem, p.stem, p) for p in list_session_files(workspace))
-    claude_paths = {p for _, _, p in candidates}
-    if other is None:
-        other, _skips = _other_client_candidates(workspace, clients, transcript)
-    candidates.extend(other)
-    uploaded = read_uploaded(workspace)
-    private_ids = read_all_private(workspace)
-    failed_ids = read_failed_sessions(workspace)
-
-    to_upload: list[tuple[str, Path, int]] = []
-    private_hits: list[tuple[str, Path]] = []
-    skipped_unchanged = 0
-    skipped_failed = 0
-    for sid, private_id, p in candidates:
-        if private_id and private_id in private_ids:
-            private_hits.append((private_id, p))
-            continue
-        if sid and sid in failed_ids:
-            skipped_failed += 1
-            continue
-        try:
-            size = p.stat().st_size
-        except OSError:
-            continue
-        prev = uploaded.get(sid)
-        if prev is not None and (prev == size or (p in claude_paths and size < prev)):
-            skipped_unchanged += 1
-            continue
-        if size == 0 or (p in claude_paths and not has_conversation(p)):
-            continue
-        to_upload.append((sid, p, size))
-    return to_upload, private_hits, skipped_unchanged, skipped_failed
-
-
 def _pending_private_removal(workspace: Path) -> tuple[list[tuple[str, str]], list[str]]:
     from cli.lib.telemetry_private import pending_private
 
@@ -368,7 +271,7 @@ def retract_pending_private(workspace: Path) -> dict | None:
 
 
 def _resolve_clients(workspace: Path, clients: list[str] | None, transcript: Path | None) -> list[str]:
-    from cli.clients import client_ids, workspace_clients
+    from cli.clients import client_ids
 
     if clients:
         unknown = [c for c in clients if c not in client_ids()]
@@ -379,8 +282,8 @@ def _resolve_clients(workspace: Path, clients: list[str] | None, transcript: Pat
     if transcript is not None:
         from cli.clients._codex_sessions import read_rollout_meta
 
-        return ["codex"] if read_rollout_meta(transcript) is not None else [_CLAUDE]
-    return workspace_clients(workspace) or [_CLAUDE]
+        return ["codex"] if read_rollout_meta(transcript) is not None else [upload_plan.CLAUDE]
+    return upload_plan.default_clients(workspace)
 
 
 def _log_resumed_skips(workspace: Path, skips: list[tuple[str, Path, str]], now: datetime) -> None:
@@ -518,24 +421,21 @@ def push(
                     local_md_skip = {"reason": "local_md_too_large", "max_bytes": local_md_limit}
             except OSError:
                 local_md_skip = {"reason": "local_md_unreadable"}
-        if export_on:
-            to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(workspace, clients, transcript)
-        else:
-            to_upload, private_hits, skipped_unchanged, skipped_failed = [], [], 0, 0
+        sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
         plan = {
             "dry_run": True,
             "content_export": {"enabled": export_on, "source": export_policy.source},
             "would_upload": {
-                "sessions": [str(p) for _sid, p, _sz in to_upload],
+                "sessions": [str(p) for _sid, p, _sz in sessions.to_upload],
                 "local_md": str(local_md) if has_local_md and local_md_skip is None else None,
             },
-            "would_skip_private": [{"session_id": sid, "path": str(p)} for sid, p in private_hits],
+            "would_skip_private": [{"session_id": sid, "path": str(p)} for sid, p in sessions.private_hits],
             "would_skip_local_md": local_md_skip,
             "summary": {
-                "sessions_count": len(to_upload),
-                "private_skipped_count": len(private_hits),
-                "skipped_unchanged": skipped_unchanged,
-                "skipped_failed": skipped_failed,
+                "sessions_count": len(sessions.to_upload),
+                "private_skipped_count": len(sessions.private_hits),
+                "skipped_unchanged": sessions.skipped_unchanged,
+                "skipped_failed": sessions.skipped_failed,
                 "local_md_present": has_local_md,
                 "uploaded_log": str(uploaded_log_path(workspace)),
             },
@@ -545,14 +445,14 @@ def push(
             return
         if quiet:
             return
-        typer.echo(f"Dry run - would upload {len(to_upload)} session file(s)")
+        typer.echo(f"Dry run - would upload {len(sessions.to_upload)} session file(s)")
         if not export_on:
             typer.echo(describe_policy(export_policy))
-        for _sid, p, _sz in to_upload:
+        for _sid, p, _sz in sessions.to_upload:
             typer.echo(f"  {p}")
-        if private_hits:
-            typer.echo(f"Would skip {len(private_hits)} private session(s):")
-            for sid, p in private_hits:
+        if sessions.private_hits:
+            typer.echo(f"Would skip {len(sessions.private_hits)} private session(s):")
+            for sid, p in sessions.private_hits:
                 typer.echo(f"  [{sid}] {p}")
         if local_md_skip is not None:
             if local_md_skip["reason"] == "local_md_too_large":
@@ -576,13 +476,7 @@ def push(
         # lock while we waited may have uploaded transcripts and grown the
         # ledger (or consulted the private list), so reading before the lock
         # could re-upload an already-handled file or miss a fresh marker.
-        if export_on:
-            other, session_skips = _other_client_candidates(workspace, clients, transcript)
-            to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(
-                workspace, clients, transcript, other=other
-            )
-        else:
-            session_skips, to_upload, private_hits, skipped_unchanged, skipped_failed = [], [], [], 0, 0
+        sessions = upload_plan.plan_sessions(workspace, clients, transcript) if export_on else upload_plan.SessionPlan()
 
         results: dict = {
             "sessions": 0,
@@ -592,8 +486,8 @@ def push(
             **_private_results(),
             "dropped_permanent": 0,
             "compacted": 0,
-            "skipped_unchanged": skipped_unchanged,
-            "skipped_failed": skipped_failed,
+            "skipped_unchanged": sessions.skipped_unchanged,
+            "skipped_failed": sessions.skipped_failed,
             "workspace_root": str(workspace),
             "content_export": {"enabled": export_on, "source": export_policy.source},
         }
@@ -604,7 +498,7 @@ def push(
         # re-logging every push would grow the audit trail unboundedly. The
         # per-run counter still reflects all private sessions skipped this run.
         already_skipped = read_private_skipped_sessions(workspace)
-        for sid, p in private_hits:
+        for sid, p in sessions.private_hits:
             results["private_skipped"] += 1
             if sid not in already_skipped:
                 mark_private_skipped(workspace, sid, p, now)
@@ -614,10 +508,10 @@ def push(
 
         # One capability probe per run, and only when there is work — a
         # no-change push (the common SessionEnd case) makes no extra request.
-        _log_resumed_skips(workspace, session_skips, now)
-        use_gzip = bool(to_upload) and _server_accepts_gzip()
+        _log_resumed_skips(workspace, sessions.client_skips, now)
+        use_gzip = bool(sessions.to_upload) and _server_accepts_gzip()
 
-        for sid, p, size in to_upload:
+        for sid, p, size in sessions.to_upload:
             manifest = manifest_for_session(workspace, p) if sid == p.stem else None
             ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
             if ok:
