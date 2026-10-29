@@ -699,6 +699,7 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
     from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
     from src.semantic.importer import prune_orphan_model_grants
+    from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
     from src.semantic.projection import _model_key
 
     repo = semantic_model_repo()
@@ -767,9 +768,30 @@ def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str
             validated_at=datetime.now(UTC),
         )
 
-    repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
-    if documents and not any_invalid:
-        prune_orphan_model_grants(source, source_ref)
+    skipped_reason: str | None = None
+    if any_invalid:
+        skipped_reason = "A composed document failed validation."
+        logger.warning(
+            "Keboola semantic layer: a composed document failed validation for source %s; "
+            "skipping the prune so the stored models keep their rows, package links and grants.",
+            source_ref,
+        )
+    elif not documents and existing_by_slug:
+        skipped_reason = "The Metastore returned no documents."
+        logger.warning(
+            "Keboola semantic layer: the Metastore returned no documents for source %s while %d stored "
+            "model(s) exist; skipping the prune to avoid a full wipe.",
+            source_ref,
+            len(existing_by_slug),
+        )
+    else:
+        repo.delete_missing(source=source, source_ref=source_ref, keep_slugs=keep_slugs)
+        if documents:
+            prune_orphan_model_grants(source, source_ref)
+    if skipped_reason:
+        notify_prune_skipped(source, source_ref, reason=skipped_reason)
+    else:
+        resolve_prune_skipped(source, source_ref)
     return parsed_documents
 
 

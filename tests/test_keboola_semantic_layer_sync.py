@@ -1515,6 +1515,24 @@ class TestMultiModelSync:
         assert metric_repo().get("keboola_metastore/_/model-1/revenue") is not None
         assert metric_repo().get("keboola_metastore/_/model-2/orders_count") is not None
 
+    def test_an_empty_metastore_does_not_wipe_the_stored_models(self, e2e_env):
+        from src.repositories import semantic_model_repo
+
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+        models = [_model_item("model-1", "core")]
+        per_model = {
+            "model-1": {
+                "semantic-dataset": [_dataset_item(model_uuid="model-1")],
+                "semantic-metric": [_metric_item("revenue", 'SUM("amount")', "in.c-example_source.orders", "model-1")],
+            },
+        }
+        self._run(models, per_model)
+        assert semantic_model_repo().get_by_slug("core") is not None
+
+        self._run([], {})
+
+        assert semantic_model_repo().get_by_slug("core") is not None
+
     def test_partial_composition_does_not_prune_the_dropped_models_rows(self, e2e_env):
         """`_store_ossie_documents` logs-and-drops any single composed
         document that fails Ossie schema validation. When that happens the

@@ -207,3 +207,45 @@ def test_null_source_ref_does_not_read_across_other_refs(system_db):
 
     assert report.models_written == 1, "identical content under another ref is not 'unchanged' here"
     assert report.models_unchanged == 0
+
+
+def test_a_sync_with_an_invalid_document_keeps_the_models_and_their_package_links(system_db):
+    from src.repositories import data_packages_repo
+
+    import_documents(SOURCE, [_doc("shared")])
+    model_id = semantic_model_repo().get_by_slug("shared")["id"]
+    pkg_id = data_packages_repo().create(
+        name="pkg", slug="pkg", description=None, icon=None, color=None, created_by="test"
+    )
+    semantic_model_repo().link_package(pkg_id, model_id)
+
+    broken = import_documents(SOURCE, ["semantic_model: [oops"])
+
+    assert broken.models_pruned == []
+    assert broken.prune_skipped
+    assert semantic_model_repo().list_packages_for_model(model_id) == [pkg_id]
+
+    fixed = import_documents(SOURCE, [_doc("shared")])
+
+    assert fixed.prune_skipped is None
+    assert semantic_model_repo().list_packages_for_model(model_id) == [pkg_id]
+
+
+def test_the_admin_is_notified_once_and_the_notice_resolves_on_a_clean_sync(system_db, monkeypatch):
+    from src.semantic import prune_notice
+
+    sent, resolved = [], []
+    monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": "admin-1", "email": None}])
+    monkeypatch.setattr(
+        "app.notifications.publish_notification", lambda user, payload, **kw: sent.append((user, payload["kind"]))
+    )
+    monkeypatch.setattr(
+        "app.notifications.resolve_notifications", lambda key, resolution=None, **kw: resolved.append(key)
+    )
+
+    import_documents(SOURCE, [_doc("shared")])
+    import_documents(SOURCE, ["semantic_model: [oops"])
+    import_documents(SOURCE, [_doc("shared")])
+
+    assert sent == [("admin-1", prune_notice.NOTICE_KIND)]
+    assert resolved[-1] == "semantic_sync_prune_skipped:git/repo-a"
