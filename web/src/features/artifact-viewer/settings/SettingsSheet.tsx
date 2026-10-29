@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { SidePanel, StateView } from '../../../patterns'
+import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { AnalyticsSection, NotificationsSection, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
 import type { ArtifactWithSettings, DataSettings } from './model'
@@ -26,6 +26,33 @@ export const SHEET_TARGETS = [
   'pd-notifications',
   'pd-transfer',
 ] as const
+
+type SectionId =
+  | 'general'
+  | 'comments'
+  | 'readers'
+  | 'data'
+  | 'activity'
+  | 'automations'
+  | 'ownership'
+
+const TARGET_SECTION: Record<string, SectionId> = {
+  'pd-sheet': 'general',
+  'pd-reach': 'general',
+  'pd-settings': 'general',
+  lifecycle: 'general',
+  'pd-access': 'comments',
+  'pd-readers': 'readers',
+  'pd-chat': 'readers',
+  'pd-data': 'data',
+  'pd-analytics': 'activity',
+  'pd-notifications': 'automations',
+  'pd-transfer': 'ownership',
+}
+
+export function sectionFor(target: string | null): SectionId {
+  return (target && TARGET_SECTION[target]) || 'general'
+}
 
 export function SettingsSheet({
   api,
@@ -76,6 +103,10 @@ export function SettingsSheet({
   })
   const ctx = artifact.data?.settings ?? null
   const ready = !!artifact.data && (!editable || (!!ctx && dataSettings.isSuccess))
+  const [section, setSection] = useState<SectionId>(() => sectionFor(target))
+  useEffect(() => {
+    setSection(sectionFor(target))
+  }, [target])
 
   useEffect(() => {
     if (!ready || !target || target === 'pd-sheet') return
@@ -92,6 +123,118 @@ export function SettingsSheet({
   }, [ready, target])
 
   const a = artifact.data
+  const items: { id: SectionId; label: string; hint?: string; body: ReactNode }[] = []
+  if (a) {
+    items.push({
+      id: 'general',
+      label: 'General',
+      hint: a.status === 'final' ? 'Final' : a.status === 'trashed' ? 'In trash' : 'Draft',
+      body: (
+        <>
+          {ctx && (
+            <div id="sheet-pd-reach">
+              <ReachSection
+                ctx={ctx}
+                owner={owner}
+                manage={manage}
+                trashed={trashed}
+                isAdmin={isAdmin}
+                onShare={onShare}
+                onData={() => setSection('data')}
+              />
+            </div>
+          )}
+          {editable && ctx && (
+            <div id="sheet-pd-settings">
+              <LifecycleSection api={api} id={id} a={a} ctx={ctx} owner={owner} />
+            </div>
+          )}
+        </>
+      ),
+    })
+    items.push({
+      id: 'comments',
+      label: 'Comments',
+      hint: a.comments_open ? 'Anyone can comment' : 'Commenters and Editors',
+      body: (
+        <div id="sheet-pd-access">
+          <CommentRulesSection api={api} id={id} a={a} editable={editable} />
+        </div>
+      ),
+    })
+    if (editable && ctx) {
+      items.push({
+        id: 'readers',
+        label: 'Reader view',
+        hint: a.reader_menu === false ? 'No document menu' : 'Document menu on',
+        body: (
+          <>
+            <div id="sheet-pd-readers">
+              <ReadersSection api={api} id={id} a={a} ctx={ctx} />
+            </div>
+            <div id="sheet-pd-chat">
+              <ChatSection api={api} id={id} a={a} ctx={ctx} />
+            </div>
+          </>
+        ),
+      })
+      items.push({
+        id: 'data',
+        label: 'Live data',
+        hint: (a.data_mode ?? 'none') === 'none' ? 'Off' : 'On',
+        body: (
+          <div id="sheet-pd-data">
+            <DataSection
+              api={api}
+              id={id}
+              settings={dataSettings.data}
+              ctx={ctx}
+              isAdmin={isAdmin}
+            />
+          </div>
+        ),
+      })
+    }
+    if (manage)
+      items.push({
+        id: 'activity',
+        label: 'Activity',
+        hint: a.readership_enabled ? 'Recording opens' : 'Not recorded',
+        body: (
+          <div id="sheet-pd-analytics">
+            <AnalyticsSection api={api} id={id} enabled={a.readership_enabled === true} />
+          </div>
+        ),
+      })
+    if (!trashed || manage)
+      items.push({
+        id: 'automations',
+        label: 'Automations',
+        hint: 'Webhooks and watches',
+        body: (
+          <div id="sheet-pd-notifications">
+            <NotificationsSection
+              api={api}
+              id={id}
+              title={a.title || 'Untitled artifact'}
+              manager={manage && (a.owner_user_id === me || !isAdmin)}
+              trashed={trashed}
+            />
+          </div>
+        ),
+      })
+    if (isAdmin)
+      items.push({
+        id: 'ownership',
+        label: 'Ownership',
+        body: (
+          <div id="sheet-pd-transfer">
+            <TransferSection api={api} id={id} />
+          </div>
+        ),
+      })
+  }
+  const shown = items.find((i) => i.id === section) ?? items[0]
   return (
     <>
       <SidePanel
@@ -106,65 +249,19 @@ export function SettingsSheet({
         ) : !ready || !a ? (
           <StateView state="loading" message="Loading settings…" />
         ) : (
-          <div className="tw:flex tw:flex-col tw:gap-6">
-            {ctx && (
-              <div id="sheet-pd-reach">
-                <ReachSection
-                  ctx={ctx}
-                  owner={owner}
-                  manage={manage}
-                  trashed={trashed}
-                  isAdmin={isAdmin}
-                  onShare={onShare}
-                />
-              </div>
-            )}
-            <div id="sheet-pd-access">
-              <CommentRulesSection api={api} id={id} a={a} editable={editable} />
+          <div className="settings-sheet">
+            <div className="settings-sheet__nav">
+              <SideNav
+                title="Settings"
+                label="Settings sections"
+                items={items.map(({ id: key, label, hint }) => ({ id: key, label, hint }))}
+                current={shown?.id ?? 'general'}
+                onSelect={(next) => setSection(next as SectionId)}
+              />
             </div>
-            {editable && ctx && (
-              <>
-                <div id="sheet-pd-settings">
-                  <LifecycleSection api={api} id={id} a={a} ctx={ctx} owner={owner} />
-                </div>
-                <div id="sheet-pd-readers">
-                  <ReadersSection api={api} id={id} a={a} ctx={ctx} />
-                </div>
-                <div id="sheet-pd-chat">
-                  <ChatSection api={api} id={id} a={a} ctx={ctx} />
-                </div>
-                <div id="sheet-pd-data">
-                  <DataSection
-                    api={api}
-                    id={id}
-                    settings={dataSettings.data}
-                    ctx={ctx}
-                    isAdmin={isAdmin}
-                  />
-                </div>
-              </>
-            )}
-            {manage && (
-              <div id="sheet-pd-analytics">
-                <AnalyticsSection api={api} id={id} enabled={a.readership_enabled === true} />
-              </div>
-            )}
-            {(!trashed || manage) && (
-              <div id="sheet-pd-notifications">
-                <NotificationsSection
-                  api={api}
-                  id={id}
-                  title={a.title || 'Untitled artifact'}
-                  manager={manage && (a.owner_user_id === me || !isAdmin)}
-                  trashed={trashed}
-                />
-              </div>
-            )}
-            {isAdmin && (
-              <div id="sheet-pd-transfer">
-                <TransferSection api={api} id={id} />
-              </div>
-            )}
+            <div className="settings-sheet__pane" key={shown?.id}>
+              {shown?.body}
+            </div>
           </div>
         )}
       </SidePanel>

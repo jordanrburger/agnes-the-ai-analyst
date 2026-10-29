@@ -29,6 +29,7 @@ export function ReachSection({
   trashed,
   isAdmin,
   onShare,
+  onData,
 }: {
   ctx: SettingsContext
   owner: boolean
@@ -36,6 +37,7 @@ export function ReachSection({
   trashed: boolean
   isAdmin: boolean
   onShare: () => void
+  onData: () => void
 }) {
   const r = ctx.reach
   const account = isAdmin && r.data.account_id && r.data.account_name ? r.data : null
@@ -45,7 +47,7 @@ export function ReachSection({
     .map(sentence)
     .join(' ')
   return (
-    <SidePanelSection title="Who sees what">
+    <SidePanelSection title="Sharing">
       <SettingGroup>
         <SettingRow
           label="Who can open it"
@@ -53,40 +55,36 @@ export function ReachSection({
           control={() =>
             owner && !trashed ? (
               <Button variant="secondary" size="small" onClick={onShare}>
-                Change sharing
+                Share…
               </Button>
             ) : null
           }
         />
-        <SettingRow
-          label="Live data"
-          description={
-            account ? (
-              <AppLink
-                href={`/admin/users/${encodeURIComponent(account.account_id!)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {r.data.text}
-              </AppLink>
-            ) : (
-              r.data.text
-            )
-          }
-          control={() =>
-            manage && !trashed ? (
-              <Button
-                variant="secondary"
-                size="small"
-                onClick={() =>
-                  document.getElementById('sheet-pd-data')?.scrollIntoView({ block: 'start' })
-                }
-              >
-                Change data
-              </Button>
-            ) : null
-          }
-        />
+        {!manage && (
+          <SettingRow
+            label="Live data"
+            description={
+              account ? (
+                <AppLink
+                  href={`/admin/users/${encodeURIComponent(account.account_id!)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {r.data.text}
+                </AppLink>
+              ) : (
+                r.data.text
+              )
+            }
+            control={() =>
+              manage && !trashed ? (
+                <Button variant="secondary" size="small" onClick={onData}>
+                  Change data
+                </Button>
+              ) : null
+            }
+          />
+        )}
       </SettingGroup>
       {r.checks
         .filter((c) => c.tone !== 'ok')
@@ -124,20 +122,20 @@ export function CommentRulesSection({ api, id, a, editable }: SaveProps & { edit
     <SidePanelSection title="Comments">
       <SettingGroup>
         <SwitchRow
-          label="Anyone can comment"
-          description="Off: only Commenters and Editors may comment."
+          label="Anyone who can open it can comment"
+          description="When off, only people you made Commenters or Editors can."
           checked={open}
           save={(comments_open) => save({ comments_open })}
         />
         <SwitchRow
           label="Everyone sees all comments"
-          description="Off: each person sees only their own; Editors see all."
+          description="When off, each person sees only their own. Editors always see all."
           checked={visible}
           save={(comments_visible) => save({ comments_visible })}
         />
         <SwitchRow
-          label="Readers can send answers"
-          description="The document may offer a send button; the reader confirms every answer, which is stored as a comment."
+          label="Readers can send answers from the page"
+          description="If the page has a form, readers confirm each answer and it's saved as a comment."
           checked={a.form_responses === true}
           save={(form_responses) => save({ form_responses })}
         />
@@ -175,14 +173,18 @@ export function LifecycleSection({
           />
           <TextRow
             label="Valid until"
-            description="Expiry marks the content as out of date; it does not remove access or stop live data."
+            description={
+              status === 'final'
+                ? 'After this date it’s marked out of date. People keep access and live data keeps working.'
+                : 'Available once it’s Final. After the date it’s marked out of date.'
+            }
             type="date"
             disabled={status !== 'final'}
             value={a.expires_at ? String(a.expires_at).slice(0, 10) : ''}
             save={(next) => save({ status: 'final', expires_at: next || null })}
           />
           <TextRow
-            label="Remind before expiry (days)"
+            label="Remind before it expires (days)"
             description={
               enforced
                 ? 'An admin enforces one reminder lead time for every artifact.'
@@ -196,10 +198,10 @@ export function LifecycleSection({
             save={(next) => withStatus(remindDaysBody(next).body ?? {})}
           />
           <TextRow
-            label="Also tell one of your agents"
+            label="Also tell an agent"
             description={
               owner
-                ? 'The agent’s short name, as in its address. Leave empty to skip.'
+                ? 'One of your agents gets the reminder too. Type its name as it appears in its address, or leave empty.'
                 : 'Only the owner can choose the agent; it runs as the owner.'
             }
             placeholder="weekly-reporter"
@@ -238,6 +240,7 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
   const presentation = presentationOf(a)
   const readerMenu = a.reader_menu !== false
   const hidden = hiddenKeys(ctx)
+  const [customizing, setCustomizing] = useState(hidden.length > 0)
   const groups = ctx.reader_menu_items.reduce<Record<string, typeof ctx.reader_menu_items>>(
     (acc, item) => {
       ;(acc[item.group_label] ??= []).push(item)
@@ -253,10 +256,7 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
         ? `This document marks ${slides} slide${slides === 1 ? '' : 's'} of its own and plays them as written.${presentation !== 'start' ? ' Choose “Open as a presentation” so readers start in it.' : ''}`
         : 'Not built as slides: presentation mode cuts the document into slides itself.'
   return (
-    <SidePanelSection
-      title="For readers"
-      description="What a reader sees when they open this document."
-    >
+    <SidePanelSection title="Reader view" description="What people see when they open it.">
       <SettingGroup>
         <SelectRow
           label="Presentation"
@@ -274,51 +274,70 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
           save={(next) => apply(readersBody(a, ctx, { reader_menu: next }))}
         />
       </SettingGroup>
-      <SettingGroup title="Menu shortcuts">
-        <SettingRow
-          label="Show all shortcuts"
-          description="Hiding one does not block its link. In Agnes, readers lose Copy link, Comment, Present, Version history and Ask; editors keep all."
-          disabled={!readerMenu}
-          control={() => (
-            <Button
-              variant="secondary"
-              size="small"
-              disabled={!readerMenu || hidden.length === 0 || saving}
-              onClick={() =>
-                void apply(readersBody(a, ctx, { hidden: [] })).catch((e) =>
-                  toast.error(e instanceof Error ? e.message : 'The setting couldn’t be saved.'),
-                )
-              }
-            >
-              Show all
-            </Button>
-          )}
-        />
-      </SettingGroup>
-      {Object.entries(groups).map(([group, items]) => (
-        <SettingGroup key={group} title={group}>
-          {items.map((item) => (
-            <SwitchRow
-              key={item.key}
-              label={item.label}
-              description={
-                item.key === 'present' && presentation === 'off'
-                  ? 'Unavailable: presentation is off'
-                  : (item.hint ?? undefined)
-              }
-              disabled={!readerMenu || saving}
-              checked={!hidden.includes(item.key)}
-              save={(on) =>
-                apply(
-                  readersBody(a, ctx, {
-                    hidden: on ? hidden.filter((k) => k !== item.key) : [...hidden, item.key],
-                  }),
-                )
-              }
-            />
-          ))}
+      {readerMenu && (
+        <SettingGroup title="Menu items">
+          <SettingRow
+            label={
+              hidden.length === 0 ? 'All items are shown' : `${hidden.length} hidden from readers`
+            }
+            description="Hiding an item doesn’t block its link. Editors always see every item."
+            control={() => (
+              <div className="tw:flex tw:gap-2">
+                {hidden.length > 0 && (
+                  <Button
+                    variant="invisible"
+                    size="small"
+                    disabled={saving}
+                    onClick={() =>
+                      void apply(readersBody(a, ctx, { hidden: [] })).catch((e) =>
+                        toast.error(
+                          e instanceof Error ? e.message : 'The setting couldn’t be saved.',
+                        ),
+                      )
+                    }
+                  >
+                    Show all
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="small"
+                  aria-expanded={customizing}
+                  onClick={() => setCustomizing((v) => !v)}
+                >
+                  {customizing ? 'Done' : 'Customize'}
+                </Button>
+              </div>
+            )}
+          />
         </SettingGroup>
-      ))}
+      )}
+      {readerMenu &&
+        customizing &&
+        Object.entries(groups).map(([group, items]) => (
+          <SettingGroup key={group} title={group}>
+            {items.map((item) => (
+              <SwitchRow
+                key={item.key}
+                label={item.label}
+                description={
+                  item.key === 'present' && presentation === 'off'
+                    ? 'Unavailable: presentation is off'
+                    : (item.hint ?? undefined)
+                }
+                disabled={!readerMenu || saving}
+                checked={!hidden.includes(item.key)}
+                save={(on) =>
+                  apply(
+                    readersBody(a, ctx, {
+                      hidden: on ? hidden.filter((k) => k !== item.key) : [...hidden, item.key],
+                    }),
+                  )
+                }
+              />
+            ))}
+          </SettingGroup>
+        ))}
     </SidePanelSection>
   )
 }

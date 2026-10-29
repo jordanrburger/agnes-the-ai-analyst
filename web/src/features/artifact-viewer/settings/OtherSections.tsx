@@ -64,7 +64,7 @@ export function AnalyticsSection({
   const s = reads.data?.summary
   const readers = reads.data?.readers ?? []
   return (
-    <SidePanelSection title="Who opened it">
+    <SidePanelSection title="Activity">
       <SettingGroup>
         <SwitchRow
           label="Record who opens it"
@@ -73,7 +73,7 @@ export function AnalyticsSection({
           save={(readership_enabled) => save({ readership_enabled })}
         />
       </SettingGroup>
-      {reads.isPending ? (
+      {!enabled && (s?.total ?? 0) === 0 ? null : reads.isPending ? (
         <StateView state="loading" message="Loading who opened it…" />
       ) : reads.isError ? (
         <StateView state="failed" message="Could not load who opened it." />
