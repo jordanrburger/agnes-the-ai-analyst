@@ -4224,12 +4224,12 @@ def register_foundation_tools(
             payload["timezone"] = timezone.strip()
         status, data = await _wallet_call("POST", "/api/v1/agent-schedule-proposals", json_body=payload)
         if status in (200, 201):
-            from app.switches import switch_value
+            from app.agent_autonomy import autonomous_agent_enabled
 
             return {
                 "status": "proposed",
                 "proposal_id": data.get("id"),
-                "confirm_in_chat": bool(switch_value("agent_schedule_chat_card")),
+                "confirm_in_chat": autonomous_agent_enabled(),
                 "confirm_url": data.get("confirm_url"),
                 "expires_at": data.get("expires_at"),
                 "timezone": data.get("timezone"),

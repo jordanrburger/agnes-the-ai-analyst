@@ -30,4 +30,4 @@ The rejection above concerned the chat tool-approval channel, which sandbox cred
 - From the tool result the card takes only the proposal id. Its content (agent, name, cadence, prompt, next runs, expiry, status) is read from `GET /api/v1/schedule-proposals/{id}`, which is owner-only and refuses chat-session credentials. Nothing the agent wrote in tool arguments or in its reply is shown as the terms.
 - Its buttons call the unchanged `POST /api/v1/schedule-proposals/{id}/confirm` and `/decline`, which still require an interactive browser session and refuse every credential that carries a chat session, every PAT and every MCP connector token.
 
-The path from a proposal to a schedule is therefore still only the owner's browser click. The card is gated by the rollout switch `agent_schedule_chat_card`; with it off the agent gives the link as in the decision.
+The path from a proposal to a schedule is therefore still only the owner's browser click. The card is gated by the rollout switch `autonomous_agent`; with it off the agent gives the link as in the decision.

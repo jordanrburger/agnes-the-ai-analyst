@@ -281,26 +281,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="agent_schedule_chat_card",
-        purpose="rollout",
-        issue=4916,
-        introduced="2026-10-29",
-        config_keys=("features", "agent_schedule_chat_card"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "When an agent proposes a recurring schedule in a web chat, a card under its reply shows the exact "
-            "terms read from the server with Create schedule and Decline buttons, and the agent is told to point "
-            "to the card instead of a link. The buttons use the same browser-only confirm and decline routes as "
-            "the proposal page, so nothing is created without the owner's click. Off: the agent gives the link "
-            "to the proposal page, as before."
-        ),
-    ),
-    Switch(
         name="store_review_gates",
         purpose="rollout",
         issue=5854,
@@ -2297,7 +2277,7 @@ SWITCHES: tuple[Switch, ...] = (
             "that carries only the conversation title and a link, when Slack is set up and the person linked "
             "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
             "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
-            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. Needs "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. A schedule an agent proposes in a web chat is confirmed or declined on a card under its reply. Needs "
             "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
             "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
             "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
