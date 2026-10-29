@@ -64723,6 +64723,8 @@ export interface components {
              */
             models_written: number;
             projection?: components["schemas"]["SemanticSourceProjectionReport"] | null;
+            /** Prune Skipped */
+            prune_skipped?: string | null;
         };
         /** SemanticSourceUpdate */
         SemanticSourceUpdate: {
@@ -69452,6 +69454,11 @@ export interface components {
             conversation_start?: string | null;
             /** Distance */
             distance?: number | null;
+            /**
+             * Is Medoid
+             * @default false
+             */
+            is_medoid: boolean;
             /** Source */
             source: string;
             /** Task Label */

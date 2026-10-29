@@ -19,6 +19,7 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.models.memory_signals import MemorySignal
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
+from src.repositories.session_taxonomy_pg import not_private_sql
 from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 TARGET_KIND_MEMORY = "memory"
@@ -817,6 +818,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.withdrawn_at.is_(None),
                 evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
                 paths.c.placement == "placed",
+                sa.text(not_private_sql(evidence.name)),
             )
             .group_by(evidence.c.proposal_id, paths.c.topic_id, paths.c.topic_name)
             .subquery()
