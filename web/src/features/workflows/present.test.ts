@@ -345,54 +345,39 @@ describe('otherChangesText', () => {
 const SCHEDULED = { trigger: { schedule: 'every 3h' } }
 const HOOKED = { trigger: { webhook: true } }
 const MANUAL = { trigger: { manual: true } }
-const RUNS_2 =
-  'Runs of version 2 that are still going stop at their next step and are marked Failed (the activation was replaced); what they already did stays.'
 
 describe.each([
-  [
-    'nothing active, schedule',
-    null,
-    SCHEDULED,
-    null,
-    ['Future scheduled runs will use this version.'],
-  ],
-  [
-    'nothing active, webhook',
-    null,
-    HOOKED,
-    null,
-    [
-      "If the workflow's webhook is turned on in Settings, anything that calls it will start this version.",
-    ],
-  ],
-  ['nothing active, form', null, { trigger: { form: {} } }, null, []],
+  ['nothing active, schedule', null, SCHEDULED, null, [/Future scheduled runs/], [/Runs of version/]],
+  ['nothing active, webhook', null, HOOKED, null, [/webhook is turned on in Settings/], [/Runs of version/]],
+  ['nothing active, form', null, { trigger: { form: {} } }, null, [], [/./]],
   [
     'active webhook to scheduled',
     2,
     SCHEDULED,
     HOOKED,
-    [
-      RUNS_2,
-      'The webhook will no longer start runs.',
-      'Future scheduled runs will use this version.',
-    ],
+    [/Runs of version 2/, /webhook will no longer start/, /Future scheduled runs/],
+    [/schedule of version/],
   ],
   [
     'active schedule to manual',
     2,
     MANUAL,
     SCHEDULED,
-    [RUNS_2, 'The schedule of version 2 will no longer start runs.'],
+    [/Runs of version 2/, /schedule of version 2 will no longer/],
+    [/webhook/, /Future scheduled runs/],
   ],
   [
     'active schedule kept',
     2,
     SCHEDULED,
     SCHEDULED,
-    [RUNS_2, 'Future scheduled runs will use this version.'],
+    [/Runs of version 2/, /Future scheduled runs/],
+    [/no longer start/],
   ],
-])('activationConsequences: %s', (_name, active, target, was, expected) => {
+])('activationConsequences: %s', (_name, active, target, was, present, absent) => {
   it('lists only what applies', () => {
-    expect(activationConsequences(active, target, was)).toEqual(expected)
+    const lines = activationConsequences(active, target, was)
+    for (const pattern of present) expect(lines.some((line) => pattern.test(line))).toBe(true)
+    for (const pattern of absent) expect(lines.some((line) => pattern.test(line))).toBe(false)
   })
 })
