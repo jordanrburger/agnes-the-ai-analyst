@@ -468,7 +468,6 @@
     "tests/test_ds_button_disabled_link_reason.py": 1,
     "tests/test_embedded_pane_js.py": 14,
     "tests/test_enforcement_mode_js.py": 1,
-    "tests/test_error_page_elevation_paused.py": 1,
     "tests/test_every_builder_names_its_engine.py": 2,
     "tests/test_facts_extraction.py": 2,
     "tests/test_gcp_logging_ops_agent.py": 2,

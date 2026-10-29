@@ -807,11 +807,6 @@ a.logo:hover h1 { color: var(--primary); }
     color: var(--error);
 }
 
-.error-message {
-    color: var(--error);
-    font-weight: var(--fw-500, 500);
-}
-
 /* Info grid */
 .info-grid {
     display: grid;
@@ -1210,12 +1205,6 @@ code {
     color: var(--text-light);
     margin-top: 12px;
 }
-
-/* Error page — the live rules are the "Error pages (4xx / 5xx)" block far
-   below. A superseded copy used to sit here, and because `.error-card h2`
-   outranks `.error-title` on specificity its `font-size: var(--fs-48, 3rem)` was what
-   actually rendered: every error page shouted its headline at 48px while the
-   design intended 24px. Do not reintroduce element-scoped rules here. */
 
 /* Footer */
 footer {
@@ -6377,132 +6366,6 @@ details.section-card > summary {
     border-left-color: var(--ds-accent-info-ink);
 }
 .notice.is-info .notice__icon { color: var(--ds-accent-info-ink); }
-
-/* =====================================================
-   Error pages (4xx / 5xx)
-
-   An error page is an empty state with a reason, and it is styled like
-   one: a muted mark, a sentence, one line of explanation, the action
-   that resolves it. Deliberately NOT a card — a bordered, shadowed panel
-   floating on the grey app ground announces "here is an object", and
-   there is no object here, only a message. The container paints itself
-   `--surface` so the whole region reads as one white field; the rail
-   carries its own right border, so nothing merges.
-
-   Severity is carried by ONE token (`.error-page--broken`), applied only
-   to 5xx. Every other status renders in muted ink, because "wait a
-   moment", "ask your admin" and "that link is stale" are not emergencies
-   and colouring them like one is what made a 429 read as a crash.
-   ===================================================== */
-/* `[data-theme]` is carried by every page (base_ds always stamps it), and the
-   attribute is here purely for specificity: paper-skin.css sets
-   `[data-theme="paper"] body { background: var(--ds-bg) }` and loads AFTER
-   this file, so a plain `body.error-page` ties on specificity and loses on
-   order — the page rendered on the grey app ground with a white box in the
-   middle, which is the card this redesign removed. */
-[data-theme] body.error-page { background: var(--ds-surface); }
-.error-container {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    /* Fills the viewport minus everything else in the column: `.container`'s
-       own vertical padding plus the footer block (its ~49px and its 48px
-       margin-top). At the previous 60vh the container ended well above the
-       fold and centred the card inside ITS OWN box — about a third of the way
-       down the screen, with a large empty field beneath it. `min-height`, so
-       a long traceback grows the page instead of being clipped. */
-    min-height: calc(100vh - 11rem);
-    padding: var(--space-6) var(--space-3);
-}
-.error-card {
-    max-width: 30rem;
-    width: 100%;
-    text-align: center;
-}
-.error-mark {
-    display: flex;
-    justify-content: center;
-    margin-bottom: var(--space-3);
-    color: var(--text-muted);
-}
-.error-mark svg { display: block; }
-.error-page--broken .error-mark { color: var(--ds-accent-danger-ink); }
-.error-title {
-    margin: 0 0 var(--space-2);
-    font-size: var(--text-xl);
-    font-weight: var(--fw-600, 600);
-    line-height: 1.25;
-    text-wrap: balance;
-}
-.error-message {
-    color: var(--text-secondary);
-    margin: 0 auto var(--space-6);
-    max-width: 42ch;
-    line-height: 1.55;
-}
-.error-actions {
-    display: flex;
-    gap: var(--space-3);
-    justify-content: center;
-    flex-wrap: wrap;
-}
-/* The status code lives here now, beside the request id, instead of at
-   4rem in red above the headline. Support keeps every value it had; the
-   reader is no longer shouted at by a number that means nothing to them. */
-.error-ref {
-    margin: var(--space-6) 0 0;
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
-    font-size: var(--text-sm);
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-    user-select: all;
-}
-/* DEBUG=1 only — the path and traceback are developer surfaces, and the
-   path duplicated the address bar for everyone else. */
-/* Deliberately the lightest thing on the page: no panel, no border, no
-   chips. It is a developer aid on a page whose subject is the message above
-   it, and as a filled bordered box with tinted code chips it out-weighed
-   both the explanation and the actions. Only the traceback keeps a tint,
-   because a multi-line stack needs a block to read as one. */
-.error-debug {
-    text-align: left;
-    margin: var(--space-5) auto 0;
-    max-width: 34rem;
-}
-.error-debug summary {
-    cursor: pointer;
-    font-size: var(--text-sm);
-    color: var(--text-muted);
-    user-select: none;
-}
-.error-debug p {
-    margin: var(--space-2) 0 0;
-    font-size: var(--text-sm);
-    line-height: 1.5;
-    color: var(--text-muted);
-    overflow-wrap: anywhere;
-}
-.error-debug code {
-    font-family: var(--font-mono);
-    font-size: 0.95em;
-    color: var(--text-muted);
-    background: none;
-    padding: 0;
-}
-.error-debug pre {
-    margin: var(--space-3) 0 0;
-    padding: var(--space-3);
-    font-size: var(--text-sm);
-    line-height: 1.4;
-    overflow-x: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-    background: var(--background);
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-}
 
 /* =====================================================================
    Modal — global structural styles (#497 §1).

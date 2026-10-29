@@ -1725,6 +1725,7 @@ def build_bootstrap(
     request: Request | None = None,
     nav: Mapping[str, Any] | None = None,
     off_page: Mapping[str, Any] | None = None,
+    error_page: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     raw_user = user
     user = user or {}
@@ -1762,6 +1763,8 @@ def build_bootstrap(
         bootstrap["nav"] = dict(nav)
     if off_page:
         bootstrap["feature_off"] = dict(off_page)
+    if error_page:
+        bootstrap["error"] = dict(error_page)
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1944,6 +1947,7 @@ def render_shell(
     route: SpaRoute,
     routes: list[SpaRoute],
     off_page: Mapping[str, Any] | None = None,
+    error_page: Mapping[str, Any] | None = None,
 ) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
@@ -1975,21 +1979,42 @@ def render_shell(
                 can_chat=bool(ctx.get("can_chat")),
                 request=request,
                 off_page=off_page,
+                error_page=error_page,
                 nav=nav,
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-        spa_skeleton=Markup("") if serving_from_dev or off_page else page_skeleton(route.path),
+        spa_skeleton=Markup("") if serving_from_dev or off_page or error_page else page_skeleton(route.path),
         spa_tokens_css=Markup(brand_tokens_css()),
+        spa_page_error=error_page["code"] if error_page else None,
     )
-    response = templates.TemplateResponse(
-        request, _SHELL_TEMPLATES[route.chrome], ctx, status_code=404 if off_page else 200
-    )
+    status_code = error_page["code"] if error_page else 404 if off_page else 200
+    response = templates.TemplateResponse(request, _SHELL_TEMPLATES[route.chrome], ctx, status_code=status_code)
     _set_web_csrf_cookie(response, request, token)
     if route.private:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def render_state_shell(
+    request: Request,
+    user: dict | None,
+    title: str,
+    chrome: str = "app",
+    off_page: Mapping[str, Any] | None = None,
+    error_page: Mapping[str, Any] | None = None,
+) -> Response:
+    route = SpaRoute(
+        path=request.url.path,
+        spa=True,
+        title=title,
+        chrome="bare" if user is None else chrome,
+        admin=False,
+        legacy=False,
+        private=True,
+    )
+    return render_shell(request, user, route, SPA_ROUTES, off_page=off_page, error_page=error_page)
 
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:

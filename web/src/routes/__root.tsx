@@ -2,6 +2,7 @@ import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
 import { RailPortal } from '../chrome/RailPortal'
+import { ErrorPage } from '../features/error-page/ErrorPage'
 import { FeatureOff } from '../patterns/FeatureOff'
 import { StateView } from '../patterns/StateView'
 import type { Bootstrap } from '../bootstrap'
@@ -63,11 +64,13 @@ function ServerGate() {
 function GatedPage() {
   const { bootstrap, embedded, gate } = Route.useRouteContext()
   const { pathname } = useLocation()
-  if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
+  if (bootstrap.error && pathname === bootstrap.route) return <ErrorPage error={bootstrap.error} />
+  const off = bootstrap.feature_off
+  const offHere = off && matchesTemplate(bootstrap.route, pathname)
+  if (!offHere && !servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
   if (!embedded && shellSection(pathname) !== shellSection(bootstrap.route))
     return <SectionHandoff />
-  const off = bootstrap.feature_off
-  if (off && matchesTemplate(bootstrap.route, pathname))
+  if (off && offHere)
     return (
       <FeatureOff
         name={off.name}
@@ -139,7 +142,9 @@ export function legacyHandoffUrl(pathname: string, search: string, hash: string)
 function LegacyHandoff() {
   const { bootstrap } = Route.useRouteContext()
   const { pathname } = useLocation()
-  const isServerSpaRoute = servedAsSpa(bootstrap.routes, pathname)
+  const isServerSpaRoute =
+    servedAsSpa(bootstrap.routes, pathname) ||
+    ((bootstrap.error || bootstrap.feature_off) !== undefined && pathname === bootstrap.route)
   useEffect(() => {
     if (!isServerSpaRoute) {
       handoff.go(legacyHandoffUrl(pathname, window.location.search, window.location.hash))
