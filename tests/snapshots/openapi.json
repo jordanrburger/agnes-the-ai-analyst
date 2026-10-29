@@ -11875,6 +11875,48 @@
         "title": "ArtifactDiffStats",
         "type": "object"
       },
+      "ArtifactEditEntry": {
+        "properties": {
+          "agnes_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agnes Url"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "route": {
+            "description": "editor: the in-app editor; agnes: edited through a chat with the assistant.",
+            "title": "Route",
+            "type": "string"
+          },
+          "state": {
+            "description": "edit: the caller may open an editor; final: the artifact is final.",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "route"
+        ],
+        "title": "ArtifactEditEntry",
+        "type": "object"
+      },
       "ArtifactEmbedCodesResponse": {
         "properties": {
           "codes": {
@@ -14924,6 +14966,106 @@
         "title": "ArtifactOwnerUsage",
         "type": "object"
       },
+      "ArtifactPageContext": {
+        "properties": {
+          "ask_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask Url"
+          },
+          "can_edit_summary": {
+            "title": "Can Edit Summary",
+            "type": "boolean"
+          },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactEditEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_owner": {
+            "title": "Is Owner",
+            "type": "boolean"
+          },
+          "is_page_admin": {
+            "title": "Is Page Admin",
+            "type": "boolean"
+          },
+          "level": {
+            "enum": [
+              "read",
+              "contribute",
+              "manage",
+              "owner",
+              "admin"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "my_tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's private labels; null when labels are unavailable or it is in the trash.",
+            "title": "My Tags"
+          },
+          "owner_label": {
+            "title": "Owner Label",
+            "type": "string"
+          },
+          "public_links": {
+            "title": "Public Links",
+            "type": "boolean"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ArtifactReach"
+          },
+          "summary_ai_available": {
+            "title": "Summary Ai Available",
+            "type": "boolean"
+          },
+          "tags_link_to_list": {
+            "title": "Tags Link To List",
+            "type": "boolean"
+          },
+          "threads_open": {
+            "title": "Threads Open",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level",
+          "is_owner",
+          "is_page_admin",
+          "owner_label",
+          "threads_open",
+          "can_edit_summary",
+          "summary_ai_available",
+          "tags_link_to_list",
+          "public_links",
+          "reach"
+        ],
+        "title": "ArtifactPageContext",
+        "type": "object"
+      },
       "ArtifactPeopleSearchResponse": {
         "properties": {
           "data": {
@@ -15179,6 +15321,145 @@
           "truncated"
         ],
         "title": "ArtifactQueryResult",
+        "type": "object"
+      },
+      "ArtifactReach": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReachCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ArtifactReachData"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "password_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Badge"
+          },
+          "password_inert_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Inert Note"
+          },
+          "who": {
+            "$ref": "#/components/schemas/ArtifactReachWho"
+          }
+        },
+        "required": [
+          "who",
+          "data",
+          "checks"
+        ],
+        "title": "ArtifactReach",
+        "type": "object"
+      },
+      "ArtifactReachCheck": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "tone": {
+            "enum": [
+              "ok",
+              "warn",
+              "danger"
+            ],
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tone",
+          "text"
+        ],
+        "title": "ArtifactReachCheck",
+        "type": "object"
+      },
+      "ArtifactReachData": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ArtifactReachData",
+        "type": "object"
+      },
+      "ArtifactReachWho": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ArtifactReachWho",
         "type": "object"
       },
       "ArtifactRead": {
@@ -156655,6 +156936,15 @@
         "operationId": "trash_artifact_api_artifacts__artifact_id__delete",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -156700,6 +156990,15 @@
       "get": {
         "operationId": "get_artifact_api_artifacts__artifact_id__get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -156753,6 +157052,15 @@
       "patch": {
         "operationId": "update_artifact_settings_api_artifacts__artifact_id__patch",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -157272,6 +157580,15 @@
         "operationId": "get_code_review_api_artifacts__artifact_id__code_review_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "version",
             "required": false,
@@ -157345,6 +157662,15 @@
         "operationId": "rerun_code_review_api_artifacts__artifact_id__code_review_rerun_post",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -157417,6 +157743,15 @@
         "description": "The threads the caller may see (all of them, or only their own while\ncomments are not visible to everyone \u2014 ``scope``), per-status\n``counts``, and ``may_comment``.",
         "operationId": "list_comments_api_artifacts__artifact_id__comments_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "version",
@@ -157548,6 +157883,15 @@
         "operationId": "create_comment_api_artifacts__artifact_id__comments_post",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -157613,6 +157957,15 @@
         "description": "People matching ``q`` who can read ``thread`` (or a new thread). Backs the ``@`` autocomplete.",
         "operationId": "mentionable_people_api_artifacts__artifact_id__comments_mentionable_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "q",
@@ -157706,6 +158059,15 @@
             }
           },
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -157757,6 +158119,15 @@
             "required": true,
             "schema": {
               "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -157820,6 +158191,15 @@
             "required": true,
             "schema": {
               "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -157894,6 +158274,15 @@
             "required": true,
             "schema": {
               "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -158075,6 +158464,15 @@
         "operationId": "get_context_api_artifacts__artifact_id__context_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -158131,6 +158529,15 @@
         "operationId": "clear_cover_api_artifacts__artifact_id__cover_delete",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -158177,6 +158584,15 @@
         "description": "The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.\n\n1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.",
         "operationId": "get_cover_api_artifacts__artifact_id__cover_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "description": "480 serves a 480-wide rendition; any other value serves the 1200 one.",
             "in": "query",
@@ -158246,6 +158662,15 @@
         "operationId": "set_cover_api_artifacts__artifact_id__cover_put",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -158312,6 +158737,15 @@
         "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -158367,6 +158801,15 @@
         "operationId": "get_data_settings_api_artifacts__artifact_id__data_settings_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -158419,6 +158862,15 @@
       "put": {
         "operationId": "set_data_settings_api_artifacts__artifact_id__data_settings_put",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -158485,6 +158937,15 @@
         "description": "Enqueue a ``shared`` refresh under the backing account.\n\nSame gate as the reader host's refresh: the audience rule (``409\naudience_exceeded``), a ``shared`` data mode (``409 data_disabled`` /\n``data_mode_mismatch``) and the author-set cadence \u2014 inside it the answer\nis ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has\nno last-result panel to render instead.",
         "operationId": "refresh_data_api_artifacts__artifact_id__data_refresh_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -158794,6 +159255,15 @@
         "operationId": "list_decisions_api_artifacts__artifact_id__decisions_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -158847,6 +159317,15 @@
         "description": "Record a decision \u2014 Editors only, also while the artifact is final.",
         "operationId": "create_decision_api_artifacts__artifact_id__decisions_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -158922,6 +159401,15 @@
             }
           },
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -158973,6 +159461,15 @@
             "required": true,
             "schema": {
               "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -159036,6 +159533,15 @@
             "required": true,
             "schema": {
               "title": "Decision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -159110,6 +159616,15 @@
             "required": true,
             "schema": {
               "title": "Spec",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -159259,6 +159774,15 @@
         "operationId": "set_head_api_artifacts__artifact_id__head_put",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -159324,6 +159848,15 @@
         "description": "Everything a reader may see about one artifact, in one read, for an agent.\n\nThe artifact's metadata, the outline of its current version (each heading\nwith the character offset ``GET .../content`` starts it at), its current\ndecisions, its comments (all open threads and the most recent closed ones,\nas the caller may see them), its links, its latest versions and its live\ndata queries. ``max_chars`` bounds the JSON size: sections are filled in\nthat order and whatever does not fit, or is capped or truncated, is listed\nin ``omitted`` with the call that reads it. Answers ``404\nartifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
         "operationId": "get_knowledge_api_artifacts__artifact_id__knowledge_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "query",
             "name": "max_chars",
@@ -159393,6 +159926,15 @@
         "operationId": "get_links_api_artifacts__artifact_id__links_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -159443,10 +159985,83 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/page-context": {
+      "get": {
+        "operationId": "get_artifact_page_context_api_artifacts__artifact_id__page_context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactPageContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Page Context",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/password": {
       "delete": {
         "operationId": "clear_password_api_artifacts__artifact_id__password_delete",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -159493,6 +160108,15 @@
       "put": {
         "operationId": "set_password_api_artifacts__artifact_id__password_put",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -159559,6 +160183,15 @@
         "operationId": "purge_artifact_api_artifacts__artifact_id__purge_delete",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -159607,6 +160240,15 @@
         "description": "Manage-only: recent reads plus the summary counts (spec \u00a73).\n\nNot audited beyond the route's own read posture \u2014 this exposes nothing\nan owner/manager couldn't already infer from the artifact itself.",
         "operationId": "get_reads_api_artifacts__artifact_id__reads_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -159663,6 +160305,15 @@
         "description": "Link another artifact as related. Editor of this artifact; the caller must be able to read the target.",
         "operationId": "add_related_api_artifacts__artifact_id__related_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -159739,6 +160390,15 @@
             }
           },
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -159786,6 +160446,15 @@
       "post": {
         "operationId": "restore_artifact_api_artifacts__artifact_id__restore_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -159842,6 +160511,15 @@
         "operationId": "rotate_link_api_artifacts__artifact_id__rotate_link_post",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -159897,6 +160575,15 @@
         "description": "Set the caller's private tags on one artifact they can read.\n\n``_require_read`` is the access check: an artifact the caller cannot\nread is the usual ``404 artifact_not_found``, so a tag can never be\nused to probe for one. Tag values are the caller's own content and never\nenter the audit row \u2014 the route's declared action is all that is logged.",
         "operationId": "set_my_tags_api_artifacts__artifact_id__tags_put",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -159963,6 +160650,15 @@
         "operationId": "list_versions_api_artifacts__artifact_id__versions_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -160016,6 +160712,15 @@
         "description": "Publish a new live version \u2014 Editors only; the service refuses\nanyone else with a hint to send a document comment instead.",
         "operationId": "submit_version_api_artifacts__artifact_id__versions_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -160091,6 +160796,15 @@
             }
           },
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -160143,6 +160857,15 @@
             "schema": {
               "title": "Number",
               "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
             }
           },
           {
@@ -160211,6 +160934,15 @@
             }
           },
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -160273,6 +161005,15 @@
             "schema": {
               "title": "Number",
               "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
             }
           },
           {
@@ -160351,6 +161092,15 @@
             }
           },
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -160405,6 +161155,15 @@
       "put": {
         "operationId": "set_visibility_api_artifacts__artifact_id__visibility_put",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -160472,6 +161231,15 @@
         "operationId": "list_watches_api_artifacts__artifact_id__watches_get",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "all",
             "required": false,
@@ -160535,6 +161303,15 @@
         "description": "Watch this artifact through one of your channels (your default one\nwhen ``channel`` is omitted).",
         "operationId": "create_watch_api_artifacts__artifact_id__watches_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -160610,6 +161387,15 @@
             }
           },
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -160657,6 +161443,15 @@
       "get": {
         "operationId": "list_webhooks_api_artifacts__artifact_id__webhooks_get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -160710,6 +161505,15 @@
       "post": {
         "operationId": "create_webhook_api_artifacts__artifact_id__webhooks_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -160776,6 +161580,15 @@
         "description": "Send one signed ``kinds: [\"test\"]`` delivery to a URL before saving it\nas a webhook (manage). ``200`` with ``{status_code, ok, error,\nduration_ms}`` whatever the receiver answered; ``400`` for a URL the SSRF\nrules refuse; ``429`` past ``max_webhook_tests_per_hour``.",
         "operationId": "send_webhook_test_url_api_artifacts__artifact_id__webhooks_test_url_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -160851,6 +161664,15 @@
             }
           },
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -160905,6 +161727,15 @@
             "required": true,
             "schema": {
               "title": "Webhook Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
               "type": "string"
             }
           },
@@ -218520,6 +219351,15 @@
         "operationId": "start_run_api_workflows__artifact_id__runs_post",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -218785,6 +219625,15 @@
         "operationId": "start_test_run_api_workflows__artifact_id__test_runs_post",
         "parameters": [
           {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -218857,6 +219706,15 @@
         "description": "Save a new version of a workflow. An Editor writes it; activating a version is a separate, owner-only step.",
         "operationId": "add_version_api_workflows__artifact_id__versions_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
