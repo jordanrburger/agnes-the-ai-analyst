@@ -37,7 +37,7 @@ export const ShortRow: Story = {
   render: () => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: 220 }}>
       <TagChip active>finance</TagChip>
-      <TagChip title="quarterly-revenue-review">quarterly-revenue-review</TagChip>
+      <TagChip>quarterly-revenue-review</TagChip>
       <TagChip icon={<Lock aria-hidden />} title="finance-operations: my label">
         finance-operations
       </TagChip>

@@ -409,28 +409,35 @@ function ChipLine({
   )
 }
 
+function chipGroups(row: ArtifactRowData, ctx: RowContext): ChipGroup[] {
+  return [
+    {
+      key: 'public',
+      chips: seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : [],
+    },
+    { key: 'mine', chips: seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : [] },
+  ].filter((group) => group.chips.length > 0)
+}
+
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const groups = [
-    seen(ctx, 'topics')
-      ? { key: 'public', chips: rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) }
-      : null,
-    seen(ctx, 'tags') ? { key: 'mine', chips: rowTags(row, ctx.activeTags) } : null,
-  ].filter((group): group is ChipGroup => group !== null && group.chips.length > 0)
+  const groups = chipGroups(row, ctx)
   const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
+  const text = (
+    <>
+      <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
+      <ChipLine row={row} groups={groups} summary={summary} />
+    </>
+  )
   if (!ctx.kinds)
     return (
       <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
-        <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-        <ChipLine row={row} groups={groups} summary={summary} />
+        {text}
       </div>
     )
   return (
     <div className="tw:flex tw:w-0 tw:items-center tw:gap-3" style={{ minWidth: '100%' }}>
       <KindMark row={row} size={summary || groups.length > 0 ? 32 : 28} />
-      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">
-        <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-        <ChipLine row={row} groups={groups} summary={summary} />
-      </div>
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">{text}</div>
     </div>
   )
 }
@@ -932,10 +939,7 @@ function CoverCard({
       : []),
   ]
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
-    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
-  ]
+  const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   return (
     <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
       <GridPreview row={row} ctx={ctx} preview={preview} />
@@ -977,10 +981,7 @@ export function ArtifactCard({
   const created = dateText(row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
-    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
-  ]
+  const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   const stateShown = seen(ctx, 'status') && statusMark(row) !== null
   const meta = [
     seen(ctx, 'made_by')
