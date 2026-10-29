@@ -616,19 +616,8 @@
 .knowledge-explorer__trail button {
   max-width: 150px;
   overflow: hidden;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ds-text-secondary);
-  font: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
-}
-
-.knowledge-explorer__trail button:hover {
-  color: var(--ds-text-primary);
-  text-decoration: underline;
 }
 
 .knowledge-explorer__toolbar {

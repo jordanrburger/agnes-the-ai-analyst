@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import { ChevronLeft, Link as LinkIcon, SparklesIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -192,8 +192,13 @@ type TrailMove = { kind: 'push' } | { kind: 'back'; steps: number } | null
 function useTrail(entityId: string | undefined, name: string | undefined) {
   const [trail, setTrail] = useState<TrailStep[]>([])
   const move = useRef<TrailMove>(null)
+  const latestName = useRef(name)
+  useEffect(() => {
+    latestName.current = name
+  }, [name])
   useEffect(() => {
     const expected = move.current
+    const name = latestName.current
     move.current = null
     setTrail((previous) => {
       if (!entityId) return []
@@ -323,9 +328,9 @@ export function KnowledgeExplorer({
           <ol className="knowledge-explorer__trail" aria-label="Where you came from">
             {trail.slice(0, -1).map((step, index, shown) => (
               <li key={`${index}:${step.id}`}>
-                <button type="button" onClick={() => back(shown.length - index)}>
+                <ButtonInline onClick={() => back(shown.length - index)}>
                   {step.name || 'Previous'}
-                </button>
+                </ButtonInline>
                 {index < shown.length - 1 && <span aria-hidden="true">›</span>}
               </li>
             ))}
