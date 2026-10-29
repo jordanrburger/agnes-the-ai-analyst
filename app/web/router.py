@@ -10222,9 +10222,10 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             # Instance-visible + open to everyone signed in reaches the whole
             # instance whatever the group grants say — never show "Private".
             "share_visibility": (
-                "workspace"
+                "public"
                 if pub.get("visibility") == "public"
-                or (pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone")
+                else "workspace"
+                if pub.get("visibility") == "instance" and pub.get("instance_audience") == "everyone"
                 else visibility_for("artifact", pub["id"])
             ),
             "shared_with": shared_with,

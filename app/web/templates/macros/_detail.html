@@ -659,7 +659,7 @@
 
 {# ── Sharing ───────────────────────────────────────────────────────────
    Who else can see this. `visibility` is the vocabulary
-   `library_sharing.visibility_for` returns — private | shared | workspace —
+   `library_sharing.visibility_for` returns — private | shared | workspace — plus `public` for an artifact open by link —
    and the LABEL is the one `artefact_access.VISIBILITY_LABELS` renders for
    the Library table (Private / Specific groups / Everyone), so a reader is
    never told "Shared" in one place and "Specific groups" in another for the
@@ -675,7 +675,7 @@
    Pass it only for a resource the caller may actually re-share — a badge
    that opens a dialog whose save would 404 is worse than a read-out. #}
 {% macro visibility_chip(visibility, id=None, share=None) %}
-{%- set _label = {'private': 'Private', 'shared': 'Specific groups', 'workspace': 'Everyone'}[visibility] | default('Private') -%}
+{%- set _label = {'private': 'Private', 'shared': 'Specific groups', 'workspace': 'Everyone', 'public': 'Public link'}[visibility] | default('Private') -%}
 {%- set _glyph %}
   {%- if visibility == 'private' -%}
   <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9" rx="2" stroke="currentColor" stroke-width="1.9"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="1.9"/></svg>
@@ -685,7 +685,8 @@
 {% endset -%}
 {%- if share -%}
 {%- set _title = {'private': 'Only you can see this', 'shared': 'Shared with specific groups',
-                  'workspace': 'Everyone in the organization can see this'}[visibility]
+                  'workspace': 'Everyone in the organization can see this',
+                  'public': 'Anyone with the link can open this'}[visibility]
                  | default('Only you can see this') -%}
 {%- set _hint = _label ~ ' — ' ~ _title | lower ~ '. Change who can see ' ~ (share.title or 'this item') ~ '.' -%}
 <button type="button" class="detail-vis detail-vis--{{ visibility }} detail-vis--editable"
@@ -1489,7 +1490,7 @@
     font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-700, 700); border-radius: var(--ds-radius-pill);
     border: 1px solid var(--ds-border); background: var(--ds-surface-dim); color: var(--ds-text-muted);
   }
-  .detail-vis--shared, .detail-vis--workspace {
+  .detail-vis--shared, .detail-vis--workspace, .detail-vis--public {
     color: var(--ds-primary); background: var(--ds-primary-light);
     border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent);
   }
