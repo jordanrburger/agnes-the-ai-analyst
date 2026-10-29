@@ -349,6 +349,66 @@ def test_a_nested_workflow_without_an_output_schema_is_an_object():
     assert _refused(raw, ctx)
 
 
+def test_a_producer_that_may_not_run_is_possibly_absent_for_an_optional_input():
+    def build(wrap):
+        raw = _comment_workflow("ok")
+        raw["bindings"]["docs"] = {"collection": "col_abc"}
+        query = raw["do"].pop(0)
+        search = {
+            "kb": {
+                "call": "agnes.search_collection",
+                "input": {"collection": "$bindings.docs", "query": "terms", "top_k": "$count.output"},
+            }
+        }
+        raw["do"] = [wrap(query), search, *raw["do"]]
+        return raw
+
+    assert _refused(build(lambda q: q))
+    looped = build(lambda q: {"each": {"for": {"while": "true", "max_iterations": 2, "do": [q]}}})
+    assert not _refused(looped)
+    branched = build(lambda q: {"route": {"switch": [{"when": "true", "do": [q]}, {"default": "end"}]}})
+    assert not _refused(branched)
+
+
+def test_nested_loops_reusing_a_variable_resolve_the_inner_source_with_the_outer_schema():
+    raw = _comment_workflow("ok")
+    raw["bindings"]["reviewer"] = {"agent": "analyst"}
+    post = {
+        "post": {
+            "call": "linear.create_comment",
+            "input": {"body": "$item", "issue": "$bindings.result_issue"},
+            "approval": "none",
+        }
+    }
+    raw["do"] = [
+        {
+            "scan": {
+                "agent": "$bindings.reviewer",
+                "task": "list",
+                "output_schema": {"groups": [{"comments": [{"id": "string"}]}]},
+            }
+        },
+        {
+            "outer": {
+                "for": {
+                    "in": "$scan.output.groups",
+                    "max_iterations": 3,
+                    "do": [{"inner": {"for": {"in": "$item.comments", "max_iterations": 3, "do": [post]}}}],
+                }
+            }
+        },
+    ]
+    assert _refused(raw)
+    post["post"]["input"]["body"] = "$item.id"
+    assert not _refused(raw)
+
+
+def test_the_whole_run_input_is_the_form_object():
+    raw = _comment_workflow("$run.input")
+    raw["trigger"] = {"form": {"fields": {"note": "string"}}}
+    assert _refused(raw)
+
+
 def _yaml_codes(text: str) -> list[str]:
     return [i.code for i in validate_definition(parse_definition_text(text)).errors]
 

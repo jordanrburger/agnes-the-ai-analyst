@@ -256,6 +256,8 @@ class _Walk:
         self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.step_schemas: dict[str, dict[str, Any]] = {}
         self.loop_schemas: dict[str, dict[str, Any]] = {}
+        self.conditional_depth = 0
+        self.maybe_absent: set[str] = set()
         self.run_input_schema: dict[str, Any] | None = None
         self.nested_sources: list[dict[str, Any]] = []
         self.rework_stack: list[dict[str, bool]] = []
@@ -542,7 +544,12 @@ class _Walk:
             if key not in allowed:
                 self.error("key_not_allowed", f"{path}.{key}", f"{key!r} is not allowed on a {kind} step")
         handler = getattr(self, f"kind_{kind}")
-        out = handler(name, body, path, scope, control_depth, loop_depth)
+        conditional = kind in ("switch", "for")
+        self.conditional_depth += conditional
+        try:
+            out = handler(name, body, path, scope, control_depth, loop_depth)
+        finally:
+            self.conditional_depth -= conditional
         self.remember_output_schema(name, kind, out)
         return out
 
@@ -561,6 +568,8 @@ class _Walk:
             schema = {"type": "object"}
         if schema:
             self.step_schemas[name] = schema
+            if self.conditional_depth > 0:
+                self.maybe_absent.add(name)
 
     def referenced_type(self, value: Any) -> tuple[str, set[str], bool] | None:
         if not isinstance(value, str):
@@ -586,7 +595,7 @@ class _Walk:
         if ref.root in self.loop_schemas:
             node, path = self.loop_schemas[ref.root], ref.path
         elif ref.root == "run":
-            if self.run_input_schema is None or len(ref.path) < 2 or ref.path[0] != "input":
+            if self.run_input_schema is None or not ref.path or ref.path[0] != "input":
                 return None
             node, path = self.run_input_schema, ref.path[1:]
         else:
@@ -594,7 +603,7 @@ class _Walk:
             if node is None or not ref.path or ref.path[0] != "output":
                 return None
             path = ref.path[1:]
-        missing = False
+        missing = ref.root in self.maybe_absent
         for segment in path:
             kind = node.get("type")
             if kind == "object" and isinstance(node.get("properties"), dict) and segment in node["properties"]:
@@ -1390,8 +1399,8 @@ class _Walk:
             )
         entered = variable not in self.loop_vars
         self.loop_vars.add(variable)
-        previous_schema = self.loop_schemas.pop(variable, None)
         item_schema = self.loop_item_schema(loop.get("in"))
+        previous_schema = self.loop_schemas.pop(variable, None)
         if item_schema is not None:
             self.loop_schemas[variable] = item_schema
         out_loop["as"] = variable
