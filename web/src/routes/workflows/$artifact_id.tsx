@@ -180,6 +180,7 @@ function WorkflowRoute() {
     status: { label: state.label, tone: state.tone },
     role,
     roleKnown: role !== 'none' || !deputies.isLoading,
+    paused: state.kind === 'paused',
     onDone: closeDesigner,
   })
 

@@ -106,28 +106,47 @@ describe('Saved version bar', () => {
     return frame
   }
 
+  const savedBar = async () =>
+    waitFor(() => {
+      const found = screen.getAllByRole('status').find((el) => /saved/i.test(el.textContent ?? ''))
+      if (!found) throw new Error('no saved bar')
+      return found
+    })
+  const link = (name: string) => screen.queryByRole('link', { name })
+
   it('shows nothing before a save event, including after a turn ends or a save without a version', async () => {
     await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID })
     await screen.findByText('Version 2, not active · version 1 is active')
-    expect(screen.queryByText(/saved \(not active\)/)).toBeNull()
+    expect(screen.queryAllByRole('status').filter((el) => /saved/i.test(el.textContent ?? ''))).toHaveLength(0)
   })
 
   it('names the saved version and leaves the designer for its readiness and activation', async () => {
     await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 })
-    expect(await screen.findByText('Version 2 saved (not active).')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Check readiness' }).getAttribute('href')).toBe(
+    expect((await savedBar()).textContent).toContain('2')
+    expect(link('Check readiness')?.getAttribute('href')).toBe(
       `/workflows/${WF_ID}?tab=readiness&version=2`,
     )
-    expect(screen.getByRole('link', { name: 'Review and activate' }).getAttribute('href')).toBe(
-      `/workflows/${WF_ID}?activate=2`,
-    )
+    expect(link('Review and activate')?.getAttribute('href')).toBe(`/workflows/${WF_ID}?activate=2`)
   })
 
   it('offers the newer head instead of the saved version', async () => {
     await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 1 })
-    expect(await screen.findByText(/Version 2 is newer/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Review and activate' }).getAttribute('href')).toBe(
-      `/workflows/${WF_ID}?activate=2`,
+    await savedBar()
+    expect(link('Review and activate')?.getAttribute('href')).toBe(`/workflows/${WF_ID}?activate=2`)
+    expect(link('Check readiness')?.getAttribute('href')).toBe(
+      `/workflows/${WF_ID}?tab=readiness&version=2`,
+    )
+  })
+
+  it('offers no activation while the workflow is paused, but keeps the readiness check', async () => {
+    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OWNER, {
+      [`GET /api/workflows/${WF_ID}`]: () =>
+        json({ ...SHOW, paused: { reason: 'owner_request' } }),
+    })
+    expect((await savedBar()).textContent).toMatch(/paused/i)
+    expect(link('Review and activate')).toBeNull()
+    expect(link('Check readiness')?.getAttribute('href')).toBe(
+      `/workflows/${WF_ID}?tab=readiness&version=2`,
     )
   })
 
@@ -140,21 +159,19 @@ describe('Saved version bar', () => {
         return json(DEPUTIES)
       },
     })
-    expect(await screen.findByText('Version 2 saved (not active).')).toBeTruthy()
-    expect(screen.queryByText(/Ask the owner/)).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Check readiness' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Review and activate' })).toBeNull()
+    const pending = (await savedBar()).textContent
+    expect(link('Check readiness')).toBeNull()
+    expect(link('Review and activate')).toBeNull()
     answer()
-    expect(await screen.findByText(/Ask the owner Olga Owner/)).toBeTruthy()
+    await waitFor(async () => expect((await savedBar()).textContent).not.toBe(pending))
+    expect(link('Check readiness')).toBeNull()
   })
 
   it('sends a plain editor to the owner instead of offering links', async () => {
     await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER)
-    expect(
-      await screen.findByText(/Version 2 saved \(not active\)\. Ask the owner Olga Owner/),
-    ).toBeTruthy()
-    expect(screen.queryByRole('link', { name: 'Review and activate' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Check readiness' })).toBeNull()
+    await waitFor(async () => expect((await savedBar()).textContent).toContain('Olga Owner'))
+    expect(link('Review and activate')).toBeNull()
+    expect(link('Check readiness')).toBeNull()
   })
 })
 

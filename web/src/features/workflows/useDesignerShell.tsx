@@ -19,6 +19,7 @@ export function useDesignerShell({
   status,
   role,
   roleKnown,
+  paused,
   onDone,
 }: {
   show: WorkflowShow | undefined
@@ -27,6 +28,7 @@ export function useDesignerShell({
   status: { label: string; tone: StatusTone }
   role: Role
   roleKnown: boolean
+  paused: boolean
   onDone: () => void
 }): BuilderShellProps | null {
   const queryClient = useQueryClient()
@@ -82,7 +84,7 @@ export function useDesignerShell({
             actions={
               roleKnown && (role === 'owner' || role === 'deputy')
                 ? [
-                    ...(role === 'owner'
+                    ...(role === 'owner' && !paused
                       ? [{ label: 'Review and activate', href: `${base}?activate=${barVersion}` }]
                       : []),
                     {
@@ -96,7 +98,9 @@ export function useDesignerShell({
             {bar.newer
               ? `Version ${saved?.version} was saved (not active). Version ${barVersion} is newer.`
               : `Version ${barVersion} saved (not active).`}
+            {roleKnown && paused && ' The workflow is paused, so no version can be activated until it is resumed.'}
             {roleKnown &&
+              !paused &&
               role !== 'owner' &&
               role !== 'deputy' &&
               ` Ask the owner${show.owner_name ? ` ${show.owner_name}` : ''} to review and activate it.`}
