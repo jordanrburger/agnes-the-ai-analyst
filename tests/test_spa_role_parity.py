@@ -83,6 +83,8 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_store_entity())
     if route.entity == "user":
         return route.path.replace(match.group(0), "analyst1")
+    if route.entity == "artifact":
+        return route.path.replace(match.group(0), "missing-artifact")
     if route.entity == "studio_domain":
         return route.path.replace(match.group(0), "skill")
     if route.entity == "recipe_by_slug":
@@ -91,6 +93,8 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_data_app())
     if route.entity == "collection_by_slug":
         return route.path.replace(match.group(0), _mk_collection())
+    if route.entity == "memory_domain_by_slug":
+        return route.path.replace(match.group(0), _mk_memory_domain())
     pytest.fail(f"no seed factory for {route.entity!r} — add one")
 
 
@@ -178,6 +182,16 @@ def _mk_collection() -> str:
 
     slug = f"parity-{uuid.uuid4().hex[:8]}"
     file_corpora_repo().create(name="Parity collection", slug=slug, description=None, created_by="analyst1")
+    return slug
+
+
+def _mk_memory_domain() -> str:
+    from src.repositories import memory_domains_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    memory_domains_repo().create(
+        name="Parity domain", slug=slug, description=None, icon=None, color=None, created_by="admin1"
+    )
     return slug
 
 

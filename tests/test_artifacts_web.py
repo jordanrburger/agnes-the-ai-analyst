@@ -512,8 +512,8 @@ def _with_groups(monkeypatch, rows=None):
 def _as_level(monkeypatch, fake_repo, level):
     """Every signed-in caller of the detail page gets `level`."""
 
-    def _dep(request, user):
-        return user, fake_repo.get(request.path_params["artifact_id"]), level
+    def _dep(request, artifact_id, user):
+        return user, fake_repo.get(artifact_id), level
 
     monkeypatch.setattr(artifacts, "_require_read", _dep)
 

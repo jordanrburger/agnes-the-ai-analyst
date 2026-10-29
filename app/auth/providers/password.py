@@ -470,12 +470,6 @@ async def password_login_web(
             status_code=303,
         )
 
-    # The shared rule, not a fourth copy of it: `safe_next_path` carries the
-    # same open-redirect guard PLUS the `_is_own_data_app_origin` exception,
-    # without which signing in with a password lands on the home route while
-    # OAuth and magic-link return you to the app you came from. `user_id`
-    # lets it send a not-yet-onboarded person to /how-it-works#connect instead
-    # of the home route.
     from app.auth._common import safe_next_path
 
     target = safe_next_path(next, user_id=user["id"])

@@ -1178,6 +1178,7 @@ per app:
 ${DATA_DIR}/extracts/data_app_<app_id>/
 ├── extract.duckdb                        # _meta row + inner view per table
 ├── .locks/<view>.lock                    # fcntl advisory lock, one per table
+├── .locks/extract.duckdb.lock            # serializes writes to extract.duckdb
 └── data/<view>/
     ├── _schema.parquet                   # 0-row typed part, rewritten on column add
     ├── 20260909T101500123456Z-3f9c2a1b.parquet   # one part per append request
@@ -1195,6 +1196,20 @@ something to hand out as a laptop parquet by default (see RBAC below). The
 view name budget is 64 characters (`src/identifier_validation.py`); a
 declaration that would exceed it is refused (`422 table_id_too_long`,
 reporting the remaining budget) rather than silently truncated.
+
+Every write to `extract.duckdb` (declare, evolve, delete, the `_meta` stats
+refresh) goes to a private copy that is renamed over the original, never to
+the file in place: DuckDB refuses a read-write open of a file that another
+connection in the same process has attached ("Unique file handle conflict"),
+and the per-request query readers, the view rebuild and the DuckLake ingest
+all hold it attached or open while they run. A reader keeps the file it
+attached, and the next attach sees the whole new file, never a view without
+its `_meta` row. A direct read-only open made while another connection in the
+process still has the old file open gets DuckDB's cached instance of the old
+file; the rebuild the write owes runs later and reads the new one. The copy
+holds only `_meta` and the inner views, and writes to one app's file take turns
+on `.locks/extract.duckdb.lock`, including the `_meta` stats refresh after every
+append.
 
 A declare writes the schema part and the `extract.duckdb` `_meta` row/inner
 view, the registry row and the declaration under the per-app lock, and answers

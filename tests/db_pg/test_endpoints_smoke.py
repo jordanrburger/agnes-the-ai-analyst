@@ -783,6 +783,22 @@ class TestArtifactAccessRequestsSmoke:
         assert c.post(self._BASE, json={"share_id": "abc"}, headers=owner).status_code == 404
 
 
+class TestArtifactPageContextSmoke:
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        from tests.artifacts.fakes import FakeObjectStore
+
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: FakeObjectStore())
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_unknown_artifact(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/artifacts/missing/page-context", headers=_analyst_headers(seeded_app_both)
+        )
+        assert r.status_code == (501 if seeded_app_both["backend"] == "duckdb" else 404), r.text
+
+
 class TestArtifactsStoreCredentialsSmoke:
     _PATH = "/api/admin/artifacts/store-credentials"
 
@@ -1116,6 +1132,11 @@ class TestMeSmoke:
     def test_me_onboarded(self, seeded_app_both):
         r = seeded_app_both["client"].post("/api/me/onboarded", headers=_admin_headers(seeded_app_both))
         assert r.status_code in (200, 204)
+
+    def test_me_journey_use_anywhere(self, seeded_app_both):
+        r = seeded_app_both["client"].post("/api/me/journey/use-anywhere", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        assert r.json() == {"use_anywhere": True}
 
     def test_me_elevation_toggle(self, seeded_app_both):
         c = seeded_app_both["client"]

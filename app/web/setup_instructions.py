@@ -43,7 +43,7 @@ backward compatibility with existing callers, but are IGNORED:
 The analyst's access token is deliberately NOT a placeholder in this
 template. It is written to `~/.agnes/token` out-of-band, before this
 prompt is generated (the install guide's login-token step: the CLI tab's
-"Set up a new Claude Code" button on `{server_url}/how-it-works#connect`, or
+"Set up a new Claude Code" button on `{server_url}/home#connect`, or
 step 4 on `{server_url}/home` for a second machine) — so the raw token
 value never has to appear in the prompt text or a pasted chat transcript.
 (Scope of that guarantee: THIS payload. Step 4's own copied shell command

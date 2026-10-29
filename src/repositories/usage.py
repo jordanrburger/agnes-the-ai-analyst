@@ -382,9 +382,12 @@ class UsageRepository:
         """Percentile latency per audit action over the window. Uses
         approx_quantile; on failure falls back to pulling raw durations and
         computing percentiles in Python."""
+        from src.audit_events import OWNER_ONLY_ACTIONS
+
+        owner_only = sorted(OWNER_ONLY_ACTIONS)
         try:
             rows = self.conn.execute(
-                """SELECT action,
+                f"""SELECT action,
                           approx_quantile(duration_ms, 0.5)  AS p50,
                           approx_quantile(duration_ms, 0.95) AS p95,
                           approx_quantile(duration_ms, 0.99) AS p99,
@@ -392,9 +395,10 @@ class UsageRepository:
                           COUNT(*) AS n
                    FROM audit_log
                    WHERE timestamp >= ? AND duration_ms IS NOT NULL AND duration_ms > 0
+                     AND action NOT IN ({",".join("?" for _ in owner_only)})
                    GROUP BY action HAVING n >= 5
                    ORDER BY p95 DESC LIMIT ?""",
-                [cutoff, limit],
+                [cutoff, *owner_only, limit],
             ).fetchall()
             return [
                 {
@@ -2825,9 +2829,12 @@ def _merge_frequency(raw_rows: list, identity_keys: dict[str, str]) -> list[dict
 
 def _slow_actions_from_raw(raw_rows: list, limit: int) -> list[dict]:
     """Compute p50/p95/p99/max per action from (action, duration_ms) rows."""
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
     action_durations: dict[str, list[float]] = {}
     for action, duration_ms in raw_rows:
-        action_durations.setdefault(action, []).append(float(duration_ms))
+        if action not in OWNER_ONLY_ACTIONS:
+            action_durations.setdefault(action, []).append(float(duration_ms))
     out = []
     for action, vals in action_durations.items():
         if len(vals) < 5:

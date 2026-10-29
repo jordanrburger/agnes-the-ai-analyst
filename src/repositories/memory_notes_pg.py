@@ -446,6 +446,9 @@ class MemoryNotesPgRepository:
             if item.private_source_at is None:
                 now = datetime.now(UTC)
                 conn.execute(sa.update(_items).where(_items.c.id == id).values(private_source_at=now, updated_at=now))
+            from src.corporate_memory.promotion import retract_undecided
+
+            retract_undecided([id], conn)
         return True
 
     def erase(self, id: str, *, reader: MemoryReader) -> bool:
@@ -541,6 +544,9 @@ class MemoryNotesPgRepository:
     def _erase_items(self, conn: Connection, ids: Ids) -> None:
         if not ids:
             return
+        from src.corporate_memory.promotion import retract_undecided
+
+        retract_undecided(list(ids), conn)
         conn.execute(
             sa.delete(_signals).where(_signals.c.origin.in_(NOTE_SIGNAL_ORIGINS), _signals.c.capture_id.in_(ids))
         )

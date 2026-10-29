@@ -54,6 +54,12 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   collection_by_slug: {
     get: (api, p) => api.GET('/api/library/collections/{slug}', path({ slug: p.slug ?? '' })),
   },
+  memory_domain_by_slug: {
+    get: (api, p) =>
+      api.GET('/api/memory/domains/{slug}', {
+        params: { path: { slug: p.slug ?? '' }, query: { track: false } },
+      }),
+  },
   data_package_by_slug: {
     get: (api, p) => api.GET('/api/data-packages/{slug}/detail', path({ slug: p.slug ?? '' })),
   },

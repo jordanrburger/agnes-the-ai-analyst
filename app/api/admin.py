@@ -5925,6 +5925,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unused goes to the other. Read on every conversation start."
             ),
         },
+        "promotion_enabled": {
+            "kind": "bool",
+            "default": _flag_default("memory", "promotion_enabled", False),
+            "hint": (
+                "Let a note's owner suggest it for everyone: a drafted, generalised statement goes to the "
+                "organisation's reviewers and the note stays theirs. Needs corporate memory and session "
+                "analysis. Off: suggesting and drafting answer 404; a suggestion already sent can still be "
+                "withdrawn. Applies at once, no restart."
+            ),
+        },
     },
     "company_decisions": {
         "enabled": {
@@ -7763,7 +7773,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("mcp", "connector_ui_enabled", True),
             "hint": (
                 "Expose the user-facing MCP connector surface — /me/ai-connector, "
-                "/mcp-connect, and the MCP tab of /how-it-works#connect, plus their "
+                "/mcp-connect, and the MCP tab of /home#connect, plus their "
                 "nav/palette entries. On by default. Turn off on a VPN/intranet-only "
                 "instance whose cloud-side MCP clients can never reach the endpoint, "
                 "so users are not shown a setup path that cannot work for them. UI "
