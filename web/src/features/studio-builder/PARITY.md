@@ -8,7 +8,7 @@ The React head (`web/src/routes/admin/studio/$domain.tsx`) is staged behind `spa
 - [x] `/_legacy/admin/studio/{domain}` twin for the role-parity gate
 - [x] Unknown domain → 404 `unknown studio domain` (React: entity `studio_domain`; in-page "does not exist" state from `GET /api/studio/domains/{slug}` 404)
 - [x] All domains from `app/web/studio.py`: data-package, mcp, marketplace, corporate-memory, semantic-layer, skill, agent (React: `GET /api/studio/domains/{slug}`)
-- [ ] Browser title "{domain title} — {brand} Studio" (decided: the route record's static title "Studio" until the flip; the header shows the domain title)
+- [x] Browser title "{domain title} — {brand} Studio" (React: `document.title` set once the domain loads)
 
 ## Header
 
