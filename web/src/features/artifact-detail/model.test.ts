@@ -30,10 +30,10 @@ describe('artifact detail model', () => {
 
   it('labels the reach and falls back when public links are off', () => {
     expect(reachLabel(artifact({ visibility: 'public' }), true)).toBe('Public link')
-    expect(reachLabel(artifact({ visibility: 'public' }), false)).toBe('Only the shared groups')
+    expect(reachLabel(artifact({ visibility: 'public' }), false)).toBe('Groups')
     expect(
       reachLabel(artifact({ visibility: 'instance', instance_audience: 'everyone' }), true),
-    ).toBe('Everyone signed in')
+    ).toBe('Everyone')
   })
 
   it('builds the meta line from the head version and open comments', () => {
