@@ -5632,6 +5632,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "corpus; the tighter of the two wins."
             ),
         },
+        "quiet_window_enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "quiet_window_enabled", False),
+            "hint": (
+                "Honour `quiet_minutes`. Off: chat conversations are analysed after the 5-minute wait, "
+                "whatever `quiet_minutes` says."
+            ),
+        },
         "quiet_minutes": {
             "kind": "int",
             "default": _session_analysis_default("quiet_minutes"),

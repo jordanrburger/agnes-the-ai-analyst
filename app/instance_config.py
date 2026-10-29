@@ -4193,7 +4193,11 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
 
 
 def session_analysis_quiet_minutes() -> int:
+    from app.switches import switch_value
+
     default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
+    if not switch_value("session_analysis_quiet_window"):
+        return default
     return _clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
 
 
