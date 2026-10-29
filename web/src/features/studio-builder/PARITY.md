@@ -12,8 +12,8 @@ The React head (`web/src/routes/admin/studio/$domain.tsx`) is staged behind `spa
 
 ## Header
 
-- [x] Eyebrow "{brand} Studio · AI-assisted", domain title, domain subtitle + grounding sentence
-- [x] Steps Draft → Review/Submit → Publish/Approval by authority (decided: numbered config sections 1 Draft and 2 Review (admin) / Submit; the third step is the outcome note)
+- [x] Eyebrow "{brand} Studio · AI-assisted", domain title, domain subtitle + grounding sentence; Assistant header ("Assistant", profile chip, "Grounding in your instance — catalog, metrics, existing items.") opens the chat intro
+- [x] Steps Draft → Review/Submit → Publish/Approval by authority (React: numbered config sections 1 Draft, 2 Review (admin) / Submit, 3 Publish (admin) / Approval; the outcome note sits in step 3)
 - [x] Back link to `/admin/studio` (React only; the Jinja page relies on the rail)
 
 ## Draft
