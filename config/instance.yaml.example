@@ -500,9 +500,6 @@ auth:
 #                          # analyst corpus the platform-wide
 #                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
 #                          # applies and the tighter of the two wins.
-#   quiet_minutes: 5       # chat corpus: wait this long after a conversation's
-#                          # last message before analysing it (5-1440); a
-#                          # longer wait merges bursts into one LLM call
 #   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
 #                          # analyst corpus is walked one session at a time
 #   clustering:               # leaf topics over facet embeddings (increment 2)
