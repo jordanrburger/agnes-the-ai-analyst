@@ -173,6 +173,7 @@ function Conversation({
 export interface BuilderSectionProps {
   number: number
   title: string
+  note?: string
   summary?: ReactNode
   defaultOpen?: boolean
   actions?: ReactNode
@@ -182,6 +183,7 @@ export interface BuilderSectionProps {
 export function BuilderSection({
   number,
   title,
+  note,
   summary,
   defaultOpen = true,
   actions,
@@ -195,7 +197,10 @@ export function BuilderSection({
           <span className="builder-section__number" aria-hidden>
             {number}
           </span>
-          <h3>{title}</h3>
+          <h3>
+            {title}
+            {note && <span className="builder-section__note"> {note}</span>}
+          </h3>
           {summary && <span className="builder-section__summary">{summary}</span>}
           <ChevronRight className="builder-section__chevron" aria-hidden />
         </Collapsible.Trigger>
