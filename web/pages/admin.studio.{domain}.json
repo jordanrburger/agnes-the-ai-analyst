@@ -1,10 +1,10 @@
 {
   "path": "/admin/studio/{domain}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Studio",
     "chrome": "app",
     "guard": "studio",
@@ -16,7 +16,9 @@
     "masks": [],
     "seed": "studio-domain"
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/studio/{domain}",
+    "flipped": "2026-10-29",
     "heads": {
       "jinja": [
         "app/web/templates/admin_studio.html",
