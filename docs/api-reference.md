@@ -835,7 +835,9 @@ Sections `auth` and `server` are "danger zones" — mutating them requires sendi
 administrators out of the instance. So does changing one of the `instance` leaves
 that are raw markup by design — `logo_svg`, `logo_mark_svg`, `support`, `overview`
 (HTML) and `custom_scripts` (HTML/JS) — because whatever they hold is rendered
-unescaped for everyone, the pre-auth login page included. Only an actual change to
+unescaped for everyone, the pre-auth login page included. `confirm_danger` accepts
+only JSON booleans: strings such as `"yes"` or `"true"` and numbers such as `1`
+return HTTP 422 without saving any settings. Only an actual change to
 a non-empty value counts: resending the stored value, resending a blank default or
 clearing the field needs no confirmation. `GET /api/admin/server-config` lists these
 as `danger_fields`, and the POST response's `danger_fields` lists the ones that save

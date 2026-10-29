@@ -1274,6 +1274,21 @@ refuses while a facts pass or a submitted batch is in progress for the
 connection, and leaves alone any collection another connection also routes
 into, since that connection's passes extract the same files.
 
+**Dated claims.** Every claim a pass writes carries a `document_date`, which
+the graph's "latest date wins" attribute rule and the newest-first evidence
+order read. It comes from the document's path first: the filename, then each
+folder up from it, is searched for a full date (`2026-05-14`, `20260514`,
+`2026_05_14`) or a year and month (`202605_Project …`, `2026-05`, read as the
+first of that month); an impossible date is ignored. When no path segment
+carries one, the date is the day SharePoint last modified the file
+(`lastModifiedDateTime`), which every crawl records per file in
+`corpus_file_sources.source_modified_at`, including on files whose content
+has not changed. Files ingested before that column existed get their modified
+time on the next crawl that lists them; `agnes admin sharepoint extract
+<connection_id> --resync` lists every file again without downloading any.
+Claims written before this change keep no date until their documents are
+extracted again.
+
 **Only the ontology's types reach the graph.** Before a document's facts
 are sent to ingest, every node whose type is not one of the ontology's
 entity types, every edge whose type is not one of its relationship types,

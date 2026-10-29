@@ -1,3 +1,4 @@
+import { waitFor } from '@testing-library/react'
 import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { serializeBody } from '../document'
@@ -108,7 +109,7 @@ async function firstProposal(
   select(editor, 'quick brown fox jumps')
   h.answer({ markdown })
   h.store.send(h.ctx, { action: 'rewrite' })
-  await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+  await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
 }
 
 describe('a conversation on one selection', () => {
@@ -118,7 +119,7 @@ describe('a conversation on one selection', () => {
     await firstProposal(h, editor)
     h.assist.mockRejectedValueOnce(new Error('network down'))
     h.store.followUp(h.ctx, { action: 'shorten' })
-    await vi.waitFor(() => expect(h.store.get().failure).not.toBeNull())
+    await waitFor(() => expect(h.store.get().failure).not.toBeNull())
     const state = h.store.get()
     expect(state.phase).toBe('proposal')
     expect(state.proposal).toBe('swift fox leaps')
@@ -153,7 +154,7 @@ describe('a conversation on one selection', () => {
     await firstProposal(h, editor)
     h.answer({ markdown: null, reply: 'It already reads well.' })
     h.store.followUp(h.ctx, { message: 'Is it fine?' })
-    await vi.waitFor(() => expect(h.store.get().answer).toBe('It already reads well.'))
+    await waitFor(() => expect(h.store.get().answer).toBe('It already reads well.'))
     const state = h.store.get()
     expect(state.phase).toBe('proposal')
     expect(state.proposal).toBe('swift fox leaps')
@@ -166,10 +167,10 @@ describe('a conversation on one selection', () => {
     await firstProposal(h, editor, 'swift fox leaps')
     h.answer({ markdown: 'fox leaps' })
     h.store.followUp(h.ctx, { action: 'shorten' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
     h.answer({ markdown: 'The fox leaps.' })
     h.store.followUp(h.ctx, { action: 'formal' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('The fox leaps.'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('The fox leaps.'))
 
     const first = bodyOf(h.assist, 0)
     expect(first.history).toBeUndefined()
@@ -196,7 +197,7 @@ describe('a conversation on one selection', () => {
     expect(editor.view.dom.textContent).toContain('FIRST words')
     h.answer({ markdown: 'SECOND words' })
     h.store.followUp(h.ctx, { action: 'shorten' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('SECOND words'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('SECOND words'))
     expect(editor.view.dom.textContent).toContain('SECOND words')
     expect(editor.view.dom.textContent).not.toContain('FIRST words')
   })
@@ -207,10 +208,10 @@ describe('a conversation on one selection', () => {
     await firstProposal(h, editor, 'swift fox leaps')
     h.answer({ markdown: null, reply: 'Should I remove technical terms?' })
     h.store.followUp(h.ctx, { message: 'Is it fine?' })
-    await vi.waitFor(() => expect(h.store.get().answer).not.toBeNull())
+    await waitFor(() => expect(h.store.get().answer).not.toBeNull())
     h.answer({ markdown: 'fox leaps' })
     h.store.followUp(h.ctx, { message: 'Yes' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
     expect(bodyOf(h.assist, 2).history).toEqual([
       {
         instruction: 'Rewrite',
@@ -238,7 +239,7 @@ describe('a conversation on one selection', () => {
     h.store.send(h.ctx, { action: 'rewrite' })
     expect(h.assist).toHaveBeenCalledTimes(2)
     slow.resolve(turnOf(2, { markdown: 'fox leaps' }))
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
   })
 
   it('applies the latest proposal as one undo step and reports the earlier one superseded and the latest accepted', async () => {
@@ -248,7 +249,7 @@ describe('a conversation on one selection', () => {
     await firstProposal(h, editor, 'swift fox leaps')
     h.answer({ markdown: 'fox leaps' })
     h.store.followUp(h.ctx, { action: 'shorten' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
 
     h.store.accept(h.ctx)
     expect(h.store.get().phase).toBe('applied')
@@ -267,7 +268,7 @@ describe('a conversation on one selection', () => {
     await firstProposal(h, editor)
     h.answer({ markdown: 'fox leaps' })
     h.store.followUp(h.ctx, { action: 'shorten' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
     h.store.reject(h.ctx)
     expect(h.outcome).toHaveBeenCalledTimes(2)
     expect(h.outcome).toHaveBeenCalledWith('wc', 't1', 'superseded', 0)
@@ -331,7 +332,7 @@ describe('when the conversation ends', () => {
     h.store.cancel(editor)
     h.answer({ markdown: 'second try' })
     h.store.send(h.ctx, { action: 'shorten' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('second try'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('second try'))
     old.resolve(turnOf(8, { markdown: 'stale try' }))
     await Promise.resolve()
     await Promise.resolve()
@@ -404,7 +405,7 @@ function chatApi(generation = 3, turns: (typeof STORED)[] = [STORED]) {
 
 async function loaded(h: ReturnType<typeof harness>) {
   h.store.loadChat(h.ctx)
-  await vi.waitFor(() => expect(h.store.get().transcript.length).toBeGreaterThan(0))
+  await waitFor(() => expect(h.store.get().transcript.length).toBeGreaterThan(0))
 }
 
 describe('the saved conversation', () => {
@@ -447,7 +448,7 @@ describe('the saved conversation', () => {
     select(editor, 'quick brown fox jumps')
     h.answer({ markdown: null, reply: 'Looks fine.' })
     h.store.send(h.ctx, { message: 'Is it fine?' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('reply'))
+    await waitFor(() => expect(h.store.get().phase).toBe('reply'))
     expect(h.store.get().transcript).toHaveLength(3)
     h.store.reject(h.ctx)
     expect(h.store.get().transcript).toHaveLength(3)
@@ -479,7 +480,7 @@ describe('the saved conversation', () => {
     select(editor, 'quick brown fox jumps')
     h.answer({ markdown: 'swift fox leaps' })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(bodyOf(h.assist, 1)).toMatchObject({ conversation_generation: 4 })
   })
 
@@ -501,10 +502,10 @@ describe('the saved conversation', () => {
     select(editor, 'quick brown fox jumps')
     h.assist.mockResolvedValueOnce({ ...turnOf(1, { markdown: 'late text' }), saved: false })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('dropped'))
+    await waitFor(() => expect(h.store.get().phase).toBe('dropped'))
     expect(h.store.get().proposal).toBeNull()
     expect(h.store.get().canApply).toBe(false)
-    await vi.waitFor(() => expect(api.assistChat).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(api.assistChat).toHaveBeenCalledTimes(2))
   })
 
   it('waits for the conversation to load before sending, so the answer is kept and saved', async () => {
@@ -520,7 +521,7 @@ describe('the saved conversation', () => {
     await Promise.resolve()
     expect(h.assist).not.toHaveBeenCalled()
     load.resolve({ generation: 5, turns: [] })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(bodyOf(h.assist, 0)).toMatchObject({ conversation_generation: 5 })
     expect(h.store.get().canApply).toBe(true)
   })
@@ -540,15 +541,15 @@ describe('the saved conversation', () => {
     const h = harness(editor, api)
     select(editor, 'quick brown fox jumps')
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().failure).not.toBeNull())
+    await waitFor(() => expect(h.store.get().failure).not.toBeNull())
     expect(h.store.get().failure?.message).toMatch(/Could not load the conversation/)
     expect(h.store.get().chatStatus).toBe('failed')
     expect(h.assist).not.toHaveBeenCalled()
     h.store.loadChat(h.ctx)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     h.answer({ markdown: 'swift fox leaps' })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
   })
 
   it('keeps an answer the server could not save and says so', async () => {
@@ -562,12 +563,12 @@ describe('the saved conversation', () => {
       save_failed: true,
     })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(h.store.get().canApply).toBe(true)
     expect(h.store.get().saveNotice).toBe(true)
     h.answer({ markdown: 'fox leaps' })
     h.store.followUp(h.ctx, { action: 'shorten' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
     expect(h.store.get().saveNotice).toBe(false)
   })
 
@@ -595,7 +596,7 @@ describe('the saved conversation', () => {
     expect(serializeBody(editor)).toBe(before)
     expect(editor.view.dom.textContent).not.toContain('swift fox leaps')
     expect(editor.view.dom.textContent).not.toContain('a late proposal')
-    await vi.waitFor(() => expect(api.assistChat).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(api.assistChat).toHaveBeenCalledTimes(2))
   })
 
   it('does not bring back the history of a load that was released after a new conversation started', async () => {
@@ -610,12 +611,12 @@ describe('the saved conversation', () => {
     await Promise.resolve()
     old.resolve({ generation: 3, turns: [STORED] })
     await expect(clearing).resolves.toBe(true)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     expect(h.store.get().transcript).toHaveLength(0)
     select(editor, 'quick brown fox jumps')
     h.answer({ markdown: 'swift fox leaps' })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(bodyOf(h.assist, 0)).toMatchObject({ conversation_generation: 4 })
   })
 
@@ -635,12 +636,12 @@ describe('the saved conversation', () => {
     await Promise.resolve()
     failing.reject(new Error('503'))
     await expect(clearing).resolves.toBe(true)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     expect(h.store.get().transcript).toHaveLength(0)
     select(editor, 'quick brown fox jumps')
     h.answer({ markdown: 'swift fox leaps' })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(bodyOf(h.assist, 0)).toMatchObject({ conversation_generation: 6 })
   })
 
@@ -658,7 +659,7 @@ describe('the saved conversation', () => {
     await expect(h.store.newConversation(h.ctx)).resolves.toBe(false)
     expect(h.store.get().phase).toBe('pending')
     slow.resolve(turnOf(1, { markdown: 'swift fox leaps' }))
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(h.store.get().canApply).toBe(true)
     api.clearAssistChat.mockRejectedValueOnce(new Error('500'))
     await expect(h.store.newConversation(h.ctx)).resolves.toBe(false)
@@ -684,7 +685,7 @@ describe('the saved conversation', () => {
     await firstProposal(h, editor, 'swift fox leaps')
     h.answer({ markdown: 'fox leaps' })
     h.store.followUp(h.ctx, { action: 'shorten' })
-    await vi.waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
+    await waitFor(() => expect(h.store.get().proposal).toBe('fox leaps'))
     expect(h.outcome).toHaveBeenCalledWith('wc', 't1', 'superseded', 3)
     const [, first, second] = h.store.get().transcript
     expect(first?.outcome).toBe('superseded')
@@ -703,7 +704,7 @@ describe('the saved conversation', () => {
     await firstProposal(h, editor)
     h.answer({ markdown: null, reply: 'It reads well.' })
     h.store.followUp(h.ctx, { message: 'Is it fine?' })
-    await vi.waitFor(() => expect(h.store.get().answer).toBe('It reads well.'))
+    await waitFor(() => expect(h.store.get().answer).toBe('It reads well.'))
     expect(h.outcome).not.toHaveBeenCalled()
     expect(h.store.get().transcript[1]?.outcome).toBe('open')
   })
@@ -749,7 +750,7 @@ describe('the saved conversation', () => {
     const reload = deferred<{ generation: number; turns: (typeof STORED)[] }>()
     api.assistChat.mockReturnValueOnce(reload.promise)
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('dropped'))
+    await waitFor(() => expect(h.store.get().phase).toBe('dropped'))
     select(editor, 'quick brown fox jumps')
     h.assist.mockResolvedValueOnce({
       ...turnOf(2, { markdown: 'unsaved but valid' }),
@@ -760,7 +761,7 @@ describe('the saved conversation', () => {
     await Promise.resolve()
     expect(h.assist).toHaveBeenCalledTimes(1)
     reload.resolve({ generation: 4, turns: [] })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(bodyOf(h.assist, 1)).toMatchObject({ conversation_generation: 4 })
     expect(h.store.get().transcript.map((entry) => entry.turnId)).toContain('t2')
     expect(h.store.get().saveNotice).toBe(true)
@@ -776,14 +777,14 @@ describe('the saved conversation', () => {
     api.assistChat.mockResolvedValue({ generation: 5, turns: [] })
     const clearing = h.store.newConversation(h.ctx)
     h.store.afterPublish(h.ctx)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     delayed.resolve({ generation: 4 })
     await clearing
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     select(editor, 'quick brown fox jumps')
     h.answer({ markdown: 'swift fox leaps' })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(bodyOf(h.assist, 0)).toMatchObject({ conversation_generation: 5 })
   })
 
@@ -803,11 +804,11 @@ describe('the saved conversation', () => {
     delayed.resolve({ generation: 1 })
     await clearing
     load.resolve({ generation: 2, turns: [] })
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     select(editor, 'quick brown fox jumps')
     h.answer({ markdown: 'swift fox leaps' })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(bodyOf(h.assist, 0)).toMatchObject({ conversation_generation: 2 })
   })
 
@@ -822,14 +823,14 @@ describe('the saved conversation', () => {
     api.assistChat.mockResolvedValueOnce({ generation: 6, turns: [] })
     const clearing = h.store.newConversation(h.ctx)
     h.store.afterPublish(h.ctx)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('failed'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('failed'))
     delayed.resolve({ generation: 1 })
     await clearing
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     select(editor, 'quick brown fox jumps')
     h.answer({ markdown: 'swift fox leaps' })
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().phase).toBe('proposal'))
+    await waitFor(() => expect(h.store.get().phase).toBe('proposal'))
     expect(bodyOf(h.assist, 0)).toMatchObject({ conversation_generation: 6 })
   })
 
@@ -843,7 +844,7 @@ describe('the saved conversation', () => {
     api.assistChat.mockResolvedValue({ generation: 5, turns: [] })
     const clearing = h.store.newConversation(h.ctx)
     h.store.afterPublish(h.ctx)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     await firstProposal(h, editor)
     expect(bodyOf(h.assist, 0)).toMatchObject({ conversation_generation: 5 })
     delayed.resolve({ generation: 4 })
@@ -851,7 +852,7 @@ describe('the saved conversation', () => {
     expect(h.store.get().phase).toBe('proposal')
     expect(h.store.get().canApply).toBe(true)
     expect(h.outcome).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     h.store.accept(h.ctx)
     expect(serializeBody(editor)).toContain('swift fox leaps')
     expect(h.outcome).toHaveBeenCalledWith('wc', 't1', 'accepted', 5)
@@ -862,7 +863,7 @@ describe('the saved conversation', () => {
     const api = chatApi(4, [])
     const h = harness(editor, api)
     h.store.loadChat(h.ctx)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     const delayed = deferred<{ generation: number }>()
     api.clearAssistChat.mockReturnValueOnce(delayed.promise)
     const clearing = h.store.newConversation(h.ctx)
@@ -887,7 +888,7 @@ describe('the saved conversation', () => {
     api.assistChat.mockResolvedValueOnce({ generation: 4, turns: [] })
     const clearing = h.store.newConversation(h.ctx)
     h.store.afterPublish(h.ctx)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     await firstProposal(h, editor)
     delayed.resolve({ generation: 5 })
     await clearing
@@ -918,11 +919,11 @@ describe('the saved conversation', () => {
     })
     const clearing = h.store.newConversation(h.ctx)
     h.store.afterPublish(h.ctx)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     await firstProposal(h, editor)
     delayed.resolve({ generation: 4 })
     await clearing
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     const entry = h.store.get().transcript.find((item) => item.turnId === 't1')
     expect(entry?.stored).not.toBe(true)
     expect(h.store.get().activeProposalTurnId).toBe('t1')
@@ -939,7 +940,7 @@ describe('the saved conversation', () => {
         const api = chatApi(4, [])
         const h = harness(editor, api)
         h.store.loadChat(h.ctx)
-        await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+        await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
         if (follow) await firstProposal(h, editor)
         const delayed = deferred<{ generation: number }>()
         api.clearAssistChat.mockReturnValueOnce(delayed.promise)
@@ -995,10 +996,10 @@ describe('the saved conversation', () => {
     h.assist.mockResolvedValueOnce({ ...turnOf(1, { markdown: 'first' }), saved: false })
     api.assistChat.mockRejectedValueOnce(new Error('offline'))
     h.store.send(h.ctx, { action: 'rewrite' })
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('failed'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('failed'))
     const calls = api.assistChat.mock.calls.length
     h.store.loadChat(h.ctx)
-    await vi.waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
+    await waitFor(() => expect(h.store.get().chatStatus).toBe('ready'))
     expect(api.assistChat.mock.calls.length).toBe(calls + 1)
   })
 })

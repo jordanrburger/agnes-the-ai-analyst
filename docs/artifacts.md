@@ -4440,19 +4440,15 @@ the `preview` in one place for both providers (`app/chat/approval_preview.py`),
 and the pending registry a reconnect replays carries it too; the AG-UI
 stream (`app/api/agent_sse.py`) forwards a fixed field set, so an `agnes
 chat` client gets the plain reason and the truncated `command` only. The
-seam understands both tool namings (`mcp__agnes__<tool>` for the native
-runner, `mcp__host__<tool>` for the kai engine), but today only the kai
-engine's `/api/kai/mcp` — the HTTP foundation surface — exposes the three
-tools: the native runner's stdio `agnes mcp` server (`cli/mcp/server.py`)
-does not register `artifact_comment`, `artifact_comment_reply` or
-`artifact_update`, so an agent on the native runner reaches artifacts
-through the `agnes artifact` CLI in Bash and gets the plain Bash card. The
-native runner's `agnes-foundation` HTTP server
-([ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) does carry them as
-`mcp__agnes-foundation__<tool>`, a name this seam does not recognise yet:
-those calls are gated like any mutating tool and get the plain card.
-Registering the tools on the stdio server would light the card there
-without a change here. Exactly three tools are previewed — `artifact_comment`,
+seam understands three tool namings: `mcp__agnes__<tool>` (the native runner's stdio
+server), `mcp__agnes-foundation__<tool>` (the native runner's `agnes-foundation`
+HTTP server, [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) and
+`mcp__host__<tool>` (the kai engine). The stdio `agnes mcp` server
+(`cli/mcp/server.py`) does not register `artifact_comment`,
+`artifact_comment_reply` or `artifact_update`, so on the native runner they
+arrive through `agnes-foundation` and get the previewed card there; an agent
+that reaches artifacts through the `agnes artifact` CLI in Bash gets the plain
+Bash card. Exactly three tools are previewed — `artifact_comment`,
 `artifact_comment_reply`, `artifact_update`; a share, unshare, password,
 rotate-link, trash, purge or version-delete call keeps the engine's reason and
 its visible arguments, because the recipients, level and confirm flags are
