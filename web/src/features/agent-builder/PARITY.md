@@ -532,272 +532,272 @@ deletes the template.
 
 #### Starters and opening
 
-- [ ] Opening message for a new agent: "Hi! I will help you build an agent. You can say something like, “an agent that answers pipeline questions for the sales team” or “something that looks up policies from the handbook.”\n\nWhat would you like it to do?" (markdown) — `openingMessage`
-- [ ] Edit opening: "What should change in {name}? Tell me in your own words, like “also cover refunds” or “keep the answers shorter,” and I will update the setup on the right." — `openingMessage`
-- [ ] Brief opening: "I'll draft this agent from your description and fill in the setup on the right. Then tell me what to change." / "Your description is in the box below. Press send to let Agnes draft it." — `openingMessage`
-- [ ] Template opening: "Starting from {name}. Tell me what to change, or save it as it is." — `openingMessage`
-- [ ] Starter chips "An agent for pipeline questions", "Something that answers HR policy questions", "A finance agent for margin and revenue"; only for a new agent, before any user message, not busy, model available; they prefill the composer — `DEFAULT_CHIPS`, `createChips`, `startersApply`
-- [ ] About block "An **agent** is a focused assistant built from your own stack — what it knows, what it can do, and where your team reaches it. It runs on your permissions, never anyone else's." — `aboutHtml`
+- [x] Opening message for a new agent: "Hi! I will help you build an agent. You can say something like, “an agent that answers pipeline questions for the sales team” or “something that looks up policies from the handbook.”\n\nWhat would you like it to do?" (markdown) — `openingMessage`
+- [x] Edit opening: "What should change in {name}? Tell me in your own words, like “also cover refunds” or “keep the answers shorter,” and I will update the setup on the right." — `openingMessage`
+- [x] Brief opening: "I'll draft this agent from your description and fill in the setup on the right. Then tell me what to change." / "Your description is in the box below. Press send to let Agnes draft it." — `openingMessage`
+- [x] Template opening: "Starting from {name}. Tell me what to change, or save it as it is." — `openingMessage`
+- [x] Starter chips "An agent for pipeline questions", "Something that answers HR policy questions", "A finance agent for margin and revenue"; only for a new agent, before any user message, not busy, model available; they prefill the composer — `DEFAULT_CHIPS`, `createChips`, `startersApply`
+- [x] About block "An **agent** is a focused assistant built from your own stack — what it knows, what it can do, and where your team reaches it. It runs on your permissions, never anyone else's." — `aboutHtml`
 
 #### Transcript and turn states
 
-- [ ] No model: notice for "configuration on the right", transcript without composer activity — `convHtml`, `BuilderShell.noModelNotice`, `llmUnavailable`
-- [ ] Replies render as sanitized markdown, the owner's rows as escaped text — `convHtml`, `BuilderShell.replies`
-- [ ] Busy row shows streamed prose, else phase label ("Opening a session…", "Starting the agent…") or "Thinking…" — `convHtml`, `BuilderPreview.phaseLabel`
-- [ ] Question and approval cards replace the busy row; text said before the card stays as a row — `convHtml`, `BuilderShell.question/approval`, `qSel`
-- [ ] Fallback notice once after switching to the one-shot builder — `fallbackShown`, `BuilderShell.fallbackNotice`
-- [ ] Engine notice naming the scripted stand-in engine — `createPaneParts`, `BuilderShell.engineNotice`, `convEngine`
-- [ ] "Left {the name, the role and the instructions} as you had it/them." after a reply — `keptNote`, `FIELD_WORDS`
-- [ ] Polite live region holding the turn note and the turn card — `convHtml`, `.sk-turn-out`, `turnCardHtml`
-- [ ] Turn ended with no answer: "That turn ended without an answer — the assistant stopped before it replied. Nothing was changed; try again." or "… What it proposed is in the configuration, unsaved — keep it, or try again." — `builderEngine.onUpdate`
-- [ ] Engine error ends the turn and shows the error — `builderEngine.onUpdate` (`be.err`)
-- [ ] Reply that can't be parsed shown as text with note "The configuration could not be read from this reply." — `engineReplyText`
-- [ ] Server-refused message: owner's text and file handed back to the composer, row removed — `builderEngine.onRefused`, `handBack`
+- [x] No model: notice for "configuration on the right", transcript without composer activity — `convHtml`, `BuilderShell.noModelNotice`, `llmUnavailable`
+- [x] Replies render as sanitized markdown, the owner's rows as escaped text — `convHtml`, `BuilderShell.replies`
+- [x] Busy row shows streamed prose, else phase label ("Opening a session…", "Starting the agent…") or "Thinking…" — `convHtml`, `BuilderPreview.phaseLabel`
+- [x] Question and approval cards replace the busy row; text said before the card stays as a row — `convHtml`, `BuilderShell.question/approval`, `qSel`
+- [x] Fallback notice once after switching to the one-shot builder — `fallbackShown`, `BuilderShell.fallbackNotice`
+- [x] Engine notice naming the scripted stand-in engine — `createPaneParts`, `BuilderShell.engineNotice`, `convEngine`
+- [x] "Left {the name, the role and the instructions} as you had it/them." after a reply — `keptNote`, `FIELD_WORDS`
+- [x] Polite live region holding the turn note and the turn card — `convHtml`, `.sk-turn-out`, `turnCardHtml`
+- [x] Turn ended with no answer: "That turn ended without an answer — the assistant stopped before it replied. Nothing was changed; try again." or "… What it proposed is in the configuration, unsaved — keep it, or try again." — `builderEngine.onUpdate`
+- [x] Engine error ends the turn and shows the error — `builderEngine.onUpdate` (`be.err`)
+- [x] Reply that can't be parsed shown as text with note "The configuration could not be read from this reply." — `engineReplyText`
+- [x] Server-refused message: owner's text and file handed back to the composer, row removed — `builderEngine.onRefused`, `handBack`
 
 #### Composer
 
-- [ ] States: busy (Send becomes Stop, typing allowed), readonly with no model (text selectable), idle — `createComposerState`
-- [ ] Placeholder "Tell me what this agent should do — or attach a file…", "Add a note, or just send it." with a file, "No AI is configured here — fill the configuration on the right by hand." — `createPlaceholder`
-- [ ] New agent hint "Sending a message saves this agent as a draft." or, with a prefilled brief, "Press send to let Agnes draft it. Sending saves this agent as a draft." — `createPaneParts`, `[data-ag-save-hint]`
-- [ ] Draft text survives re-renders from the config panel — `convDraft`
+- [x] States: busy (Send becomes Stop, typing allowed), readonly with no model (text selectable), idle — `createComposerState`
+- [x] Placeholder "Tell me what this agent should do — or attach a file…", "Add a note, or just send it." with a file, "No AI is configured here — fill the configuration on the right by hand." — `createPlaceholder`
+- [x] New agent hint "Sending a message saves this agent as a draft." or, with a prefilled brief, "Press send to let Agnes draft it. Sending saves this agent as a draft." — `createPaneParts`, `[data-ag-save-hint]`
+- [x] Draft text survives re-renders from the config panel — `convDraft`
 
 #### Engine session
 
-- [ ] Session opened as the owner on their default agent (profile `agent-builder`, title "Agent builder · {name or 'New agent'}", context agent id, unsaved config, plugin candidates ≤60) — `builderEngine.sessionExtras`, `pluginCandidates`
-- [ ] Resolve label "Preparing the assistant…", noun "The assistant" — `builderEngine`
-- [ ] `agent_builder_propose` tool calls merged into the panel mid-turn, in call order — `onToolCall`, `engineReplyPatch`, `patchQueue`
-- [ ] Final reply parsed and sanitized by the server, then merged; results for an agent the owner left are dropped — `engineReply`, `engineReplyText`
-- [ ] Owner edits made during a turn stay the owner's for later proposals of that turn — `turnSent`, `mergePatch`
-- [ ] Falls back to the one-shot builder when no session can be opened — `engineTransport`, `sendOneShotTurn`
+- [x] Session opened as the owner on their default agent (profile `agent-builder`, title "Agent builder · {name or 'New agent'}", context agent id, unsaved config, plugin candidates ≤60) — `builderEngine.sessionExtras`, `pluginCandidates`
+- [x] Resolve label "Preparing the assistant…", noun "The assistant" — `builderEngine`
+- [x] `agent_builder_propose` tool calls merged into the panel mid-turn, in call order — `onToolCall`, `engineReplyPatch`, `patchQueue`
+- [x] Final reply parsed and sanitized by the server, then merged; results for an agent the owner left are dropped — `engineReply`, `engineReplyText`
+- [x] Owner edits made during a turn stay the owner's for later proposals of that turn — `turnSent`, `mergePatch`
+- [x] Falls back to the one-shot builder when no session can be opened — `engineTransport`, `sendOneShotTurn`
 
 #### Restore conversation
 
-- [ ] Reopening an agent restores its last builder conversation (newest 2,000 messages, 200-per-page walk, max 200 pages) — `restoreConversation`, `fetchAllMessages`
-- [ ] Restored user rows show only what the owner typed (appended notes and attachment text cut) — `ownWords`
-- [ ] Restored assistant rows strip `builder_patch`, `next_actions`, `sources` fences, including half-open ones — `readerProse`
-- [ ] Tool calls are not replayed as messages — `restoreConversation`
-- [ ] Restore abandoned if the owner already sent, switched agent or a session started — `restorable`
-- [ ] Restore failures are silent (fresh conversation) — `restoreConversation` catch
-- [ ] After restore, the next turn relays the whole configuration once — `convResumed`
+- [x] Reopening an agent restores its last builder conversation (newest 2,000 messages, 200-per-page walk, max 200 pages) — `restoreConversation`, `fetchAllMessages`
+- [x] Restored user rows show only what the owner typed (appended notes and attachment text cut) — `ownWords`
+- [x] Restored assistant rows strip `builder_patch`, `next_actions`, `sources` fences, including half-open ones — `readerProse`
+- [x] Tool calls are not replayed as messages — `restoreConversation`
+- [x] Restore abandoned if the owner already sent, switched agent or a session started — `restorable`
+- [x] Restore failures are silent (fresh conversation) — `restoreConversation` catch
+- [x] After restore, the next turn relays the whole configuration once — `convResumed`
 
 #### Reset on agent switch
 
-- [ ] Switching agents clears transcript, draft, file, offers, undo, notes, tab (back to Create), pending section and About preview; restarts (archives) the preview; resets engine session — `resetBuilderPanes`
+- [ ] Switching agents clears transcript, draft, file, offers, undo, notes, tab (back to Create), pending section and About preview; restarts (archives) the preview; resets engine session — `resetBuilderPanes` — transcript, draft, file, offers, undo, notes and engine reset are done; the tab, About preview and preview restart come with slice 4
 
 ### Attachments
 
-- [ ] Paperclip label "Attach a file or a screenshot to the conversation" (engine) / "Attach a file to the conversation" (one-shot); shown even with no model — `createAttach`
-- [ ] Attached file chip with name, meta and note "Opened by the assistant as a picture." / "Read as notes to build from." — `createAttach`, `attachMeta`
-- [ ] Accepted text types: Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML; max 512 KB — `CHAT_FILE_ACCEPT`, `CHAT_FILE_KINDS`, `MAX_CHAT_FILE_BYTES`
-- [ ] Binary formats (pdf, docx, pptx, xlsx, key, pages, numbers, rtf, odt, zip, images as text) refused by extension — `BINARY_EXT_RE`
-- [ ] Images png/jpg/gif/webp up to 640 KB — `IMAGE_ACCEPT`, `MAX_CHAT_IMAGE_BYTES`
-- [ ] Text cut at 20,000 characters so the page can say "the first 20,000 of 84,000 characters" — `MAX_ATTACH_CHARS`
-- [ ] Only the last picked file lands; a removed or switched-away read never lands — `fileReadGen`, `fileEpoch`
-- [ ] A file turn fills empty fields and only offers replacements for fields the owner already has — `turnFile`, `turnOrigin`, `convOffer`
-- [ ] Undo of what a file turn or a Replace wrote — `convUndo`
+- [x] Paperclip label "Attach a file or a screenshot to the conversation" (engine) / "Attach a file to the conversation" (one-shot); shown even with no model — `createAttach`
+- [x] Attached file chip with name, meta and note "Opened by the assistant as a picture." / "Read as notes to build from." — `createAttach`, `attachMeta`
+- [x] Accepted text types: Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML; max 512 KB — `CHAT_FILE_ACCEPT`, `CHAT_FILE_KINDS`, `MAX_CHAT_FILE_BYTES`
+- [x] Binary formats (pdf, docx, pptx, xlsx, key, pages, numbers, rtf, odt, zip, images as text) refused by extension — `BINARY_EXT_RE`
+- [x] Images png/jpg/gif/webp up to 640 KB — `IMAGE_ACCEPT`, `MAX_CHAT_IMAGE_BYTES`
+- [x] Text cut at 20,000 characters so the page can say "the first 20,000 of 84,000 characters" — `MAX_ATTACH_CHARS`
+- [x] Only the last picked file lands; a removed or switched-away read never lands — `fileReadGen`, `fileEpoch`
+- [x] A file turn fills empty fields and only offers replacements for fields the owner already has — `turnFile`, `turnOrigin`, `convOffer`
+- [x] Undo of what a file turn or a Replace wrote — `convUndo`
 
 ### Composer
 
 #### Send and stop
 
-- [ ] Enter sends, Shift+Enter new line — keydown handler `[data-ag-comp]`, `submitComposer`
-- [ ] Send while a turn runs does nothing (text stays, nothing queued) — `submitComposer`
-- [ ] Build: a file with no typed text is a complete request — `submitComposer`
-- [ ] Box cleared only once the message is taken; refused message stays — `submitComposer`
-- [ ] Send/Stop click returns focus to the composer (#2823) — `focusComposer`
-- [ ] Composer auto-grows up to 140px — `input` handler `[data-ag-comp]`, `handBack`
-- [ ] Composer draft held as state, survives rerenders — `paneFor().setDraft`, `convDraft`
-- [ ] Failed message handed back into the composer, ahead of newly typed text, without stealing focus — `handBack`
-- [ ] Stop on Build: engine cancel (no "ended without an answer" notice), one-shot abort — `stopBuilderTurn`
-- [ ] Stop on Preview cancels the preview turn — `paneFor('preview').stop`
-- [ ] Restart preview: fresh session, no confirm, works mid-turn, keeps composer text — `restartPreview`, `[data-ag-restart]`
-- [ ] Chips prefill the composer, never send — click `[data-ag-chip]`, `BuilderShell.prefillComposer`
+- [x] Enter sends, Shift+Enter new line — keydown handler `[data-ag-comp]`, `submitComposer`
+- [x] Send while a turn runs does nothing (text stays, nothing queued) — `submitComposer`
+- [x] Build: a file with no typed text is a complete request — `submitComposer`
+- [x] Box cleared only once the message is taken; refused message stays — `submitComposer`
+- [x] Send/Stop click returns focus to the composer (#2823) — `focusComposer`
+- [x] Composer auto-grows up to 140px — `input` handler `[data-ag-comp]`, `handBack` (decided: `PromptInput` grows to `maxRows` 6, about the same height)
+- [x] Composer draft held as state, survives rerenders — `paneFor().setDraft`, `convDraft`
+- [x] Failed message handed back into the composer, ahead of newly typed text, without stealing focus — `handBack`
+- [x] Stop on Build: engine cancel (no "ended without an answer" notice), one-shot abort — `stopBuilderTurn`
+- [ ] Stop on Preview cancels the preview turn — `paneFor('preview').stop` — waits for the Preview tab (slice 4)
+- [ ] Restart preview: fresh session, no confirm, works mid-turn, keeps composer text — `restartPreview`, `[data-ag-restart]` — waits for the Preview tab (slice 4)
+- [x] Chips prefill the composer, never send — click `[data-ag-chip]`, `BuilderShell.prefillComposer`
 
 #### Engine cards
 
-- [ ] Question card: pick option, free-text "other", submit answers, dismiss — click `[data-ag-qopt]`, `[data-ag-qsubmit]`, `[data-ag-qdismiss]`, input `[data-ag-qother]`
-- [ ] Approval card decide — click `[data-ag-approve]`, `decideApproval`
-- [ ] Cards route to the Preview or Build engine by tab — click handler (`onPv`)
+- [x] Question card: pick option, free-text "other", submit answers, dismiss — click `[data-ag-qopt]`, `[data-ag-qsubmit]`, `[data-ag-qdismiss]`, input `[data-ag-qother]`
+- [x] Approval card decide — click `[data-ag-approve]`, `decideApproval`
+- [ ] Cards route to the Preview or Build engine by tab — click handler (`onPv`) — Build half done; the Preview half comes with the tabs (slice 4)
 
 ### Builder conversation turns
 
 #### Sending
 
-- [ ] New agent: first message saves the draft first (shown optimistically), then sends; save failure hands back text and file — `sendBuilderTurn`, `isNewAgent`, `saveAgent`
-- [ ] Message over the limit becomes an attachment (`longTextToFile`) — `sendBuilderTurn`, `BuilderShell.MAX_MSG_CHARS`
-- [ ] Screenshot on one-shot transport refused: toast "The assistant is not running as a chat any more, so a screenshot cannot be sent — remove it and say in words what it shows." — `sendBuilderTurn`
-- [ ] Transcript line for a message with a file "[Attached {name} · {meta}]" — `visibleText`, `attachTranscriptLine`
-- [ ] Engine turn: opening directive on the first turn only (no file), hand-edit note, attached-file block, image block — `sendEngineTurn`, `OPENING_DIRECTIVE`, `handEditNote`, `attachedBlock`, `imageBlock`
-- [ ] Hand-edit relay: "Edited by hand since your last reply" / resumed "Picking this conversation up again; the configuration now holds"; values over 2000 chars not relayed and kept as owner wrote — `handEditNote`, `HAND_EDIT_RELAY_MAX`, `handKept`
-- [ ] Image upload delivery warning shown as info toast — `sendEngineTurn`
-- [ ] Engine failures 401/403/503/429 or 400 profile fall back to the one-shot transport silently (console warn) — `shouldFallBack`, `sendEngineTurn`
-- [ ] Fallback with an image: toast "The assistant cannot run as a chat here, so the screenshot was not sent — say in words what it shows." — `sendEngineTurn`
-- [ ] Other engine failure shows the error in the pane, hands back text and file; Stop before open shows no error — `sendEngineTurn`, `convErr`
-- [ ] Switching agent mid-send drops the result — `sendEngineTurn` (`cancelled`)
-- [ ] One-shot turn: posts history, working config, plugin candidates, attachments with `apply:false`; reply clipped and history trimmed — `sendOneShotTurn`, `BuilderShell.turn`
-- [ ] One-shot `llm_unavailable` latches no-model state, file not handed back — `sendOneShotTurn`, `llmUnavailable`
-- [ ] One-shot failure: error in pane (none for Stop), text handed back, optimistic row removed — `sendOneShotTurn`
-- [ ] Engine name shown from reply — `convEngine`
+- [x] New agent: first message saves the draft first (shown optimistically), then sends; save failure hands back text and file — `sendBuilderTurn`, `isNewAgent`, `saveAgent`
+- [x] Message over the limit becomes an attachment (`longTextToFile`) — `sendBuilderTurn`, `BuilderShell.MAX_MSG_CHARS`
+- [x] Screenshot on one-shot transport refused: toast "The assistant is not running as a chat any more, so a screenshot cannot be sent — remove it and say in words what it shows." — `sendBuilderTurn`
+- [x] Transcript line for a message with a file "[Attached {name} · {meta}]" — `visibleText`, `attachTranscriptLine`
+- [x] Engine turn: opening directive on the first turn only (no file), hand-edit note, attached-file block, image block — `sendEngineTurn`, `OPENING_DIRECTIVE`, `handEditNote`, `attachedBlock`, `imageBlock`
+- [x] Hand-edit relay: "Edited by hand since your last reply" / resumed "Picking this conversation up again; the configuration now holds"; values over 2000 chars not relayed and kept as owner wrote — `handEditNote`, `HAND_EDIT_RELAY_MAX`, `handKept`
+- [x] Image upload delivery warning shown as info toast — `sendEngineTurn`
+- [x] Engine failures 401/403/503/429 or 400 profile fall back to the one-shot transport silently (console warn) — `shouldFallBack`, `sendEngineTurn`
+- [x] Fallback with an image: toast "The assistant cannot run as a chat here, so the screenshot was not sent — say in words what it shows." — `sendEngineTurn`
+- [x] Other engine failure shows the error in the pane, hands back text and file; Stop before open shows no error — `sendEngineTurn`, `convErr`
+- [x] Switching agent mid-send drops the result — `sendEngineTurn` (`cancelled`)
+- [x] One-shot turn: posts history, working config, plugin candidates, attachments with `apply:false`; reply clipped and history trimmed — `sendOneShotTurn`, `BuilderShell.turn`
+- [x] One-shot `llm_unavailable` latches no-model state, file not handed back — `sendOneShotTurn`, `llmUnavailable`
+- [x] One-shot failure: error in pane (none for Stop), text handed back, optimistic row removed — `sendOneShotTurn`
+- [x] Engine name shown from reply — `convEngine`
 
 #### Merging the patch
 
-- [ ] Patch merged into the unsaved working copy, nothing saved until Save — `mergePatch`
-- [ ] Field focused or edited since send is kept (owner's) — `mergePatch`, `convKept`
-- [ ] Bound prompt: instructions patch ignored — `mergePatch` (`prompt_binding`)
-- [ ] File turn never switches a surface off (only additions) — `mergePatch` (`surfaces`)
-- [ ] File turn writing an identical value reports nothing — `mergePatch`
-- [ ] File turn over owner-filled name/role/instructions/greeting/tone/knowledge/plugins becomes an offer; empty replacement kept (except tone) — `mergePatch`, `OFFERABLE`, `ownerHas`
-- [ ] Placeholder "untitled" name, default tone "concise" and stock greeting don't count as owner's — `ownerHas`
-- [ ] File turn that changed nothing: note "Nothing in the configuration changed from {file}. Tell the builder what to take from it, or edit the configuration by hand." — `noteIfFileTurnChangedNothing`
-- [ ] Previous turn's Undo retired only when the next turn answers — `retirePreviousUndo`
+- [x] Patch merged into the unsaved working copy, nothing saved until Save — `mergePatch`
+- [x] Field focused or edited since send is kept (owner's) — `mergePatch`, `convKept`
+- [x] Bound prompt: instructions patch ignored — `mergePatch` (`prompt_binding`)
+- [x] File turn never switches a surface off (only additions) — `mergePatch` (`surfaces`)
+- [x] File turn writing an identical value reports nothing — `mergePatch`
+- [x] File turn over owner-filled name/role/instructions/greeting/tone/knowledge/plugins becomes an offer; empty replacement kept (except tone) — `mergePatch`, `OFFERABLE`, `ownerHas`
+- [x] Placeholder "untitled" name, default tone "concise" and stock greeting don't count as owner's — `ownerHas`
+- [x] File turn that changed nothing: note "Nothing in the configuration changed from {file}. Tell the builder what to take from it, or edit the configuration by hand." — `noteIfFileTurnChangedNothing`
+- [x] Previous turn's Undo retired only when the next turn answers — `retirePreviousUndo`
 
 ### Turn card, diff and undo
 
 #### Card
 
-- [ ] Card hidden while a turn runs; group aria "What this turn did" — `turnCardHtml`
-- [ ] Foot "Changes the configuration on the right. Nothing is saved until you press Save." when an offer is open — `turnCardHtml`
-- [ ] Undo row "Wrote {fields} from {file}." with line shape "−N +M line(s)" (prefixed "instructions" when several fields) — `undoRowHtml`, `diffShape`, `fieldWords`
-- [ ] "Show what changed" / "Hide the changes" toggles a line diff (±2 lines context, ⋯ gaps, aria "What changed") — `undoRowHtml`, `lineDiff`, `diffHtml`, `[data-ag-offer="diff"]`
-- [ ] Diff skipped for very large texts — `lineDiff` (n*m > 400000)
-- [ ] Undo restores the fields, flashes them, note "Put {fields} back." — `actOnTurnCard('undo')`
-- [ ] Undo of a Replace hands the proposal back closed ("Put {fields} back. The version from {file} is still here.") — `actOnTurnCard('undo')`, `shutRowHtml`
-- [ ] Offer row "{file or That file} would rewrite {fields}." + "N lines" + "What’s there now stays until you choose." — `offerRowHtml`
-- [ ] Offer lists each non-instructions field "Label: before → after" (Name, Role, Greeting, Tone, Data & resources, Capabilities; items by name, "(none)", "(empty)", "+N more", 120-char clip) — `offerChangesHtml`, `FIELD_LABEL`, `shortValue`, `itemName`
-- [ ] Proposed instructions shown in a peek; over 8 lines collapsed behind "Show the text" / "Hide the text" — `offerRowHtml`, `OFFER_PEEK_LINES`, `[data-ag-offer="peek"]`
-- [ ] "Replace {field}" / "Replace all" applies the offer with Undo — `actOnTurnCard('take')`
-- [ ] "Keep current" closes the offer: "Kept what was there. The version from {file} is still here." — `actOnTurnCard('keep')`, `shutRowHtml`
-- [ ] "Show it again" reopens; "Discard it" note "Discarded the version from {file or the file}." — `actOnTurnCard('show'|'drop')`
-- [ ] New file's proposal replacing an old one: note "The proposal from {file} was replaced by this one." — `recordFileTurn`
-- [ ] Offer withdrawn when its fields change: "Withdrew the proposal for {fields}: that field has / those fields have changed since it was made." — `settleTurnCard`
-- [ ] Undo dropped silently when its fields changed since — `settleTurnCard`
+- [x] Card hidden while a turn runs; group aria "What this turn did" — `turnCardHtml`
+- [x] Foot "Changes the configuration on the right. Nothing is saved until you press Save." when an offer is open — `turnCardHtml`
+- [x] Undo row "Wrote {fields} from {file}." with line shape "−N +M line(s)" (prefixed "instructions" when several fields) — `undoRowHtml`, `diffShape`, `fieldWords`
+- [x] "Show what changed" / "Hide the changes" toggles a line diff (±2 lines context, ⋯ gaps, aria "What changed") — `undoRowHtml`, `lineDiff`, `diffHtml`, `[data-ag-offer="diff"]`
+- [x] Diff skipped for very large texts — `lineDiff` (n*m > 400000)
+- [x] Undo restores the fields, flashes them, note "Put {fields} back." — `actOnTurnCard('undo')`
+- [x] Undo of a Replace hands the proposal back closed ("Put {fields} back. The version from {file} is still here.") — `actOnTurnCard('undo')`, `shutRowHtml`
+- [x] Offer row "{file or That file} would rewrite {fields}." + "N lines" + "What’s there now stays until you choose." — `offerRowHtml`
+- [x] Offer lists each non-instructions field "Label: before → after" (Name, Role, Greeting, Tone, Data & resources, Capabilities; items by name, "(none)", "(empty)", "+N more", 120-char clip) — `offerChangesHtml`, `FIELD_LABEL`, `shortValue`, `itemName`
+- [x] Proposed instructions shown in a peek; over 8 lines collapsed behind "Show the text" / "Hide the text" — `offerRowHtml`, `OFFER_PEEK_LINES`, `[data-ag-offer="peek"]`
+- [x] "Replace {field}" / "Replace all" applies the offer with Undo — `actOnTurnCard('take')`
+- [x] "Keep current" closes the offer: "Kept what was there. The version from {file} is still here." — `actOnTurnCard('keep')`, `shutRowHtml`
+- [x] "Show it again" reopens; "Discard it" note "Discarded the version from {file or the file}." — `actOnTurnCard('show'|'drop')`
+- [x] New file's proposal replacing an old one: note "The proposal from {file} was replaced by this one." — `recordFileTurn`
+- [x] Offer withdrawn when its fields change: "Withdrew the proposal for {fields}: that field has / those fields have changed since it was made." — `settleTurnCard`
+- [x] Undo dropped silently when its fields changed since — `settleTurnCard`
 
 ### Attachments
 
 #### Picking and dropping
 
-- [ ] Paperclip opens file input; accepts text kinds, plus images on engine transport — click `[data-ag-attach]`, `#ag-chat-file-input`, `CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`
-- [ ] Remove attachment — click `[data-ag-attach-rm]`
-- [ ] Drop a file on the conversation pane (Build tab only), dragover highlight `.is-dragover` — `chatDropZone`, drag handlers
-- [ ] Drops elsewhere on the builder don't navigate away — window `dragover`/`drop` guard
-- [ ] Paste a file into the Build composer attaches it; text-with-file paste left to the textarea — `paste` handler
-- [ ] Paste pushing past the message limit becomes notes ("Pasted text"); typed part kept as the message when it fits — `paste` handler, `longTextToFile`, `PASTED_NAME`
-- [ ] Composer meta line "N words", or "first 20,000 of N characters", image size — `attachMeta`, `fmtSize`
+- [x] Paperclip opens file input; accepts text kinds, plus images on engine transport — click `[data-ag-attach]`, `#ag-chat-file-input`, `CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`
+- [x] Remove attachment — click `[data-ag-attach-rm]`
+- [x] Drop a file on the conversation pane (Build tab only), dragover highlight `.is-dragover` — `chatDropZone`, drag handlers
+- [x] Drops elsewhere on the builder don't navigate away — window `dragover`/`drop` guard
+- [x] Paste a file into the Build composer attaches it; text-with-file paste left to the textarea — `paste` handler
+- [x] Paste pushing past the message limit becomes notes ("Pasted text"); typed part kept as the message when it fits — `paste` handler, `longTextToFile`, `PASTED_NAME`
+- [x] Composer meta line "N words", or "first 20,000 of N characters", image size — `attachMeta`, `fmtSize`
 
 #### Refusals and toasts
 
-- [ ] Busy: "One moment — the assistant is still answering." — `takeChatFile`
-- [ ] No model: "No AI is configured here, so nothing can read that file. Fill the configuration on the right by hand." — `takeChatFile`
-- [ ] PDF/Word etc.: "{name} can’t be read here yet — the builder reads text files. Export it as Markdown or plain text, or paste the part that matters into the message." — `takeChatFile`
-- [ ] Other binary: "The builder reads Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML files[ and screenshots]. {name} is not one of those — copy the part that matters into a .md file, or paste it into the message." — `takeChatFile`, `CHAT_FILE_KINDS`
-- [ ] Over 512 KB: "That file is {size}, over the 512 KB this takes. Only the first 20,000 characters of a file are read anyway — paste the part that matters instead." — `takeChatFile`, `MAX_CHAT_FILE_BYTES`
-- [ ] Empty: "That file read as empty." — `takeChatFile`
-- [ ] Mojibake: "That file is not UTF-8 text — it reads as garbled characters. Re-save it as UTF-8, or paste the part that matters." — `takeChatFile`
-- [ ] Read error: "Could not read that file." — `takeChatFile`
-- [ ] Several files: "Took {name} — one file at a time, so {others} was/were not attached. Drop another when this one is sent." — `takeChatFile`
-- [ ] Async read discarded if agent changed meanwhile — `takeChatFile` (`fileEpoch`, `fileReadGen`)
-- [ ] Long text over 512 KB: "That text is over 512 KB, too long to attach. Only the first 20,000 characters would be read anyway — paste the part that matters." — `longTextToFile`
-- [ ] Long text with a file attached: "That is too long for a message, and a file is already attached. Send or remove the file first, or shorten the text to 4,000 characters." — `longTextToFile`
-- [ ] Long text converted: info "That text is longer than a message can be, so it is attached as notes instead." — `longTextToFile`
+- [x] Busy: "One moment — the assistant is still answering." — `takeChatFile`
+- [x] No model: "No AI is configured here, so nothing can read that file. Fill the configuration on the right by hand." — `takeChatFile`
+- [x] PDF/Word etc.: "{name} can’t be read here yet — the builder reads text files. Export it as Markdown or plain text, or paste the part that matters into the message." — `takeChatFile`
+- [x] Other binary: "The builder reads Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML files[ and screenshots]. {name} is not one of those — copy the part that matters into a .md file, or paste it into the message." — `takeChatFile`, `CHAT_FILE_KINDS`
+- [x] Over 512 KB: "That file is {size}, over the 512 KB this takes. Only the first 20,000 characters of a file are read anyway — paste the part that matters instead." — `takeChatFile`, `MAX_CHAT_FILE_BYTES`
+- [x] Empty: "That file read as empty." — `takeChatFile`
+- [x] Mojibake: "That file is not UTF-8 text — it reads as garbled characters. Re-save it as UTF-8, or paste the part that matters." — `takeChatFile`
+- [x] Read error: "Could not read that file." — `takeChatFile`
+- [x] Several files: "Took {name} — one file at a time, so {others} was/were not attached. Drop another when this one is sent." — `takeChatFile`
+- [x] Async read discarded if agent changed meanwhile — `takeChatFile` (`fileEpoch`, `fileReadGen`)
+- [x] Long text over 512 KB: "That text is over 512 KB, too long to attach. Only the first 20,000 characters would be read anyway — paste the part that matters." — `longTextToFile`
+- [x] Long text with a file attached: "That is too long for a message, and a file is already attached. Send or remove the file first, or shorten the text to 4,000 characters." — `longTextToFile`
+- [x] Long text converted: info "That text is longer than a message can be, so it is attached as notes instead." — `longTextToFile`
 
 #### Images
 
-- [ ] Images (not HEIC) taken as screenshots, renamed safe (`screenshot-<ts>.ext`), composer focused — `takeImage`, `imageUploadName`, `isImageFile`
-- [ ] No engine: "A screenshot needs the assistant to run as a chat, which is not available here right now — say in words what you see, or paste the text itself." — `takeImage`
-- [ ] Over 640 KB: "That image is {size}, over the 640 KB a conversation turn can carry. Crop it to the part that matters." — `takeImage`, `MAX_CHAT_IMAGE_BYTES`
-- [ ] Upload with 20 s timeout: "Couldn’t attach the image. Try again."; no session "The conversation could not be opened for the image."; 413 "The image is too large to attach."; else "The image could not be uploaded (HTTP N)." or server detail — `uploadImage`
+- [x] Images (not HEIC) taken as screenshots, renamed safe (`screenshot-<ts>.ext`), composer focused — `takeImage`, `imageUploadName`, `isImageFile`
+- [x] No engine: "A screenshot needs the assistant to run as a chat, which is not available here right now — say in words what you see, or paste the text itself." — `takeImage`
+- [x] Over 640 KB: "That image is {size}, over the 640 KB a conversation turn can carry. Crop it to the part that matters." — `takeImage`, `MAX_CHAT_IMAGE_BYTES`
+- [x] Upload with 20 s timeout: "Couldn’t attach the image. Try again."; no session "The conversation could not be opened for the image."; 413 "The image is too large to attach."; else "The image could not be uploaded (HTTP N)." or server detail — `uploadImage`
 
 ### Templates
 
 #### Prefill and picker
 
-- [ ] `?template=<id>` creates a draft from the server prefill (name, role, instructions, tone, greeting, knowledge) — `createAgent`, `templatePrefill`, `#ag-template-prefill`
-- [ ] Unavailable template: persistent toast "Could not open that template: {error or it is not available to you.}" — `createAgent`
-- [ ] Data gaps note: "This template works best with X data, which isn’t/aren’t on this instance. Pick similar data." / "It also uses X data, which you don’t have access to. Ask an admin, or pick similar data." — `dataGapHtml`
+- [x] `?template=<id>` creates a draft from the server prefill (name, role, instructions, tone, greeting, knowledge) — `createAgent`, `templatePrefill`, `#ag-template-prefill`
+- [x] Unavailable template: persistent toast "Could not open that template: {error or it is not available to you.}" — `createAgent` (decided: the builder stays on a blank draft instead of returning to the list)
+- [x] Data gaps note: "This template works best with X data, which isn’t/aren’t on this instance. Pick similar data." / "It also uses X data, which you don’t have access to. Ask an admin, or pick similar data." — `dataGapHtml`
 - [x] Suggested schedule "Suggested: {words} (your time)" with Keep/Remove chips and hint "It’s added when you save the draft." / "It won’t be added. You can add schedules after you save."; Schedules section opened (decided: Keep/Remove as a `ToggleGroup`) — `suggestTemplateSchedule`, `templateScheduleHtml`, `keepTemplateSchedule`, `[data-ag-tpl-sched]`
 - [x] Suggested schedule created on first save (default prompt "Run your usual check and report what you find."); failure toast "Saved, but the suggested schedule could not be added: …" — `createTemplateSchedule`
-- [ ] Template picker modal "Start from a template" / "A template gives your agent its role and instructions. You choose what it can reach.", rows (fallback "Untitled template"), "Start blank", "Cancel" — `openTemplatePicker`, `closeTemplatePicker`
-- [ ] Picking a template navigates to `/agents/build?template=<id>`; Start blank creates a blank draft — click `[data-ag-tpl]`
-- [ ] New agent opens the picker when templates are installed, else a blank draft (waits for plugins) — click `[data-ag-new]`, `installedTemplates`
+- [x] Template picker modal "Start from a template" / "A template gives your agent its role and instructions. You choose what it can reach.", rows (fallback "Untitled template"), "Start blank", "Cancel" — `openTemplatePicker`, `closeTemplatePicker` (decided: the React /agents gallery (D40, `NewAgentGallery`) is the picker; the builder no longer has one)
+- [x] Picking a template navigates to `/agents/build?template=<id>`; Start blank creates a blank draft — click `[data-ag-tpl]` (decided: the gallery navigates to `/agents/build?template=<id>`, and "Start blank" lives there, D40)
+- [x] New agent opens the picker when templates are installed, else a blank draft (waits for plugins) — click `[data-ag-new]`, `installedTemplates` (decided: New agent on /agents opens the gallery (D40); /agents/build has no New button)
 
 #### Brief handoff
 
-- [ ] `?new=1` takes a brief from sessionStorage `agnes.agentBuilder.brief` (removed after read) — `takeBuilderBrief`, `routeFromQuery`
-- [ ] Brief auto-sent as the first turn; with no model it prefills the composer instead — `createAgent`, `opening`, `prefilledDraft`
+- [x] `?new=1` takes a brief from sessionStorage `agnes.agentBuilder.brief` (removed after read) — `takeBuilderBrief`, `routeFromQuery`
+- [x] Brief auto-sent as the first turn; with no model it prefills the composer instead — `createAgent`, `opening`, `prefilledDraft`
 
 ### Builder conversation (Build tab)
 
 #### Transcript
 
-- [ ] Transcript region `#ag-conv` (`role="region"`, `tabindex="0"`, aria "Conversation") — `BuilderShell.conversation`
-- [ ] Opening line as the first assistant row; markdown only for a new agent — `convHtml` (`openingMessage()`, `opening.kind === 'new'`)
-- [ ] "About" block under the opening line: agent icon tile and "An **agent** is a focused assistant built from your own stack — what it knows, what it can do, and where your team reaches it. It runs on your permissions, never anyone else’s." — `aboutHtml`, `BuilderShell.about`
-- [ ] Assistant rows rendered as sanitized markdown (`AgnesMarkdown.render`) in `.msg-body`; owner rows always escaped plain text — `BuilderShell.message`, `BuilderShell.replies`, `markdown_safe.js`
-- [ ] Owner and assistant told apart by alignment and surface (assistant has a dot), not colour alone — `BuilderShell.message`, `.ag-msg--me`, `.ag-msg-dot`
-- [ ] Per-message page note under an assistant row saying what the turn did to the configuration (muted, smaller) — `BuilderShell.message` `note`, `.ag-msg-note`
-- [ ] Busy row: streamed prose (markdown) once it arrives, else the session phase ("Opening a session…", "Getting the agent ready…", "Thinking…", "Running {tool}…", "Compacting the conversation…") or "Thinking…" on the one-shot transport — `convHtml`, `BuilderPreview.phaseLabel`
-- [ ] Streaming text hides ` ```builder_patch ` / ` ```next_actions ` trailers and a half-open code fence — `BuilderShell.visibleStream`
-- [ ] Text said before a parked card stays as a plain row above the card — `convHtml` (`cards && streamed`)
-- [ ] Error line in the transcript (`.ag-conv-err`) — `BuilderShell.conversation` `err`, `convErr`
-- [ ] "Left {the …} as you had it/them." note after a turn that kept owner-edited fields — `keptNote`, `FIELD_WORDS`
-- [ ] Turn outcome region is `aria-live="polite"` (turn note `.sk-patch-note`, turn card) — `convHtml` `.sk-turn-out`
-- [ ] Engine badge "Scripted stand-in — no AI credential is configured (or `AGNES_BUILDER_STUB` is set), so the replies are canned. The panel and Save work normally." when the turn reports `engine: 'stub'` — `BuilderShell.engineNotice`, `convEngine`
-- [ ] No-model notice "No AI credential is configured, so the assistant cannot draft anything. Fill the configuration on the right by hand — saving works normally." replaces greeting/error — `BuilderShell.noModelNotice`, `convHtml` (`llmUnavailable`)
-- [ ] Fallback notice "Answering without the chat engine — replies will not stream and the assistant cannot ask you questions. Everything else works the same." once the page switched to the one-shot transport — `BuilderShell.fallbackNotice`, `fallbackShown`
-- [ ] New-agent hint under the transcript: "Sending a message saves this agent as a draft." or, with a prefilled brief untouched, "Press send to let Agnes draft it. Sending saves this agent as a draft." — `createPaneParts` (`data-ag-save-hint`)
+- [x] Transcript region `#ag-conv` (`role="region"`, `tabindex="0"`, aria "Conversation") — `BuilderShell.conversation`
+- [x] Opening line as the first assistant row; markdown only for a new agent — `convHtml` (`openingMessage()`, `opening.kind === 'new'`)
+- [x] "About" block under the opening line: agent icon tile and "An **agent** is a focused assistant built from your own stack — what it knows, what it can do, and where your team reaches it. It runs on your permissions, never anyone else’s." — `aboutHtml`, `BuilderShell.about`
+- [x] Assistant rows rendered as sanitized markdown (`AgnesMarkdown.render`) in `.msg-body`; owner rows always escaped plain text — `BuilderShell.message`, `BuilderShell.replies`, `markdown_safe.js`
+- [x] Owner and assistant told apart by alignment and surface (assistant has a dot), not colour alone — `BuilderShell.message`, `.ag-msg--me`, `.ag-msg-dot` (decided: the design system `MessageBubble` tells them apart by alignment and surface; no dot)
+- [x] Per-message page note under an assistant row saying what the turn did to the configuration (muted, smaller) — `BuilderShell.message` `note`, `.ag-msg-note`
+- [x] Busy row: streamed prose (markdown) once it arrives, else the session phase ("Opening a session…", "Getting the agent ready…", "Thinking…", "Running {tool}…", "Compacting the conversation…") or "Thinking…" on the one-shot transport — `convHtml`, `BuilderPreview.phaseLabel`
+- [x] Streaming text hides ` ```builder_patch ` / ` ```next_actions ` trailers and a half-open code fence — `BuilderShell.visibleStream`
+- [x] Text said before a parked card stays as a plain row above the card — `convHtml` (`cards && streamed`)
+- [x] Error line in the transcript (`.ag-conv-err`) — `BuilderShell.conversation` `err`, `convErr`
+- [x] "Left {the …} as you had it/them." note after a turn that kept owner-edited fields — `keptNote`, `FIELD_WORDS`
+- [x] Turn outcome region is `aria-live="polite"` (turn note `.sk-patch-note`, turn card) — `convHtml` `.sk-turn-out`
+- [x] Engine badge "Scripted stand-in — no AI credential is configured (or `AGNES_BUILDER_STUB` is set), so the replies are canned. The panel and Save work normally." when the turn reports `engine: 'stub'` — `BuilderShell.engineNotice`, `convEngine`
+- [x] No-model notice "No AI credential is configured, so the assistant cannot draft anything. Fill the configuration on the right by hand — saving works normally." replaces greeting/error — `BuilderShell.noModelNotice`, `convHtml` (`llmUnavailable`)
+- [x] Fallback notice "Answering without the chat engine — replies will not stream and the assistant cannot ask you questions. Everything else works the same." once the page switched to the one-shot transport — `BuilderShell.fallbackNotice`, `fallbackShown`
+- [x] New-agent hint under the transcript: "Sending a message saves this agent as a draft." or, with a prefilled brief untouched, "Press send to let Agnes draft it. Sending saves this agent as a draft." — `createPaneParts` (`data-ag-save-hint`)
 
 #### Composer
 
-- [ ] Composer states idle / busy / locked / readonly (unknown state throws) — `BuilderShell.composer`, `COMPOSER_STATES`
-- [ ] Build composer: busy while a turn runs, readonly with no model, else idle — `createComposerState`
-- [ ] Placeholder "Tell me what this agent should do — or attach a file…"; with a file "Add a note, or just send it."; no model "No AI is configured here — fill the configuration on the right by hand." — `createPlaceholder`
-- [ ] Round icon Send (aria "Send", up arrow); while busy it becomes Stop (aria "Stop", square), textarea stays editable — `BuilderShell.composer`, `setComposerBusy` (`data-busy`)
-- [ ] Send disabled in locked/readonly; textarea disabled in locked, `readonly` (still selectable) in readonly — `BuilderShell.composer`
-- [ ] Enter sends, Shift+Enter inserts a newline — page `keydown` (`data-ag-comp`) → `submitComposer`
-- [ ] Textarea auto-grows to max 140px when prefilled — `BuilderShell.prefillComposer`
-- [ ] Starter chips shown only for a new agent, idle, with a model, before a turn; aria "Put “{chip}” in the message box" — `createChips`, `BuilderShell.composerChips`
-- [ ] Clicking a chip fills the composer (cursor at end, focused), never sends — `BuilderShell.prefillComposer`, click `[data-ag-chip]`
-- [ ] Chips row is swapped in place (`data-ag-chips`) without touching the textarea — `renderConvPane`, `BuilderShell.composerChips`
-- [ ] Stop ends the turn in flight; focus returns to the composer — click `[data-ag-stop]` → `paneFor(kind).stop()`, `BuilderShell.abortTurn`, `focusComposer`
+- [x] Composer states idle / busy / locked / readonly (unknown state throws) — `BuilderShell.composer`, `COMPOSER_STATES` (decided: the state is a typed union in `BuildPane`, so there is no unknown state to throw on)
+- [x] Build composer: busy while a turn runs, readonly with no model, else idle — `createComposerState`
+- [x] Placeholder "Tell me what this agent should do — or attach a file…"; with a file "Add a note, or just send it."; no model "No AI is configured here — fill the configuration on the right by hand." — `createPlaceholder`
+- [x] Round icon Send (aria "Send", up arrow); while busy it becomes Stop (aria "Stop", square), textarea stays editable — `BuilderShell.composer`, `setComposerBusy` (`data-busy`)
+- [x] Send disabled in locked/readonly; textarea disabled in locked, `readonly` (still selectable) in readonly — `BuilderShell.composer`
+- [x] Enter sends, Shift+Enter inserts a newline — page `keydown` (`data-ag-comp`) → `submitComposer`
+- [x] Textarea auto-grows to max 140px when prefilled — `BuilderShell.prefillComposer` (decided: `PromptInput` grows to `maxRows` 6)
+- [x] Starter chips shown only for a new agent, idle, with a model, before a turn; aria "Put “{chip}” in the message box" — `createChips`, `BuilderShell.composerChips`
+- [x] Clicking a chip fills the composer (cursor at end, focused), never sends — `BuilderShell.prefillComposer`, click `[data-ag-chip]`
+- [x] Chips row is swapped in place (`data-ag-chips`) without touching the textarea — `renderConvPane`, `BuilderShell.composerChips`
+- [x] Stop ends the turn in flight; focus returns to the composer — click `[data-ag-stop]` → `paneFor(kind).stop()`, `BuilderShell.abortTurn`, `focusComposer`
 
 #### Turn transport and errors (one-shot)
 
-- [ ] Message over 20 000 characters refused locally: "That message is {n} characters and the limit is 20000. Shorten it, or put the long part in the configuration on the right." — `BuilderShell.turn` (`too_long`), `MAX_MSG_CHARS`
-- [ ] History trimmed to the last 40 rows before sending — `BuilderShell.trimHistory`, `MAX_HISTORY`
-- [ ] Reply clipped to 20 000 characters — `BuilderShell.clipMsg`
-- [ ] 60 s timeout: "That turn took longer than 60 seconds and was given up on. Try again." — `BuilderShell.turn` (`timeout`)
-- [ ] Stopped: "Stopped. Nothing was changed." — `BuilderShell.turn` (`stopped`)
-- [ ] 422 / array detail: "This conversation carries more text than one turn can send. Shorten your last message, or start a fresh one — the configuration keeps your work." — `BuilderShell.turn`
-- [ ] `builder_llm_unavailable`: server hint or "No AI credential is configured on this instance." (latches no-model state) — `BuilderShell.turn` (`llm_unavailable`)
-- [ ] Other HTTP failure: hint/message, else "The assistant could not answer (the server said {status}[, {kind}]). Your message is still here — try again, or fill the configuration on the right by hand." — `BuilderShell.turn`
-- [ ] Network failure: "Could not reach the server. Nothing was sent, and your message is still here — try again." — `BuilderShell.turn` (`offline`)
-- [ ] Bad response body: "Something went wrong reading the answer. Your message is still here — try again, or fill the configuration on the right by hand." — `BuilderShell.turn`
-- [ ] A failed or stopped turn hands the message (and attachment) back to the composer — `sendEngineTurn` catch, `handBack('create', …)`
+- [x] Message over 20 000 characters refused locally: "That message is {n} characters and the limit is 20000. Shorten it, or put the long part in the configuration on the right." — `BuilderShell.turn` (`too_long`), `MAX_MSG_CHARS`
+- [x] History trimmed to the last 40 rows before sending — `BuilderShell.trimHistory`, `MAX_HISTORY`
+- [x] Reply clipped to 20 000 characters — `BuilderShell.clipMsg`
+- [x] 60 s timeout: "That turn took longer than 60 seconds and was given up on. Try again." — `BuilderShell.turn` (`timeout`)
+- [x] Stopped: "Stopped. Nothing was changed." — `BuilderShell.turn` (`stopped`)
+- [x] 422 / array detail: "This conversation carries more text than one turn can send. Shorten your last message, or start a fresh one — the configuration keeps your work." — `BuilderShell.turn`
+- [x] `builder_llm_unavailable`: server hint or "No AI credential is configured on this instance." (latches no-model state) — `BuilderShell.turn` (`llm_unavailable`)
+- [x] Other HTTP failure: hint/message, else "The assistant could not answer (the server said {status}[, {kind}]). Your message is still here — try again, or fill the configuration on the right by hand." — `BuilderShell.turn`
+- [x] Network failure: "Could not reach the server. Nothing was sent, and your message is still here — try again." — `BuilderShell.turn` (`offline`)
+- [x] Bad response body: "Something went wrong reading the answer. Your message is still here — try again, or fill the configuration on the right by hand." — `BuilderShell.turn`
+- [x] A failed or stopped turn hands the message (and attachment) back to the composer — `sendEngineTurn` catch, `handBack('create', …)`
 
 #### Turn transport (chat engine session)
 
-- [ ] Builder conversation is a real chat session on the caller's default agent with profile `agent-builder`, title "Agent builder · {name|New agent}", context = agent id, unsaved config, up to 60 plugin candidates — `builderEngine = BuilderPreview({…})`, `sessionExtras`, `pluginCandidates`
-- [ ] One session per agent (keyed by agent id), re-adopted when the agent is reopened; not archived on leave — `builderEngine` `sessionKey`, `adopt`
-- [ ] Busy label while resolving: "Preparing the assistant…" — `builderEngine` `resolveLabel`
-- [ ] Each final reply is post-processed server-side before it shows (phase "processing" reads "Thinking…") — `builderEngine` `onAssistant` → `engineReply`
-- [ ] Configuration fills mid-turn from an `agent_builder_propose` tool call — `builderEngine` `onToolCall` → `engineReplyPatch`
-- [ ] Message refused by the server after acceptance: row removed, text and file handed back — `builderEngine` `onRefused`
-- [ ] Session cannot be opened (chat off, no grant, older server) → page falls back to the one-shot transport for the rest of its life — `engineTransport`, `sendOneShotTurn`
-- [ ] A turn that ended on the service's side (error, stop before first token, dropped socket) unlocks the composer — `builderEngine` `onUpdate`
-- [ ] Error copy in the conversation uses noun "The assistant" — `BuilderPreview.errorCopy` (`noun`)
+- [x] Builder conversation is a real chat session on the caller's default agent with profile `agent-builder`, title "Agent builder · {name|New agent}", context = agent id, unsaved config, up to 60 plugin candidates — `builderEngine = BuilderPreview({…})`, `sessionExtras`, `pluginCandidates`
+- [x] One session per agent (keyed by agent id), re-adopted when the agent is reopened; not archived on leave — `builderEngine` `sessionKey`, `adopt`
+- [x] Busy label while resolving: "Preparing the assistant…" — `builderEngine` `resolveLabel`
+- [x] Each final reply is post-processed server-side before it shows (phase "processing" reads "Thinking…") — `builderEngine` `onAssistant` → `engineReply`
+- [x] Configuration fills mid-turn from an `agent_builder_propose` tool call — `builderEngine` `onToolCall` → `engineReplyPatch`
+- [x] Message refused by the server after acceptance: row removed, text and file handed back — `builderEngine` `onRefused`
+- [x] Session cannot be opened (chat off, no grant, older server) → page falls back to the one-shot transport for the rest of its life — `engineTransport`, `sendOneShotTurn`
+- [x] A turn that ended on the service's side (error, stop before first token, dropped socket) unlocks the composer — `builderEngine` `onUpdate`
+- [x] Error copy in the conversation uses noun "The assistant" — `BuilderPreview.errorCopy` (`noun`)
 
 ### Attachments (Build composer)
 
-- [ ] Paperclip inside the input box; aria/title "Attach a file or a screenshot to the conversation" (engine) / "Attach a file to the conversation" (one-shot) — `createAttach`, `BuilderShell.composer`
-- [ ] Paperclip disabled while busy or a file is attached; title "One file at a time" — `BuilderShell.composer`
-- [ ] Paperclip shown even with no model (disabled with Send) — `createAttach`
-- [ ] Attached file chip replaces the suggestion chips: name (tooltip), meta, promise "Opened by the assistant as a picture." / "Read as notes to build from.", × (aria "Remove {name}") — `BuilderShell.attachedChip`, `createAttach`
-- [ ] File input accepts chat file types, plus images on the engine transport — click `[data-ag-attach]` (`CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`), `#ag-chat-file-input`
+- [x] Paperclip inside the input box; aria/title "Attach a file or a screenshot to the conversation" (engine) / "Attach a file to the conversation" (one-shot) — `createAttach`, `BuilderShell.composer`
+- [x] Paperclip disabled while busy or a file is attached; title "One file at a time" — `BuilderShell.composer`
+- [x] Paperclip shown even with no model (disabled with Send) — `createAttach`
+- [x] Attached file chip replaces the suggestion chips: name (tooltip), meta, promise "Opened by the assistant as a picture." / "Read as notes to build from.", × (aria "Remove {name}") — `BuilderShell.attachedChip`, `createAttach`
+- [x] File input accepts chat file types, plus images on the engine transport — click `[data-ag-attach]` (`CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`), `#ag-chat-file-input`
 
 ### Markdown safety (markdown_safe.js)
 
-- [ ] Assistant markdown sanitised: raw HTML parsed inert, dangerous elements/attributes and unsafe URL schemes stripped, SMIL animation and `foreignObject` removed — `AgnesMarkdown.render`, `isSafeUrl`
-- [ ] Page fails loudly if `marked` is not loaded first — `markdown_safe.js`
+- [x] Assistant markdown sanitised: raw HTML parsed inert, dangerous elements/attributes and unsafe URL schemes stripped, SMIL animation and `foreignObject` removed — `AgnesMarkdown.render`, `isSafeUrl`
+- [x] Page fails loudly if `marked` is not loaded first — `markdown_safe.js` (decided: the React head renders through the design system `Markdown` via `ProseBlock`, bundled, so there is no load order to fail)
 
 ## Slice 4 — preview chat, question and approval cards, recipient About view
 

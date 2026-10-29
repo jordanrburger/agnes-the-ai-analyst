@@ -11,6 +11,7 @@ import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { agentBuilderApi } from './api'
+import { BuildPane } from './BuildPane'
 import { ChannelsSection } from './ChannelsSection'
 import { ConfigPane } from './ConfigPane'
 import { plannedSurfaces } from './ingredients'
@@ -324,6 +325,17 @@ export function useAgentBuilderShell(
     dirty: builder.dirty,
     leave: leaveCopy(isNew, agent.name.trim()),
     chatLabel: 'Build',
-    chat: <StateView state="empty" message="The builder conversation comes in the next slice." />,
+    chat: (
+      <BuildPane
+        api={api}
+        agent={agent}
+        isNew={isNew}
+        readOnly={!editable}
+        context={builder.load.context}
+        templateId={search.template}
+        save={builder.save}
+        apply={builder.apply}
+      />
+    ),
   }
 }
