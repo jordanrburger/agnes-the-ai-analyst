@@ -155,7 +155,7 @@ export function SettingsSheet({
     items.push({
       id: 'comments',
       label: 'Comments',
-      hint: a.comments_open ? 'Anyone can comment' : 'Commenters and Editors',
+      hint: a.comments_open ? 'Anyone who can open it' : 'Commenters and Editors',
       body: (
         <div id="sheet-pd-access">
           <CommentRulesSection api={api} id={id} a={a} editable={editable} />

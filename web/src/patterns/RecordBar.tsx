@@ -82,6 +82,7 @@ export function RecordBar({
                 {panel.count}
               </span>
             ) : null}
+            {panel.flag && !panel.open && <span className="record-bar__flag" aria-hidden />}
           </Button>
         )}
         {panel && !panel.text && (

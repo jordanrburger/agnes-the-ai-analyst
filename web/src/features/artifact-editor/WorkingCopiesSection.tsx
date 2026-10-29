@@ -95,7 +95,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           id="working-copies-heading"
           style={{ margin: 0, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap' }}
         >
-          Unpublished in the editor
+          Unpublished changes
         </h2>
         <span
           style={{
@@ -108,7 +108,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
             color: 'var(--ds-text-muted)',
           }}
         >
-          {`${all.length} ${all.length === 1 ? 'draft' : 'drafts'}${expanded ? '. Only you see them until you publish.' : `: ${all.map((row) => (row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document')).join(', ')}`}`}
+          {`${expanded ? 'Made in the editor. Only you see them until you publish.' : `${all.length}${list.hasNextPage ? '+' : ''} in the editor: ${all.map((row) => (row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document')).join(', ')}`}`}
         </span>
         <Button
           type="button"
@@ -116,6 +116,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           size="small"
           aria-expanded={expanded}
           aria-controls="working-copies-list"
+          aria-label={expanded ? 'Hide unpublished changes' : 'Show unpublished changes'}
           onClick={() => setExpanded((v) => !v)}
         >
           {expanded ? 'Hide' : 'Show'}

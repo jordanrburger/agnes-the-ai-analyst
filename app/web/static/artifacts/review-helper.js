@@ -36,6 +36,9 @@
   var script = document.currentScript;
   var ORIGIN = script ? String(script.getAttribute("data-origin") || "") : "";
   if (!ORIGIN) { return; }
+  /* The artifact viewer asks for quieter marks it can keep selected and that
+     a keyboard can reach; the review page keeps its own look. */
+  var VIEWER = !!script && script.getAttribute("data-mode") === "viewer";
 
   var MAX_EXACT = 2000;
   var CTX = 32;
@@ -44,7 +47,11 @@
   var SELECTION_DEBOUNCE_MS = 350;
 
   var style = document.createElement("style");
-  style.textContent =
+  style.textContent = VIEWER ?
+    "mark[" + ATTR + "]{background:rgba(250,204,21,.28);color:inherit;" +
+    "border-radius:2px;cursor:pointer;transition:background .2s}" +
+    "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(250,204,21,.5);outline:none}" +
+    "mark[" + ATTR + "].pub-active,mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.6)}" :
     "mark[" + ATTR + "]{background:rgba(250,204,21,.35);color:inherit;" +
     "outline:2px solid rgba(245,158,11,1);outline-offset:1px;border-radius:2px;" +
     "cursor:pointer}" +
@@ -272,6 +279,11 @@
   function wrap(range, tid) {
     var mark = document.createElement("mark");
     mark.setAttribute(ATTR, tid);
+    if (VIEWER) {
+      mark.setAttribute("tabindex", "0");
+      mark.setAttribute("role", "button");
+      mark.setAttribute("aria-label", "Commented passage, open its comment");
+    }
     try {
       range.surroundContents(mark);
       return true;
@@ -304,6 +316,7 @@
       if (!range) { continue; }
       if (wrap(range, String(spec.tid))) { done.push(String(spec.tid)); }
     }
+    if (activeTid) { markActive(activeTid); }
     post({ type: "pub-anchored", tids: done });
   }
 
@@ -496,7 +509,28 @@
     if (!data || typeof data !== "object") { return; }
     if (data.type === "pub-anchors") { applyAnchors(data.anchors || []); }
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
+    if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
   });
+
+  var activeTid = "";
+  function markActive(tid) {
+    activeTid = tid;
+    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    for (var i = 0; i < marks.length; i++) {
+      marks[i].classList.toggle("pub-active", !!tid && marks[i].getAttribute(ATTR) === tid);
+    }
+  }
+
+  if (VIEWER) {
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter" && event.key !== " ") { return; }
+      var node = event.target;
+      if (node && node.nodeType === 1 && node.hasAttribute && node.hasAttribute(ATTR)) {
+        event.preventDefault();
+        post({ type: "pub-open", tid: node.getAttribute(ATTR) });
+      }
+    }, true);
+  }
 
   var revealTimer = null;
   function reveal(tid) {

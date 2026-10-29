@@ -168,10 +168,17 @@ export function ViewerPage<T>({
         panel={
           tabs.length > 0
             ? {
-                open: active !== null,
+                open: head.panelEntry ? active?.value === head.panelEntry.tab : active !== null,
                 onToggle: () => {
+                  const entry = head.panelEntry?.tab
+                  if (entry) {
+                    const closing = active?.value === entry
+                    focusPanel.current = !closing
+                    onPanelChange(closing ? null : entry)
+                    return
+                  }
                   focusPanel.current = !active
-                  onPanelChange(active ? null : (head.panelEntry?.tab ?? reopen?.value ?? null))
+                  onPanelChange(active ? null : (reopen?.value ?? null))
                 },
                 label: 'Side panel',
                 flag: tabs.some((t) => t.flag),

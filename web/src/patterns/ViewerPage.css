@@ -102,3 +102,10 @@ body:has(.view-as-banner) .viewer-page {
     display: contents;
   }
 }
+
+@media (max-width: 767px) {
+  .viewer-page__panel .side-panel__tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}

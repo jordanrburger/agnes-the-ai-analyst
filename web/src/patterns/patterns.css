@@ -2961,6 +2961,9 @@ button.sidenav__item {
   position: sticky;
   top: 0;
 }
+.settings-sheet__nav .sidenav__title {
+  display: none;
+}
 .settings-sheet__pane {
   display: flex;
   flex-direction: column;

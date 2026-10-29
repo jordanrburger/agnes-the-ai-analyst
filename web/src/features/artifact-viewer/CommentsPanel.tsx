@@ -353,7 +353,9 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         when: r.created_at ? relativeAgo(String(r.created_at)) : undefined,
         body: <ProseInline source={(r.body ?? '').trim()} />,
       }))}
-      status={statusText(t) ?? undefined}
+      status={
+        [statusText(t), t.status_note?.trim() || null].filter(Boolean).join(': ') || undefined
+      }
       muted={!open}
       active={isActive}
       onActivate={() => {

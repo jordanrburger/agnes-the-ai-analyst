@@ -188,7 +188,7 @@ export function LifecycleSection({
             description={
               enforced
                 ? 'An admin enforces one reminder lead time for every artifact.'
-                : '0 turns reminders off; leave blank for the instance default.'
+                : `Days before the date. Leave empty to use ${a.effective_expiry_reminder_days ?? 'the default'}, or 0 for no reminder.`
             }
             inputMode="numeric"
             disabled={enforced}
@@ -201,7 +201,7 @@ export function LifecycleSection({
             label="Also tell an agent"
             description={
               owner
-                ? 'One of your agents gets the reminder too. Type its name as it appears in its address, or leave empty.'
+                ? 'One of your agents gets the reminder too. Agent name, for example weekly-reporter.'
                 : 'Only the owner can choose the agent; it runs as the owner.'
             }
             placeholder="weekly-reporter"

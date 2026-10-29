@@ -994,7 +994,7 @@ def review_helper_script_tag(origin: str) -> str:
     comment highlights the viewer sends it. The viewer validates every message
     and the server re-checks every quote before a thread is created.
     """
-    return f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)}></script>'
+    return f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"></script>'
 
 
 def ask_helper_script_tag(origin: str) -> str:

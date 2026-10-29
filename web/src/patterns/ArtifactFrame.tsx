@@ -19,6 +19,7 @@ export interface ArtifactFrameProps {
   onFrame?: (frame: HTMLIFrameElement | null) => void
   style?: CSSProperties
   onState?: (state: ArtifactFrameState) => void
+  sandbox?: string
 }
 
 const REVEAL_DELAY_MS = 150
@@ -35,6 +36,7 @@ export function ArtifactFrame({
   onFrame,
   style,
   onState,
+  sandbox = 'allow-scripts',
 }: ArtifactFrameProps) {
   const frame = useRef<HTMLIFrameElement | null>(null)
   const [src, setSrc] = useState<string | null>(null)
@@ -104,7 +106,7 @@ export function ArtifactFrame({
           src={src}
           title={title}
           className="artifact-frame__doc"
-          sandbox="allow-scripts"
+          sandbox={sandbox}
           referrerPolicy="no-referrer"
           data-shown={shown || undefined}
           onLoad={() =>

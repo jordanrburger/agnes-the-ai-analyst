@@ -324,6 +324,12 @@ export function useArtifactViewer(
   }, [anchors])
   const { setPassage, setActive } = comments
   useEffect(() => {
+    postToFrame({ type: 'pub-active', tid: comments.active ?? '' })
+  }, [comments.active])
+  useEffect(() => {
+    setPassage(null)
+  }, [showing, setPassage])
+  useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const win = frameRef.current?.contentWindow
       if (!win || event.source !== win) return
@@ -337,6 +343,7 @@ export function useArtifactViewer(
           window.setTimeout(() => postToFrame({ type: 'pub-reveal', tid }), 200)
         }
       } else if (msg.type === 'pub-select') {
+        if (msg.pending === true) return
         const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
         if (!exact || exact.length > 2000 || mayComment.current !== true) return
         setPassage({
@@ -542,6 +549,7 @@ export function useArtifactViewer(
         />
       ) : (
         <ArtifactFrame
+          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
           onFrame={(node) => {
             frameRef.current = node
           }}
