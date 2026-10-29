@@ -470,6 +470,12 @@ def _run_analytics_rebuild(payload: dict) -> None:
         raise RuntimeError(f"analytics-rebuild surfaced {len(errors)} error(s); first: {errors[:3]}")
 
 
+def _run_data_app_tables_rebuild(payload: dict) -> None:
+    from src.data_apps.tables_service import run_owed_rebuild
+
+    run_owed_rebuild(payload["source"])
+
+
 def _run_collections_purge(payload: dict) -> None:
     """Derived-table purge for a deleted/reingested collection/file
     (extract.duckdb surgery + ``rebuild_source``), enqueued by api-role
@@ -2517,6 +2523,12 @@ def _run_voice_call_post(payload: dict) -> dict:
     return run_voice_call_post(payload)
 
 
+def _run_phone_call_result(payload: dict) -> Any:
+    from app.worker.kinds_voice import run_phone_call_result
+
+    return run_phone_call_result(payload)
+
+
 def _run_voice_call_sweep(payload: dict) -> dict:
     from app.worker.kinds_voice import run_voice_call_sweep
 
@@ -3250,6 +3262,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="workflow-phone-call-result",
+            handler=_run_phone_call_result,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=30,
+        )
+    )
+    register_kind(
+        JobKind(
             name="voice-call-sweep",
             handler=_run_voice_call_sweep,
             lane=LIGHT_LANE,
@@ -3356,6 +3377,15 @@ def register_all_kinds() -> None:
             # views) — reuse its lease knob.
             lease_seconds=_data_refresh_lease_seconds(),
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="data-app-tables-rebuild",
+            handler=_run_data_app_tables_rebuild,
+            lane=HEAVY_LANE,
+            lease_seconds=_data_refresh_lease_seconds(),
+            retry_in_seconds=60,
         )
     )
     register_kind(

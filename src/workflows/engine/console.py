@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from src.repositories.workflow_runs_pg import STATUS_GROUP_SQL
 from src.workflows.engine.jobs import latest_slot, next_slot
 from src.workflows.field_origins import console_origins
 
@@ -13,6 +14,9 @@ logger = logging.getLogger(__name__)
 ACTIVITY_CAP = 500
 CURRENT_STATES = ("running", "waiting_for_approval", "blocked", "outcome_unknown")
 FINISHED_STATES = ("succeeded", "skipped")
+STATUS_GROUPS = tuple(STATUS_GROUP_SQL)
+SUMMARY_WINDOW_DEFAULT = timedelta(days=30)
+SUMMARY_WINDOW_MAX = timedelta(days=366)
 
 
 def initiator_names(user_ids: list[str | None]) -> dict[str, str]:
@@ -233,4 +237,35 @@ def detail_view(
         "definition_version": definition.get("version_number"),
         "definition": definition.get("definition"),
         "field_origins": _field_origins(definition.get("definition")),
+    }
+
+
+def _quantized(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.000001"))
+
+
+def runs_summary(
+    artifact_id: str,
+    *,
+    since: datetime,
+    until: datetime,
+    status_groups: tuple[str, ...] | None,
+    mode: str | None,
+) -> dict[str, Any]:
+    from src.repositories import workflow_runs_repo
+
+    raw = workflow_runs_repo().summary_for_artifact(
+        artifact_id, since=since, until=until, status_groups=status_groups, mode=mode
+    )
+    total = raw["settled_usd"] + raw["reserved_usd"]
+    runs = raw["runs"]
+    return {
+        "runs": runs,
+        "steps_executed": raw["steps_executed"],
+        "total_usd": _plain(total),
+        "average_usd": _plain(_quantized(total / runs)) if runs else None,
+        "includes_reserved": raw["reserved_usd"] > 0,
+        "has_runs": raw["has_runs"],
+        "since": since,
+        "until": until,
     }

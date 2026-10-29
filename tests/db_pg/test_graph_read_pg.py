@@ -1140,6 +1140,8 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
         for call, reason in (
             (lambda: repo.neighbors(_scope(alice), "f_anything"), "facts_neighbors_timeout"),
             (lambda: repo.collection_graph_summary(_scope(alice), CORPUS_A), "facts_summary_timeout"),
+            (lambda: repo.edges(_scope(alice), edge_type="for_client"), "facts_edges_timeout"),
+            (lambda: repo.claims(_scope(alice), "f_anything"), "facts_claims_timeout"),
         ):
             started = time.monotonic()
             with pytest.raises(GraphQueryTimeout) as excinfo:
@@ -1148,7 +1150,7 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
             assert excinfo.value.reason == reason
             message = str(excinfo.value)
             assert "canceling statement" not in message and "psycopg" not in message, message
-            assert "retry" in message
+            assert "retry" in message.lower()
     finally:
         blocker.rollback()
         blocker.close()

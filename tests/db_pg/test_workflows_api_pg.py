@@ -172,6 +172,115 @@ def test_the_route_gate_reads_the_switch_at_call_time(state_backend, seeded_app_
     assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled")
 
 
+@pytest.mark.pg_only
+def test_the_runs_summary_is_for_editors_validates_its_window_and_is_gone_with_the_switch_off(
+    state_backend, seeded_app_both, switch
+):
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()
+    path = f"/api/workflows/{wf['artifact_id']}/runs/summary"
+    c.patch(f"/api/artifacts/{wf['artifact_id']}", json={"instance_audience": "everyone"}, headers=owner)
+
+    denied = c.get(path, headers=reader)
+    assert (denied.status_code, denied.json()["detail"]["error"]) == (403, "insufficient_level")
+
+    empty = c.get(path, headers=owner)
+    assert empty.status_code == 200, empty.text
+    body = empty.json()
+    assert (body["runs"], body["steps_executed"], body["total_usd"], body["average_usd"], body["has_runs"]) == (
+        0,
+        0,
+        "0",
+        None,
+        False,
+    )
+
+    for query in (
+        "since=2026-10-01T00:00:00&until=2026-10-02T00:00:00Z",
+        "since=2026-10-02T00:00:00Z&until=2026-10-01T00:00:00Z",
+        "since=2025-01-01T00:00:00Z&until=2026-10-01T00:00:00Z",
+        "status=bogus",
+        "mode=bogus",
+    ):
+        assert c.get(f"{path}?{query}", headers=owner).status_code == 422, query
+        assert c.get(f"/api/workflows/{wf['artifact_id']}/runs?{query}", headers=owner).status_code == 422, query
+
+    until = "2026-10-01T00:00:00Z"
+    derived = c.get(f"{path}?until={until}", headers=owner).json()
+    assert derived["until"].startswith("2026-10-01T00:00:00") and derived["since"].startswith("2026-09-01T00:00:00")
+
+    switch["on"] = False
+    off = c.get(path, headers=owner)
+    assert (off.status_code, off.json()["detail"]["error"]) == (404, "feature_disabled")
+    assert c.get(f"/api/workflows/{wf['artifact_id']}/runs", headers=owner).status_code == 200
+
+
+@pytest.mark.pg_only
+def test_the_runs_list_bounds_the_version_filter(state_backend, seeded_app_both, switch):
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()
+    path = f"/api/workflows/{wf['artifact_id']}/runs"
+    for bad in ("0", "2147483648"):
+        assert c.get(f"{path}?definition_version={bad}", headers=owner).status_code == 422, bad
+    ok = c.get(f"{path}?definition_version=2147483647", headers=owner)
+    assert ok.status_code == 200 and ok.json()["data"] == []
+
+
+@pytest.mark.pg_only
+def test_the_version_filter_and_field_only_exist_while_the_switch_is_on(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()
+    path = f"/api/workflows/{wf['artifact_id']}/runs"
+    seen: list[int | None] = []
+
+    def fake(**kwargs):
+        seen.append(kwargs["definition_version"])
+        return [{"id": "r1", "artifact_id": wf["artifact_id"], "activation_id": "a", "mode": "live",
+                 "state": "succeeded", "trigger_kind": "manual", "owner_user_id": "u", "definition_version": 3,
+                 "created_at": "2026-10-27T08:00:00Z"}]
+
+    monkeypatch.setattr("app.api.workflow_runs.engine_runs.list_runs", fake)
+    on = c.get(f"{path}?definition_version=3", headers=owner).json()["data"][0]
+    assert (seen[-1], on["definition_version"]) == (3, 3)
+
+    switch["on"] = False
+    off = c.get(f"{path}?definition_version=3", headers=owner)
+    assert off.status_code == 200
+    assert (seen[-1], off.json()["data"][0]["definition_version"]) == (None, None)
+
+
+@pytest.mark.pg_only
+def test_a_summary_that_hits_the_statement_timeout_is_a_503_and_other_errors_are_not(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    from sqlalchemy.exc import OperationalError
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()
+    path = f"/api/workflows/{wf['artifact_id']}/runs/summary"
+
+    class _Orig(Exception):
+        def __init__(self, sqlstate):
+            self.sqlstate = sqlstate
+
+    def fail(sqlstate):
+        def _raise(*args, **kwargs):
+            raise OperationalError("SELECT 1", {}, _Orig(sqlstate))
+
+        return _raise
+
+    monkeypatch.setattr("app.api.workflow_runs.console.runs_summary", fail("57014"))
+    timed_out = c.get(path, headers=owner)
+    assert (timed_out.status_code, timed_out.json()["detail"]["error"]) == (503, "summary_timeout")
+
+    monkeypatch.setattr("app.api.workflow_runs.console.runs_summary", fail("08006"))
+    with pytest.raises(OperationalError):
+        c.get(path, headers=owner)
+
+
 def _restore(c, tok, wf_id, k, base):
     return c.post(f"/api/workflows/{wf_id}/versions/{k}/restore", json={"base_version": base}, headers=tok)
 

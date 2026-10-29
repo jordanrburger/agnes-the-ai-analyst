@@ -5430,8 +5430,11 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflows/bpmn-drafts — `POST {xml, process?}` converts a BPMN 2.0 file (at most 1 MB; DTDs, entities and external references are refused) into a workflow draft and saves nothing: `{draft, yaml, report: {process, summary, elements: [{id, type, name, outcome, became, reason, step, needs_binding}], bindings_to_fill: [{name, kind, placeholder, lane, used_by, hints}], notes}, validation}` (`yaml` is null when the draft is not valid). `outcome` is `mapped`, `approximated`, `not_carried` or `ignored`; every binding in `bindings_to_fill` holds a placeholder the owner replaces before saving. `400 invalid_bpmn` for a file that is not readable BPMN. Save the draft with `POST /api/workflows`. CLI `agnes workflow import-bpmn`, MCP `workflow_import_bpmn`.
 - /api/workflows — `GET` the workflows the caller can open, newest change first: `{data: [{artifact_id, title, owner_user_id, owner_name, owner_email, latest_version, active_version, paused_reason, updated_at}]}` (`?limit=`, 1 to 10000, default 10000, one pass over the workflows; `truncated` is true when the list may be incomplete (the limit or the scan budget was reached); the owner's name and email are for display and may be null). `POST {definition?, yaml?, title?}` validates and saves a new workflow as an Artifact owned by the caller (a person or their agent): `201 {artifact_id, version_number, digest, warnings}`, or `422 invalid_definition` with every problem. Nothing is activated. CLI `agnes workflow list|create`, MCP `workflow_list`, `workflow_create`.
 - /api/workflows/{artifact_id} — `GET` one workflow (Reader): `{artifact_id, title, owner_user_id, owner_name, owner_email, authority_epoch, paused, active_version, active_authority_epoch, needs_reactivation, deputy_view, versions, version}` (`needs_reactivation` is true when the authority changed under the active version; `deputy_view` is true when the caller is an active deputy who cannot open the Artifact, and then `versions` is empty and `version` is null); `?version=` picks the version whose `definition` and `yaml` are returned (the latest by default); each version lists `contract_drift` when an action contract changed or disappeared since it was saved. `404 not_a_workflow` for an artifact that is not one. CLI `agnes workflow show`, MCP `workflow_show`.
-- /api/workflows/{artifact_id}/runs — `POST {idempotency_key?}` starts a live run of the active version with the owner's authority (only the owner; `409 not_activated`, `409 workflow_paused`); `GET` lists the workflow's runs, newest first (Editor; `?limit=`, `?before=<run id>` for the next older page). Starting needs the `agent_workflows` switch (`404 feature_disabled` while off); listing stays available. CLI `agnes workflow run|runs`, MCP `workflow_run`, `workflow_runs`.
-- /api/workflows/{artifact_id}/test-runs — `POST {from_step?, seed_run_id?, idempotency_key?}` starts a test run: reads run live, writes are simulated with labelled receipts. `from_step` with `seed_run_id` starts at that step with the earlier steps' saved outputs (same version, `409 seed_version_mismatch` otherwise). Only the owner. CLI `agnes workflow test-run`, MCP `workflow_test_run`.
+- /api/workflows/{artifact_id}/runs — `POST {idempotency_key?}` starts a live run of the active version with the owner's authority (only the owner; `409 not_activated`, `409 workflow_paused`, `409 form_required` when the active version starts from a form); `GET` lists the workflow's runs, newest first (Editor; `?limit=`, `?before=<run id>` for the next older page). Starting needs the `agent_workflows` switch (`404 feature_disabled` while off); listing stays available. CLI `agnes workflow run|runs`, MCP `workflow_run`, `workflow_runs`. The list also takes `?since=` and `?until=` (timezone-aware instants on a run's creation time, half-open, at most 366 days apart), `?status=` (repeatable: `running` including stopping, `needs_you`, `failed`, `stopped`, `finished`) and `?mode=live|test`; without `since`/`until` it is not limited by date. `422 invalid_filter` for a naive, reversed or too long range.
+- /api/workflows/{artifact_id}/runs/summary — `GET` (Editor; same `since`, `until`, `status`, `mode`; the window defaults to the 30 days (30 x 24 hours, rolling) before `until`, `until` to now) counts the root runs created in the window: `{runs, steps_executed, total_usd, average_usd, includes_reserved, has_runs, since, until}`. `steps_executed` counts steps that really ran in the run and its nested runs (not skipped, not replayed from a saved run). `total_usd` is the lifetime cost of those runs, reserved amounts included (`includes_reserved`); `average_usd` is null without runs; `has_runs` is true when the workflow has any run at all. `503 summary_timeout` when the period is too large to sum in time. `404 feature_disabled` while the `agent_workflows` switch is off (the run list stays readable). CLI `agnes workflow runs-summary`, MCP `workflow_runs_summary`.
+- /api/workflows/{artifact_id}/test-runs — `POST {from_step?, seed_run_id?, replay_run_id?, expected_activation_id?, idempotency_key?, input?}` starts a test run: reads run live, writes are simulated with labelled receipts. For a workflow that starts from a form `input` is required and checked like a submission (`422 input_required`, `422 invalid_input`); with `seed_run_id` or `replay_run_id` it is refused (`422`) because the run keeps the earlier run's input. `from_step` with `seed_run_id` starts at that step with the earlier steps' saved outputs (same version, `409 seed_version_mismatch` otherwise). `replay_run_id` (not with `from_step`/`seed_run_id`, `422 invalid_request`) runs the active version over an earlier root run's input and event context: `403 replay_not_allowed`, `404 run_not_found`, `403 not_owner`, and `409 version_changed` when `expected_activation_id` is not the active activation. The run has `trigger_kind: replay`, `replayed_from_run_id` and `replay_context`. Only the owner. CLI `agnes workflow test-run [--replay RUN] [--expect-activation ID]`, MCP `workflow_test_run`.
+- /api/workflows/{artifact_id}/form — `GET` the form that starts the workflow: `{artifact_id, title, workflow, goal, activation_id, schema_digest, fields, can_submit}`, where `fields` is a JSON Schema object of flat properties (string with `maxLength`, number, integer, boolean, or a string enum). For the workflow's owner and the people the active activation names to submit it; anyone else, an unknown workflow and a workflow whose active version has no form all answer `404` (`form_not_found`, `form_not_available`), the owner of an inactive workflow `409 not_activated`. A person's own credential only (`403 principal_not_supported` for an agent or shared-session credential); `404 feature_disabled` while `agent_workflows` is off. CLI `agnes workflow form show`, MCP `workflow_form`.
+- /api/workflows/{artifact_id}/form-runs — `POST {activation_id, input, idempotency_key}` submits the form and starts a live run with the owner's authority: `201 {run_id, created, state, submitted_at, started_at, finished_at}` (`200` with `created: false` for a retry with the same key and input). `input` is an object checked against the form (no unknown keys, required fields present, bool is not a number, strings at most 4000 characters, at most 16 KB; an empty string for an optional field is dropped, for a required one refused): `422 invalid_input`. `409 form_changed` when `activation_id` is no longer the active activation (read the form again), `409 idempotency_conflict` for the same key with other input, `409 workflow_paused`, `429 too_many_open_runs` (3 open per person, 10 per workflow) and `429 form_rate_limited` (20 an hour per person, 60 per workflow) with `Retry-After`; a retry of an accepted submission is never refused for a limit. The caller is always the authenticated person, never the body; a person who is neither the owner nor named to submit gets `404`. A person's own credential only. `GET` lists the caller's own submissions as receipts `{data: [{run_id, state, submitted_at, started_at, finished_at}]}` (the owner sees everyone's, `?limit=` 1 to 200); a submitter never sees the run's steps, outputs or console and cannot cancel it. CLI `agnes workflow form submit|list`, MCP `workflow_form_submit`, `workflow_form_runs`.
 - /api/workflow-runs/{run_id} — `GET` one run for an Editor or the person who started it: `{run, runs, steps, invocations, paths}` with every attempt and receipt, the nested runs and the paths exercised, not exercised, simulated and seeded. Stays available when the switch is turned off. CLI `agnes workflow run-show`, MCP `workflow_run_show`.
 - /api/workflow-runs/{run_id}/cancel — `POST` stops the run and every run nested in it; an attempt in flight becomes outcome-unknown and is never retried. Idempotent; stays available when the switch is turned off. CLI `agnes workflow cancel`, MCP `workflow_cancel_run`.
 - /api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile — `POST {outcome: accepted|not_sent, note?}` settles an action whose outcome is unknown (invocation state `outcome_unknown`; `GET /api/workflow-runs/{run_id}` marks the ones you may settle with `can_reconcile`). Only the workflow's owner, an active deputy or the person whose connection made the send; a person's session or own PAT, never an agent or chat credential (`403`). Returns `{run_id, invocation_id, state, receipt_state, already_decided}` and wakes the run, which then carries on exactly as after any reconciliation. The same answer sent again returns `200` with `already_decided: true`; the opposite answer is `409 already_decided_differently`; an action that is not waiting is `409 not_unknown`. A stranger gets `404`, an Editor who is not allowed `403 not_allowed`. A deputy's answer is recorded and the owner notified. `not_sent` is final for that action: the step fails with "a person marked it as not sent" and the run never resends it (a later run may). `run_id` may be the root run or the run the action belongs to. Someone who may settle an action but is not an Editor gets `GET /api/workflow-runs/{run_id}` with `reduced: true` and only those actions (contract, digests, state, receipts). Stays available when the switch is turned off. CLI `agnes workflow reconcile`, MCP `workflow_reconcile`.
@@ -5443,8 +5446,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflow-tasks — `GET` the workflow steps waiting for the caller's answer: `{data: [{id, artifact_id, run_id, step, task, answer_schema, test_run, expires_at, created_at}]}` (`?limit=`, 1 to 200; `?artifact_id=` keeps one workflow's, applied before the limit; `?q=` keeps the tasks whose step name or question holds every word, any case, also before the limit). A task belongs to the person a `human` step names in its bindings, and to nobody else: not the owner, not a deputy. `answer_schema` is the JSON Schema the answer must fit (always an object); `task` is untrusted text written by the workflow's author. A test run gives the task to the person who started the test (`test_run` is true). Needs the `agent_workflows` switch. CLI `agnes workflow tasks`, MCP `workflow_tasks`.
 - /api/workflow-tasks/{task_id} — `GET` one task for the person it was given to, with the workflow's title: the same fields as the list plus `workflow_title` and `state`. It needs no access to the workflow itself; anyone else gets `404`. The Inbox item links to the web page that uses it, `/workflow-tasks/<id>`.
 - /api/workflow-tasks/{task_id}/answer — `POST {answer: {...}}` answers one task. Interactive web session only (a PAT, agent or chat credential gets `403`); `403 not_eligible` for anyone but the named person; `409 task_closed` when the task was already answered, expired or cancelled; `422 invalid_answer` when the answer does not fit `answer_schema` (the task stays open). The run continues within a moment. Audited as `workflow.task.answer`; the answer itself is not recorded in the audit log. No CLI command or MCP tool answers.
-- /api/workflows/{artifact_id}/readiness — `GET ?version=&probe=&acknowledged=` (owner or an active deputy; `404` for anyone else who cannot open the workflow): the readiness check, `{ready, version_number, digest, authority_epoch, checks: [{code, status, kind, message, path, subject}], disclosure: {acknowledgements_required, blocked}, duration_ms, probed_connections}`. `status` is `ok`, `red` or `unknown`; only an all-`ok` report is ready. Local checks (definition valid, bindings resolve, agents ready, contracts current, dollar cap present, step profiles enforceable, consents given, disclosures acknowledged, nested workflows active) plus a bounded live check of each connection (a recent healthy observation is reused). Costs no model tokens. CLI `agnes workflow readiness`, MCP `workflow_readiness`.
-- /api/workflows/{artifact_id}/activation — `POST {version?, acknowledged?}` (owner only, a person, never an agent): `200` with the activation `{id, version_number, definition_digest, authority_epoch, state, acknowledgements}`, or `422 not_ready` carrying the readiness report. `acknowledged` lists the `pair_id` of every disclosure the owner accepts. `409` when the active activation, the digest or the authority epoch moved since the check, or the workflow is paused. CLI `agnes workflow activate`, MCP `workflow_activate`.
+- /api/workflows/{artifact_id}/readiness — `GET ?version=&probe=&acknowledged=` (owner or an active deputy; `404` for anyone else who cannot open the workflow): the readiness check, `{ready, version_number, digest, authority_epoch, current_activation_id, changes: {against_version, against_activation_id, steps: [{name, change}], other} (null in a deputy's reduced view), checks: [{code, status, kind, message, path, subject}], disclosure: {acknowledgements_required, blocked}, duration_ms, probed_connections}`. `status` is `ok`, `red` or `unknown`; only an all-`ok` report is ready. Local checks (definition valid, bindings resolve, agents ready, contracts current, dollar cap present, step profiles enforceable, consents given, disclosures acknowledged, nested workflows active) plus a bounded live check of each connection (a recent healthy observation is reused). Costs no model tokens. CLI `agnes workflow readiness`, MCP `workflow_readiness`.
+- /api/workflows/{artifact_id}/activation — `POST {version?, acknowledged?, note?, expected_active_activation_id?}` (owner only, a person, never an agent): `200` with the activation `{id, version_number, definition_digest, authority_epoch, state, acknowledgements, note}`, or `422 not_ready` carrying the readiness report. `acknowledged` lists the `pair_id` of every disclosure the owner accepts. `note` is trimmed (blank becomes null), at most 500 characters, no control characters other than newline and tab (`422` otherwise), and is visible to everyone who can open the workflow. `expected_active_activation_id` is the `current_activation_id` the readiness check showed: omitted skips the check, an explicit `null` means nothing was active, and any other mismatch is `409 active_changed`. `409` also when the digest or the authority epoch moved since the check, or the workflow is paused. Returning to an earlier version is activating it. CLI `agnes workflow activate`, MCP `workflow_activate`.
   `DELETE` (owner only) retires the active activation, `204`; a saved version is kept as evidence. CLI `agnes workflow deactivate`, MCP `workflow_deactivate`.
 - /api/workflows/{artifact_id}/pause — `POST` (owner or an active deputy): `{paused, changed, by, paused_reason}`. A deputy's pause is stored under the deputy's identity and the owner is notified. CLI `agnes workflow pause`, MCP `workflow_pause`.
 - /api/workflows/{artifact_id}/resume — `POST` (owner; a deputy only after a pause the owner or a failure limit set; `403 not_eligible` otherwise, `403` while the artifact is in the bin): `{paused, changed, by}`. CLI `agnes workflow resume`, MCP `workflow_resume`.
@@ -5455,9 +5458,9 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/workflows/{artifact_id}/event-webhook — `GET` (owner only, a person) the one HTTPS address that receives the workflow's run events and how its deliveries go: `{configured, url, enabled, consecutive_failures, disabled_at, last_attempt_at, last_success_at, last_status, last_error, queued, delivered, dead, dropped}`; the secret is never returned. `PUT {url}` sets it (`400 webhook_url_forbidden` when it is not HTTPS or resolves to a private, loopback, link-local or metadata address, checked again before every delivery) and returns the same shape plus a new `secret`, shown once; events still queued for the old address are dropped (`409 vault_key_not_configured` when the server has no `AGNES_VAULT_KEY`; the secret is stored encrypted). A handover removes the address, so the new owner sets it again. `DELETE` removes it, `204`, and drops what is queued. CLI `agnes workflow event-webhook show|set|remove`; no MCP tool. Events: `workflow_run.started`, `workflow_run.waiting`, `workflow_run.finished`, for root runs only; the body is `{event_id, sequence, type, occurred_at, workflow_artifact_id, version, run_id, state, trigger_kind, mode, started_at, finished_at, counts: {steps_finished, waiting}}` signed with `x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>`. Delivery is at least once with up to eight attempts, so a receiver dedupes on `event_id` and orders by `sequence`; the address is switched off after `agent_api.webhook_max_failures` failures in a row (default 5). Needs `agent_workflows`.
 - /api/workflows/{artifact_id}/event-webhook/rotate-secret — `POST` (owner only): replaces the signing secret and returns it once, in the same shape as `PUT`. CLI `agnes workflow event-webhook rotate`.
 - /api/workflows/{artifact_id}/event-webhook/reenable — `POST` (owner only): turns deliveries back on after failures stopped them; returns the `GET` shape. CLI `agnes workflow event-webhook reenable`.
-- /api/workflows/{artifact_id}/webhook-trigger — `GET` (owner only, a person) whether the workflow can be started by a signed webhook: `{armed, declared, fire_url, provider, rate_limit_per_hour, max_concurrent_runs, armed_at, accepted_24h, ignored_24h, rate_limited_24h, rejected_24h, last_delivery_at}`; the secret is never returned. `PUT {provider?, secret?, rate_limit_per_hour?, max_concurrent_runs?}` arms it (owner only, interactive session token, never a PAT or a chat session) and returns the same shape plus a `secret`, shown once; `provider` is `agnes` (default), `github` or `linear`, `secret` may be supplied for the last two only (16 to 512 characters), the limits default to 60 an hour and 3 open runs and are bounded at 10000 and 50. `409 trigger_not_declared` when the latest version lacks `trigger: {webhook: true}`; `409 vault_key_not_configured` without `AGNES_VAULT_KEY` (the secret is stored encrypted). Arming again replaces the secret. A handover removes the trigger. `DELETE` disarms it, `204`. `POST .../rotate-secret` (optional `{secret}` for github and linear) replaces the secret and returns it once. CLI `agnes workflow webhook-trigger show|arm|rotate|disarm`; no MCP tool. Needs `agent_workflows`.
-- /api/workflows/{artifact_id}/webhook-trigger/rotate-secret — `POST` (owner only, interactive session token): replaces the signing secret and returns it once, in the same shape as `PUT`; optional `{secret}` for github and linear. CLI `agnes workflow webhook-trigger rotate`.
-- /api/v1/workflow-triggers/{artifact_id}/fire — `POST`, public: the sender is an outside system, admitted by the signature under that workflow's own secret. Order: `agent_workflows` off, no armed and enabled trigger, or an unknown workflow answer the same `404 trigger_not_found` before anything else; body over 256 KB `413 payload_too_large` (while streaming); signature `401 bad_signature`; timestamp (agnes: `X-Agnes-Timestamp`, linear: body `webhookTimestamp`, within 300 s) `401 stale_timestamp`; a body that is not a JSON object, nests deeper than 20 levels, holds more than 10000 values or contains a null character `400 invalid_payload`; then, under the workflow lock and in one transaction: a repeat `202 {"status": "duplicate", "run_id"}`, a paused or inactive workflow `202 {"status": "ignored"}` (recorded, never run later), the hourly cap `429 rate_limited`, the open-run cap `429 too_many_open_runs`, else the run is created and recorded as a delivery together, `202 {"status": "accepted", "run_id"}`. Repeats are keyed on the authenticated content, never on an unsigned header: agnes `sha256(timestamp + "." + body)`, github and linear an `delivery_id` or `event_id` field inside the signed body when it has one, else `sha256(body)`; the key is per workflow, so it survives a new activation, and is kept 30 days. The run is `trigger_kind: webhook`, live, owner authority, no initiator; the body is stored as the run's input and reaches the workflow only as `$run.input`, which agent steps receive as content, never as instructions. Audit: `workflow_trigger.fire` and `workflow_trigger.rejected` (provider, outcome, run id and size only).
+- /api/workflows/{artifact_id}/webhook-trigger — `GET` (owner only, a person) whether the workflow can be started by a signed webhook: `{armed, declared, fire_url, provider, rate_limit_per_hour, max_concurrent_runs, armed_at, accepted_24h, ignored_24h, rate_limited_24h, rejected_24h, last_delivery_at}`; the secret is never returned. `PUT {provider?, secret?, rate_limit_per_hour?, max_concurrent_runs?}` arms it (owner only, interactive session token, never a PAT or a chat session) and returns the same shape plus a `secret`, shown once; `provider` is `agnes` (default), `github` or `linear` for a `webhook: true` workflow and `jira` for a workflow whose latest version declares `trigger: {event: {jira: issue_created, site, project}}` (the `declared` and `declared_event` fields of the `GET` shape say which), `secret` may be supplied for github, linear and jira only (16 to 512 characters), the limits default to 60 an hour and 3 open runs and are bounded at 10000 and 50. `409 trigger_not_declared` when the latest version lacks `trigger: {webhook: true}` (or the Jira event trigger for `jira`); `409 vault_key_not_configured` without `AGNES_VAULT_KEY` (the secret is stored encrypted). Arming again replaces the secret. A handover removes the trigger. `DELETE` disarms it, `204`. `POST .../rotate-secret` (optional `{secret}` for github, linear and jira) replaces the secret and returns it once. CLI `agnes workflow webhook-trigger show|arm|rotate|disarm`; no MCP tool. Needs `agent_workflows`.
+- /api/workflows/{artifact_id}/webhook-trigger/rotate-secret — `POST` (owner only, interactive session token): replaces the signing secret and returns it once, in the same shape as `PUT`; optional `{secret}` for github, linear and jira. CLI `agnes workflow webhook-trigger rotate`.
+- /api/v1/workflow-triggers/{artifact_id}/fire — `POST`, public: the sender is an outside system, admitted by the signature under that workflow's own secret. Order: `agent_workflows` off, no armed and enabled trigger, or an unknown workflow answer the same `404 trigger_not_found` before anything else; body over 256 KB `413 payload_too_large` (while streaming); signature `401 bad_signature`; timestamp (agnes: `X-Agnes-Timestamp`, linear: body `webhookTimestamp`, within 300 s) `401 stale_timestamp`; a body that is not a JSON object, nests deeper than 20 levels, holds more than 10000 values or contains a null character `400 invalid_payload`; then, under the workflow lock and in one transaction: a repeat `202 {"status": "duplicate", "run_id"}`, a paused or inactive workflow `202 {"status": "ignored"}` (recorded, never run later), the hourly cap `429 rate_limited`, the open-run cap (live root runs only) `429 too_many_open_runs`, else the run is created and recorded as a delivery together, `202 {"status": "accepted", "run_id"}`. A `jira` trigger verifies `X-Hub-Signature: sha256=<hex HMAC-SHA256(secret, raw body)>` over the raw body before parsing, requires an integer millisecond body `timestamp` within 24 hours back and 5 minutes ahead (`401 stale_timestamp`), and ignores (recorded without a dedupe key) any event other than `jira:issue_created`, or one whose `issue.self` host or project key differs from the active definition, read under the workflow lock; its identity `jira:<site>:<issue id>` is kept across activations and its run input is a bounded projection of the issue, not the raw body. Repeats are keyed on the authenticated content, never on an unsigned header: agnes `sha256(timestamp + "." + body)`, github and linear an `delivery_id` or `event_id` field inside the signed body when it has one, else `sha256(body)`; the key is per workflow, so it survives a new activation, and is kept 30 days. The run is `trigger_kind: webhook`, live, owner authority, no initiator; the body is stored as the run's input and reaches the workflow only as `$run.input`, which agent steps receive as content, never as instructions. Audit: `workflow_trigger.fire` and `workflow_trigger.rejected` (provider, outcome, run id and size only).
 - /api/workflows/{artifact_id}/handover — `POST {new_owner_user_id}` (owner only): hands the workflow over. It is paused (`ownership_transfer`), the authority epoch moves, pending approvals are voided, deputies are removed and consents that do not allow succession lapse. CLI `agnes workflow handover`, MCP `workflow_handover`.
 - /api/artifacts/{artifact_id}/versions/{number}/decision-suggestions — `POST` (no body, Editor): the instance's server-side model drafts candidate decisions for that version from the diff to the previous live version, the version note and the comment threads addressed in it (or dismissed on it), and they are RETURNED, not saved: `{version, drafts: [{title, statement, rationale, outcome, source_thread_ids}]}`; every cited thread id is one the model was shown. `409 llm_not_configured`, `409 nothing_to_suggest` when the version has no note, change or resolved comment, `502 llm_failed` on a provider error or past `artifacts.summaries.suggest_timeout_seconds`, `429 rate_limited` past `artifacts.summaries.suggest_per_minute`. Recorded in the `llm_calls` ledger as workload `artifacts`, purpose `artifact_decision_suggest`. CLI `agnes artifact decision suggest`, MCP `artifact_decision_suggest`.
 - /api/artifacts/{artifact_id}/visibility — `PUT {visibility, password?}` (owner): `instance` or `public`. An optional `password` is set in the same write as the switch to `public`, so a refused password (`400 invalid_content` for an empty one) leaves the visibility unchanged; `409 password_requires_public_link` with `instance`.
@@ -5489,6 +5492,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/comments/{thread_id} — `GET` one (`404` when it is someone else's hidden thread). `PATCH {status, addressed_in_version?, note?}`: an Editor sets `addressed` (needs `addressed_in_version`), `dismissed` (optional `note` ≤500) or back to `open`; the author may only set `dismissed` on their own OPEN comment (a withdrawal, noted "withdrawn by the author"); anything else `403 insufficient_level`. `DELETE` — its author or an Editor. Each fires the `comment` event.
 - /api/artifacts/{artifact_id}/comments/{thread_id}/replies — `POST {body, mentions?}` (whoever may comment and may see the thread); the created reply carries `artifact_title` and `url` (its own review-page link, `#rv-reply-<id>`) like a created thread does.
 - /api/artifacts/{artifact_id}/links — `GET` the artifacts linked to this one: `{related, references, referenced_by}`, each item `{id, title, status, kind, source_version, created_at}`. Only artifacts the caller may read appear; an unreadable or trashed one is omitted entirely.
+- /api/artifacts/{artifact_id}/knowledge — `GET ?max_chars=` (5000-200000, default 30000) the knowledge bundle an agent reads first: `{artifact, outline: {version, representation, total_chars, headings: [{level, text, offset}]}, decisions: {current, superseded_count}, comments: {scope, counts, open, recent}, links, versions: {total, data}, live_data, omitted: [{section, count, reason, mcp, cli}], as_of: {head_version, generated_at}, max_chars}`, all as the caller may see them (Reader). Sections fill in that order until `max_chars`; cut, capped (15 versions, 20 closed comments) and truncated parts are listed in `omitted` with the MCP call and CLI command that read them. `sql` on live data queries for Editors only. Behind the rollout switch `artifact_knowledge_spaces`: `404 artifact_knowledge_spaces_disabled` while it is off. CLI `agnes artifact knowledge`, MCP `artifact_knowledge`. Audited as `artifact.read`.
 - /api/artifacts/{artifact_id}/context — `GET` the one-hop graph `{nodes: [{id, type, title, status, is_center}], edges: [{source, target, kind}]}` over the same authorized relations. `type` is `artifact` or `decision`; a decision node (the artifact's 25 newest) carries `outcome` and `superseded` instead of `status`, and joins by a `decision` edge (artifact to decision) or a `supersedes` edge (newer to older).
 - /api/artifacts/{artifact_id}/related — `POST {target}` (artifact id, share id or link) links another artifact as `related`; Editor of this artifact, and the caller must be able to read the target (`404` otherwise). `201 {id, title, status, created}`; `400` for a link to itself.
 - /api/artifacts/{artifact_id}/related/{target_id} — `DELETE` removes the related link between the two (`204`; `404 link_not_found`); Editor of `artifact_id`.
@@ -5598,12 +5602,13 @@ enforced both ways: `content_system` takes only a document type and
 `writing_style` only a writing style, and a wrong-kind ref is a `422` whose
 `hint` names the right field. The reader-host `/meta` carries `writing_style`
 beside `content_system`.
-`require_head: true`
-(opt-in, also `agnes artifact update --require-head` and MCP
-`artifact_update(require_head=True)`) refuses the publish with `409
-base_not_head` when `base_version` is no longer the latest version, for
-edits built on an earlier read that must not overwrite a publish that
-landed meanwhile; without it a non-head base is accepted as before. Every response that returns an
+`require_head`
+(default `true`; `agnes artifact update --require-head/--no-require-head`,
+on by default, and MCP `artifact_update(require_head=True)`) refuses the
+publish with `409 base_not_head` when `base_version` is no longer the
+latest live version (not the pinned head), so an edit built on an earlier
+read never overwrites a publish that landed meanwhile; `require_head:
+false` publishes from an older base on purpose. Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH
@@ -5640,7 +5645,7 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `content_system_unavailable` 409, `writing_style_invalid` 422,
 `writing_style_unavailable` 409, `invalid_content` 400,
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
-`require_head: true` and a `base_version` that is no longer the latest;
+`require_head` left at its default `true` and a `base_version` that is no longer the latest;
 the body's `head_version` names the current head), `storage_failed` 503,
 `storage_unavailable` 503 (the object store cannot be reached or read right
 now; nothing changed),
@@ -6501,6 +6506,48 @@ Audited as `certification_request.file`, `.vote` and `.resolve`. The CLI is
 `certification_request_suggest` and `certification_request_file` (an agent files, a human
 resolves) and an admin reads the queue with `certification_request_list`.
 
+### `/api/cant-answer-reports` — Can't-Answer Reports and Data Requests
+
+- /api/cant-answer-reports
+- /api/admin/data-requests
+- /api/admin/data-requests/{request_id}
+- /api/admin/data-requests/{request_id}/resolve
+
+A Can't-Answer Report is what an agent files when it cannot answer because data or a definition is
+missing: the question, what is missing and where it looked, never an answer. Missing data becomes a
+**Data Request**, one open request per missing thing; a missing definition becomes a semantic-layer
+report with no metric, for admins. Behind the `cant_answer_reports` switch (off: `404
+cant_answer_reports_disabled`). Postgres app-state only: on the DuckDB backend every route answers a
+typed `501 requires_postgres_backend`.
+
+- `POST /api/cant-answer-reports` (any signed-in caller acting for a person; `403 needs_person`
+  otherwise) takes `question` (at most 500 characters), `missing` (`data` or `definition`), `what` (a
+  short name for the missing thing, at most 120 characters), an optional `detail`, and for missing data
+  optional `table_ids` (at most 10) and `connector`. Each table must be one the calling credential can
+  read; an unknown or unreadable one answers `422 source_not_readable` either way. A laptop session
+  passes `client` (`claude_code` or `codex`) and `client_session_id`; a chat session is taken from the
+  token. Reports with the same normalised `what` join one open Data Request. The answer is always
+  `201 {outcome: "recorded", report_id, message}`, whether the report started a request or joined one,
+  and never says whether anyone else asked. Asking the same question twice in one session records it
+  once. More than 20 reports an hour, or 3 in one conversation, answer `429 cant_answer_rate_limited`:
+  nothing was logged.
+- `GET /api/admin/data-requests?state=open|closed|all&q=&limit=&offset=` (admin)
+  returns `{items, has_more}`, open first, then by how many people asked; `q` keeps the requests
+  whose `what` holds every word, ignoring case and accents. Each item carries `what`,
+  `state` (`open`, `added`, `duplicate`, `declined`), `people` and `reports`.
+- `GET /api/admin/data-requests/{request_id}` (admin) adds `request_reports`: each
+  report's reporter, surface, question, detail and tables.
+- `POST /api/admin/data-requests/{request_id}/resolve` (admin) takes
+  `resolution`: `added` with optional registered `table_ids` (`422 table_not_registered`), `duplicate`
+  with `duplicate_of`, another open request that its reports move to (`409 duplicate_target_not_open`),
+  or `declined` with a required `note` (`400 note_required`). `409 data_request_closed` when it was
+  resolved already. The admins' Inbox item closes as handled.
+
+Audited as `cant_answer_report.file`, `data_request.list`, `data_request.read` and
+`data_request.resolve`. The CLI is `agnes report cant-answer` and `agnes admin data-request
+list|show|resolve`; agents file with the MCP tool `report_cant_answer` and an admin works the queue with
+`data_request_list`, `data_request_get` and `data_request_resolve`.
+
 ### `/api/chat` — Chat sessions
 
 `GET /api/chat/suggestions` (spec §5.4) returns `{"items": [{"id", "label",
@@ -7195,7 +7242,10 @@ and `filters` alone cannot widen it. `limit_applied` keeps its own meaning
 (the caller's OWN visible set exceeds `limit`). A search that outlives the server's statement
 timeout answers `504 {"reason": "facts_search_timeout", "hint": ...}` with
 the next step (narrow `q`, add `type`, lower `limit`), never the raw
-database error. All three request models are `extra="forbid"`
+database error. `POST /api/graph/edges` and `GET /api/graph/{subject_id}/claims`
+answer the same way, with `facts_edges_timeout` and `facts_claims_timeout`,
+and the `graph_edges` and `graph_claims` MCP tools raise that hint as the
+tool error. All three request models are `extra="forbid"`
 — an unrecognized field `422`s rather than being silently ignored. Triple-
 surface: `agnes graph search|neighbors|claims` (CLI; `search` takes an
 optional second positional `[query]` for `q`) and `graph_search`/
@@ -7983,9 +8033,17 @@ read access to it. `PUT /{slug}/tables/{table}` declares a new table
 (`{"columns": [{"name", "type"}], "primary_key"?, "description"?}`, 201) or
 additively evolves an existing one (200, `columns_added` lists the new
 column names) — a type change or column removal fails 409
-`schema_incompatible`; `rebuild` is `"ok"` or `"pending"` (the table is
-declared, but the master-view refresh failed and is retried by the next
-declaration/append on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
+`schema_incompatible`. The call answers once the declaration is stored and
+never waits for the master-view refresh: `rebuild` is `"pending"` when the
+declaration changed what the view must show (a new table, an added column, a
+repaired catalog row, or an earlier refresh still owed) and a
+`data-app-tables-rebuild` worker job was queued for it, `"ok"` when nothing was
+owed. While it is pending, appends to the table already work, the view of a
+new table does not exist yet, and an added column is only guaranteed to be
+queryable after the refresh; `GET /{slug}/tables/{table}` reports the same
+`rebuild` field (tracked per app, so every table of the app reads `"pending"`
+while any change on it is) until the job lands (a failed job is retried, then picked up
+by the next declaration on the app or the nightly sweep). `POST /{slug}/tables/{table}/rows` appends
 (`{"rows": [...], "idempotency_key"?: "<≤128 chars>"}` — every value a scalar
 or null); rows land as an immutable parquet part carrying
 `_submission_id`/`_submitted_at`/`_submitted_by` alongside the declared
@@ -7997,8 +8055,8 @@ so a retry never duplicates), so the table is queryable
 through the normal catalog/`agnes query` path immediately (`query_mode:
 "local"`, `server_only: true` — synced server-side, never distributed to
 `agnes pull`). `GET /{slug}/tables` / `GET /{slug}/tables/{table}` return the
-declaration plus running stats (`row_count`/`size_bytes`/`part_count`) —
-never row content. `DELETE /{slug}/tables/{table}` removes the parquet,
+declaration plus running stats (`row_count`/`size_bytes`/`part_count`) and
+`rebuild`, never row content. `DELETE /{slug}/tables/{table}` removes the parquet,
 `table_registry` row, and declaration (refused with `409 table_in_data_packages`, listing the packages the caller may see, while the table belongs to any data package); an admin may also purge an orphaned
 declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 `tables_max_rows_per_request`, `tables_max_bytes_per_app`, etc.) come from
@@ -8583,9 +8641,14 @@ caller. `404` while the `mcp_source_instructions` switch is off.
 
 `GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
 read model of the `/connections/{id}` page. `200 {id, name, scope, auth_kind, state, tools: [{name,
-description, mutating, allowed}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
+description, mutating, allowed, agents_allowed, agents_refusal}]}`: `scope` is `shared` or `per_user`; `auth_kind` (`oauth` or
 `secret`) and `state` (`connected`, `expired` or `sign_in_needed`) are set only for a `per_user`
-source; `allowed` says whether the caller may run that tool (a mutating tool needs its grant).
+source; `allowed` says whether the caller may run that tool (a mutating tool needs its grant);
+`agents_allowed` says whether agents the caller creates get it, and `agents_refusal` says why not
+(`no_grant` or `mutating_not_allowed`, otherwise `null`). They differ from `allowed` only for an
+admin while the `connection_agent_tool_grants` switch is on: a named agent runs under its owner's
+group grants (the admin's own default chat does not), so a tool granted to none of the admin's
+groups is `false` with `no_grant`.
 Listed under the same authority as `GET /api/mcp/passthrough/tools`, so a call made for an agent
 sees only what that agent may reach. `404 connection_not_found` when the source is unknown,
 disabled, or has no tool the caller may run.
@@ -10667,6 +10730,17 @@ PIN-protected agents until they set a new PIN (`pin_locked`, audited as
 `POST /api/voice/twilio/status` — Twilio's status callback, same signature
 check → `204`. A terminal `CallStatus` closes the call.
 
+`POST /api/voice/twilio/outbound/opening` — the speech Gather callback of an
+approved workflow phone call (`phone.call`, behind `workflow_phone_calls`),
+same signature check over the action URL including its `oc` correlation, plus
+the correlation, dialled and caller numbers, direction and account of the
+call; anything else gets a hang-up answer and is quarantined. It has two stages: the first answers with the
+opening and a second speech Gather, the second (`stage=answer`) connects the stream. It carries what
+the callee said first (`SpeechResult`) and answers with TwiML: the approved
+disclosure (preceded by "Hello, can you hear me?" when nobody spoke) and the
+call stream with the cleaned, capped words as a stream parameter. A repeated
+request returns the same answer. Audited as `voice.twilio.opening`.
+
 `WS /api/voice/twilio/stream` — Twilio Media Streams (µ-law 8 kHz), same
 signature check on the handshake plus a single-use stream token issued by the
 webhook.
@@ -10687,6 +10761,7 @@ agent invokes.
 - /api/v1/voice/calls/current
 - /api/voice/twilio/incoming
 - /api/voice/twilio/extension
+- /api/voice/twilio/outbound/opening
 - /api/voice/twilio/pin
 - /api/voice/twilio/status
 - /api/voice/twilio/stream

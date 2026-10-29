@@ -31,6 +31,7 @@ ATTEMPT_FINISHED_STATUSES = frozenset({"passed", "failed", "error"})
 LEASE_LOST = {"reason": "lease_lost"}
 REMATERIALISED_MISMATCH = "rematerialised_mismatch"
 SANDBOX_FULL = "sandbox_full"
+CONCURRENCY_CAP = "concurrency_cap"
 
 
 def _new_id(prefix: str) -> str:
@@ -105,6 +106,7 @@ class MemoryChecksPgRepository:
         item_id: str | None = None,
         title: str = "",
         origin: str = "from_proposal",
+        source_ref: str | None = None,
         conn: Connection | None = None,
     ) -> dict:
         check_id = _new_id("mchk")
@@ -116,6 +118,7 @@ class MemoryChecksPgRepository:
                     question=question,
                     expectations=expectations,
                     origin=origin,
+                    source_ref=source_ref,
                     proposal_id=proposal_id,
                     item_id=item_id,
                     status=CHECK_ACTIVE,
@@ -209,12 +212,20 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
 
-    def adopt_for_item(self, *, proposal_id: str, item_id: str, supersede_existing: bool, conn: Connection) -> int:
+    def adopt_for_item(
+        self,
+        *,
+        proposal_id: str,
+        item_id: str,
+        supersede_existing: bool,
+        keep: Sequence[str] = (),
+        conn: Connection,
+    ) -> int:
         checks = self._checks
         if supersede_existing:
             conn.execute(
                 sa.update(checks)
-                .where(checks.c.item_id == item_id, checks.c.status == CHECK_ACTIVE)
+                .where(checks.c.item_id == item_id, checks.c.status == CHECK_ACTIVE, checks.c.id.not_in(list(keep)))
                 .values(status=CHECK_SUPERSEDED, updated_at=sa.func.now())
             )
         rows = conn.execute(

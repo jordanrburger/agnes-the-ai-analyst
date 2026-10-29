@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from src.workflows import web_sources
+
 Effect = Literal["read", "write"]
 Retry = Literal["safe", "keyed", "once"]
 CredentialSource = Literal["owner_connection", "consenter_connection", "owner_service"]
@@ -51,6 +53,8 @@ class ActionContract:
     requires_person_approval: bool = False
     switch: str | None = None
     derived_sources: bool = False
+    asynchronous: bool = False
+    policy_revision: int | None = None
 
     def definition(self) -> dict[str, Any]:
         body = self._base_definition()
@@ -60,6 +64,10 @@ class ActionContract:
             body["requires_person_approval"] = True
         if self.derived_sources:
             body["derived_sources"] = True
+        if self.asynchronous:
+            body["asynchronous"] = True
+        if self.policy_revision is not None:
+            body["policy_revision"] = self.policy_revision
         return body
 
     def _base_definition(self) -> dict[str, Any]:
@@ -160,6 +168,40 @@ _SEARCH_RESULT = {
                     "score": {"type": "number"},
                 },
                 "required": ["text"],
+            },
+        },
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["results", "sources"],
+}
+
+_WEB_PAGES = {
+    "type": "object",
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "final_url": {"type": "string"},
+                    "status": {"enum": ["ok", "error"]},
+                    "error_code": {"type": "string"},
+                    "title": {"type": "string"},
+                    "text": {"type": "string"},
+                    "links": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}, "url": {"type": "string"}},
+                            "required": ["text", "url"],
+                        },
+                    },
+                    "truncated": {"type": "boolean"},
+                    "fetched_at": {"type": "string"},
+                    "content_digest": {"type": "string"},
+                },
+                "required": ["url", "final_url", "status", "title", "text", "links", "truncated", "fetched_at"],
             },
         },
         "sources": {"type": "array", "items": {"type": "string"}},
@@ -308,6 +350,23 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         switch="workflow_data_reads",
     ),
     ActionContract(
+        name="web.fetch",
+        title="Web: read public pages",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(DestinationField("domains[]", ("web_domain",), allow_literal=False),),
+        inputs=(
+            InputField("domains", destination=True, schema="string_list"),
+            InputField("urls", schema="string_list"),
+        ),
+        output_schema=_WEB_PAGES,
+        source_label="web",
+        switch="workflow_web_reads",
+        policy_revision=web_sources.POLICY_REVISION,
+    ),
+    ActionContract(
         name="agent.start",
         title="Agent: start a run",
         provider="agnes",
@@ -347,6 +406,39 @@ _EMAIL_REPLIES = {
     "required": ["replies", "complete", "has_more"],
 }
 
+_PHONE_QUOTE = {
+    "type": "object",
+    "properties": {
+        "speaker": {"type": "string"},
+        "text": {"type": "string"},
+        "chunk_id": {"type": "integer"},
+        "start": {"type": "integer"},
+        "end": {"type": "integer"},
+        "label": {"type": "string"},
+    },
+    "required": ["speaker", "text", "chunk_id", "label"],
+}
+
+PHONE_SWITCH = "workflow_phone_calls"
+PHONE_OUTCOMES = ("answered", "no_answer", "busy", "voicemail", "wrong_person", "declined", "failed", "unknown")
+
+_PHONE_RESULT = {
+    "type": "object",
+    "properties": {
+        "call_id": {"type": "string"},
+        "outcome": {"type": "string", "enum": list(PHONE_OUTCOMES)},
+        "reason": {"type": ["string", "null"]},
+        "provider_status": {"type": ["string", "null"]},
+        "summary": {"type": ["string", "null"]},
+        "quotes": {"type": "array", "items": _PHONE_QUOTE},
+        "transcript_url": {"type": ["string", "null"]},
+        "duration_s": {"type": ["integer", "null"]},
+        "processing_failed": {"type": "boolean"},
+        "placement_uncertain": {"type": "boolean"},
+    },
+    "required": ["call_id", "outcome", "quotes", "processing_failed", "placement_uncertain"],
+}
+
 EMAIL_SWITCH = "workflow_email_send"
 EMAIL_SENDER_BINDING = "sender_person"
 
@@ -377,6 +469,27 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
         sender_binding=EMAIL_SENDER_BINDING,
         requires_person_approval=True,
         switch=EMAIL_SWITCH,
+    ),
+    ActionContract(
+        name="phone.call",
+        title="Phone: an agent calls a person and asks questions",
+        provider="agnes",
+        effect="write",
+        credential_source="owner_service",
+        retry="once",
+        destinations=(DestinationField("to", ("phone",), allow_literal=False),),
+        inputs=(
+            InputField("to", destination=True),
+            InputField("agent"),
+            InputField("questions", schema="string_list"),
+            InputField("brief"),
+            InputField("language"),
+        ),
+        output_schema=_PHONE_RESULT,
+        audience_kind="phone",
+        requires_person_approval=True,
+        switch=PHONE_SWITCH,
+        asynchronous=True,
     ),
     ActionContract(
         name="email.find_replies",
@@ -413,12 +526,19 @@ def _available(name: str) -> bool:
     if contract is not None and contract.switch is not None:
         from app.switches import switch_value
 
+        if contract.switch == PHONE_SWITCH and not switch_value("voice_calls"):
+            return False
         return bool(switch_value(contract.switch))
     return True
 
 
 def get_contract(name: str) -> ActionContract | None:
     return REGISTRY.get(name) if _available(name) else None
+
+
+def in_flight_contract(name: str) -> ActionContract | None:
+    contract = REGISTRY.get(name)
+    return contract if contract is not None and contract.asynchronous else None
 
 
 def available_contract(name: str) -> ActionContract | None:

@@ -46,6 +46,7 @@ from . import (
 logger = logging.getLogger(__name__)
 
 _AWAITING_VERDICT = "pending_llm"
+_HINT_HISTORY = 20
 
 
 def _skip_reason(subs_repo: Any, submission_id: str, review_token: str | None = None) -> str:
@@ -189,6 +190,7 @@ def run_llm_review(
     audit: Any = None,
     precheck_verdict: Optional[Dict[str, Any]] = None,
     review_token: str | None = None,
+    reuse_earlier: bool = True,
 ) -> LlmResult:
     """Background-task entry point. Resolves the LLM verdict and persists it.
 
@@ -294,6 +296,11 @@ def run_llm_review(
         version = sub.get("version") or ""
         submitter_id = sub.get("submitter_id")
         claimed_at = sub.get("updated_at")
+        earlier = (
+            subs_repo.recent_reviews(entity_id, exclude_id=submission_id, limit=_HINT_HISTORY)
+            if entity_id and llm_review.review_gates_enabled()
+            else []
+        )
 
         if precheck_verdict is not None and not precheck_verdict.get("error"):
             # Reuse the synchronous pre-check verdict — skip the Anthropic call.
@@ -328,7 +335,8 @@ def run_llm_review(
                 )
                 return LlmResult(error=f"config:{e}")
 
-            verdict = llm_review.review_bundle(
+            reusable = earlier if reuse_earlier else []
+            verdict = llm_review.reused_verdict(sub.get("bundle_sha256"), model, reusable) or llm_review.review_bundle(
                 plugin_dir,
                 type_=type_,
                 name=name,
@@ -338,6 +346,7 @@ def run_llm_review(
                 model=model,
             )
 
+        model = verdict.get("reviewed_by_model") or model
         if verdict.get("error"):
             _record_review_error(
                 submission_id,
@@ -349,6 +358,10 @@ def run_llm_review(
             )
             return LlmResult(verdict=verdict, reviewed_by_model=model, error=verdict["error"])
 
+        if llm_review.uses_gate_rules(verdict):
+            verdict = llm_review.accept_followed_hints(
+                verdict, plugin_dir, [r["llm_findings"] for r in earlier if isinstance(r.get("llm_findings"), dict)]
+            )
         passed = llm_review.is_safe(verdict)
         if passed:
             written = _verdict_allowed(submission_id, review_token) and subs_repo.update_status(

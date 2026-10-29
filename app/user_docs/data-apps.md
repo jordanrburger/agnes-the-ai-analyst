@@ -192,6 +192,11 @@ or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
 Find the tables your apps collect in the Library, or with `agnes catalog`.
 
+A new table, or a column added to one, takes a short while to become
+queryable: the app can save rows into it right away, and the rows show up in
+queries once {{ brand }} has refreshed its catalog. `agnes app tables show
+<slug> <table>` says when that refresh is still pending.
+
 A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
 the table from those packages first, then delete it.

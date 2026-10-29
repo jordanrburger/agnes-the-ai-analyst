@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 
+from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
@@ -45,7 +46,7 @@ from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import STATUS_EVALUATING
-from src.repositories.memory_checks_pg import REMATERIALISED_MISMATCH, SANDBOX_FULL
+from src.repositories.memory_checks_pg import CONCURRENCY_CAP, REMATERIALISED_MISMATCH, SANDBOX_FULL
 from src.repository_errors import RequiresPostgresBackend
 from src.tool_call_capture import MalformedTranscript, extract_tool_calls, extract_tool_results
 
@@ -329,6 +330,7 @@ def _ensure_checks(
         proposal,
         extractor,
         current=memory_items_rows_for(replaced),
+        revisable=_target_checks(proposal),
         known_tables=catalog.tables,
         known_metrics=catalog.metrics,
         timeout_s=_draft_timeout(deadline),
@@ -349,6 +351,7 @@ def _ensure_checks(
                 created_by=CHECK_RUNNER_ACTOR,
                 proposal_id=proposal["id"],
                 title=draft.title,
+                source_ref=draft.replaces,
                 conn=conn,
             )
             for draft in drafted
@@ -365,14 +368,21 @@ def _unique(checks: Sequence[dict]) -> list[dict]:
     return unique
 
 
-def _regression_checks(proposal: Mapping) -> list[dict]:
+def _target_checks(proposal: Mapping) -> list[dict]:
+    target = proposal.get("target_id")
+    if proposal.get("action") not in ("update", "resolve_conflict") or not target:
+        return []
+    return memory_checks_repo().active_checks_for_items(
+        [target], limit=MAX_REGRESSION_CHECKS, reader=MemoryReader.organisation()
+    )
+
+
+def _regression_checks(proposal: Mapping, own: Sequence[Mapping]) -> list[dict]:
     repo = memory_checks_repo()
     payload = proposal.get("payload") or {}
-    action, target = proposal.get("action"), proposal.get("target_id")
-    removed = {target, *(payload.get("conflict_item_ids") or [])}
-    chosen: list[dict] = []
-    if action in ("update", "resolve_conflict") and target:
-        chosen.extend(repo.active_checks_for_items([target], limit=MAX_REGRESSION_CHECKS, reader=MemoryReader.organisation()))
+    removed = {proposal.get("target_id"), *(payload.get("conflict_item_ids") or [])}
+    revised = {check.get("source_ref") for check in own if check.get("source_ref")}
+    chosen = [check for check in _target_checks(proposal) if check["id"] not in revised]
     audience = check_audience(payload, domain_ids=runner_domain_ids())
     query = f"{proposal.get('subject') or ''} {payload.get('statement') or ''}"
     hits = rank_items(select_items(audience), query, k=NEAREST_ITEMS) if audience is not None else []
@@ -384,13 +394,13 @@ def _regression_checks(proposal: Mapping) -> list[dict]:
     return _unique(chosen)[:MAX_REGRESSION_CHECKS]
 
 
-def _regression_for(proposal: Mapping, evaluation: Mapping) -> list[dict]:
+def _regression_for(proposal: Mapping, evaluation: Mapping, own: Sequence[Mapping]) -> list[dict]:
     repo = memory_checks_repo()
     if repo.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation()):
         current = repo.get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) or evaluation
         stored = [repo.get_check(check_id, reader=MemoryReader.organisation()) for check_id in current.get("regression_check_ids") or []]
         return [check for check in stored if check is not None]
-    chosen = _regression_checks(proposal)
+    chosen = _regression_checks(proposal, own)
     repo.set_regression_checks(evaluation["id"], [check["id"] for check in chosen])
     return chosen
 
@@ -483,6 +493,16 @@ def _run_attempt(
         raise
     if lost:
         return _LOST
+    if outcome.session_id is None and outcome.error == CONCURRENCY_CAP:
+        logger.warning(
+            "memory checks: the session cap refused a turn for %s before a session existed "
+            "(check %s, %s arm, position %d); waiting for room",
+            MEMORY_CHECK_RUNNER_USER_EMAIL,
+            check["id"],
+            arm,
+            ordinal,
+        )
+        return _NO_SANDBOX
     attempt = repo.attempt_for_session(outcome.session_id, reader=MemoryReader.organisation()) if outcome.session_id else None
     if attempt is None:
         return _UNRECORDED
@@ -563,7 +583,8 @@ def _close(
             cost_usd=cost,
         )
         results.append(ArmResult(check_id, roles[(check_id, arm)], arm, passes, len(counted), 0, expected))
-    verdict = score_evaluation(results, margin=float(evaluation["margin"]))
+    revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
+    verdict = score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
     if positions_failed and verdict.reason == "incomplete":
         verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)
@@ -778,7 +799,7 @@ def evaluate_proposal(
         return _finish(evaluation, proposal_id, "no_checks")
     if not _hold_lease(evaluation, owner):
         return PAUSED
-    plan = _plan(checks, _regression_for(proposal, evaluation), int(evaluation["runs_per_arm"]))
+    plan = _plan(checks, _regression_for(proposal, evaluation, checks), int(evaluation["runs_per_arm"]))
     runs = _ensure_runs(evaluation["id"], proposal_id, plan)
     return _execute(
         evaluation,

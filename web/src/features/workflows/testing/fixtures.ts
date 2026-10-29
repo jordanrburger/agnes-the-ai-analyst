@@ -150,6 +150,13 @@ export const READINESS_RED: WorkflowReadiness = {
   digest: 'sha256:2',
   ready: false,
   authority_epoch: 1,
+  current_activation_id: 'a-1',
+  changes: {
+    against_version: 1,
+    against_activation_id: 'a-1',
+    steps: [{ name: 'notify', change: 'changed' }],
+    other: [],
+  },
   checks: [
     {
       code: 'owner_active',
@@ -176,11 +183,16 @@ export const READINESS_RED: WorkflowReadiness = {
   },
   duration_ms: 12,
   probed_connections: 0,
+  blocking_count: 0,
+  to_confirm_count: 1,
+  probe_scope: 'local',
 }
 
 export const READINESS_PROBED: WorkflowReadiness = {
   ...READINESS_RED,
   probed_connections: 1,
+  blocking_count: 1,
+  probe_scope: 'live',
   checks: [
     ...READINESS_RED.checks,
     {
@@ -251,6 +263,17 @@ export const RUN_TEST = {
   trigger_kind: 'manual',
   initiator_user_id: OWNER_ID,
   finished_at: '2026-10-27T08:05:00Z',
+}
+
+export const RUNS_SUMMARY = {
+  runs: 2,
+  steps_executed: 7,
+  total_usd: '1.5',
+  average_usd: '0.75',
+  includes_reserved: false,
+  has_runs: true,
+  since: '2026-09-28T00:00:00Z',
+  until: '2026-10-29T00:00:00Z',
 }
 
 const STEP_BASE = {

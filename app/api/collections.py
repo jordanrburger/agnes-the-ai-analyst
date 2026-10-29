@@ -1663,6 +1663,32 @@ def _preflight_source_anchored_batch(
             seen_targets[target] = idx
 
 
+def _refuse_unreadable_upload_targets(
+    collection_id: str,
+    *,
+    n_files: int,
+    paths: list[str] | None,
+    source_stable_ids: list[str] | None,
+    sources_repo: Any,
+    cf_repo: Any,
+    scope: ReadScope,
+) -> None:
+    if not scope.sp_active:
+        return
+    for idx in range(n_files):
+        stable_id = _nth_field(source_stable_ids, idx)
+        path = _nth_field(paths, idx)
+        candidates = []
+        if stable_id and sources_repo is not None:
+            candidates.append(sources_repo.resolve(collection_id, stable_id))
+        if path:
+            holder = cf_repo.get_by_path(collection_id, path)
+            candidates.append(holder["id"] if holder else None)
+        for file_id in candidates:
+            if file_id is not None and not scope.sp_allows_file(file_id):
+                raise HTTPException(status_code=404, detail="file_not_found")
+
+
 def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -> dict | None:
     """The source connection whose confirmed scope feeds ``collection_id``,
     or ``None`` for an ordinary collection.
@@ -1922,6 +1948,15 @@ async def upload_files(
 
     cf_repo = corpus_files_repo()
     upload_scope = read_scope_for_request(user)
+    _refuse_unreadable_upload_targets(
+        collection_id,
+        n_files=len(files),
+        paths=paths,
+        source_stable_ids=source_stable_ids,
+        sources_repo=sources_repo,
+        cf_repo=cf_repo,
+        scope=upload_scope,
+    )
     if sources_repo is not None:
         _preflight_source_anchored_batch(
             collection_id,
@@ -2275,6 +2310,7 @@ async def move_file(
     row = cf_repo.get(file_id)
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
+    _require_sp_readable_file(file_id, user)
 
     target = fc_repo.get(target_id)
     if not target:
@@ -2420,6 +2456,7 @@ async def delete_file(
     row = cf_repo.get(file_id)
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
+    _require_sp_readable_file(file_id, user)
     # Read BEFORE the purge cascades corpus_file_sources' own mapping row away.
     source_stable_id = _resolve_source_stable_id(file_id)
     _purge_file_row(collection_id, row)
@@ -2493,6 +2530,7 @@ async def reingest_file(
     row = cf_repo.get(file_id)
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
+    _require_sp_readable_file(file_id, user)
 
     # Reject while a run is already in flight so two near-simultaneous
     # requests (second admin tab, direct API caller) don't schedule racing
@@ -2637,10 +2675,14 @@ def _document_text_visible(caller: Any, collection_id: str) -> bool:
     return collection_id not in text_withheld_collection_ids(caller, [collection_id])
 
 
-def _readable_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
-    row = _collection_or_grant_file_or_404(collection_id, file_id, user)
+def _require_sp_readable_file(file_id: str, user: dict) -> None:
     if not read_scope_for_request(user).sp_allows_file(file_id):
         raise HTTPException(status_code=404, detail="file_not_found")
+
+
+def _readable_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
+    row = _collection_or_grant_file_or_404(collection_id, file_id, user)
+    _require_sp_readable_file(file_id, user)
     turn_marks.note_files([file_id])
     return row
 

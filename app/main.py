@@ -716,6 +716,7 @@ from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
 from app.api.workflow_triggers import public_router as workflow_triggers_public_router
 from app.api.workflow_triggers import router as workflow_triggers_router
+from app.api.workflow_forms import router as workflow_forms_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
@@ -745,6 +746,7 @@ from app.api.broker import router as broker_router
 from app.api.cache_warmup import router as cache_warmup_router
 from app.api.catalog import router as catalog_router
 from app.api.certification_requests import router as certification_requests_router
+from app.api.cant_answer import router as cant_answer_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
 from app.api.chat_channels import admin_router as chat_channels_admin_router
@@ -3814,6 +3816,7 @@ def create_app() -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(certified_queries_router)
     app.include_router(certification_requests_router)
+    app.include_router(cant_answer_router)
     app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
@@ -4046,6 +4049,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_approvals_router)
     app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
+    app.include_router(workflow_forms_router)
     app.include_router(workflow_event_webhooks_router)
     app.include_router(workflow_triggers_router)
     app.include_router(workflow_triggers_public_router)

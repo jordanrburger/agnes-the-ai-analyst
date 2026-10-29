@@ -73,6 +73,8 @@ export function triggerText(definition: Definition | null | undefined): string {
       : `Runs ${schedule}`
   }
   if (trigger.webhook === true) return 'Starts when its webhook is called'
+  if (isObj(trigger.event) && typeof trigger.event.project === 'string')
+    return `Starts when a Jira issue is created in ${trigger.event.project}`
   return 'Starts when someone runs it'
 }
 
@@ -165,6 +167,10 @@ function describe(
         const query = clip(describeReferences(str(input.query), loops), 80)
         const top = typeof input.top_k === 'number' ? `, top ${input.top_k}` : ''
         return `Searches a document collection${query ? ` for "${query}"` : ''}${top}, ${approvalText(body.approval)}`
+      }
+      if (call === 'web.fetch') {
+        const pages = list(input.urls).length
+        return `Reads ${pages} public web page${pages === 1 ? '' : 's'}, ${approvalText(body.approval)}`
       }
       return `Calls ${call}, ${approvalText(body.approval)}`
     }
@@ -305,6 +311,15 @@ function details(
       if (query) out.push({ label: 'Search for', text: query })
       if (typeof input.top_k === 'number')
         out.push({ label: 'Results', text: `The top ${input.top_k} matches` })
+    } else if (call === 'web.fetch') {
+      const domains = list(input.domains)
+        .map((domain) => resolve(definition, domain))
+        .filter(Boolean)
+      if (domains.length) out.push({ label: 'Domains', text: domains.join(', ') })
+      const pages = list(input.urls)
+        .map((url) => describeReferences(str(url), loops))
+        .filter(Boolean)
+      if (pages.length) out.push({ label: 'Pages', text: pages.join('\n'), lines: pages })
     } else {
       const given = inputText(definition, input, loops)
       if (given) out.push({ label: 'Input', text: given })

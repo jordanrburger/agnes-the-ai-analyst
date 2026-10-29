@@ -2508,6 +2508,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Data Requests
+         * @description Data Requests: missing data agents reported, one per missing thing, most-asked first (admin only).
+         */
+        get: operations["list_data_requests_api_admin_data_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Request
+         * @description One Data Request with every report in it: who asked, the question and where they looked (admin only).
+         */
+        get: operations["get_data_request_api_admin_data_requests__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-requests/{request_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Data Request
+         * @description Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only).
+         */
+        post: operations["resolve_data_request_api_admin_data_requests__request_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-sources/overview": {
         parameters: {
             query?: never;
@@ -14730,6 +14790,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Knowledge
+         * @description Everything a reader may see about one artifact, in one read, for an agent.
+         *
+         *     The artifact's metadata, the outline of its current version (each heading
+         *     with the character offset ``GET .../content`` starts it at), its current
+         *     decisions, its comments (all open threads and the most recent closed ones,
+         *     as the caller may see them), its links, its latest versions and its live
+         *     data queries. ``max_chars`` bounds the JSON size: sections are filled in
+         *     that order and whatever does not fit, or is capped or truncated, is listed
+         *     in ``omitted`` with the call that reads it. Answers ``404
+         *     artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+         *     switch is off.
+         */
+        get: operations["get_knowledge_api_artifacts__artifact_id__knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/links": {
         parameters: {
             query?: never;
@@ -15642,6 +15732,29 @@ export interface paths {
          *     exporter's retry honours) is enough.
          */
         post: operations["otlp_proxy_api_broker_otlp_v1__signal__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cant-answer-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * File Cant Answer Report
+         * @description File a Can't-Answer Report: what is missing, never an answer.
+         *
+         *     Missing data joins the open Data Request for the same missing thing, or opens one; a missing
+         *     definition becomes a semantic-layer report with no metric. The answer is the same either way.
+         */
+        post: operations["file_cant_answer_report_api_cant_answer_reports_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -31831,6 +31944,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/twilio/outbound/opening": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Twilio Outbound Opening
+         * @description Twilio Gather callback of a workflow phone call: answers with the opening and the stream.
+         */
+        post: operations["twilio_outbound_opening_api_voice_twilio_outbound_opening_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/twilio/pin": {
         parameters: {
             query?: never;
@@ -32425,6 +32558,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/form": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show Form
+         * @description The form that starts this workflow, for its owner or a person named to submit it. Anyone else is told there is no such form.
+         */
+        get: operations["show_form_api_workflows__artifact_id__form_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/form-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Form Runs
+         * @description Your own submissions of this form as receipts: run id, state and times, nothing else. The owner sees everyone's.
+         */
+        get: operations["list_form_runs_api_workflows__artifact_id__form_runs_get"];
+        put?: never;
+        /**
+         * Submit Form
+         * @description Submit the form and start a live run with the workflow owner's authority. Only a person's own credential may; an agent or shared-session credential is refused.
+         */
+        post: operations["submit_form_api_workflows__artifact_id__form_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/handover": {
         parameters: {
             query?: never;
@@ -32516,7 +32693,7 @@ export interface paths {
         };
         /**
          * List Runs
-         * @description The workflow's runs, newest first. An Editor sees them; stays available when workflows are turned off.
+         * @description The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off.
          */
         get: operations["list_runs_api_workflows__artifact_id__runs_get"];
         put?: never;
@@ -32525,6 +32702,26 @@ export interface paths {
          * @description Start a run of the workflow's active version with its owner's authority. Only the owner may.
          */
         post: operations["start_run_api_workflows__artifact_id__runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/runs/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Runs Summary
+         * @description Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included.
+         */
+        get: operations["runs_summary_api_workflows__artifact_id__runs_summary_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -32542,7 +32739,7 @@ export interface paths {
         put?: never;
         /**
          * Start Test Run
-         * @description Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step.
+         * @description Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input.
          */
         post: operations["start_test_run_api_workflows__artifact_id__test_runs_post"];
         delete?: never;
@@ -38921,6 +39118,236 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ArtifactKnowledgeArtifact */
+        ArtifactKnowledgeArtifact: {
+            /** Content System Ref */
+            content_system_ref?: string | null;
+            /** Data Mode */
+            data_mode: string;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Head Keywords */
+            head_keywords: string[];
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Summary */
+            head_summary?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Latest Version
+             * @description The newest live version, which differs from head_version while the head is pinned.
+             */
+            latest_version?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
+        };
+        /** ArtifactKnowledgeAsOf */
+        ArtifactKnowledgeAsOf: {
+            /** Generated At */
+            generated_at: string;
+            /** Head Version */
+            head_version?: number | null;
+        };
+        /** ArtifactKnowledgeComment */
+        ArtifactKnowledgeComment: {
+            /** Addressed In Version */
+            addressed_in_version?: number | null;
+            /** Author Name */
+            author_name?: string | null;
+            /** Body */
+            body?: string | null;
+            /** Body Truncated */
+            body_truncated: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind?: string | null;
+            /** Origin */
+            origin?: string | null;
+            /** Quote */
+            quote?: string | null;
+            /** Reply Count */
+            reply_count: number;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactKnowledgeComments */
+        ArtifactKnowledgeComments: {
+            counts?: components["schemas"]["ArtifactCommentCounts"] | null;
+            /** Open */
+            open: components["schemas"]["ArtifactKnowledgeComment"][];
+            /** Recent */
+            recent: components["schemas"]["ArtifactKnowledgeComment"][];
+            /**
+             * Scope
+             * @description all, or own when the caller sees only their own comments.
+             */
+            scope?: string | null;
+        };
+        /** ArtifactKnowledgeDecision */
+        ArtifactKnowledgeDecision: {
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided By Name */
+            decided_by_name?: string | null;
+            /** Id */
+            id: string;
+            /** Outcome */
+            outcome?: string | null;
+            /** Statement */
+            statement?: string | null;
+            /** Statement Truncated */
+            statement_truncated: boolean;
+            /** Title */
+            title?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactKnowledgeDecisions */
+        ArtifactKnowledgeDecisions: {
+            /** Current */
+            current: components["schemas"]["ArtifactKnowledgeDecision"][];
+            /** Superseded Count */
+            superseded_count: number;
+        };
+        /** ArtifactKnowledgeHeading */
+        ArtifactKnowledgeHeading: {
+            /** Level */
+            level: number;
+            /**
+             * Offset
+             * @description Character offset where the heading starts in the text artifact_read returns.
+             */
+            offset: number;
+            /** Text */
+            text: string;
+        };
+        /** ArtifactKnowledgeLiveData */
+        ArtifactKnowledgeLiveData: {
+            /** Error */
+            error?: string | null;
+            /** Mode */
+            mode: string;
+            /** Queries */
+            queries: components["schemas"]["ArtifactKnowledgeQuery"][];
+        };
+        /** ArtifactKnowledgeOmitted */
+        ArtifactKnowledgeOmitted: {
+            /**
+             * Cli
+             * @description The CLI command that reads what was left out.
+             */
+            cli: string;
+            /** Count */
+            count: number;
+            /**
+             * Mcp
+             * @description The MCP call that reads what was left out.
+             */
+            mcp: string;
+            /**
+             * Reason
+             * @description budget, cap, truncated or superseded.
+             */
+            reason: string;
+            /** Section */
+            section: string;
+        };
+        /** ArtifactKnowledgeOutline */
+        ArtifactKnowledgeOutline: {
+            /** Error */
+            error?: string | null;
+            /** Headings */
+            headings: components["schemas"]["ArtifactKnowledgeHeading"][];
+            /** Representation */
+            representation?: string | null;
+            /** Total Chars */
+            total_chars: number;
+            /** Version */
+            version?: number | null;
+        };
+        /** ArtifactKnowledgeQuery */
+        ArtifactKnowledgeQuery: {
+            /** Description */
+            description?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Name */
+            name: string;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+            /**
+             * Sql
+             * @description Editors only.
+             */
+            sql?: string | null;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+        };
+        /** ArtifactKnowledgeResponse */
+        ArtifactKnowledgeResponse: {
+            artifact: components["schemas"]["ArtifactKnowledgeArtifact"];
+            as_of: components["schemas"]["ArtifactKnowledgeAsOf"];
+            comments: components["schemas"]["ArtifactKnowledgeComments"];
+            decisions: components["schemas"]["ArtifactKnowledgeDecisions"];
+            links: components["schemas"]["ArtifactLinksResponse"];
+            live_data?: components["schemas"]["ArtifactKnowledgeLiveData"] | null;
+            /** Max Chars */
+            max_chars: number;
+            /** Omitted */
+            omitted: components["schemas"]["ArtifactKnowledgeOmitted"][];
+            outline: components["schemas"]["ArtifactKnowledgeOutline"];
+            versions: components["schemas"]["ArtifactKnowledgeVersions"];
+        };
+        /** ArtifactKnowledgeVersion */
+        ArtifactKnowledgeVersion: {
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Title */
+            title?: string | null;
+        };
+        /** ArtifactKnowledgeVersions */
+        ArtifactKnowledgeVersions: {
+            /** Data */
+            data: components["schemas"]["ArtifactKnowledgeVersion"][];
+            /** Total */
+            total: number;
+        };
         /** ArtifactLinkItem */
         ArtifactLinkItem: {
             /** Created At */
@@ -41045,6 +41472,52 @@ export interface components {
         CancelResponse: {
             /** Cancelled */
             cancelled: boolean;
+        };
+        /** CantAnswerReportBody */
+        CantAnswerReportBody: {
+            /**
+             * Client
+             * @default
+             */
+            client: string;
+            /**
+             * Client Session Id
+             * @default
+             */
+            client_session_id: string;
+            /**
+             * Connector
+             * @default
+             */
+            connector: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Missing
+             * @enum {string}
+             */
+            missing: "data" | "definition";
+            /** Question */
+            question: string;
+            /** Table Ids */
+            table_ids?: string[];
+            /** What */
+            what: string;
+        };
+        /** CantAnswerReportFiled */
+        CantAnswerReportFiled: {
+            /** Message */
+            message: string;
+            /**
+             * Outcome
+             * @constant
+             */
+            outcome: "recorded";
+            /** Report Id */
+            report_id: string;
         };
         /** CaptureBody */
         CaptureBody: {
@@ -46068,6 +46541,135 @@ export interface components {
             /** Unpackaged Tables */
             unpackaged_tables: components["schemas"]["InventoryTable"][];
         };
+        /** DataRequest */
+        DataRequest: {
+            /** Added Table Ids */
+            added_table_ids?: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Merged Into */
+            merged_into?: string | null;
+            /** People */
+            people: number;
+            /** Reports */
+            reports: number;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "added" | "duplicate" | "declined";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** What */
+            what: string;
+        };
+        /** DataRequestDetail */
+        DataRequestDetail: {
+            /** Added Table Ids */
+            added_table_ids?: string[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Merged Into */
+            merged_into?: string | null;
+            /** People */
+            people: number;
+            /** Reports */
+            reports: number;
+            /** Request Reports */
+            request_reports: components["schemas"]["DataRequestReport"][];
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "added" | "duplicate" | "declined";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** What */
+            what: string;
+        };
+        /** DataRequestList */
+        DataRequestList: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["DataRequest"][];
+        };
+        /** DataRequestReport */
+        DataRequestReport: {
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Connector */
+            connector?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Detail */
+            detail: string;
+            /** Id */
+            id: string;
+            /** Question */
+            question: string;
+            /** Reporter */
+            reporter?: string | null;
+            /** Surface */
+            surface: string;
+            /** Table Ids */
+            table_ids: string[];
+            /** User Id */
+            user_id: string;
+            /** What */
+            what: string;
+        };
+        /** DataRequestResolutionBody */
+        DataRequestResolutionBody: {
+            /**
+             * Duplicate Of
+             * @default
+             */
+            duplicate_of: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Resolution
+             * @enum {string}
+             */
+            resolution: "added" | "duplicate" | "declined";
+            /** Table Ids */
+            table_ids?: string[];
+        };
         /** DataSettingsUpdate */
         DataSettingsUpdate: {
             /** Data Identity User Id */
@@ -46741,6 +47343,13 @@ export interface components {
             index: number;
             /** Width */
             width: number;
+        };
+        /** DeclaredJiraEvent */
+        DeclaredJiraEvent: {
+            /** Project */
+            project: string;
+            /** Site */
+            site: string;
         };
         /** DeclinedShareOut */
         DeclinedShareOut: {
@@ -49928,6 +50537,89 @@ export interface components {
             /** Slug */
             slug: string;
         };
+        /** FormOut */
+        FormOut: {
+            /**
+             * Activation Id
+             * @description Send this back with the submission; a newer activation refuses it.
+             */
+            activation_id: string;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Can Submit
+             * @description False while the workflow is paused.
+             */
+            can_submit: boolean;
+            /**
+             * Fields
+             * @description The form as a JSON Schema object: flat properties of string, number, integer, boolean or enum.
+             */
+            fields: {
+                [key: string]: unknown;
+            };
+            /** Goal */
+            goal?: string | null;
+            /** Schema Digest */
+            schema_digest: string;
+            /** Title */
+            title?: string | null;
+            /** Workflow */
+            workflow?: string | null;
+        };
+        /** FormReceipt */
+        FormReceipt: {
+            /** Finished At */
+            finished_at?: string | null;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
+        };
+        /** FormRunsOut */
+        FormRunsOut: {
+            /** Data */
+            data: components["schemas"]["FormReceipt"][];
+        };
+        /** FormSubmit */
+        FormSubmit: {
+            /**
+             * Activation Id
+             * @description The activation_id the form was read with.
+             */
+            activation_id: string;
+            /**
+             * Idempotency Key
+             * @description Send the same key and input again to get the same run back instead of starting another.
+             */
+            idempotency_key: string;
+            /**
+             * Input
+             * @description The answers, an object that satisfies the form's fields.
+             */
+            input: {
+                [key: string]: unknown;
+            };
+        };
+        /** FormSubmitOut */
+        FormSubmitOut: {
+            /** Created */
+            created: boolean;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at?: string | null;
+            /** State */
+            state?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
+        };
         /** FreezeBody */
         FreezeBody: {
             /** Reason */
@@ -52293,6 +52985,22 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /** LastActivationOut */
+        LastActivationOut: {
+            /**
+             * Activated At
+             * Format: date-time
+             */
+            activated_at: string;
+            /** Activated By */
+            activated_by: string;
+            /** Activation Id */
+            activation_id: string;
+            /** Note */
+            note?: string | null;
+            /** State */
+            state: string;
         };
         /** LastDeposit */
         LastDeposit: {
@@ -61852,6 +62560,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Definition Version
+             * @description The saved version of the workflow this run's activation ran.
+             */
+            definition_version?: number | null;
             /** Error */
             error?: string | null;
             /** Finished At */
@@ -61866,6 +62579,14 @@ export interface components {
             mode: string;
             /** Owner User Id */
             owner_user_id: string;
+            /** Parent Run Id */
+            parent_run_id?: string | null;
+            /** Replay Context */
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Replayed From Run Id */
+            replayed_from_run_id?: string | null;
             /** Seeded From Run Id */
             seeded_from_run_id?: string | null;
             /** Started At */
@@ -61988,6 +62709,14 @@ export interface components {
             mode: string;
             /** Owner User Id */
             owner_user_id: string;
+            /** Parent Run Id */
+            parent_run_id?: string | null;
+            /** Replay Context */
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Replayed From Run Id */
+            replayed_from_run_id?: string | null;
             /** Seeded From Run Id */
             seeded_from_run_id?: string | null;
             /** Started At */
@@ -62189,6 +62918,45 @@ export interface components {
             params: {
                 [key: string]: unknown;
             };
+        };
+        /** RunsSummaryOut */
+        RunsSummaryOut: {
+            /** Average Usd */
+            average_usd?: string | null;
+            /** Has Runs */
+            has_runs: boolean;
+            /** Includes Reserved */
+            includes_reserved: boolean;
+            /** Runs */
+            runs: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Steps Executed */
+            steps_executed: number;
+            /** Total Usd */
+            total_usd: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** RunsSummaryTimeoutDetail */
+        RunsSummaryTimeoutDetail: {
+            /**
+             * Error
+             * @constant
+             */
+            error: "summary_timeout";
+            /** Message */
+            message: string;
+        };
+        /** RunsSummaryTimeoutOut */
+        RunsSummaryTimeoutOut: {
+            detail: components["schemas"]["RunsSummaryTimeoutDetail"];
         };
         /**
          * SampleInteraction
@@ -65893,6 +66661,10 @@ export interface components {
         };
         /** SourceToolDTO */
         SourceToolDTO: {
+            /** Agents Allowed */
+            agents_allowed: boolean;
+            /** Agents Refusal */
+            agents_refusal?: ("no_grant" | "mutating_not_allowed") | null;
             /** Allowed */
             allowed: boolean;
             /** Description */
@@ -67843,6 +68615,11 @@ export interface components {
         /** TestRunStart */
         TestRunStart: {
             /**
+             * Expected Activation Id
+             * @description With replay_run_id: refuse with version_changed if the active activation is another one.
+             */
+            expected_activation_id?: string | null;
+            /**
              * From Step
              * @description Start at this step; earlier steps take their saved outputs.
              */
@@ -67852,6 +68629,18 @@ export interface components {
              * @description Send the same key again to get the same run back instead of starting another.
              */
             idempotency_key?: string | null;
+            /**
+             * Input
+             * @description For a workflow that starts from a form: the answers a submission would carry. Not allowed with seed_run_id or replay_run_id.
+             */
+            input?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Replay Run Id
+             * @description An earlier run of this workflow: the test run takes its input and event context. Not combined with from_step or seed_run_id.
+             */
+            replay_run_id?: string | null;
             /**
              * Seed Run Id
              * @description The saved run whose step outputs seed the test run.
@@ -70060,8 +70849,8 @@ export interface components {
             }[] | null;
             /**
              * Require Head
-             * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version — for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.
-             * @default false
+             * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest live version, so a publish that landed meanwhile is never overwritten. On by default; send false to publish on purpose from an older base.
+             * @default true
              */
             require_head: boolean;
             /** Summary */
@@ -70874,6 +71663,11 @@ export interface components {
              */
             accepted_24h: number;
             /**
+             * Active Start
+             * @description The kind of start the active version declares.
+             */
+            active_start?: ("webhook" | "jira") | null;
+            /**
              * Armed
              * @description False when this workflow has no webhook trigger; the other fields are empty.
              */
@@ -70882,10 +71676,12 @@ export interface components {
             armed_at?: string | null;
             /**
              * Declared
-             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @description True when the latest version declares `trigger: {webhook: true}` or an event trigger.
              * @default false
              */
             declared: boolean;
+            /** @description The Jira site and project the active version starts on; the latest version's when nothing is active. */
+            declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
             /**
@@ -70895,8 +71691,15 @@ export interface components {
             ignored_24h: number;
             /** Last Delivery At */
             last_delivery_at?: string | null;
+            /**
+             * Latest Start
+             * @description The kind of start the latest saved version declares.
+             */
+            latest_start?: ("webhook" | "jira") | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
+            /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
+            pending_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Provider */
             provider?: string | null;
             /** Rate Limit Per Hour */
@@ -70921,11 +71724,11 @@ export interface components {
             max_concurrent_runs: number;
             /**
              * Provider
-             * @description How deliveries are signed: agnes, github or linear.
+             * @description How deliveries are signed: agnes, github or linear for `webhook: true`, jira for an event trigger.
              * @default agnes
              * @enum {string}
              */
-            provider: "agnes" | "github" | "linear";
+            provider: "agnes" | "github" | "linear" | "jira";
             /**
              * Rate Limit Per Hour
              * @default 60
@@ -70933,7 +71736,7 @@ export interface components {
             rate_limit_per_hour: number;
             /**
              * Secret
-             * @description The signing secret the sender already uses. Only for github and linear; Agnes makes one otherwise.
+             * @description The signing secret the sender already uses. Only for github, linear and jira; Agnes makes one otherwise.
              */
             secret?: string | null;
         };
@@ -70950,6 +71753,11 @@ export interface components {
              */
             accepted_24h: number;
             /**
+             * Active Start
+             * @description The kind of start the active version declares.
+             */
+            active_start?: ("webhook" | "jira") | null;
+            /**
              * Armed
              * @description False when this workflow has no webhook trigger; the other fields are empty.
              */
@@ -70958,10 +71766,12 @@ export interface components {
             armed_at?: string | null;
             /**
              * Declared
-             * @description True when the latest version declares `trigger: {webhook: true}`.
+             * @description True when the latest version declares `trigger: {webhook: true}` or an event trigger.
              * @default false
              */
             declared: boolean;
+            /** @description The Jira site and project the active version starts on; the latest version's when nothing is active. */
+            declared_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Fire Url */
             fire_url?: string | null;
             /**
@@ -70971,8 +71781,15 @@ export interface components {
             ignored_24h: number;
             /** Last Delivery At */
             last_delivery_at?: string | null;
+            /**
+             * Latest Start
+             * @description The kind of start the latest saved version declares.
+             */
+            latest_start?: ("webhook" | "jira") | null;
             /** Max Concurrent Runs */
             max_concurrent_runs?: number | null;
+            /** @description The Jira site and project the latest saved version starts on, when that differs from the active version's. */
+            pending_event?: components["schemas"]["DeclaredJiraEvent"] | null;
             /** Provider */
             provider?: string | null;
             /** Rate Limit Per Hour */
@@ -71062,6 +71879,16 @@ export interface components {
              */
             acknowledged?: string[];
             /**
+             * Expected Active Activation Id
+             * @description The activation id the readiness check showed as active (null: nothing was active). Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed.
+             */
+            expected_active_activation_id?: string | null;
+            /**
+             * Note
+             * @description Why this version is being activated; at most 500 characters, visible to everyone who can open the workflow.
+             */
+            note?: string | null;
+            /**
              * Version
              * @description The version to activate; the latest when omitted.
              */
@@ -71088,6 +71915,8 @@ export interface components {
             definition_digest: string;
             /** Id */
             id: string;
+            /** Note */
+            note?: string | null;
             /** Owner User Id */
             owner_user_id: string;
             /** State */
@@ -71095,10 +71924,36 @@ export interface components {
             /** Version Number */
             version_number: number;
         };
+        /** WorkflowChangesOut */
+        WorkflowChangesOut: {
+            /** Against Activation Id */
+            against_activation_id?: string | null;
+            /** Against Version */
+            against_version?: number | null;
+            /** Other */
+            other: string[];
+            /** Steps */
+            steps: components["schemas"]["WorkflowStepChangeOut"][];
+        };
         /** WorkflowCheckOut */
         WorkflowCheckOut: {
             /** Code */
             code: string;
+            /**
+             * Fix Actor
+             * @description Who has to act: owner, admin, person:<name> or none.
+             */
+            fix_actor?: string | null;
+            /**
+             * Fix Link
+             * @description An internal Agnes path where it can be done; only given to someone who may open that page.
+             */
+            fix_link?: string | null;
+            /**
+             * Fix Text
+             * @description Plain text saying what to do about this check.
+             */
+            fix_text?: string | null;
             /** Kind */
             kind: string;
             /** Message */
@@ -71110,6 +71965,11 @@ export interface components {
             path: string;
             /** Status */
             status: string;
+            /**
+             * Steps
+             * @description The workflow steps this check affects.
+             */
+            steps?: components["schemas"]["WorkflowStepRefOut"][];
             /** Subject */
             subject?: string | null;
         };
@@ -71347,8 +72207,16 @@ export interface components {
             artifact_id: string;
             /** Authority Epoch */
             authority_epoch?: number | null;
+            /**
+             * Blocking Count
+             * @description Checks that block activation, not counting disclosures to confirm.
+             */
+            blocking_count: number;
+            changes?: components["schemas"]["WorkflowChangesOut"] | null;
             /** Checks */
             checks: components["schemas"]["WorkflowCheckOut"][];
+            /** Current Activation Id */
+            current_activation_id?: string | null;
             /** Digest */
             digest?: string | null;
             /** Disclosure */
@@ -71357,10 +72225,21 @@ export interface components {
             };
             /** Duration Ms */
             duration_ms: number;
+            /**
+             * Probe Scope
+             * @description live: at least one connection was asked in this check; recent: connections were judged from recent answers only; local: connections were not checked.
+             * @enum {string}
+             */
+            probe_scope: "local" | "recent" | "live";
             /** Probed Connections */
             probed_connections: number;
             /** Ready */
             ready: boolean;
+            /**
+             * To Confirm Count
+             * @description Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks.
+             */
+            to_confirm_count: number;
             /** Version Number */
             version_number?: number | null;
         };
@@ -71436,6 +72315,23 @@ export interface components {
             versions: components["schemas"]["WorkflowVersionOut"][];
             /** Versions Next Before */
             versions_next_before?: number | null;
+        };
+        /** WorkflowStepChangeOut */
+        WorkflowStepChangeOut: {
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "added" | "removed" | "changed";
+            /** Name */
+            name: string;
+        };
+        /** WorkflowStepRefOut */
+        WorkflowStepRefOut: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
         };
         /** WorkflowTaskAnswerBody */
         WorkflowTaskAnswerBody: {
@@ -71517,6 +72413,7 @@ export interface components {
             } | null;
             /** Digest */
             digest: string;
+            last_activation?: components["schemas"]["LastActivationOut"] | null;
             /** Restored From */
             restored_from?: number | null;
             /** Version Number */
@@ -77143,6 +78040,154 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_data_requests_api_admin_data_requests_get: {
+        parameters: {
+            query?: {
+                state?: "open" | "closed" | "all";
+                limit?: number;
+                offset?: number;
+                q?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequestList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_request_api_admin_data_requests__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequestDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_data_request_api_admin_data_requests__request_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataRequestResolutionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequestDetail"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -102272,6 +103317,53 @@ export interface operations {
             };
         };
     };
+    get_knowledge_api_artifacts__artifact_id__knowledge_get: {
+        parameters: {
+            query?: {
+                max_chars?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactKnowledgeResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_links_api_artifacts__artifact_id__links_get: {
         parameters: {
             query?: never;
@@ -104141,6 +105233,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_cant_answer_report_api_cant_answer_reports_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CantAnswerReportBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CantAnswerReportFiled"];
                 };
             };
             /** @description Not authenticated */
@@ -139578,6 +140719,47 @@ export interface operations {
             };
         };
     };
+    twilio_outbound_opening_api_voice_twilio_outbound_opening_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description TwiML that answers the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_signature, account_mismatch or twilio_not_configured */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description requires_postgres_backend */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     twilio_pin_api_voice_twilio_pin_post: {
         parameters: {
             query?: never;
@@ -141142,6 +142324,162 @@ export interface operations {
             };
         };
     };
+    show_form_api_workflows__artifact_id__form_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_form_runs_api_workflows__artifact_id__form_runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormRunsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_form_api_workflows__artifact_id__form_runs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormSubmit"];
+            };
+        };
+        responses: {
+            /** @description The same submission was already accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormSubmitOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormSubmitOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     handover_api_workflows__artifact_id__handover_post: {
         parameters: {
             query?: never;
@@ -141344,13 +142682,25 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description A run id: only runs older than it. */
+                /** @description A run id: only runs older than it. An id that is not this workflow's returns no runs. */
                 before?: string | null;
+                /** @description Only runs whose activation ran this saved version. */
+                definition_version?: number | null;
+                /** @description Timezone-aware instant: only runs created at or after it. */
+                since?: string | null;
+                /** @description Timezone-aware instant: only runs created before it. Default: now. */
+                until?: string | null;
+                /** @description Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished. */
+                status?: ("running" | "needs_you" | "failed" | "stopped" | "finished")[] | null;
+                /** @description live or test; omitted: both. */
+                mode?: ("live" | "test") | null;
             };
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -141378,13 +142728,19 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Validation Error */
+            /** @description Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                        detail: {
+                            /** @constant */
+                            error: "invalid_filter";
+                            message: string;
+                        };
+                    };
                 };
             };
         };
@@ -141434,6 +142790,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runs_summary_api_workflows__artifact_id__runs_summary_get: {
+        parameters: {
+            query?: {
+                /** @description Timezone-aware instant: only runs created at or after it. */
+                since?: string | null;
+                /** @description Timezone-aware instant: only runs created before it. Default: now. */
+                until?: string | null;
+                /** @description Repeatable. running (queued, running, stopping), needs_you, failed, stopped, finished. */
+                status?: ("running" | "needs_you" | "failed" | "stopped" | "finished")[] | null;
+                /** @description live or test; omitted: both. */
+                mode?: ("live" | "test") | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunsSummaryOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation error. An unknown status or mode answers FastAPI's validation list; a naive, reversed or too long date range answers `{detail: {error: invalid_filter, message}}`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | {
+                        detail: {
+                            /** @constant */
+                            error: "invalid_filter";
+                            message: string;
+                        };
+                    };
+                };
+            };
+            /** @description The period is too large to add up in time: `{detail: {error: summary_timeout, message}}`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunsSummaryTimeoutOut"];
                 };
             };
         };

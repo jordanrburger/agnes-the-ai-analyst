@@ -751,7 +751,11 @@ agent's notes (`agent_memory.md`) share `memory.rules_budget_tokens`
 `memory.rules_share_personal` and `memory.rules_share_agent` (defaults 0.4,
 0.4, 0.2). A share a part leaves unused goes to the parts that still have
 items, in proportion to their shares; within a part, notes are taken newest
-first. Every key is read per call and editable in `/admin/server-config`; a
+first. Notes drawn from the person's Personal Knowledge Repository, delivered
+only to that person's Private Sessions, take at most
+`memory.rules_share_repository` (default 0.5) of the personal share, and room
+either half leaves unused goes to the other half first; the laptop copy
+(`agnes pull`) never carries them. Every key is read per call and editable in `/admin/server-config`; a
 mistyped value is clamped, never trusted. Paths with only organisation items
 (`GET /api/memory/bundle`, `agnes pull`, the workspace convergence, memory
 check runs) receive the whole budget. The company decisions file keeps its
@@ -911,6 +915,17 @@ it ends before anything is drafted or spent). An evaluation whose proposal was
 decided while it ran is `abandoned` with reason `decided`, and the proposal
 keeps the decision a person made.
 
+A correction (`update` or `resolve_conflict`) also runs up to two of its
+target item's own checks, and those checks assert the fact the correction
+replaces. So the drafting model sees them too, and for each one whose correct
+answer the correction changes, it writes a revised check: the same question,
+with the claim a correct answer states after the correction. The revised check
+runs as one of the proposal's own checks, and the original is left out of the
+regression set. A target check the model leaves unrevised still runs as a
+regression check, so a correction that drops or breaks a different claim on
+the same item is still caught. Checks of other items always run as regression
+checks.
+
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
@@ -1028,7 +1043,13 @@ sandbox can be freed) is not an error. Its position waits 15 seconds and tries
 again, until the tick's time or the budget runs out. The refusal is recorded on
 the attempt, but it does not count toward the two errors that lose a position,
 it does not hold back budget, and the review page does not list it as a failed
-attempt. With `check_parallel_attempts` above the host's sandbox limit, the
+attempt. A turn refused before its chat session exists because the runner
+user is at its concurrent-session cap (`concurrency_cap`) waits the same way:
+no attempt is recorded, nothing is spent, and the worker log names the runner
+user, the check, the arm and the position at warning level. A cap or host that
+never frees therefore pauses the evaluation at the end of every tick rather
+than ending it as `error`; the warning log is the signal.
+With `check_parallel_attempts` above the host's sandbox limit, the
 extra attempts therefore queue rather than fail. When concurrent spawns find
 the host full, they free paused sandboxes one at a time, so each frees a
 different one. A
@@ -1060,8 +1081,11 @@ with `POST /api/memory/proposals/{id}/evaluations` or
 
 Under `auto`, a `verified` `create` or `update` proposal that meets the policy
 is applied without a person. Applying a proposal, by anyone, makes its checks
-the item's checks; an `update` supersedes the item's old checks only when it
-brings checks of its own. Re-running an item's checks against later revisions
+the item's checks; an `update` or `resolve_conflict` supersedes the item's
+old checks only when it brings checks of its own, which it always does when it
+revised one of them. When its latest evaluation is `verified` and the statement
+was not edited at approval, the target's checks that evaluation ran as
+regression checks stay active: they held with the correction applied. Re-running an item's checks against later revisions
 is M6's scheduled re-check.
 
 ### REST and CLI

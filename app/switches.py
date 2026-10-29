@@ -281,6 +281,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="store_review_gates",
+        purpose="rollout",
+        issue=5854,
+        introduced="2026-10-28",
+        config_keys=("features", "store_review_gates"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Store's AI review reads up to 256 KB of a bundle (64 KB per file) instead of 50 KB (8 KB per "
+            "file) and is told content it was not shown never raises the risk; a bundle it could not read in full "
+            "waits for an admin instead of being approved or read as a security block; a security block from the "
+            "first model needs a second review on the next tier to stand; an unchanged resubmission reuses the "
+            "earlier verdict; a description that follows an earlier review's rewrite passes; and the submitter "
+            "sees which gate blocked (security, size, content quality). Off: the previous single 50 KB review."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,
@@ -579,8 +600,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Session analysis proposes notes to each person from what they said about themselves, their work "
-            "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
-            "messages). Under the person's Save automatically setting a note is saved when a model check of "
+            "and the people they work with, including lasting facts about their own life and dated events in it, "
+            "up to six a conversation, in conversations they typed themselves (web chat and Slack direct "
+            "messages). Never health, beliefs, ethnic origin, sexual orientation or gender identity, politics, "
+            "union membership, criminal record, romantic life, money, plans to leave a job or another person's "
+            "own life. Under the person's Save automatically setting a note is saved when a model check of "
             "the note alone finds a fact about them, not an instruction and not a sensitive topic; any other "
             "note, and every note under Ask before saving, waits on their notes page. "
             "Requires corporate memory, session "
@@ -2440,6 +2464,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="workflow_web_reads",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-28",
+        config_keys=("features", "workflow_web_reads"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web pages for workflow agents: the `web.fetch` action reads up to five public https pages from "
+            "domains the workflow binds with `web_domain` bindings, and hands their text and links to an agent "
+            "step as input. No credentials, cookies or search provider are involved. Needs "
+            "`features.agent_workflows`. Off by default. Off: the action is unknown to workflows, a "
+            "`web_domain` binding is refused and a run that reaches such a step stops. Read on every call."
+        ),
+    ),
+    Switch(
         name="workflow_jira_actions",
         purpose="rollout",
         issue=5670,
@@ -2457,6 +2501,28 @@ SWITCHES: tuple[Switch, ...] = (
             "`jira_project` binding. Needs `agent_workflows`. Off by default. Off: the action does "
             "not exist, a definition that uses it does not validate, and an activated workflow that "
             "uses it fails readiness. Read on every call."
+        ),
+    ),
+    Switch(
+        name="workflow_phone_calls",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-10-28",
+        config_keys=("features", "workflow_phone_calls"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow phone calls: the `phone.call` action lets an agent ring a person and ask fixed questions, "
+            "after a person approves the exact number, questions and brief. The number comes from a `phone` binding. "
+            "A daily cap on dial attempts bounds dialling. The step's output is the outcome, a short "
+            "summary and quotes from the written transcript. Needs `agent_workflows` and `voice_calls`, the Twilio "
+            "and Gemini secrets, and an extraction model. Off by default. Off: the action does not exist and no "
+            "new call is placed; callbacks, cancellation, cost accounting and results of calls already placed keep "
+            "working. Read on every call."
         ),
     ),
     Switch(
@@ -2713,6 +2779,28 @@ SWITCHES: tuple[Switch, ...] = (
             "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
             "Off: only mentions send an email, as before, and the preference route answers "
             "`409 artifact_comment_emails_disabled`. Postgres only."
+        ),
+    ),
+    Switch(
+        name="artifact_knowledge_spaces",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-28",
+        config_keys=("features", "artifact_knowledge_spaces"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifacts as knowledge spaces: an agent reads everything it may see about one artifact in one call, "
+            "the knowledge bundle (`GET /api/artifacts/{id}/knowledge`, MCP `artifact_knowledge`, "
+            "`agnes artifact knowledge`): its metadata, the outline of the current version with character "
+            "offsets, current decisions, open and recent comments, links, latest versions and live data queries, "
+            "within a size budget that lists what it left out and how to read it. Later knowledge-space "
+            "features ship behind the same switch. Off: the route answers `404 "
+            "artifact_knowledge_spaces_disabled` and the MCP tool is hidden. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -3082,6 +3170,76 @@ SWITCHES: tuple[Switch, ...] = (
             "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
             "emptying whatever is still in the inbox, so turning it off strands nothing. Needs the `ingest` "
             "worker lane, which is on by default. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="knowledge_repository_capture",
+        purpose="rollout",
+        issue=5117,
+        introduced="2026-10-28",
+        config_keys=("features", "knowledge_repository_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal notes drawn from a person's Personal Knowledge Repository reach only conversations that "
+            "are theirs alone, on their default agent or an agent they own, whose origin is the person's own "
+            "chat or own token. The first such note a conversation would receive makes it "
+            "private, as a repository read does, so it is withheld from admin transcript routes and kept out of "
+            "OTLP content export; a conversation that cannot be made private, a Slack direct message, a scheduled run, "
+            "a shared agent and an agent's own notes receive none, and the laptop copy (`agnes pull`) never carries one. "
+            "They get their own part of the person's share of the memory budget, `memory.rules_share_repository`, "
+            "plus whatever the person's typed notes leave unused, so they never crowd out what the person typed. Needs "
+            "`knowledge_repository` and chat user memory. Off: no such note is delivered anywhere; notes already "
+            "saved stay on the person's notes page. Postgres only. Read on every call."
+        ),
+    ),
+    Switch(
+        name="connection_agent_tool_grants",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-28",
+        config_keys=("features", "connection_agent_tool_grants"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Library and a connection's page tell an admin which of a connection's tools the agents they "
+            "create can use. An admin may call every tool, in their own default chat too, but a named agent runs "
+            "under its owner's group grants, so a tool granted to none of the admin's groups never reaches its "
+            "chats. On: the run-start tool check lists those tools as unavailable with the reason; each tool in "
+            "`GET /api/mcp/passthrough/sources/{id}` and the Library's connection detail carries `agents_allowed` "
+            "and `agents_refusal`; the Library row counts the tools agents the admin creates get; and the "
+            "connection page marks the rest \"Not granted to your groups\" or \"Writes not allowed\" with the "
+            "fix. Off: an admin sees every tool as usable by their agents, as before. Read on every request."
+        ),
+    ),
+    Switch(
+        name="cant_answer_reports",
+        purpose="rollout",
+        issue=5589,
+        introduced="2026-10-25",
+        config_keys=("features", "cant_answer_reports"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Can't-Answer Reports: an agent that cannot answer because data or a definition is missing files "
+            "a report with the MCP tool `report_cant_answer` (also `agnes report cant-answer` and "
+            "`POST /api/cant-answer-reports`). Missing data becomes a Data Request, one per missing thing, "
+            "which every admin sees in their Inbox under Needs you and on the Data requests tab of the "
+            "Improvement page; a missing definition goes to the semantic-layer report queue. Off: the tool "
+            "and the admin MCP tools are hidden, the routes answer 404 and the tab is not shown; stored "
+            "requests are kept. Postgres only. Read on every request."
         ),
     ),
 )

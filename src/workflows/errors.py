@@ -95,6 +95,15 @@ class SeedNotAllowed(WorkflowError):
     code = "seed_not_allowed"
 
 
+class ReplayRefused(WorkflowError):
+    code = "replay_not_allowed"
+
+    def __init__(self, code: str, message: str, status: int = 403):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
 class AuthorityRevoked(WorkflowError):
     code = "authority_revoked"
 
@@ -108,3 +117,22 @@ class IterationRetired(WorkflowError):
 
 class ReworkSwitchedOff(WorkflowError):
     code = "rework_switched_off"
+
+
+class FormChanged(WorkflowError):
+    code = "form_changed"
+
+
+class FormNotAvailable(WorkflowError):
+    code = "form_not_found"
+
+
+class FormIdempotencyConflict(WorkflowError):
+    code = "idempotency_conflict"
+
+
+class FormLimited(WorkflowError):
+    def __init__(self, code: str, message: str, retry_after: int):
+        super().__init__(message)
+        self.code = code
+        self.retry_after = retry_after

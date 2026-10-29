@@ -6,8 +6,11 @@ export const ALL_OF = (id: string) => ['workflows', id] as const
 export const SHOW_KEY = (id: string) => ['workflows', id, 'show'] as const
 export const VERSION_KEY = (id: string, version: number | null) =>
   ['workflows', id, 'version', version] as const
+export const DEFINITION_KEY = (id: string, version: number | null) =>
+  ['workflows', id, 'definition', version] as const
 export const OLDER_KEY = (id: string, before: number | null) =>
   ['workflows', id, 'older', before] as const
+export const READINESS_ALL = (id: string) => ['workflows', id, 'readiness'] as const
 export const READINESS_KEY = (id: string, probe: boolean, version: number | null = null) =>
   ['workflows', id, 'readiness', probe, version] as const
 export const CONSENTS_KEY = (id: string) => ['workflows', id, 'consents'] as const
@@ -15,8 +18,16 @@ export const DEPUTIES_KEY = (id: string) => ['workflows', id, 'deputies'] as con
 export const EVENT_WEBHOOK_KEY = (id: string) => ['workflows', id, 'event-webhook'] as const
 export const WEBHOOK_TRIGGER_KEY = (id: string) => ['workflows', id, 'webhook-trigger'] as const
 export const RUNS_KEY = (id: string) => ['workflows', id, 'runs'] as const
+export const RUNS_LIST_KEY = (id: string, filter: string) =>
+  ['workflows', id, 'runs', 'list', filter] as const
+export const RUNS_SUMMARY_KEY = (id: string, filter: string) =>
+  ['workflows', id, 'runs', 'summary', filter] as const
+export const NEWEST_RUN_KEY = (id: string, version: number) =>
+  ['workflows', id, 'runs', 'newest', version] as const
 export const RUN_KEY = (id: string, runId: string) => ['workflows', id, 'run', runId] as const
 export const APPROVALS_KEY = (id: string) => ['workflows', id, 'approvals'] as const
 export const TASKS_KEY = (id: string) => ['workflows', id, 'tasks'] as const
+export const FORM_KEY = (id: string) => ['workflows', id, 'form'] as const
+export const FORM_RUNS_KEY = (id: string) => ['workflows', id, 'form-runs'] as const
 export const TASK_KEY = (taskId: string) => ['workflow-tasks', taskId] as const
 export const APPROVAL_KEY = (approvalId: string) => ['workflow-approvals', approvalId] as const

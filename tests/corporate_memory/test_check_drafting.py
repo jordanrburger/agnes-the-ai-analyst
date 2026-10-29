@@ -3,7 +3,13 @@ from __future__ import annotations
 import pytest
 
 from src.corporate_memory.candidates import candidate_item_id
-from src.corporate_memory.check_drafting import build_draft_prompt, draft_checks, parse_drafts, system_prompt
+from src.corporate_memory.check_drafting import (
+    build_draft_prompt,
+    draft_checks,
+    parse_drafts,
+    parse_revisions,
+    system_prompt,
+)
 
 PROPOSAL = {
     "id": "prop_1", "action": "create", "target_id": None, "subject": "definition of bench",
@@ -150,3 +156,21 @@ def test_drafting_is_booked_to_the_check_draft_purpose():
 
     _draft(Recording())
     assert seen["labels"] == ("corporate_memory", "memory_check_draft", "prop_1")
+
+
+def test_a_revision_rewrites_only_the_claim_of_a_listed_check():
+    update = {**PROPOSAL, "action": "update", "target_id": "mi_1"}
+    listed = {"id": "mchk_old", "title": "Bench", "question": "Who counts as on bench?",
+              "expectations": {"must_contain": ["zero billable hours"], "must_not_contain": [], "tables": [],
+                               "metrics": [], "expected_source": {"memory_item": "mi_1"}}}
+    payload = {"checks": [], "revised": [
+        {"check": 1, "must_state": "Bench means the is_bench flag is set.", "must_not_contain": []},
+        {"check": 2, "must_state": "Not a listed check.", "must_not_contain": []},
+    ]}
+    [revised] = parse_revisions(payload, [listed])
+    assert (revised.replaces, revised.question) == ("mchk_old", "Who counts as on bench?")
+    assert revised.expectations["must_state"] == "Bench means the is_bench flag is set."
+    assert revised.expectations["must_contain"] == []
+    assert revised.expectations["expected_source"] == {"memory_item": "mi_1"}
+    prompt = build_draft_prompt(update, {}, [listed])
+    assert prompt.index("BEGIN DATA") < prompt.index("Who counts as on bench?") < prompt.index("END DATA")
