@@ -220,6 +220,8 @@ describe('origin paths', () => {
   it('keeps a run input key named output and drops only a bare step output', () => {
     expect(originPath({ kind: 'run_input', path: ['output'] })).toBe('run_input: output')
     expect(originPath({ kind: 'step', step: 'costs', path: ['output'] })).toBe('')
-    expect(originPath({ kind: 'step', step: 'costs', path: ['output', 'Gross_USD'] })).toBe('step costs: output › Gross_USD')
+    expect(originPath({ kind: 'step', step: 'costs', path: ['output', 'Gross_USD'] })).toBe(
+      'step costs: output › Gross_USD',
+    )
   })
 })
