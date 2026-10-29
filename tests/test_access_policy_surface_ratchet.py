@@ -257,6 +257,7 @@ COVERED: frozenset[str] = frozenset(
         # the `# Task 13` comments at the call sites for the fail-closed fix
         # and the follow-up TODO for full BigQuery jobs-API wiring.
         "app/api/v2_sample.py::build_sample",
+        "app/api/v2_sample.py::_fetch_policied_remote_view_sample",
         "app/api/v2_scan.py::run_scan",
         "app/api/mcp_per_table.py::query_table",
         # Task 9 -- build_schema calls can_access_table directly and routes
@@ -310,6 +311,16 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "app/api/cant_answer.py::_readable_tables": (
+        "checks that each table a Can't-Answer Report names is registered and that the calling credential may "
+        "read it, and refuses the report otherwise; it returns table ids only and reads no row, column or value"
+    ),
+    "app/api/query.py::_allowed_tables_for_gates": (
+        "computes the registry-id set the SQL gates compare references against: get_accessible_tables as is, or "
+        "the explicit list of registered ids when a full-surface admin's paused elevation withdrew the admin "
+        "bypass while their table visibility stayed whole; it returns ids only and reads or returns no row, "
+        "column or value, and every read it feeds (execute_query, run_remote_select_to_arrow) is COVERED"
+    ),
     "src/ingest/collection_lock.py::master_view_error": (
         "runs a SELECT 1 ... LIMIT 0 existence probe against the master view of a table the ingest worker has "
         "just written and returns only None or a fixed status code; no row, column or value reaches any caller, "
@@ -352,6 +363,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "names the data packages already granted to the caller that carry a table they cannot read yet, by "
         "comparing registry ids against the caller's grants and stack; it returns a table id and package ids "
         "and names only and reads or returns no row, column or value"
+    ),
+    "src/table_retirement.py::retired_refusal": (
+        "builds the refusal for a retired table and checks whether the caller may read its successor, so the "
+        "message names the successor only to a caller who can read it; it returns table ids and the admin's "
+        "note and reads or returns no row, column or value"
     ),
 }
 
@@ -745,6 +761,7 @@ EXEMPT: frozenset[str] = frozenset(
         # it returns nothing to any HTTP caller itself -- the same
         # writes-only shape as `app/api/sync.py::_run_sync`.
         "src/profiler.py::profile_table",
+        "src/workflows/data_sources.py::owner_can_read_table",
         # `src/rbac.py::require_table_access` -- a thin `can_access_table`-
         # or-403 convenience wrapper. Its one call site
         # (`app/api/query.py::execute_query`'s internal-table short-circuit,

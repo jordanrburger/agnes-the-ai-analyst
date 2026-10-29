@@ -7,15 +7,20 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth, refuse_unless_hierarchy
+from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth, require_hierarchy
 from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
 from app.instance_config import get_memory_config, get_session_analysis_clustering_config
 from src.audit_helpers import log_safe
 from src.corporate_memory.impact import empty_node_impact, node_impact
 from src.repositories import session_taxonomy_repo, session_topics_repo
 from src.repositories.session_taxonomy_pg import TaxonomyEditRefused
 
-router = APIRouter(prefix="/api/admin/session-analysis/taxonomy", tags=["admin-session-analysis"])
+router = APIRouter(
+    prefix="/api/admin/session-analysis/taxonomy",
+    tags=["admin-session-analysis"],
+    dependencies=[Depends(require_hierarchy)],
+)
 
 Level = Literal["theme", "category", "topic"]
 NodeStatus = Literal["active", "dormant", "retired", "merged"]
@@ -246,7 +251,7 @@ def get_tree(
         description="Add each node's weekly success over the last four weeks. Needs the "
         "`session_analysis_hierarchy` switch.",
     ),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
 
@@ -255,7 +260,6 @@ def get_tree(
     grouped, or in a Topic with no Category yet), or were set aside as probe
     and test traffic (`probe`).
     """
-    refuse_unless_hierarchy(trend=trend)
     tree = session_taxonomy_repo().tree()
     nodes = _with_health(tree["nodes"], days)
     return {
@@ -271,7 +275,7 @@ def get_node(
     node_id: str,
     limit: int = Query(default=20, ge=0, le=200, description="How many member conversations to return."),
     days: int = _DAYS,
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """One node with its path, its live child nodes and its member conversations, nearest the Topic centre first."""
     repo = session_taxonomy_repo()
@@ -302,7 +306,7 @@ def get_events(
     kind: Annotated[list[EventKind] | None, Query(description="Only events of these kinds.")] = None,
     node_id: str | None = Query(default=None, max_length=64, description="Only events naming this node."),
     limit: int = Query(default=200, ge=1, le=1000),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Taxonomy events, newest first: what was created, renamed, moved, merged, split, went dormant or was retired."""
     if since is not None and until is not None and until <= since:
@@ -335,7 +339,12 @@ def _edit(action: str, user: dict, node_id: str, params: dict[str, Any], call: A
 
 
 @router.post("/nodes/{node_id}/rename", response_model=TaxonomyEditResult)
-def rename_node(node_id: str, body: RenameRequest, user: dict = Depends(require_admin)) -> dict:
+def rename_node(
+    node_id: str,
+    body: RenameRequest,
+    user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
     """Rename a node and pin the name, so later regroupings keep it."""
     repo = session_taxonomy_repo()
     return _edit(
@@ -350,7 +359,12 @@ def rename_node(node_id: str, body: RenameRequest, user: dict = Depends(require_
 
 
 @router.post("/nodes/{node_id}/move", response_model=TaxonomyEditResult)
-def move_node(node_id: str, body: MoveRequest, user: dict = Depends(require_admin)) -> dict:
+def move_node(
+    node_id: str,
+    body: MoveRequest,
+    user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
     """Move a Topic to another active Category, or a Category to another active Theme."""
     repo = session_taxonomy_repo()
     return _edit(
@@ -363,7 +377,12 @@ def move_node(node_id: str, body: MoveRequest, user: dict = Depends(require_admi
 
 
 @router.post("/nodes/{node_id}/merge", response_model=TaxonomyEditResult)
-def merge_node(node_id: str, body: MergeRequest, user: dict = Depends(require_admin)) -> dict:
+def merge_node(
+    node_id: str,
+    body: MergeRequest,
+    user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
     """Merge this node into another node at the same level; its children move to the survivor."""
     repo = session_taxonomy_repo()
     return _edit(
@@ -376,7 +395,11 @@ def merge_node(node_id: str, body: MergeRequest, user: dict = Depends(require_ad
 
 
 @router.post("/nodes/{node_id}/retire", response_model=TaxonomyEditResult)
-def retire_node(node_id: str, user: dict = Depends(require_admin)) -> dict:
+def retire_node(
+    node_id: str,
+    user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
     """Retire a node. Its children lose their parent, so its conversations are Unplaced until they are placed again."""
     repo = session_taxonomy_repo()
     return _edit(
@@ -389,7 +412,10 @@ def retire_node(node_id: str, user: dict = Depends(require_admin)) -> dict:
 
 
 @router.post("/rebuilds", response_model=RebuildResult)
-def rebuild_categories(user: dict = Depends(require_admin)) -> dict:
+def rebuild_categories(
+    user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
     """Queue a rebuild of the Categories and Themes over the named Topics.
 
     The job reruns grouping with the current Categories and Themes in view,

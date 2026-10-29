@@ -275,6 +275,7 @@ async def run_one_shot(
     memory_off: bool = False,
     on_session_created: Callable[[str], None] | None = None,
     response_format: dict[str, Any] | None = None,
+    profile_context_json: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -307,6 +308,22 @@ async def run_one_shot(
     resolve a question/approval instantly instead of waiting out the full
     approval timeout.
     """
+    if mandate is None and profile is None:
+        from app.chat import tool_runtime
+
+        in_process = await asyncio.to_thread(tool_runtime.in_process_agent, agent_id)
+        if in_process is not None:
+            return await tool_runtime.run_one_shot(
+                user_email=user_email,
+                agent=in_process,
+                prompt=prompt,
+                timeout_s=timeout_s,
+                origin=origin,
+                start_guard=start_guard,
+                bind_run=bind_run,
+                run_id=run_id,
+                on_session_created=on_session_created,
+            )
     if start_guard is not None:
         start_guard(None)
     session = await manager.create_session(
@@ -316,6 +333,7 @@ async def run_one_shot(
         profile=profile,
         origin=origin,
         **({"memory_off": True} if memory_off else {}),
+        **({"profile_context_json": profile_context_json} if profile_context_json is not None else {}),
     )
     chat_id = session.id
     if on_session_created is not None:
@@ -472,10 +490,15 @@ def _latest_turn_result(manager, chat_id: str, expected_turn_id: str | None = No
         ),
         None,
     )
+    content = getattr(message, "content", None)
     if interrupted is not None:
+        failed_kind = interrupted.get("error_kind")
+        if failed_kind:
+            failure = interrupted.get("error_message") or failed_kind
+            answer = content if (content or "").strip() else None
+            return {"answer": answer, "error": {"kind": str(failed_kind), "message": str(failure)}}
         reason = str(interrupted.get("reason") or "interrupted")
         return {"answer": None, "error": {"kind": "interrupted", "message": reason}}
-    content = getattr(message, "content", None)
     return {"answer": content, "error": None} if content else None
 
 

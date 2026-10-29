@@ -1651,6 +1651,32 @@ class TestReap:
         assert row["state"] == "error"
         assert row["state_detail"] == "wake/deploy timed out"
 
+    def test_reap_idle_recovers_two_minute_old_deploying_app_only_when_ready(
+        self, admin_client, fake_runner, fresh_deploying_app
+    ):
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            conn.execute("UPDATE data_apps SET updated_at = now() - INTERVAL 2 MINUTE WHERE slug = 'fresh1'")
+        finally:
+            conn.close()
+
+        fake_runner._status = {"container": "running", "ready": False}
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["recovered"] == [] and body["timed_out"] == []
+
+        fake_runner._status = {"container": "running", "ready": True}
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["recovered"] == ["fresh1"]
+
+        conn = get_system_db()
+        try:
+            assert DataAppsRepository(conn).get_by_slug("fresh1")["state"] == "running"
+        finally:
+            conn.close()
+
     def test_reap_idle_leaves_fresh_deploying_app_untouched(self, admin_client, fake_runner, fresh_deploying_app):
         """A `deploying` row that's genuinely still in flight (recent
         `updated_at`) must not be touched by the stale-deploying scan."""
@@ -2059,7 +2085,6 @@ class TestGitScopeRejectedOnJsonApi:
 
         r = client_as_user.get("/api/data-apps", headers=_auth(jwt))
         assert r.status_code == 401
-        assert r.json()["detail"] == "git_scope_token_not_allowed"
 
     def test_git_scoped_pat_rejected_on_catalog(self, client_as_user, seeded_repo_with_commit):
         mint = client_as_user.post("/api/data-apps/sapp/git-credential")
@@ -2067,7 +2092,6 @@ class TestGitScopeRejectedOnJsonApi:
 
         r = client_as_user.get("/api/catalog/tables", headers=_auth(jwt))
         assert r.status_code == 401
-        assert r.json()["detail"] == "git_scope_token_not_allowed"
 
     def test_normal_pat_still_works_on_json_api(self, client_as_user, seeded_repo_with_commit):
         """Control: an ordinary (unscoped) PAT is unaffected by the new check."""

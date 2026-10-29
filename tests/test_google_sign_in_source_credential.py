@@ -312,7 +312,7 @@ def test_refused_data_scope_retries_sign_in_once_without_it(real_oauth, error):
 
     again = client.get(f"/auth/google/callback?error={error}&state={retry_params['state']}")
     assert again.status_code in (302, 307)
-    assert again.headers["location"] == "/login?error=oauth_failed"
+    assert again.headers["location"] == "/login?error=oauth_failed&next=%2Fchat"
 
     fresh = _login_params(real_oauth)
     assert DATA_SCOPE in fresh["scope"].split()

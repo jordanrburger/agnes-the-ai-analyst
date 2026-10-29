@@ -76,6 +76,30 @@ def test_paused_never_logs_god_mode_bypass(system_conn, caplog):
     assert not [r for r in caplog.records if "god_mode_bypass" in r.getMessage()]
 
 
+def test_paused_admin_loses_the_full_surface_bypass_only_with_the_switch_on(system_conn, monkeypatch):
+    from app import switches
+    from app.api.query import _allowed_tables_for_gates, _caller_is_unrestricted_admin
+    from src.repositories import table_registry_repo
+
+    admin = {"id": "admin1", "email": "admin@test.com"}
+    token = elevation.set_paused_for_request(True)
+    try:
+        assert access.is_unrestricted_admin(admin, system_conn) is True
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
+        )
+        assert access.is_unrestricted_admin(admin, system_conn) is False
+        assert _caller_is_unrestricted_admin(admin, system_conn) is False
+        gated = _allowed_tables_for_gates(admin, system_conn)
+        assert gated is not None
+        assert set(gated) == {row["id"] for row in table_registry_repo().list_all()}
+    finally:
+        elevation.reset_for_request(token)
+    assert access.is_unrestricted_admin(admin, system_conn) is True
+    assert _allowed_tables_for_gates(admin, system_conn) is None
+
+
 def test_resolve_from_cookie_precedence(monkeypatch):
     assert elevation.resolve_from_cookie("paused") is True
     assert elevation.resolve_from_cookie("elevated") is False
@@ -352,3 +376,132 @@ def test_a_non_admin_is_neither_admin_nor_paused(seeded_app):
     body = c.get("/library", headers={**_auth(seeded_app["analyst_token"]), "Accept": "text/html"}).text
     assert "Admin paused" not in body
     assert 'href="/admin"' not in body
+
+
+def test_admin_reach_is_the_one_read_path_decision(system_conn, monkeypatch):
+    from app import switches
+    from app.auth.session_principal import AgentPrincipal
+    from src.company_decisions.rights import user_holds_rights
+
+    admin = {"id": "admin1", "email": "admin@test.com"}
+    assert elevation.admin_reach("admin1", system_conn) is True
+    assert elevation.admin_reach(admin, system_conn) is True
+    assert elevation.admin_reach({**admin, "credential_surface": "stack"}, system_conn) is False
+    assert elevation.admin_reach("analyst1", system_conn) is False
+    agent = AgentPrincipal(
+        session_id="s1", agent_id="a1", owner_user_id="admin1", owner_email="admin@test.com", intersection={}
+    )
+    assert elevation.admin_reach(agent) is False
+
+    paused = elevation.set_paused_for_request(True)
+    caller = elevation.set_caller_for_request("admin1")
+    try:
+        assert elevation.admin_reach("admin1", system_conn) is False
+        assert elevation.admin_reach(admin, system_conn, rolling_out=True) is True
+        assert user_holds_rights("admin1", None) is True
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "admin_pause_covers_reads" else real(name)
+        )
+        assert elevation.admin_reach(admin, system_conn, rolling_out=True) is False
+        assert user_holds_rights("admin1", None) is False
+        assert elevation.admin_reach("km_admin1", system_conn, rolling_out=True) is access.is_user_admin(
+            "km_admin1", system_conn
+        )
+    finally:
+        elevation.reset_caller_for_request(caller)
+        elevation.reset_for_request(paused)
+
+
+DIRECT_ADMIN_CHECKS = ("is_user_admin", "is_admin_bypass")
+
+DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
+    "app/api/access.py": 4,
+    "app/api/admin.py": 1,
+    "app/api/agent_instructions.py": 1,
+    "app/api/agent_panel.py": 1,
+    "app/api/agent_runtime.py": 4,
+    "app/api/agent_templates.py": 2,
+    "app/api/agent_voice.py": 1,
+    "app/api/agents_admin.py": 11,
+    "app/api/artifact_watches.py": 1,
+    "app/api/artifacts_admin.py": 1,
+    "app/api/collections.py": 1,
+    "app/api/data_apps.py": 5,
+    "app/api/data_apps_git.py": 1,
+    "app/api/data_apps_tables.py": 3,
+    "app/api/design_systems.py": 1,
+    "app/api/home.py": 1,
+    "app/api/home_day.py": 1,
+    "app/api/issues.py": 1,
+    "app/api/marketplace.py": 6,
+    "app/api/mcp/tools_generator.py": 1,
+    "app/api/mcp_policy.py": 1,
+    "app/api/me.py": 3,
+    "app/api/memory_review.py": 2,
+    "app/api/recipes.py": 2,
+    "app/api/semantic_models.py": 3,
+    "app/api/sharing.py": 5,
+    "app/api/stack.py": 1,
+    "app/api/store.py": 15,
+    "app/api/users.py": 3,
+    "app/api/v2_marketplace.py": 1,
+    "app/artifacts/watch_delivery.py": 1,
+    "app/auth/access.py": 3,
+    "app/auth/data_app_viewer.py": 3,
+    "app/auth/dependencies.py": 2,
+    "app/auth/elevation.py": 1,
+    "app/auth/providers/email.py": 1,
+    "app/auth/providers/password.py": 1,
+    "app/auth/router.py": 1,
+    "app/auth/super_admin.py": 2,
+    "app/auth_context.py": 1,
+    "app/chat/approval_actions.py": 2,
+    "app/chat/workspace_prompt.py": 1,
+    "app/services/library_sharing.py": 1,
+    "app/services/semantic_layer_list.py": 1,
+    "app/web/router.py": 14,
+    "src/access_policy.py": 3,
+    "src/agent_scope_intersection.py": 1,
+    "src/agent_tool_preflight.py": 1,
+    "src/artifacts/access_requests.py": 1,
+    "src/artifacts/editor_assistant.py": 1,
+    "src/artifacts/mentions.py": 1,
+    "src/artifacts/service.py": 1,
+    "src/artifacts/watches.py": 1,
+    "src/audience_classes.py": 1,
+    "src/content_systems/resolve.py": 1,
+    "src/sharepoint_access/scope.py": 1,
+    "src/voice/instructions.py": 1,
+}
+
+
+def _direct_admin_check_calls(repo_root) -> dict[str, int]:
+    import ast
+    from collections import Counter
+
+    found: Counter[str] = Counter()
+    for root in ("app", "src"):
+        for path in sorted((repo_root / root).rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+                if name in DIRECT_ADMIN_CHECKS:
+                    found[path.relative_to(repo_root).as_posix()] += 1
+    return dict(found)
+
+
+def test_no_new_read_path_asks_is_user_admin_instead_of_admin_reach():
+    from pathlib import Path
+
+    found = _direct_admin_check_calls(Path(__file__).resolve().parents[1])
+    added = {path: n for path, n in found.items() if n > DIRECT_ADMIN_CHECK_CALLS.get(path, 0)}
+    assert not added, (
+        "new direct is_user_admin / is_admin_bypass call(s) under app/ or src/: "
+        f"{added}. A read path asks app.auth.elevation.admin_reach(subject, conn) instead; "
+        "only a gate that must keep refusing a paused admin is added to DIRECT_ADMIN_CHECK_CALLS."
+    )
+    stale = {path: n for path, n in DIRECT_ADMIN_CHECK_CALLS.items() if found.get(path, 0) < n}
+    assert not stale, f"DIRECT_ADMIN_CHECK_CALLS lists more calls than exist, lower these: {stale}"

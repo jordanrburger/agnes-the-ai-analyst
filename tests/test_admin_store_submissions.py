@@ -1442,7 +1442,7 @@ class TestAdminRescan:
 
         conn = get_system_db()
         ent = StoreEntitiesRepository(conn).get(eid)
-        assert ent["visibility_status"] == "hidden"
+        assert ent["visibility_status"] == "pending"
         sub = StoreSubmissionsRepository(conn).get(sid)
         assert sub["status"] == "blocked_inline"
         # Static-security finding from the new bash-eval is captured.
@@ -2473,8 +2473,7 @@ class TestQuarantineGates:
         Reading only the LATEST submission let an author walk out of the gate:
         re-upload once, and the fresh `pending_llm` row becomes "latest" while
         the `blocked_llm` verdict stops counting — exactly the withdrawal this
-        refusal exists to prevent. The sibling predicate
-        `_entity_review_blocked` scans the whole chain for the same reason.
+        refusal exists to prevent.
         """
         from src.db import get_system_db
         from src.repositories.store_submissions import StoreSubmissionsRepository
@@ -2518,8 +2517,14 @@ class TestQuarantineGates:
         404 — same as if the entity didn't exist (no leak via 403).
         Covers every ``_enforce_visibility`` caller in app/api/store.py
         + the marketplace flea detail."""
-        owner_id, _ = _create_user(web_client, "owner@x.com")
+        from src.repositories import store_entities_repo
+
+        owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
         entity_id, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "q3")
+        (get_store_dir() / entity_id / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        store_entities_repo().update(entity_id, photo_path="cover.png")
+        r = web_client.get(f"/api/store/entities/{entity_id}/photo", cookies=owner_cookies)
+        assert r.status_code == 200, "owner still sees the photo"
 
         _, intruder_cookies = _create_user(web_client, "snoop@x.com")
         r = web_client.get(
@@ -2536,7 +2541,7 @@ class TestQuarantineGates:
             f"/api/store/entities/{entity_id}/photo",
             cookies=intruder_cookies,
         )
-        assert r.status_code == 404, "photo must 404 for non-owner"
+        assert (r.status_code, r.json()["detail"]) == (404, "photo_not_found"), "photo must 404 for non-owner"
         r = web_client.get(
             f"/api/store/entities/{entity_id}/docs/anything.md",
             cookies=intruder_cookies,
@@ -2945,8 +2950,8 @@ class TestArchiveSoftDelete:
             f"/api/store/entities/{eid}/install",
             cookies=other_cookies,
         )
-        assert r.status_code == 409
-        assert r.json()["detail"] == "entity_not_approved"
+        assert r.status_code == 404
+        assert r.json()["detail"] == "entity_not_found"
 
     def test_archived_still_serves_existing_installs(self, web_client):
         """Pre-existing user_store_installs keep getting the entity in
@@ -2972,6 +2977,15 @@ class TestArchiveSoftDelete:
         row = next(r for r in installs if r["id"] == eid)
         assert row["visibility_status"] == "archived"
         conn.close()
+        from src.repositories import store_entities_repo
+
+        (get_store_dir() / eid / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        store_entities_repo().update(eid, photo_path="cover.png")
+        r = web_client.get(f"/api/store/entities/{eid}/photo", cookies=other_cookies)
+        assert r.status_code == 200, "the installer's stack card keeps its cover"
+        _, stranger_cookies = _create_user(web_client, "stranger@x.com")
+        r = web_client.get(f"/api/store/entities/{eid}/photo", cookies=stranger_cookies)
+        assert (r.status_code, r.json()["detail"]) == (404, "photo_not_found")
 
     def test_owner_cannot_archive_quarantined(self, web_client):
         """Owner Delete on quarantined still refused (existing v32 policy)."""

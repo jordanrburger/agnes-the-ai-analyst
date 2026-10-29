@@ -1,6 +1,25 @@
-import { PromptInput } from '@keboola/design'
-import type { RefObject } from 'react'
+import { chatColumn, useLookNext } from '../../patterns'
+import { Badge, ModeChip, PromptInput } from '@keboola/design'
+import { useState, type ReactNode, type RefObject } from 'react'
+import type { ApiClient } from '../../api/client'
+import { composerShellClass } from '../../patterns/Composer'
+import { AiBeam } from '../../patterns/motion'
+import type { SessionRow } from './api'
+import { overCapLabel } from './artifactPick'
+import { ComposerAttachmentStrip } from './ComposerAttachmentStrip'
+import { ComposerContextChips } from './ComposerContextChips'
+import { ComposerDialogs } from './ComposerDialogs'
+import type { MediaUpload } from './mediaAccept'
 import { PAUSED_PLACEHOLDER } from './errorCopy'
+import { mentionGroupHeading } from './mentions'
+import { MEMORY_OFF_LABEL, MEMORY_OFF_TITLE, memoryHint } from './memory'
+import { MemoryToggle } from './MemoryToggle'
+import { PlusMenu, type UploadAction } from './PlusMenu'
+import type { ComposerAttachments } from './useComposerAttachments'
+import type { ComposerContextState } from './useComposerContext'
+import type { MemoryChoice } from './useMemoryChoice'
+import { useMentions } from './useMentions'
+import type { useSlashCommands } from './useSlashCommands'
 
 export interface ComposerProps {
   value: string
@@ -16,18 +35,36 @@ export interface ComposerProps {
   paused: boolean
   waitingOn: 'approval' | 'question' | null
   history: string[]
+  api: ApiClient
+  brand: string
+  chatId: string | null
+  sessions: readonly SessionRow[]
+  attachments: ComposerAttachments
+  context: ComposerContextState
+  memory: MemoryChoice
+  memoryNotes: number
+  slash: ReturnType<typeof useSlashCommands>
+  mediaUpload: MediaUpload | undefined
+  canArtifacts: boolean
+  canMentionPeople: boolean
+  dragActive: boolean
+  idlePlaceholder?: string | null
+  call?: ReactNode
+  dialog: UploadAction | null
+  onDialogChange: (action: UploadAction | null) => void
 }
 
 const placeholderFor = (
   readOnly: boolean,
   paused: boolean,
   waitingOn: ComposerProps['waitingOn'],
+  idle: string | null | undefined,
 ) => {
-  if (readOnly) return 'This conversation is read-only'
+  if (readOnly) return idle || 'This conversation is read-only'
   if (paused) return PAUSED_PLACEHOLDER
   if (waitingOn === 'question') return 'Pick an answer above…'
   if (waitingOn === 'approval') return 'Pick an option above…'
-  return 'Ask a question…'
+  return idle || 'Ask a question…'
 }
 
 export const Composer = ({
@@ -44,33 +81,129 @@ export const Composer = ({
   paused,
   waitingOn,
   history,
-}: ComposerProps) => (
-  <div
-    className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4"
-    onFocus={onFocus}
-    onKeyDownCapture={(event) => {
-      if (event.key === 'Escape') onEscape()
-    }}
-  >
-    <PromptInput
-      value={value}
-      onValueChange={onValueChange}
-      onSend={(text) => {
-        if (!text.trim() || paused) return
-        onSend(text)
-        onValueChange('')
+  api,
+  brand,
+  chatId,
+  sessions,
+  attachments,
+  context,
+  memory,
+  memoryNotes,
+  slash,
+  mediaUpload,
+  canArtifacts,
+  canMentionPeople,
+  dragActive,
+  idlePlaceholder,
+  call,
+  dialog,
+  onDialogChange,
+}: ComposerProps) => {
+  const next = useLookNext()
+  const [focused, setFocused] = useState(false)
+  const mentions = useMentions(api, canMentionPeople, value, textareaRef)
+  const overCap = overCapLabel(attachments.artifacts.length) !== ''
+  const hasContext = context.selection !== null || context.run !== null
+  const hint = memory.inPlay ? memoryHint(memory.off, memoryNotes) : ''
+  const locked = readOnly || paused
+  return (
+    <div
+      style={chatColumn}
+      className={`tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      onFocus={() => {
+        slash.want()
+        mentions.want()
+        onFocus()
       }}
-      onAbort={onStop}
-      textareaRef={textareaRef}
-      status={streaming ? 'streaming' : 'ready'}
-      busy={busy}
-      disabled={readOnly || paused}
-      blurOnEscape
-      canSubmitEmpty={false}
-      history={history}
-      placeholder={placeholderFor(readOnly, paused, waitingOn)}
-      aria-label="Message"
-      autoFocus
-    />
-  </div>
-)
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Escape') onEscape()
+      }}
+    >
+      <AiBeam active={streaming} ready={!streaming && (focused || value.length > 0)} radius={26}>
+        <PromptInput
+          sendIcon={next ? 'arrow-up' : undefined}
+          value={value}
+          onValueChange={onValueChange}
+          onSend={(text) => {
+            if ((!text.trim() && attachments.count === 0) || paused || overCap) return
+            onSend(text)
+            onValueChange('')
+          }}
+          onAbort={onStop}
+          variant="inline"
+          shellClassName={composerShellClass}
+          onFocusChange={setFocused}
+          textareaRef={textareaRef}
+          status={streaming ? 'streaming' : 'ready'}
+          busy={busy}
+          disabled={readOnly || paused}
+          blurOnEscape
+          canSubmitEmpty={attachments.count > 0}
+          commands={slash.commands}
+          commandsLoading={slash.loading}
+          commandsEmptyText={slash.emptyText}
+          slashTrigger="typed"
+          mentions={mentions.commands}
+          mentionInsert={(item) => `${item.value} `}
+          mentionsGroupHeading={mentionGroupHeading}
+          mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
+          disableSubmit={overCap}
+          onPasteFiles={attachments.addFiles}
+          prefix={
+            <div className="tw:flex tw:items-center tw:gap-1">
+              <PlusMenu
+                brand={brand}
+                artifacts={canArtifacts}
+                disabled={locked}
+                mediaHint={mediaUpload?.hint}
+                onChoose={(action) => {
+                  if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
+                  onDialogChange(action)
+                }}
+              />
+              {call}
+              {memory.canToggle && (
+                <MemoryToggle off={memory.off} disabled={locked} onToggle={memory.toggle} />
+              )}
+              {memory.off &&
+                (memory.canToggle ? (
+                  <ModeChip removeLabel={MEMORY_OFF_TITLE} onRemove={memory.toggle}>
+                    {MEMORY_OFF_LABEL}
+                  </ModeChip>
+                ) : (
+                  <Badge color="gray-inverse">{MEMORY_OFF_LABEL}</Badge>
+                ))}
+            </div>
+          }
+          attachments={
+            attachments.count > 0 || hasContext ? (
+              <div className="tw:flex tw:flex-col tw:gap-1">
+                {hasContext && <ComposerContextChips context={context} />}
+                {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
+              </div>
+            ) : undefined
+          }
+          history={history}
+          placeholder={placeholderFor(readOnly, paused, waitingOn, idlePlaceholder)}
+          aria-label="Message"
+          autoFocus
+        />
+      </AiBeam>
+      {hint && (
+        <p aria-live="polite" className="tw:mt-1 tw:px-1 tw:text-xs tw:text-muted-foreground">
+          {hint}
+        </p>
+      )}
+      <ComposerDialogs
+        action={dialog}
+        api={api}
+        brand={brand}
+        chatId={chatId}
+        sessions={sessions}
+        attachments={attachments}
+        mediaUpload={mediaUpload}
+        onClose={() => onDialogChange(null)}
+      />
+    </div>
+  )
+}

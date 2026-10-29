@@ -749,7 +749,6 @@ function Control(props: ControlProps) {
     return (
       <Switch
         id={id}
-        size="small"
         checked={value === true}
         disabled={disabled}
         aria-label={item.label}
@@ -795,6 +794,7 @@ export interface RowProps {
   lastChange?: string
   compact?: boolean
   lockSaid?: boolean
+  readOnly?: boolean
   onEdit: (next: DraftEntry) => void
   onUndo: () => void
 }
@@ -808,12 +808,13 @@ export function ConfigRow({
   lastChange,
   compact,
   lockSaid,
+  readOnly,
   onEdit,
   onUndo,
 }: RowProps) {
   const id = useId()
   const helpId = `${id}-help`
-  const editable = isEditable(item)
+  const editable = isEditable(item) && !readOnly
   const unsaved =
     item.kind === 'secret' || item.control === 'secret' ? secretEdited(entry) : !!entry
   const overridden = item.overridden ?? item.source === 'changed'
@@ -957,6 +958,8 @@ export function ConfigRow({
   )
 }
 
+const FIXED_OPENING = /^(The (default|analysis|product|built-in|first)\b|Any domain|Nothing\.)/
+
 interface ReviewProps {
   open: boolean
   changes: SettingsChange[]
@@ -990,7 +993,8 @@ export function Review({
     const value = side === 'before' ? c.before : c.after
     if (c.item.kind !== 'secret' && c.item.control !== 'secret' && isEmptyValue(value)) {
       const meaning = emptyMeaning?.(c, side)
-      if (meaning) return `empty, so ${meaning.charAt(0).toLowerCase()}${meaning.slice(1)}`
+      if (meaning)
+        return `empty, so ${meaning.replace(FIXED_OPENING, (opening) => opening.toLowerCase())}`
     }
     return shownValue(c.item, value, side === 'after' && c.reset)
   }

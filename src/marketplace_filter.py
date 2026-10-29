@@ -47,12 +47,14 @@ from app.auth.access import _user_group_ids
 from app.utils import get_marketplaces_dir, get_store_dir
 from src.marketplace import (
     BUILTIN_MARKETPLACE_SLUG,
+    MANIFEST_DIR_SWITCH,
     is_external_plugin_source,
     is_safe_plugin_name,
     is_safe_plugin_source,
 )
 from src.repositories import (
     marketplace_plugins_repo,
+    marketplace_registry_repo,
     resource_grants_repo,
     user_curated_subscriptions_repo,
     user_groups_repo,
@@ -90,6 +92,7 @@ _FEATURE_GATED_PLUGINS: dict[tuple[str, str], str] = {
     (BUILTIN_MARKETPLACE_SLUG, "artifact-publisher"): "artifacts",
     (BUILTIN_MARKETPLACE_SLUG, "agent-wallet"): "wallet",
     (BUILTIN_MARKETPLACE_SLUG, "data-app-builder"): "data_apps",
+    (BUILTIN_MARKETPLACE_SLUG, "workflow-designer"): "agent_workflows",
 }
 
 
@@ -100,6 +103,30 @@ def plugin_disabled_on_this_instance(marketplace_id: str, plugin_name: str) -> b
     if switch_name is None:
         return False
     return not switch_value(switch_name)
+
+
+def switched_off_plugin_ids() -> list[str]:
+    return sorted(
+        f"{marketplace_id}/{plugin_name}"
+        for marketplace_id, plugin_name in _FEATURE_GATED_PLUGINS
+        if plugin_disabled_on_this_instance(marketplace_id, plugin_name)
+    )
+
+
+def plugin_hidden_on_this_instance(row: dict) -> bool:
+    if row.get("admin_disabled"):
+        return True
+    return plugin_disabled_on_this_instance(row.get("marketplace_id") or "", row.get("name") or "")
+
+
+def _folder_marketplaces_while_switched_off() -> frozenset[str]:
+    from app.switches import switch_value
+
+    if switch_value(MANIFEST_DIR_SWITCH):
+        return frozenset()
+    return frozenset(
+        r["id"] for r in marketplace_registry_repo().list_non_builtin() if r.get("synced_manifest_dir")
+    )
 
 
 def _contained_plugin_dir(root: Path, slug: str, name: str, source: Any = None) -> Optional[Path]:
@@ -396,10 +423,11 @@ def _granted_rows(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -
 
 def _served_granted(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> Iterator[tuple[dict, dict, Path]]:
     root = get_marketplaces_dir()
+    switched_off = _folder_marketplaces_while_switched_off()
     for row in _granted_rows(conn, user_id):
         marketplace_id = row["marketplace_id"]
         name = row["name"]
-        if plugin_disabled_on_this_instance(marketplace_id, name):
+        if marketplace_id in switched_off or plugin_disabled_on_this_instance(marketplace_id, name):
             continue
         raw = _resolve_raw(row.get("raw"))
         plugin_dir = _contained_plugin_dir(root, marketplace_id, name, source=raw.get("source"))
@@ -713,11 +741,12 @@ def _entries_for_grant_keys(keys: frozenset[str]) -> List[dict]:
     if not keys:
         return []
     root = get_marketplaces_dir()
+    switched_off = _folder_marketplaces_while_switched_off()
     out: List[dict] = []
     for row in marketplace_plugins_repo().list_all():
         slug = row["marketplace_id"]
         name = row["name"]
-        if f"{slug}/{name}" not in keys or row.get("admin_disabled"):
+        if f"{slug}/{name}" not in keys or row.get("admin_disabled") or slug in switched_off:
             continue
         if plugin_disabled_on_this_instance(slug, name):
             continue

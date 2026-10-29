@@ -37,6 +37,7 @@ import {
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
 import { plural } from '../../features/admin-users/format'
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
+import { refusalText } from '../../features/admin-users/refusals'
 import type {
   AdminUser,
   CreatedToken,
@@ -127,7 +128,7 @@ function AdminUsersRoute() {
     queryClient.invalidateQueries({ queryKey: ['admin-users', ...key] })
   const beginWrite = (id: string) => setWriting((current) => [...current, id])
   const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
-  const failed = (e: Error) => toast('Failed: ' + e.message, 'error')
+  const failed = (e: Error) => toast('Failed: ' + refusalText(e), 'error')
 
   const setActive = useMutation({
     mutationFn: ({ user, active }: { user: AdminUser; active: boolean }) =>
@@ -150,6 +151,15 @@ function AdminUsersRoute() {
     mutationFn: (user: AdminUser) => client.resetPassword(user.id),
     onSuccess: (result, user) => {
       setResetting(null)
+      if (!result.reset_url) {
+        toast(
+          result.email_sent
+            ? `Reset link emailed to ${user.email}`
+            : `The reset link could not be emailed to ${user.email}`,
+          result.email_sent ? 'success' : 'error',
+        )
+        return
+      }
       setLinkResult({
         title: 'Password reset link',
         email: user.email,
@@ -229,10 +239,13 @@ function AdminUsersRoute() {
           emailSent: user.invite_email_sent === true,
           kind: 'invite',
         })
+      } else if (form.sendInvite && user.invite_email_sent !== true) {
+        toast(`The invitation link could not be emailed to ${form.email}`, 'error')
       }
       return Promise.all([invalidate('list'), invalidate('summary'), invalidate('groups')])
     },
-    onError: (e: Error, form) => setInviteError(`Could not invite ${form.email}: ${e.message}`),
+    onError: (e: Error, form) =>
+      setInviteError(`Could not invite ${form.email}: ${refusalText(e)}`),
   })
 
   const toggleAccount = useMutation({
@@ -260,7 +273,7 @@ function AdminUsersRoute() {
       toast('Service account created', 'success')
       return invalidate('service-accounts')
     },
-    onError: (e: Error) => setCreateError(e.message),
+    onError: (e: Error) => setCreateError(refusalText(e)),
   })
 
   const mint = useMutation({
@@ -278,7 +291,7 @@ function AdminUsersRoute() {
       setMinted({ token, kind, account })
       return invalidate('service-accounts')
     },
-    onError: (e: Error) => setMintError(e.message),
+    onError: (e: Error) => setMintError(refusalText(e)),
   })
 
   const saveAudience = useMutation({
@@ -290,7 +303,7 @@ function AdminUsersRoute() {
       toast('Artifact audience saved', 'success')
       return invalidate('audience')
     },
-    onError: (e: Error) => setAudienceError(e.message),
+    onError: (e: Error) => setAudienceError(refusalText(e)),
   })
 
   const createGroup = async (name: string) => {

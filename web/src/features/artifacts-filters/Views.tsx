@@ -1,6 +1,17 @@
-import { Palette, Trash2 } from '@keboola/design/icons'
+import { Button, FormGroup, TextInput } from '@keboola/design'
+import { Layers, Palette, Trash2 } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
-import { ViewTabs, type ViewPlace, type ViewTab } from '../../patterns'
+import {
+  ConfirmAction,
+  ViewTabs,
+  type ViewBarActions,
+  type ViewBarEditing,
+  type ViewBarProps,
+  type ViewPlace,
+  type ViewTab,
+} from '../../patterns'
+import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME } from '../../patterns/savedViews'
+import { T } from './styles'
 import { parseDisplay, storedDisplay, type DisplayPrefs } from './Display'
 import {
   FACET_KEYS,
@@ -96,7 +107,8 @@ export function sameDisplay(a: DisplayPrefs, b: DisplayPrefs): boolean {
   return (
     a.group === b.group &&
     [...a.hidden].sort().join() === [...b.hidden].sort().join() &&
-    [...(a.cardShown ?? [])].sort().join() === [...(b.cardShown ?? [])].sort().join()
+    [...(a.cardShown ?? [])].sort().join() === [...(b.cardShown ?? [])].sort().join() &&
+    [...(a.cardHidden ?? [])].sort().join() === [...(b.cardHidden ?? [])].sort().join()
   )
 }
 
@@ -242,5 +254,251 @@ export function ArtifactViewTabs({
       compact={compact}
       narrow={narrow}
     />
+  )
+}
+
+function ClassicViewActions({ actions }: { actions: ViewBarActions }) {
+  return (
+    <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
+      {actions.onSave ? (
+        <>
+          {actions.onReset && (
+            <Button type="button" variant="invisible" size="small" onClick={actions.onReset}>
+              Reset
+            </Button>
+          )}
+          <Button type="button" variant="invisible" size="small" onClick={actions.onSaveAs}>
+            Save as new view
+          </Button>
+          <Button type="button" variant="secondary" size="small" onClick={actions.onSave}>
+            Save view
+          </Button>
+        </>
+      ) : (
+        <Button type="button" variant="secondary" size="small" onClick={actions.onSaveAs}>
+          Save as view
+        </Button>
+      )}
+    </span>
+  )
+}
+
+export function ClassicViewBar({
+  editing,
+  takenNames,
+  chips,
+  hasChips,
+  note,
+  emptyHint,
+  actions,
+  filter,
+  tools,
+  narrow,
+  onCancel,
+  onSubmit,
+  onDelete,
+}: ViewBarProps) {
+  const actionButtons = actions?.open ? <ClassicViewActions actions={actions} /> : null
+  if (!editing && !hasChips && !actionButtons) return null
+  const editRow = (
+    <div
+      className="fbar-viewbar tw:flex tw:items-center tw:gap-3"
+      style={{ padding: 'var(--space-2) var(--space-3)', minHeight: 44 }}
+    >
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-wrap tw:items-center tw:gap-2">
+        {hasChips && chips}
+        {filter}
+      </div>
+      <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">{tools}</div>
+    </div>
+  )
+  const surface = {
+    border: `1px solid ${T.border}`,
+    background: editing ? T.surface : T.surfaceDim,
+  }
+  if (!editing) {
+    const row = (
+      <div
+        className={
+          narrow
+            ? 'fbar-viewbar tw:flex tw:flex-col tw:items-start tw:gap-2'
+            : 'fbar-viewbar tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2'
+        }
+        style={{ padding: 'var(--space-2) var(--space-3)', minHeight: 44 }}
+      >
+        <div className="tw:min-w-0 tw:flex-1">
+          {hasChips ? (
+            chips
+          ) : (
+            <span className="tw:text-sm" style={{ color: T.textMuted }}>
+              {note ?? emptyHint}
+            </span>
+          )}
+        </div>
+        {actionButtons}
+      </div>
+    )
+    return (
+      <div className="tw:mb-4 tw:overflow-hidden tw:rounded-lg" style={surface}>
+        {row}
+      </div>
+    )
+  }
+  return (
+    <section
+      aria-label={editing.mode === 'create' ? 'New view' : 'Edit view'}
+      className="tw:mb-4 tw:rounded-lg"
+      style={surface}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !event.currentTarget.contains(event.target as Node)) return
+        if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"]')) return
+        event.stopPropagation()
+        onCancel()
+      }}
+    >
+      <ViewHeader
+        key={editing.mode === 'edit' ? editing.view.id : 'new'}
+        editing={editing}
+        takenNames={takenNames}
+        narrow={narrow}
+        note={note}
+        onCancel={onCancel}
+        onSubmit={onSubmit}
+        onDelete={onDelete}
+      />
+
+      <div
+        style={{
+          borderTop: `1px solid ${T.border}`,
+          background: T.surfaceDim,
+          borderBottomLeftRadius: 'inherit',
+          borderBottomRightRadius: 'inherit',
+        }}
+      >
+        {editRow}
+      </div>
+    </section>
+  )
+}
+
+function ViewHeader({
+  editing,
+  takenNames,
+  narrow,
+  note,
+  onCancel,
+  onSubmit,
+  onDelete,
+}: {
+  editing: ViewBarEditing
+  takenNames: readonly string[]
+  narrow: boolean
+  note: string | null
+  onCancel: () => void
+  onSubmit: (draft: ViewDraft) => void
+  onDelete?: () => void
+}) {
+  const initial = editing.mode === 'edit' ? editing.view : { name: '', description: undefined }
+  const [name, setName] = useState(initial.name)
+  const [description, setDescription] = useState(initial.description ?? '')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const trimmed = name.trim()
+  const clash =
+    trimmed !== '' && trimmed.toLowerCase() !== initial.name.trim().toLowerCase()
+      ? takenNames.find((n) => n.trim().toLowerCase() === trimmed.toLowerCase())
+      : undefined
+  const taken = clash !== undefined
+  return (
+    <form
+      aria-label="View name and description"
+      className={narrow ? 'tw:flex tw:flex-col tw:gap-2' : 'tw:flex tw:items-start tw:gap-3'}
+      style={{ padding: 'var(--space-3) var(--space-3) var(--space-2)' }}
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (trimmed && !taken)
+          onSubmit({ name: trimmed, description: description.trim() || undefined })
+      }}
+    >
+      <span
+        aria-hidden
+        hidden={narrow}
+        className="tw:mt-1 tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md"
+        style={{ background: T.surfaceDim, color: T.textMuted }}
+      >
+        <Layers size={16} />
+      </span>
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-2">
+        <TextInput
+          aria-label="View name"
+          placeholder="Name this view"
+          autoFocus
+          maxLength={MAX_VIEW_NAME}
+          value={name}
+          onValueChange={setName}
+        />
+        {name.length >= MAX_VIEW_NAME - 10 && (
+          <span className="tw:text-xs" style={{ color: T.textMuted }} aria-live="polite">
+            {name.length} of {MAX_VIEW_NAME} characters
+          </span>
+        )}
+        <TextInput
+          aria-label="Description"
+          placeholder="Add a description (optional)"
+          maxLength={MAX_VIEW_DESCRIPTION}
+          value={description}
+          onValueChange={setDescription}
+        />
+        {note && (
+          <span className="tw:text-xs" style={{ color: T.textMuted }}>
+            {note}
+          </span>
+        )}
+        {taken && (
+          <FormGroup>
+            <FormGroup.Error role="alert">
+              You already have a view called “{clash}”.
+            </FormGroup.Error>
+          </FormGroup>
+        )}
+      </div>
+      <span
+        className={
+          narrow
+            ? 'tw:flex tw:w-full tw:flex-wrap tw:items-center tw:justify-end tw:gap-1'
+            : 'tw:flex tw:shrink-0 tw:items-center tw:gap-1'
+        }
+      >
+        {onDelete && (
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete view
+          </Button>
+        )}
+        <Button type="button" variant="invisible" size="small" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" size="small" disabled={!trimmed || taken}>
+          {editing.mode === 'create' ? 'Create view' : 'Save view'}
+        </Button>
+      </span>
+      {onDelete && (
+        <ConfirmAction
+          open={confirmDelete}
+          title="Delete this view?"
+          body={`“${initial.name}” goes away from your views. The artifacts in it are not affected.`}
+          confirmLabel="Delete view"
+          busy={false}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => {
+            setConfirmDelete(false)
+            onDelete()
+          }}
+        />
+      )}
+    </form>
   )
 }

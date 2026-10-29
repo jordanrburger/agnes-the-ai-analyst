@@ -25,7 +25,7 @@
     running: "loader-circle",
   };
 
-  var COLOUR = {
+  var COLOR = {
     "needs-you": "warning",
     stuck: "warning",
     failed: "destructive",
@@ -53,7 +53,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function sentence(word) {
@@ -110,8 +111,8 @@
       (o.klass ? " " + o.klass : "") +
       '" data-tone="' +
       markTone +
-      '" data-colour="' +
-      (COLOUR[markTone] || "neutral") +
+      '" data-color="' +
+      (COLOR[markTone] || "neutral") +
       '"' +
       (o.title ? ' title="' + esc(o.title) + '"' : "") +
       (o.attrs || "") +

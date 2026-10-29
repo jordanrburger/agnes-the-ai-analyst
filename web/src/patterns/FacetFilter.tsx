@@ -229,7 +229,6 @@ function CatOptions({
         <div className="fbar-cat__search">
           <SearchInput
             type="search"
-            sizing="small"
             placeholder="Search…"
             autoComplete="off"
             aria-label={`Search ${label} options`}

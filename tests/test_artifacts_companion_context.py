@@ -79,7 +79,7 @@ class _AgentsRepo:
     def __init__(self, rows):
         self.rows = {r["id"]: r for r in rows}
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         row = self.rows.get(agent_id)
         return dict(row) if row else None
 

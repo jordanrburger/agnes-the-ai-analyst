@@ -56,7 +56,7 @@ def test_spend_at_the_budget_is_refused_before_any_upstream_call(broker_app, bro
     ctx = broker_agent_session()
     seen: list[tuple] = []
 
-    def _state(agent_id, session_id):
+    def _state(agent_id, session_id, session=None):
         seen.append((agent_id, session_id))
         return (2.0, 2.0)
 
@@ -94,7 +94,7 @@ def test_the_refusal_tells_an_sdk_not_to_retry_and_leaves_a_marker_for_the_engin
 
     reset_coordination_for_tests()
     ctx = broker_agent_session()
-    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s: (2.0, 2.0))
+    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s, session=None: (2.0, 2.0))
 
     r = _call(broker_app, ctx["tok"])
 
@@ -112,7 +112,7 @@ def test_an_allowed_completion_leaves_no_marker(broker_app, broker_agent_session
 
     reset_coordination_for_tests()
     ctx = broker_agent_session()
-    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s: (2.0, 1.0))
+    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s, session=None: (2.0, 1.0))
     _stub_upstream(monkeypatch)
 
     r = _call(broker_app, ctx["tok"])
@@ -126,7 +126,7 @@ def test_spend_below_the_budget_is_forwarded(broker_app, broker_agent_session, m
     import app.api.broker as broker_mod
 
     ctx = broker_agent_session()
-    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s: (2.0, 1.9999))
+    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s, session=None: (2.0, 1.9999))
     _stub_upstream(monkeypatch)
 
     r = _call(broker_app, ctx["tok"])

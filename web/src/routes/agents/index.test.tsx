@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { AgentIndexRow } from '../../features/agents-list/model'
@@ -313,23 +313,25 @@ describe('AgentsPage', () => {
     ).toBeVisible()
   })
 
-  it('labels only the agents worth noticing, and their faces show the same state', async () => {
+  it('labels only the agents worth noticing, with one status mark and a plain face', async () => {
+    document.documentElement.dataset.look = 'next'
+    onTestFinished(() => {
+      delete document.documentElement.dataset.look
+    })
     const { container } = mount()
     await screen.findByRole('link', { name: /Close checker/ })
     const labels = [...container.querySelectorAll('.agents-row .status-mark')].map(
       (e) => e.textContent,
     )
     expect(labels).toEqual(['Failed', 'Draft'])
-    expect(container.querySelector('[data-agent-row="a2"] .aura.is-error')).not.toBeNull()
-    expect(container.querySelector('[data-agent-row="a1"] .aura.is-idle')).not.toBeNull()
+    expect(container.querySelector('[data-agent-row="a2"] .aura.is-error')).toBeNull()
+    expect(container.querySelectorAll('[data-agent-row="a2"] .status-mark')).toHaveLength(1)
   })
 
   it('narrows the list with the Owner filter, and the Needs you view on its own', async () => {
     mount({}, '/agents?owner=Shared%20with%20me')
     await screen.findByRole('link', { name: /Partner deal-desk/ })
-    await vi.waitFor(() =>
-      expect(screen.queryByRole('link', { name: /Pipeline digest/ })).toBeNull(),
-    )
+    await waitFor(() => expect(screen.queryByRole('link', { name: /Pipeline digest/ })).toBeNull())
     expect(screen.getByRole('link', { name: /Partner deal-desk/ })).toBeInTheDocument()
     cleanup()
     mount({}, '/agents?view=needs_you')
@@ -441,6 +443,39 @@ describe('AgentsPage', () => {
     expect(row).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('sends a clicked run to a conversation that never said it was ready', async () => {
+    const run = {
+      id: 'r1',
+      status: 'succeeded',
+      started_at: '2026-10-09T08:00:00Z',
+      summary: 'Pipeline is healthy.',
+      trigger_ref: 's1',
+    }
+    mount(
+      { 'GET /api/v1/agents/pipeline-digest/runs': () => json({ data: [run], has_more: false }) },
+      '/agents?open=a2',
+      true,
+    )
+    const frame = (await screen.findByTitle(
+      'Conversation with Pipeline digest',
+    )) as HTMLIFrameElement
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'agnes:agent-panel', open: true },
+          origin: window.location.origin,
+          source: frame.contentWindow,
+        }),
+      )
+    })
+    await userEvent.click(await screen.findByRole('option', { name: /Pipeline is healthy/ }))
+    expect(post).toHaveBeenCalledWith(
+      { type: 'agnes:show-run', runId: 'r1' },
+      window.location.origin,
+    )
+  })
+
   it('selects an agent on a row click instead of leaving the page', async () => {
     mount({}, PAGE, true)
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))
@@ -466,7 +501,7 @@ describe('AgentsPage', () => {
     })
     const post = vi.spyOn(frame.contentWindow!, 'postMessage')
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         { type: 'agnes:open-agent-conversation', agentRef: 'a4' },
         window.location.origin,
@@ -479,7 +514,7 @@ describe('AgentsPage', () => {
     mount({}, '/agents?open=a2', true)
     await screen.findByTitle('Conversation with Pipeline digest')
     await userEvent.click(screen.getByRole('radio', { name: 'Scheduled' }))
-    await vi.waitFor(() => expect(screen.getByRole('radio', { name: 'Scheduled' })).toBeChecked())
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Scheduled' })).toBeChecked())
     expect(screen.getByTitle('Conversation with Pipeline digest')).toBeInTheDocument()
   })
 
@@ -603,7 +638,7 @@ describe('AgentsPage', () => {
     const dismiss = screen.getByRole('button', { name: 'Mark “Monday digest” as handled' })
     await userEvent.dblClick(dismiss)
     vi.advanceTimersByTime(8000)
-    await vi.waitFor(() => expect(calls).toEqual(['retry', 'dismiss']))
+    await waitFor(() => expect(calls).toEqual(['retry', 'dismiss']))
     expect(document.querySelector('.note__item')).toBeNull()
     await new Promise((r) => setTimeout(r, 50))
     expect(document.querySelector('.note__item')).toBeNull()
@@ -641,7 +676,7 @@ describe('AgentsPage', () => {
     await screen.findByText(/failed$/)
     await userEvent.click(screen.getByRole('button', { name: 'Mark “Monday digest” as handled' }))
     vi.advanceTimersByTime(8000)
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(document.querySelector('.note__item')).toHaveTextContent('Monday digest failed'),
     )
   })
@@ -658,7 +693,7 @@ describe('AgentsPage', () => {
     await screen.findByText(/failed$/)
     await userEvent.click(screen.getByRole('button', { name: 'Mark “Monday digest” as handled' }))
     vi.advanceTimersByTime(8000)
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
         expect.stringMatching(/^Could not mark “Monday digest” as handled/),
         'error',
@@ -682,7 +717,7 @@ describe('AgentsPage', () => {
       '/agents?open=a2',
     )
     await screen.findByRole('heading', { name: 'Pipeline digest' })
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(document.querySelector('.actor-header__meta')).toHaveTextContent(/^Failed · Running/),
     )
     expect(document.querySelector('[data-agent-row="a2"] .status-mark')).toHaveTextContent(
@@ -692,7 +727,7 @@ describe('AgentsPage', () => {
 
   it('opens the schedule a link points at once its schedules arrive', async () => {
     const { container } = mount({}, '/agents?open=a2&schedule=s1')
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(
         container.querySelector('[data-activity-id="s1"] [aria-expanded="true"]'),
       ).not.toBeNull(),
@@ -787,7 +822,7 @@ describe('AgentsPage', () => {
     expect(stopped).toEqual([])
     expect(await screen.findByText('It ends at its next safe point.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Stop run' }))
-    await vi.waitFor(() => expect(stopped).toEqual(['r9']))
+    await waitFor(() => expect(stopped).toEqual(['r9']))
   })
 
   it('opens a schedule that needs you with its runs, and a run beside the agent with its conversation', async () => {
@@ -900,12 +935,12 @@ describe('AgentsPage', () => {
       },
       '/agents?view=templates&tpl=gone',
     )
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(toastMock).toHaveBeenCalledWith(
         "We couldn't find that template. It may have been deleted or not shared with you.",
       ),
     )
-    await vi.waitFor(() => expect(history.location.search).not.toContain('tpl='))
+    await waitFor(() => expect(history.location.search).not.toContain('tpl='))
   })
 
   it('lists every template you can use in the Templates view, yours first', async () => {
@@ -979,7 +1014,7 @@ describe('AgentsPage', () => {
         .map((r) => r.textContent),
     ).toEqual(['All', 'Needs you1', 'Scheduled', 'Templates'])
     await userEvent.click(within(views).getByRole('radio', { name: 'Templates' }))
-    await vi.waitFor(() => expect(history.location.search).toContain('view=templates'))
+    await waitFor(() => expect(history.location.search).toContain('view=templates'))
   })
 
   it('closes the gallery when Browse all templates opens the Templates view', async () => {
@@ -990,8 +1025,8 @@ describe('AgentsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
     const dialog = await screen.findByRole('dialog', { name: 'New agent' })
     await userEvent.click(within(dialog).getByRole('link', { name: 'Browse all templates (3)' }))
-    await vi.waitFor(() => expect(history.location.search).toContain('view=templates'))
-    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull())
+    await waitFor(() => expect(history.location.search).toContain('view=templates'))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull())
   })
 
   it('opens the gallery from New agent with templates by group, and Start blank in one click', async () => {
@@ -1065,8 +1100,7 @@ describe('AgentsPage', () => {
     expect(await screen.findByRole('dialog', { name: 'New agent' })).toBeInTheDocument()
   })
 
-  it('edits, updates from its agent and deletes your own template', async () => {
-    const calls: string[] = []
+  const ownTemplate = (calls: string[]) => {
     let sections = TEMPLATE_SECTIONS
     mount(
       {
@@ -1090,9 +1124,13 @@ describe('AgentsPage', () => {
       },
       '/agents?view=templates&tpl=e1',
     )
-    const page = await screen.findByRole('article', { name: 'Close watcher' })
-    expect(within(page).getByText('Close checker')).toBeInTheDocument()
+    return screen.findByRole('article', { name: 'Close watcher' })
+  }
 
+  it('edits your own template', async () => {
+    const calls: string[] = []
+    const page = await ownTemplate(calls)
+    expect(within(page).getByText('Close checker')).toBeInTheDocument()
     await userEvent.click(within(page).getByRole('button', { name: 'Edit template' }))
     const edit = await screen.findByRole('dialog', { name: 'Edit template' })
     expect(within(edit).getByLabelText('Instructions')).toHaveValue(OWN_DETAIL.instructions)
@@ -1103,19 +1141,27 @@ describe('AgentsPage', () => {
     await userEvent.clear(greeting)
     await userEvent.type(greeting, 'Which month?')
     await userEvent.click(within(edit).getByRole('button', { name: 'Save' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(calls).toEqual([
         `edit ${JSON.stringify({ name: 'Close watcher v2', greeting: 'Which month?' })}`,
       ]),
     )
+  })
 
+  it('updates your own template from its agent', async () => {
+    const calls: string[] = []
+    const page = await ownTemplate(calls)
     await userEvent.click(within(page).getByRole('button', { name: 'Update from agent' }))
     const confirm = await screen.findByRole('dialog', {
       name: 'Update “Close watcher” from “Close checker”?',
     })
     await userEvent.click(within(confirm).getByRole('button', { name: 'Update template' }))
-    await vi.waitFor(() => expect(calls).toContain('update'))
+    await waitFor(() => expect(calls).toEqual(['update']))
+  })
 
+  it('deletes your own template', async () => {
+    const calls: string[] = []
+    await ownTemplate(calls)
     await userEvent.click(screen.getByRole('button', { name: 'More actions for Close watcher' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
     const del = await screen.findByRole('dialog', { name: 'Delete “Close watcher”?' })
@@ -1123,8 +1169,8 @@ describe('AgentsPage', () => {
       'It was used 3 times. Agents already made from it keep working and don’t change.',
     )
     await userEvent.click(within(del).getByRole('button', { name: 'Delete' }))
-    await vi.waitFor(() => expect(calls).toContain('delete'))
-    await vi.waitFor(() => expect(screen.queryByRole('region', { name: 'Yours' })).toBeNull())
+    await waitFor(() => expect(calls).toEqual(['delete']))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Yours' })).toBeNull())
   })
 
   it('lets you choose another of your agents when the one it came from is gone', async () => {
@@ -1160,7 +1206,7 @@ describe('AgentsPage', () => {
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Agent' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Close checker' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Update template' }))
-    await vi.waitFor(() => expect(bodies).toEqual([{ agent_id: 'a1' }]))
+    await waitFor(() => expect(bodies).toEqual([{ agent_id: 'a1' }]))
   })
 
   it('shares a template through the same approval as agents', async () => {
@@ -1225,14 +1271,14 @@ describe('AgentsPage', () => {
       await within(dialog).findByText('Saving shares it and marks it ready.'),
     ).toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(calls).toEqual([])
 
     dialog = await openShare()
     await userEvent.click(await within(dialog).findByRole('combobox'))
     await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
-    await vi.waitFor(() => expect(calls).toEqual(['ready {"status":"ready"}', 'share ["g_fin"]']))
+    await waitFor(() => expect(calls).toEqual(['ready {"status":"ready"}', 'share ["g_fin"]']))
   })
 
   it('saves an owned agent as a template and opens it in Templates', async () => {
@@ -1260,7 +1306,7 @@ describe('AgentsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Actions for Close checker' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Save as template…' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Save template' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(bodies).toEqual([
         expect.objectContaining({ name: 'Close checker', access: 'private' }),
       ]),
@@ -1316,7 +1362,7 @@ describe('AgentsPage', () => {
 
   it('sends "what needs you" on the old Schedules page to the Needs you view', async () => {
     mount({}, '/agents/schedules?show=attention')
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(screen.getByRole('radio', { name: /^Needs you/ })).toHaveAttribute(
         'aria-checked',
         'true',
@@ -1334,7 +1380,7 @@ describe('AgentsPage', () => {
     const replace = vi.fn()
     vi.stubGlobal('location', { ...window.location, assign: vi.fn(), replace })
     mount({}, '/agents?open=a2&section=schedules&schedule=s1')
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(replace).toHaveBeenCalledWith('/agents/build?open=a2&section=schedules&schedule=s1'),
     )
   })
@@ -1468,10 +1514,10 @@ describe('AgentsPage list: order, status and empty states', () => {
     const replace = vi.fn()
     vi.stubGlobal('location', { ...window.location, assign: vi.fn(), replace })
     mount(index([...AGENTS, AGNES]), '/agents?open=agnes')
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/chat'))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/chat'))
     replace.mockClear()
     mount(index([...AGENTS, AGNES]), '/agents?open=default')
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/chat'))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/chat'))
   })
 
   it('names the status grouping and the default ordering for what they do', async () => {
@@ -1539,7 +1585,7 @@ describe('AgentsPage list: order, status and empty states', () => {
     const toast = toastMock
     mount({}, '/agents?open=gone-agent')
     await screen.findByRole('link', { name: /Close checker/ })
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
         "We couldn't open that agent. It may have been deleted or not shared with you.",
       ),
@@ -1559,7 +1605,7 @@ describe('AgentsPage list: order, status and empty states', () => {
     expect(await screen.findByRole('heading', { name: 'Partner deal-desk' })).toBeInTheDocument()
     unmount()
     mount({}, '/agents?view=attention')
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(screen.getByRole('radio', { name: /^Needs you/ })).toHaveAttribute(
         'aria-checked',
         'true',
@@ -1772,7 +1818,7 @@ describe('AgentsPage list: counts and publication state', () => {
     await screen.findByRole('link', { name: /Scratch/ })
     await userEvent.click(screen.getByRole('button', { name: 'Display' }))
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Drafts' }))
-    await vi.waitFor(() => expect(row(container, 'a3')).toBeNull())
+    await waitFor(() => expect(row(container, 'a3')).toBeNull())
     expect(history.location.search).toContain('drafts=hide')
     expect(row(container, 'a1')).not.toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Reset to default' }))
@@ -1793,7 +1839,7 @@ describe('AgentsPage history', () => {
   it('moves between rows with the keyboard without adding history or opening another agent', async () => {
     const { history } = mount()
     await screen.findByRole('link', { name: /Close checker/ })
-    await vi.waitFor(() => expect(history.location.search).toContain('open=a2'))
+    await waitFor(() => expect(history.location.search).toContain('open=a2'))
     const start = history.length
     const row = document.querySelector<HTMLElement>('[data-agent-row="a2"]')!
     row.focus()
@@ -1809,10 +1855,10 @@ describe('AgentsPage history', () => {
     const start = history.length
     screen.getByRole('radio', { name: 'All' }).focus()
     await userEvent.keyboard('{ArrowRight} ')
-    await vi.waitFor(() => expect(history.location.search).toContain('view=needs_you'))
+    await waitFor(() => expect(history.location.search).toContain('view=needs_you'))
     expect(history.length).toBe(start)
     await userEvent.click(screen.getByRole('radio', { name: 'Scheduled' }))
-    await vi.waitFor(() => expect(history.location.search).toContain('view=scheduled'))
+    await waitFor(() => expect(history.location.search).toContain('view=scheduled'))
     expect(history.length).toBe(start + 1)
   })
 
@@ -1822,13 +1868,13 @@ describe('AgentsPage history', () => {
     await userEvent.click(screen.getByRole('button', { name: 'History' }))
     expect(await screen.findByRole('dialog', { name: /Run history/ })).toBeInTheDocument()
     history.back()
-    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: /Run history/ })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Run history/ })).toBeNull())
     expect(screen.getByRole('heading', { name: 'Pipeline digest' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'History' }))
     expect(await screen.findByRole('dialog', { name: /Run history/ })).toBeInTheDocument()
     const before = history.length
     await userEvent.keyboard('{Escape}')
-    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: /Run history/ })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Run history/ })).toBeNull())
     expect(history.location.search).not.toContain('drawer')
     expect(history.length).toBeLessThanOrEqual(before)
   })
@@ -1913,11 +1959,11 @@ describe('AgentsPage status words, avatars and steps', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const { container } = mount({}, '/agents?view=scheduled&open=a2&schedule=s1')
     const scheduleRow = () => container.querySelector('[data-agent-row="a2"]')
-    await vi.waitFor(() => expect(scheduleRow()).toHaveTextContent('Failed'))
+    await waitFor(() => expect(scheduleRow()).toHaveTextContent('Failed'))
     await userEvent.click(
       await screen.findByRole('button', { name: 'Mark “Monday digest” as handled' }),
     )
-    await vi.waitFor(() => expect(scheduleRow()).not.toHaveTextContent('Failed'))
+    await waitFor(() => expect(scheduleRow()).not.toHaveTextContent('Failed'))
     expect(screen.getByRole('radio', { name: /^Needs you/ })).not.toHaveTextContent('1')
   })
 
@@ -1967,7 +2013,7 @@ describe('AgentsPage landing', () => {
 
   it('opens the first agent that needs you, in place, without a history step', async () => {
     const { history } = mount({}, PAGE, true)
-    await vi.waitFor(() => expect(opened(history)).toBe('a2'))
+    await waitFor(() => expect(opened(history)).toBe('a2'))
     expect(await screen.findByTitle('Conversation with Pipeline digest')).toBeInTheDocument()
     expect(screen.queryByText('Opened because it needs you')).toBeNull()
     expect(history.length).toBe(1)
@@ -1975,28 +2021,26 @@ describe('AgentsPage landing', () => {
 
   it('normalises an unknown view to the one shown', async () => {
     const { history } = mount(withAgents(calm), '/agents?view=nope', true)
-    await vi.waitFor(() =>
-      expect(new URLSearchParams(history.location.search).get('view')).toBeNull(),
-    )
+    await waitFor(() => expect(new URLSearchParams(history.location.search).get('view')).toBeNull())
   })
 
   it('opens the agent you last opened when nothing needs you', async () => {
     localStorage.setItem(LAST_OPEN, JSON.stringify({ '1': 'a4' }))
     const { history } = mount(withAgents(calm), PAGE, true)
-    await vi.waitFor(() => expect(opened(history)).toBe('a4'))
+    await waitFor(() => expect(opened(history)).toBe('a4'))
   })
 
   it('opens the first agent in the list when nothing needs you and none was opened before', async () => {
     const { history } = mount(withAgents(calm), PAGE, true)
-    await vi.waitFor(() => expect(opened(history)).toBe('a1'))
+    await waitFor(() => expect(opened(history)).toBe('a1'))
     expect(screen.queryByText('Opened because it needs you')).toBeNull()
   })
 
   it('remembers the agent you open for next time', async () => {
     const { history } = mount(withAgents(calm), PAGE, true)
-    await vi.waitFor(() => expect(opened(history)).toBe('a1'))
+    await waitFor(() => expect(opened(history)).toBe('a1'))
     await userEvent.click(screen.getByRole('link', { name: /Partner deal-desk/ }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(JSON.parse(localStorage.getItem(LAST_OPEN) ?? '{}')).toEqual({ '1': 'a4' }),
     )
   })
@@ -2011,7 +2055,7 @@ describe('AgentsPage landing', () => {
     })
     localStorage.setItem(LAST_OPEN, JSON.stringify({ '1': 'a2' }))
     const { history } = mount(withAgents([...AGENTS, extra]), '/agents?view=needs_you', true)
-    await vi.waitFor(() => expect(opened(history)).toBe('a5'))
+    await waitFor(() => expect(opened(history)).toBe('a5'))
   })
 
   it('opens the next agent to run in Scheduled', async () => {
@@ -2040,32 +2084,32 @@ describe('AgentsPage landing', () => {
       '/agents?view=scheduled',
       true,
     )
-    await vi.waitFor(() => expect(opened(history)).toBe('a1'))
+    await waitFor(() => expect(opened(history)).toBe('a1'))
   })
 
   it('opens the shared agent you last used in Shared with me, else its first', async () => {
     localStorage.setItem(LAST_OPEN, JSON.stringify({ '1': 'a7' }))
     const used = mount(withAgents([...AGENTS, SHARED_TOO]), '/agents?view=shared', true)
-    await vi.waitFor(() => expect(opened(used.history)).toBe('a7'))
+    await waitFor(() => expect(opened(used.history)).toBe('a7'))
     used.unmount()
     localStorage.setItem(LAST_OPEN, JSON.stringify({ '1': 'a1' }))
     const fresh = mount(withAgents([...AGENTS, SHARED_TOO]), '/agents?view=shared', true)
-    await vi.waitFor(() => expect(opened(fresh.history)).toBe('a7'))
+    await waitFor(() => expect(opened(fresh.history)).toBe('a7'))
     fresh.unmount()
     localStorage.setItem(LAST_OPEN, JSON.stringify({ '1': 'a4' }))
     const other = mount(withAgents([...AGENTS, SHARED_TOO]), '/agents?view=shared', true)
-    await vi.waitFor(() => expect(opened(other.history)).toBe('a4'))
+    await waitFor(() => expect(opened(other.history)).toBe('a4'))
   })
 
   it('turns an old Mine view link into the Owner filter on All', async () => {
     const { history } = mount({}, '/agents?view=mine', true)
-    await vi.waitFor(() => expect(history.location.search).toContain('owner=Mine'))
+    await waitFor(() => expect(history.location.search).toContain('owner=Mine'))
     expect(history.location.search).not.toContain('view=')
   })
 
   it('chooses only from the agents the search leaves', async () => {
     const { history } = mount({}, '/agents?q=partner', true)
-    await vi.waitFor(() => expect(opened(history)).toBe('a4'))
+    await waitFor(() => expect(opened(history)).toBe('a4'))
   })
 
   it('passes over an agent whose owner left when another can open', async () => {
@@ -2078,7 +2122,7 @@ describe('AgentsPage landing', () => {
     })
     localStorage.setItem(LAST_OPEN, JSON.stringify({ '1': 'a8' }))
     const { history } = mount(withAgents([...calm, gone]), PAGE, true)
-    await vi.waitFor(() => expect(opened(history)).toBe('a1'))
+    await waitFor(() => expect(opened(history)).toBe('a1'))
   })
 
   it('keeps the list first on a narrow screen', async () => {
@@ -2111,7 +2155,7 @@ describe('AgentsPage landing', () => {
 
   it('opens nothing after a link that could not be opened', async () => {
     const { history } = mount({}, '/agents?open=gone-agent', true)
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(toastMock).toHaveBeenCalledWith(
         "We couldn't open that agent. It may have been deleted or not shared with you.",
       ),
@@ -2186,12 +2230,12 @@ describe('AgentsPage conversation messages', () => {
     const frame = (await screen.findByTitle('Conversation with Close checker')) as HTMLIFrameElement
     fromFrame(frame, { type: 'agnes:agent-save-template', agentId: 'a1' })
     await userEvent.click(await screen.findByRole('button', { name: 'Save template' }))
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(bodies).toEqual([
         expect.objectContaining({ name: 'Close checker', access: 'private' }),
       ]),
     )
-    await vi.waitFor(() => expect(history.location.search).toContain('tpl=e9'))
+    await waitFor(() => expect(history.location.search).toContain('tpl=e9'))
     expect(history.location.search).toContain('view=templates')
   })
 
@@ -2227,8 +2271,8 @@ describe('AgentsPage conversation messages', () => {
     )
     const frame = (await screen.findByTitle('Conversation with Close checker')) as HTMLIFrameElement
     fromFrame(frame, { type: 'agnes:agent-duplicate', agentId: 'a1' })
-    await vi.waitFor(() => expect(calls).toEqual(['duplicate']))
-    await vi.waitFor(() => expect(history.location.search).toContain('open=a2'))
+    await waitFor(() => expect(calls).toEqual(['duplicate']))
+    await waitFor(() => expect(history.location.search).toContain('open=a2'))
     expect(toastMock).toHaveBeenCalledWith(
       'Made your own copy, “Close checker (copy)”. Left out: one data package you can’t access. Attach your own data in Edit agent.',
       'success',
@@ -2257,7 +2301,7 @@ describe('AgentsPage conversation messages', () => {
     )
     const frame = (await screen.findByTitle('Conversation with Close checker')) as HTMLIFrameElement
     fromFrame(frame, { type: 'agnes:agent-duplicate', agentId: 'a1' })
-    await vi.waitFor(() => expect(history.location.search).toContain('open=a2'))
+    await waitFor(() => expect(history.location.search).toContain('open=a2'))
     expect(history.location.search).not.toContain('owner=')
     expect(toastMock).toHaveBeenCalledWith(
       'Made your own copy, “Close checker (copy)”.',
@@ -2272,7 +2316,7 @@ describe('AgentsPage conversation messages', () => {
     fromFrame(frame, { type: 'agnes:agent-delete', agentId: 'a1' })
     const del = await screen.findByRole('dialog', { name: 'Delete “Close checker”?' })
     await userEvent.click(within(del).getByRole('button', { name: 'Cancel' }))
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fromFrame(frame, { type: 'agnes:agent-share', agentId: 'a1' })
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })

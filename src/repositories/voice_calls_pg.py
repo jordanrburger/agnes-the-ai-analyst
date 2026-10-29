@@ -226,6 +226,17 @@ class VoiceCallsPgRepository:
             )
         return result.rowcount == 1
 
+    def set_twilio_call_sid(self, call_id: str, sid: str) -> bool:
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    "UPDATE voice_calls SET twilio_call_sid = :sid "
+                    "WHERE id = :id AND twilio_call_sid IS NULL AND state IN ('ringing', 'connected')"
+                ),
+                {"id": call_id, "sid": sid},
+            )
+        return res.rowcount == 1
+
     def acquire_lease(self, call_id: str, owner: str, ttl_s: int) -> int | None:
         expires = datetime.now(UTC) + timedelta(seconds=ttl_s)
         with self._engine.begin() as conn:

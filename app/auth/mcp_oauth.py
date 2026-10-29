@@ -63,6 +63,7 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -258,11 +259,24 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
     )
 
 
-def _live_access_token(token: str, row: dict) -> AccessToken | None:
+def _access_token_row_is_live(row: dict, *, check_expiry: bool = True) -> bool:
     if row.get("revoked_at") is not None:
-        return None
+        return False
+    if not check_expiry:
+        return True
     exp = row.get("expires_at")
-    if exp is not None and exp < int(time.time()):
+    return exp is None or exp > int(time.time())
+
+
+def access_token_hash_is_live(token_hash: str, *, check_expiry: bool = True) -> bool:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token_by_hash(token_hash)
+    return row is not None and _access_token_row_is_live(row, check_expiry=check_expiry)
+
+
+def _live_access_token(token: str, row: dict) -> AccessToken | None:
+    if not _access_token_row_is_live(row):
         return None
     from app.auth.public_url import canonical_mcp_resource
 
@@ -294,6 +308,27 @@ def _subject_may_connect(client_id: str, subject: str | None) -> bool:
     if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
         return True
     return _active_subject(subject) is not None
+
+
+def _verified_access_token(token: str) -> AccessToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token(token)
+    if row is None:
+        return _access_token_from_pat(token)
+    access = _live_access_token(token, row)
+    if access is None or not _subject_may_connect(access.client_id, access.subject):
+        return None
+    return access
+
+
+def _access_token_for_revocation(token: str) -> AccessToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token(token)
+    if row is None:
+        return _access_token_from_pat(token)
+    return _live_access_token(token, row)
 
 
 def issued_access_token(token: str) -> AccessToken | None:
@@ -686,23 +721,10 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         by construction (``typ="pat"``) can never pick up an OAuth token the
         store just refused.
         """
-        from src.repositories import oauth_clients_repo
-
-        row = oauth_clients_repo().get_access_token(token)
-        if row is None:
-            return _access_token_from_pat(token)
-        access = _live_access_token(token, row)
-        if access is None or not _subject_may_connect(access.client_id, access.subject):
-            return None
-        return access
+        return await run_in_threadpool(_verified_access_token, token)
 
     async def load_access_token_for_revocation(self, token: str) -> AccessToken | None:
-        from src.repositories import oauth_clients_repo
-
-        row = oauth_clients_repo().get_access_token(token)
-        if row is None:
-            return _access_token_from_pat(token)
-        return _live_access_token(token, row)
+        return await run_in_threadpool(_access_token_for_revocation, token)
 
     # ------------------------------------------------------------------
     # Revocation

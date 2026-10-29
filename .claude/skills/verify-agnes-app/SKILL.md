@@ -35,7 +35,9 @@ Preferred, from the desktop app's Browser pane: `preview_start` with
 5. migrates Postgres to head (`python -m app.db_migrate`);
 6. `exec`s uvicorn on `127.0.0.1:9100` with `LOCAL_DEV_MODE=1 TESTING=1
    DEBUG=0 AGNES_CHAT_ENABLED=true`, `DATA_DIR` and `DATABASE_URL` pointing at
-   the run dir. The PID goes to `<run dir>/uvicorn.pid`.
+   the run dir. The PID goes to `<run dir>/uvicorn.pid`. With
+   `AGNES_VERIFY_AUTH=real` it starts without `LOCAL_DEV_MODE` and bootstraps
+   the first admin instead; see [Real authentication](#real-authentication).
 
 Without the desktop app, run the same script in the background:
 `.claude/skills/verify-agnes-app/scripts/launch.sh` (it stays in the
@@ -46,13 +48,70 @@ config, artifact blobs, CLI home and token) is disposable, `evidence/` is
 kept. A second, parallel instance: `AGNES_VERIFY_PORT=9101` (Postgres moves to
 `55101`, run dir to `agnes-verify-9101`) on every helper call; the Browser pane
 entry is fixed to `9100`. One launch per port at a time: two launches racing on
-the same port share one run dir.
+the same port share one run dir. The launcher always sets
+`AGNES_MCP_INTERNAL_URL` to its own port, overriding any value in your shell, so
+MCP tools call back into the instance they run on; a uvicorn you start by hand
+on another port needs its own `AGNES_MCP_INTERNAL_URL=http://127.0.0.1:<port>`.
 
 What `LOCAL_DEV_MODE=1` gives you: every request without credentials is
 `dev@localhost`, a member of the seeded `Admin` and `Everyone` groups, and
 counts as an interactive person session (routes that refuse a PAT accept it).
 `TESTING=1` skips the `JWT_SECRET_KEY` and LLM-key startup checks. No real
 sign-in, no LLM, no vault key.
+
+### Real authentication
+
+`LOCAL_DEV_MODE` answers every request as `dev@localhost` before any bearer
+token is read, so a non-admin persona, a narrowed (`surface: stack`) token or
+the 401 path cannot be checked in it. For those, launch with
+`AGNES_VERIFY_AUTH=real` (the Browser pane entry `agnes-verify-real-auth`, or
+`env AGNES_VERIFY_AUTH=real .claude/skills/verify-agnes-app/scripts/launch.sh`).
+The launcher then:
+
+- leaves `LOCAL_DEV_MODE` unset (with `UVICORN_ENV_FILE`, `SEED_ADMIN_EMAIL`
+  and `SEED_ADMIN_PASSWORD`, which would bring it back or create an admin
+  first, `SMTP_HOST`, so a persona invite is never emailed, and
+  `AGNES_AUTH_PROVIDERS`, which could close the password door) and exports
+  a `JWT_SECRET_KEY` generated once
+  per run into `state/jwt.secret`. `TESTING=1` stays as in dev mode: it skips
+  the LLM, chat and sandbox startup checks and forces the scripted builder stub
+  (`app/api/builder_core.py`); its fallback JWT key is never used because the
+  key is set;
+- once `/api/health` answers, runs `scripts/bootstrap-admin.sh` in the
+  background: the normal first-run `POST /auth/bootstrap` makes
+  `admin@verify.localhost` the first admin with a password generated into
+  `state/admin.password`, and its session mints the admin PAT into
+  `state/cli.token`. Progress and errors go to `state/bootstrap.log`; Cleanup
+  stops it if it is still waiting.
+
+A run dir keeps the auth mode it was created in (`state/auth.mode`; a run dir
+from before this marker counts as dev); launching it in the other mode refuses
+with a pointer to Cleanup. Relaunching a real run that already holds
+`state/cli.token` keeps its admin and skips the bootstrap; without it, the
+helper first signs the admin in with `state/admin.password` and only then
+tries the bootstrap, so a bootstrap whose PAT was never written recovers. If
+the admin PAT stops working (revoked or expired), delete `state/cli.token` and
+run `scripts/bootstrap-admin.sh` with the same `AGNES_VERIFY_PORT`. A request
+without a token is a 401 in this mode, so plain `curl` no longer works; send
+`-H @<header file>` built from a token file rather than putting a token on the
+command line.
+
+Personas: `.claude/skills/verify-agnes-app/scripts/persona.sh <email> [<label>
+[<token request JSON>]]` creates the user through the product's own path
+(`POST /api/users` with an invite as the admin, `POST /auth/password/setup`
+with a generated password, then `POST /auth/tokens` from that session) and
+writes the PAT to `state/personas/<email>/<label>.token` and the password to
+`state/personas/<email>/password` (the email lower-cased). If the setup call
+fails, the invite is kept in `setup.json` there and a rerun retries it; an
+invite that setup rejects with 400 (expired after seven days, or used) cannot be
+retried, so pick another email. A second call for the same email signs in
+with that password and mints another PAT, so
+`persona.sh analyst@verify.localhost stack '{"surface":"stack"}'` adds a
+narrowed token; the admin's own narrowed token is `persona.sh
+admin@verify.localhost stack '{"surface":"stack"}'`. New users get the
+`Everyone` group only; grant more through the admin API with `state/cli.token`.
+In the browser, sign in on `/login` with the persona's email and the password
+from its file. `persona.sh` refuses to run in dev mode.
 
 Ready means usable, not just listening: poll `GET /api/health` until it
 answers (about 6-10 s on a warm venv), then run Doctor. A schema that is not
@@ -68,8 +127,10 @@ quit externally on some laptops and the compose stack is slower to iterate on.
 `.claude/skills/verify-agnes-app/scripts/doctor.sh` — read-only. It passes
 only when the launched PID is alive and is the process listening on the port,
 `/api/health` is `ok` with the Postgres schema at head, and `/api/me/profile`
-answers as `dev@localhost`. Example: `doctor: OK schema 0330_pa_notices, user
-dev@localhost, version dev`. Run it before the first drive, after anything
+answers as `dev@localhost`. In real-auth mode it instead requires a 401
+without a token and `admin@verify.localhost` with `state/cli.token`, and fails
+until the admin bootstrap has finished. Example: `doctor: OK schema
+0330_pa_notices, user dev@localhost, auth dev, version dev`. Run it before the first drive, after anything
 surprising, and after any failed drive. A FAIL line names the broken piece.
 
 ## Drive
@@ -86,12 +147,13 @@ Three surfaces, all against `http://127.0.0.1:9100`:
 - **CLI** — `.claude/skills/verify-agnes-app/scripts/cli.sh <agnes args>`
   runs this worktree's CLI (`python -m cli.main`, not the installed `agnes`)
   with an isolated `HOME`, `AGNES_SERVER` set, and a PAT minted once per run
-  for `dev@localhost`, after Doctor passes (it refuses to talk to anything
+  for `dev@localhost` (in real-auth mode, the bootstrapped admin's PAT), after Doctor passes (it refuses to talk to anything
   Doctor does not recognise as this run's instance). It `cd`s into the CLI home, so pass absolute file
   paths. Commands that demand an interactive session (for example `agent
   create`) refuse the PAT with `interactive_session_required` — use the web
   page or the REST call the feature file names.
-- **REST** — plain `curl` with no credentials is the dev session.
+- **REST** — plain `curl` with no credentials is the dev session; in
+  real-auth mode send a persona's or the admin's PAT.
 
 Grants and seed data are per feature: each feature file lists its
 preconditions and how to create them through the product's own API.

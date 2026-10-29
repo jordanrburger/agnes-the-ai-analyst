@@ -166,12 +166,19 @@ def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered
     repo.append_message(session_id=answered, role="assistant", content="North.")
 
     classic = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
 
     assert {older, newer, answered} <= set(classic)
     assert "answered" not in classic[answered]
+    assert overview[answered]["last_message_preview"] == ""
+    assert "north" not in overview[answered]["search"]
 
     monkeypatch.setattr("app.api.chat.look_next", lambda request: True)
     rows = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
+
+    assert overview[answered]["last_message_preview"] == "North."
+    assert "north" in overview[answered]["search"]
 
     assert older not in rows
     assert rows[newer]["answered"] is False

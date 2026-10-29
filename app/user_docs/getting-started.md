@@ -100,8 +100,7 @@ its address.
 | [Inbox](/inbox) | Everything waiting for you: requests for your approval, finished agent runs and other notifications. |
 | [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
 | [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
-| [Library](/library) | What {{ brand }} knows: data packages, documents and files, memory and definitions, including what others have shared with you, and the place to add more. **Definitions**, your organization's official metric definitions and glossary, opens from here. |
-| [Plugins](/plugins) | What {{ brand }} can do: connections to your other tools, skills and plugins. Sign in to a connection, add a skill to your agents or build your own. |
+| [Library](/library) | Everything you can use or already use — data packages, documents and files, knowledge, skills and plugins, and what others have shared with you — and the place to add more. **Definitions**, your organization's official metric definitions and glossary, opens from here. |
 | [Chats](/chats) | Every conversation you have had, listed under **Chats** in the navigation: search, pin, rename, archive or delete them. |
 
 [How {{ brand }} works](/how-it-works) and [What's new](/whats-new) are in the
@@ -191,7 +190,9 @@ Your account menu (your name or picture) holds your personal pages:
 - [Your activity](/me/activity) — your recent sessions, usage and data
   access. A model {{ brand }} has no price for (for example a Codex model) shows
   its cost as "unknown (no price table)", and a total that includes one reads
-  "$X + unknown" — never as $0.
+  "$X + unknown" — never as $0. A model with a higher rate for very long
+  prompts is charged that rate only for the single requests that went over
+  the limit, never for a whole day or session added up.
 - **Sign out**.
 
 Your password is changed from **Change password** on Settings › Profile,

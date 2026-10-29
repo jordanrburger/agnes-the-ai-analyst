@@ -52,9 +52,9 @@ Deploying, configuring, and running an Agnes instance.
 - [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
 - [`runbooks/incident-bundle.md`](runbooks/incident-bundle.md) — incident runbook: collecting a redacted evidence bundle (restarts, OOM, stalls, Postgres, audit log) for a time window on the VM
-- [`runbooks/protected-identity.md`](runbooks/protected-identity.md) — operator runbook: marking a service account so an instance admin cannot deactivate, delete or ungroup it
+- [`runbooks/querying-production-db.md`](runbooks/querying-production-db.md) — runbook: `EXPLAIN` first, read-only and with a `statement_timeout`, before any query on a production database
 - [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
-- [`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md) — runbook: the operator's one-time setup of the Maintainer service account that pulls the aggregate `agnes_ops_*` tables, and its token rotation
+- [`runbooks/maintainer-access.md`](runbooks/maintainer-access.md) — runbook: enabling Maintainer access for a person and revoking it
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
@@ -64,6 +64,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential, refusals and their next steps
 - [`user-documentation.md`](user-documentation.md) — the end-user guide shipped in every instance (`app/user_docs/`, served at `/documentation`): page format, the per-instance rules, and how to keep it true
 - [`artifacts.md`](artifacts.md) — publish self-contained HTML/Markdown documents to a stable link: enabling (host, DNS, bucket), sharing, versions/proposals/review, design systems, agent surfaces, security model, GC
+- [`workflows.md`](workflows.md) — declarative workflows stored as Artifacts: the language, the action contracts, the validator, and the data-model rules (identity, approvals, receipts, budget, lifecycle) behind the `agent_workflows` switch
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
 - [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md) — empirical reference: what the Graph delta feeds (drive, folder, list, sites) report for every content and permission action, what they hide, how to reconcile, and the SharePoint permission model (principals, roles, layers)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
@@ -125,6 +126,7 @@ Working on the Agnes codebase.
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
 - [`frontend-gates.md`](frontend-gates.md) — the frontend parity and accessibility gates (`web/gates/`): the rendering contract, the gate manifest in `web/pages/`, the shrink-only a11y allowlist, running them locally
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
+- [`container-images.md`](container-images.md) — the private registries every image comes from, how a bumped version reaches them, the approved manual-copy procedure and the references still to migrate
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
 - [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the `/_legacy` twin, adding or flipping a page.
 - [`ux-principles/`](ux-principles/) — UX principles: user-facing rules every UI change follows, one entry per principle with its enforcement and known gaps; the agent index is `.claude/rules/ux-principles.md`.

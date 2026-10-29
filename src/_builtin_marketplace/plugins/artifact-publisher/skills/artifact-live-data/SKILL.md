@@ -163,6 +163,58 @@ Checked when you publish and again at every refresh:
   run: 60-second timeout, 5 MB result, 500 refreshes per day, and at least
   60 seconds between refreshes.
 
+### Let readers pick a date range (reader parameters)
+
+When the `artifact_reader_parameters` switch is on, a SQL query can declare
+typed `parameters` and use them as `$name` placeholders, so a reader picks
+the period instead of you precomputing every day. This is how a report with
+a custom From/To range (most Tableau dashboards) stays an artifact:
+
+```json
+{"name": "gb_by_vertical",
+ "sql": "SELECT vertical, SUM(CASE WHEN day BETWEEN $from AND $to THEN gb END) AS gb, SUM(CASE WHEN day BETWEEN date_add($from, INTERVAL '-1 year') AND date_add($to, INTERVAL '-1 year') THEN gb END) AS gb_prior_year FROM deals WHERE day >= date_add($from, INTERVAL '-1 year') AND day <= $to GROUP BY vertical",
+ "parameters": [
+   {"name": "from", "type": "date", "min": {"days_ago": 1095}, "default": {"days_ago": 30}},
+   {"name": "to", "type": "date", "min": {"days_ago": 1095}, "max": "today", "default": {"days_ago": 1}}]}
+```
+
+- Parameters use the certified query format: `name` (lowercase snake),
+  `type` (`date`, `string`, `int`, `float`, `bool`), `default`, and `min`/`max`
+  or `allowed`. A date's `default`, `min` and `max` may be `"today"` or
+  `{"days_ago": N}`, resolved in UTC on every run.
+- Every parameter needs a `default`: the published snapshot binds the
+  defaults, so `Agnes.data(name)` keeps working without a reader. Every date
+  parameter needs a `min`, which bounds how far back a reader can go.
+- `from` and `to` go together, both dates, and are the period the time filter
+  drives; `to` is the last day included, so write `day BETWEEN $from AND $to`.
+  Agnes refuses a `from` after `to`.
+- A placeholder stands only for a value: a comparison operand, an `IN` list
+  item, a `BETWEEN` bound or a scalar function argument. `$from - INTERVAL 1
+  YEAR` is refused; write `date_add($from, INTERVAL '-1 year')`, which is also
+  how you express year over year. SQL comments are not allowed in a query with
+  parameters.
+- A reader's values arrive typed and are bound as literals (never as text in
+  the SQL); a malformed, out-of-range or unknown value is refused with `422`.
+- Each new choice is a filtered run: in `viewer` mode it runs as the reader,
+  so their access still applies; in `shared` mode as the data identity. Runs
+  are cached per range for the artifact's refresh interval (in `shared` mode
+  one reader's run serves the next) and count against
+  `artifacts.limits.max_filtered_runs_per_hour` (default 60 per artifact),
+  the per-identity hourly limit and the daily refresh cap. A report-wide range
+  over N queries costs N runs per new range; ask an admin to raise the limit
+  for a busy report.
+- The numbers are your own SQL, so they are labelled unverified.
+
+In the document, `Agnes.run(name, {params: {from: "2026-01-01", to:
+"2026-03-31"}})` resolves with the rows for that range, and
+`<agnes-time-filter scope="report">` (see the components reference) drives
+every panel whose query declares `from` and `to`. `artifact_data` lists each
+query's `parameters` with the bounds and defaults resolved for today.
+
+Use an artifact for a read-only report whose readers pick values the author
+declared; build a hosted data app instead when readers need free-form input,
+write-back or logic the SQL cannot express.
+
 ## Publish order
 
 **Local catalog tables:**

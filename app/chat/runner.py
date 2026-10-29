@@ -263,6 +263,7 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_files_list",
         "data_app_get",
         "data_app_logs",
+        "data_app_query_cost",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -322,6 +323,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "personal_agent_settings",
         "personal_agent_status",
         "artifact_get",
+        "artifact_knowledge",
         "artifact_links",
         "artifact_list",
         "artifact_query",
@@ -334,6 +336,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
+        "cant_answer_reports_list",
         "catalog",
         "certified_queries_list",
         "certified_query_get",
@@ -353,6 +356,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_files_list",
         "data_app_get",
         "data_app_logs",
+        "data_app_query_cost",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -406,6 +410,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "stack_browse",
         "store_read_markdown",
         "store_status",
+        "telemetry_status",
         "tool_docs",
         "validate_semantic_query",
         "wallet_access_list",
@@ -427,8 +432,23 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_my_purchases",
         "wallet_funding",
         "wallet_status",
+        "workflow_approvals",
+        "workflow_tasks",
         "wallet_top_spend",
         "whoami",
+        "workflow_dsl",
+        "workflow_form",
+        "workflow_form_runs",
+        "workflow_list",
+        "workflow_run_show",
+        "workflow_runs",
+        "workflow_runs_summary",
+        "workflow_consents",
+        "workflow_deputies",
+        "workflow_import_bpmn",
+        "workflow_readiness",
+        "workflow_show",
+        "workflow_validate",
     }
 )
 
@@ -1652,8 +1672,9 @@ class ApprovalGate:
             # then-delete shape; the manager removes the key before any
             # sink sees the frame.
             "arguments": req.arguments,
+            "shadowed": bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
-        for optional in ("plan", "tool_use_id", "arguments"):
+        for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is

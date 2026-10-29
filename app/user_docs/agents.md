@@ -82,14 +82,16 @@ sharing aren't copied. People an agent is shared with can duplicate it too.
 To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and
 never the agent's data, connections, memory, schedules or sharing. It stays
-private until you share it.
+private until you share it. Saving again under a name you already use creates
+another template with the next free name (`-2`, `-3`, ...).
 
 **Manage templates** in the New agent window opens your own templates. There
 you can **Edit** a template's name and description, **Update from agent** to
 copy the role, instructions, tone and greeting again from the agent you saved
 it from, **Share** it with groups or with everyone after a review, or
 **Delete** it. Deleting a template doesn't change the agents already made from
-it.
+it. If the store's review flagged a template, the template says so and you can't
+delete it until an admin resolves it.
 
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
@@ -135,6 +137,15 @@ The configuration panel's sections:
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
 | **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
 
+The builder's **Name** field takes up to 40 characters. Through the API or
+`agnes agent create` / `agnes agent update`, a name is one line of at most
+120 characters, without control characters, invisible formatting marks or
+invalid Unicode, and a description is at most 500 characters; a request that breaks either rule is
+refused and says which. A schedule's name follows the same rule for line
+breaks, control characters and invalid Unicode. Accents and emoji remain valid
+in these names. Agent template names also reject invalid Unicode.
+The monthly token cap cannot be negative.
+
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
 keeps the configuration it started with: if you change the configuration
@@ -171,6 +182,10 @@ short name scripts and the CLI use to reach it, under **More settings**). While 
 the address follows the name; after that it never changes. Until then you
 can **Save draft** and come back later.
 
+New addresses generated from names are at most 64 characters, including any
+suffix needed to make them unique among your agents. Existing longer addresses
+keep working. Saving a draft without changing its name keeps its address too.
+
 ## Writing good instructions
 
 The **Instructions** field replaces the default analyst prompt. {{ brand }}
@@ -192,6 +207,9 @@ task — not how to query data.
 
 Then test it in Preview with the questions real users will ask, including
 one it should refuse.
+
+Each earlier version of the instructions is kept, and you can restore one. See
+[Instruction history](/documentation/instruction-history).
 
 Instructions can also come from an artifact, so the people who edit that
 document shape how the agent behaves; on instances with voice calls, people
@@ -255,8 +273,13 @@ with one next step:
   the agent that sets them; a cause only an admin can fix says so.
 
 **Run details** on a card opens the run in the **Runs** tab of the agent's
-panel, with what happened and its full conversation. The same tab lists the
-agent's schedules, each with **Run now** to test it once without moving its
+panel, with what happened and its full conversation. With the Agents and
+Inbox workflow switched on, a run's report stays in the chat instead: a long
+one is folded until you choose **Show full report**, and the line at the top
+of the card (the schedule and the time) opens that run's row in the **Runs**
+tab, with how it went, how long it took and its transcript. Clicking a run in
+that list takes the chat to its report. The same tab lists the agent's
+schedules, each with **Run now** to test it once without moving its
 next run, and the agent's run history, which you can filter by schedule.
 
 A run that reaches its run budget stops there: the conversation says the
@@ -282,6 +305,18 @@ fails, that failure needs you as usual.
 
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
+
+## What your agents did today
+
+The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
+
+The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
+
+## How an agent looks
+
+Where your admin has turned agent looks on, each named agent appears as a small bot with its own colour and shape, and an accessory that shows its role. {{ brand }} picks a look from what the agent is for and keeps it different from your other agents. The bot also shows what the agent is doing: thinking, working, waiting on you, failed or paused.
+
+To choose a look yourself, open the agent's menu and pick **Change look…**, then a shape and a colour. **Let Agnes choose** hands the choice back. Only someone who may edit the agent can change its look. If you prefer less motion, your system's reduced-motion setting keeps every bot still.
 
 ## Which tools will my agent get?
 
@@ -309,6 +344,28 @@ An Admin can look at the same list for a named person with
 `agnes admin mcp effective-tools <agent id> --user <email>`. It only reads: it
 starts no run, uses no sign-in of that person and is recorded in the audit
 trail.
+
+## How your agent looks
+
+When your administrator turns on agent looks, each named agent you see is
+drawn as a small glass bot with its own colour and one of six shapes, so your
+agents are easy to tell apart in lists and chats. Agnes picks the look for
+you and avoids repeating a colour and shape you already use on another
+agent. The bot's face and motion show what the agent is doing:
+thinking, working, waiting for you, failed or paused. In lists the bots stay
+calm and only look around when your pointer comes near; with reduced motion
+turned on in your system settings they stay still. A browser without WebGL
+keeps the plain round avatar.
+
+To choose the look yourself, open an agent you own on [Agents](/agents), open
+its **⋯** menu and pick **Change look…**. Pick a shape and a colour, check the preview and
+select **Save look**. Your choice stays until you change it. To hand the
+choice back, open **Change look…** again and select **Let Agnes choose**.
+
+Only the agent's owner can change its look, and the default agent keeps
+Agnes's own mark. Choosing a look by hand needs an instance that stores app
+state in Postgres; on other instances Agnes still picks a look, but
+**Change look…** is not shown.
 
 ## Sharing an agent
 
@@ -436,7 +493,9 @@ tool that needs approval, so such a tool shows as **limited** until the agent's
 owner has approved it in advance. Which tools need approval depends on the
 engine the instance runs agents on: on the default engine, a tool that changes
 data; on the Docker engine, every connected-service tool, including read-only
-ones. On a chat, whether someone can approve it depends on who is connected
+ones. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
+approved in advance counts for both, so a scheduled agent does not stop on a
+card for it. On a chat, whether someone can approve it depends on who is connected
 when the tool is called, so no approval state is shown. The Docker engine gets
 the same check as the default one, and the list matches the tools the agent
 really starts with.
@@ -582,6 +641,9 @@ them.
   reaches everyone who runs the agent, like its instructions.
   `agnes agent memory unshare` takes it back. Agent notebooks need a
   Postgres-backed instance.
+- Only an agent's notes can be shared. Notes about you, kept by your default
+  assistant, stay yours, and a note that came from your knowledge repository or
+  from a private note is never shared with anyone.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
 - A scheduled run runs as you, so it uses the notes you shared and your own.
@@ -638,6 +700,35 @@ the mode with `agnes agent create … --graph-mode none` or
 `agnes agent update <slug> --graph-mode none`, or through the agent API
 (`graph_mode`); `agnes agent show <slug>` prints the current mode. A mode of
 `none` needs a Postgres-backed instance.
+
+## Running an agent without a sandbox
+
+Every run of an agent normally starts a sandbox with a shell, files, skills
+and plugins. An agent that only needs to look things up and act
+through {{ brand }}'s own tools (query data, search documents, read and
+comment on artifacts, call a connected system) can skip it. Choose where its
+unattended runs execute under **Runtime** in the builder's **Execution** section:
+
+| Runtime | What its runs get |
+|---|---|
+| Sandbox (shell and files), the default | A sandbox per run, with a shell, files, skills and plugins. |
+| Tools only (no sandbox) | No sandbox: the run starts at once inside {{ brand }} and can use only the tools the agent can reach. There is no shell, no files, no skills or plugins, and no web search. |
+
+Tools only applies to the runs nobody watches: the agent API, schedules,
+triggers and a hand-off from another agent. Chatting with the agent, on the
+web or in Slack, always uses a sandbox. A run on tools only reaches exactly
+the data and tools it would reach in a sandbox, a tool that asks for approval
+still needs one of its unattended approvals, and its runs, transcript, budget
+and costs show up in the same places. Your daily spend cap, message rate and
+the number of runs you may have going at once apply as they do in a chat. The
+agent's model must be a Claude model. A run that needs a spending mandate
+always uses a sandbox.
+
+The choice is offered only where your admin has turned on the in-process LLM
+runtime. If it is turned off later, an agent set to tools only runs in a
+sandbox again until it is turned back on. The same setting is
+`agnes agent update <slug> --runtime tools` (or `--runtime sandbox`), and
+`runtime` in the agent API; `agnes agent show <slug>` prints it.
 
 ## For technical users: CLI and API
 

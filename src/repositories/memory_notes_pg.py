@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import secrets
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.corporate_memory.scope import KIND_AGENT, KIND_AGENT_USER, KIND_USER, MemoryReader, Scope
+
+if TYPE_CHECKING:
+    from src.corporate_memory.scope_moves import ScopeMovePermit
 from src.models.agents import Agent
 from src.models.memory_items import MemoryItem, MemoryItemRevision
 from src.models.memory_signals import MemorySignal
@@ -116,6 +119,9 @@ def _notes_select() -> sa.Select:
             _items.c.scope_user_id,
             _items.c.scope_agent_id,
             _items.c.current_revision,
+            _items.c.source_kind,
+            _items.c.source_ref,
+            _items.c.private_source_at,
         )
         .select_from(
             _items.join(
@@ -196,6 +202,9 @@ class MemoryNotesPgRepository:
         observed_at: datetime | None = None,
         client: str | None = None,
         client_session_id: str | None = None,
+        source_kind: str | None = None,
+        source_ref: dict[str, Any] | None = None,
+        private_source: bool = False,
     ) -> None:
         parsed = Scope.parse(scope)
         if parsed.kind not in NOTE_KINDS or not reader.admits(scope):
@@ -221,6 +230,9 @@ class MemoryNotesPgRepository:
                     replaces_item_id=replaces_id,
                     auto_applied_at=auto_applied_at,
                     shared_at=now if parsed.kind == KIND_AGENT else None,
+                    source_kind=source_kind,
+                    source_ref=source_ref,
+                    private_source_at=now if private_source else None,
                     **parsed.columns(),
                 )
             )
@@ -381,30 +393,33 @@ class MemoryNotesPgRepository:
             self._add_revision(conn, item, now=datetime.now(UTC), statement=content)
         return True
 
-    def set_shared(self, id: str, shared: bool, *, reader: MemoryReader) -> bool:
+    def rescope(self, id: str, *, permit: ScopeMovePermit, reader: MemoryReader) -> bool:
+        from src.corporate_memory.scope_moves import ScopeMovePermit, refuse_leaving
+
+        if not isinstance(permit, ScopeMovePermit) or permit.note_id != id:
+            raise ValueError("a note changes scope only through scope_moves")
+        scope = Scope.parse(permit.target)
         with self._engine.begin() as conn:
             item = self._target(conn, id, reader, for_update=True)
             if item is None:
                 return False
-            now = datetime.now(UTC)
-            if item.scope_kind == KIND_USER:
-                conn.execute(
-                    sa.update(_items)
-                    .where(_items.c.id == id)
-                    .values(shared_at=(item.shared_at or now) if shared else None, updated_at=now)
-                )
-                return True
+            current = Scope(item.scope_kind, user_id=item.scope_user_id, agent_id=item.scope_agent_id)
+            if str(current) != permit.source:
+                return False
+            if scope.kind not in (KIND_AGENT, KIND_AGENT_USER) or scope.agent_id != item.scope_agent_id:
+                raise ValueError("a note changes scope only between its agent's two scopes")
+            shared = scope.kind == KIND_AGENT
             if shared:
-                scope = Scope(KIND_AGENT, agent_id=item.scope_agent_id)
-            else:
-                writer = conn.execute(
-                    sa.select(sa.func.coalesce(_revisions.c.created_by, _agents.c.owner_user_id))
-                    .select_from(_revisions.outerjoin(_agents, _agents.c.id == item.scope_agent_id))
-                    .where(_revisions.c.item_id == id, _revisions.c.revision == 1)
-                ).scalar()
-                scope = Scope(KIND_AGENT_USER, agent_id=item.scope_agent_id, user_id=str(writer))
-            if str(scope) != str(Scope(item.scope_kind, user_id=item.scope_user_id, agent_id=item.scope_agent_id)):
-                self._add_revision(conn, item, now=now, scope=str(scope))
+                refuse_leaving(
+                    {
+                        "scope": str(current),
+                        "source_kind": item.source_kind,
+                        "private_source_at": item.private_source_at,
+                    },
+                    permit.target,
+                )
+            now = datetime.now(UTC)
+            self._add_revision(conn, item, now=now, scope=str(scope))
             if not shared:
                 conn.execute(
                     sa.update(_revisions)
@@ -416,6 +431,16 @@ class MemoryNotesPgRepository:
                 .where(_items.c.id == id)
                 .values(shared_at=(item.shared_at or now) if shared else None, updated_at=now, **scope.columns())
             )
+        return True
+
+    def pin_private(self, id: str, *, reader: MemoryReader) -> bool:
+        with self._engine.begin() as conn:
+            item = self._target(conn, id, reader, for_update=True)
+            if item is None:
+                return False
+            if item.private_source_at is None:
+                now = datetime.now(UTC)
+                conn.execute(sa.update(_items).where(_items.c.id == id).values(private_source_at=now, updated_at=now))
         return True
 
     def erase(self, id: str, *, reader: MemoryReader) -> bool:
@@ -567,7 +592,17 @@ def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str
     ).first()
     if row is None:
         return None
+    from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, refuse_leaving
+
     locked = conn.execute(
-        sa.select(_items.c.id).where(_items.c.id == id, _items.c.status == "pending").with_for_update()
+        sa.select(_items.c.id, _items.c.source_kind, _items.c.private_source_at)
+        .where(_items.c.id == id, _items.c.status == "pending")
+        .with_for_update()
     ).first()
-    return row if locked is not None else None
+    if locked is None:
+        return None
+    refuse_leaving(
+        {"scope": None, "source_kind": locked.source_kind, "private_source_at": locked.private_source_at},
+        ORGANISATION_REVIEW,
+    )
+    return row

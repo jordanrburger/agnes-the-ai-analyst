@@ -11,10 +11,11 @@ Everything runs on one laptop: no tunnel, no hosted sandbox, no shared instance,
 | `a0` no memory | nothing |
 | `a1` full context | the whole history, every session dated |
 | `a2` raw-turn RAG | the 10 best-matching raw turns (BM25, lexical only), dated |
-| `b1` Memory Notes, neutral relay | the `agnes_memory.md` a fresh session of that user receives, after every session was relayed to the user's default agent as one real one-shot `/responses` turn. It is read through the one session-memory selection both chat providers deliver (`app/chat/session_memory.py` `select_session_memory`), gates and budget included; a gate that refuses stops the run rather than scoring an empty notebook. Each note's `created_at` and `observed_at` are backdated to the date of the session that wrote it, so the date each note line shows matches the conversation, not the run |
+| `b1` Memory Notes, neutral relay | the `agnes_memory.md` a fresh session of that user receives, after every session was relayed to the user's default agent as one real web-chat turn, the bench user signed in with a password. It is read through the one session-memory selection both chat providers deliver (`app/chat/session_memory.py` `select_session_memory`), gates and budget included; a gate that refuses stops the run rather than scoring an empty notebook. Each note's `created_at` and `observed_at` are backdated to the date of the session that wrote it, so the date each note line shows matches the conversation, not the run |
 | `b1i` Memory Notes, instructed relay | the same, each relay ending "Keep anything worth remembering about me." A diagnostic ceiling for the write path, never a headline |
-| `b1e2e` end-to-end | the question asked to the same agent through `/responses`, its own model and tools; reported beside the headline, never pooled with it |
+| `b1e2e` end-to-end | the question asked to the same agent in a new signed-in web chat, its own model and tools, Past Conversation Search over that item's relayed chats included; reported beside the headline, never pooled with it |
 | `b2` automatic capture | the same `agnes_memory.md`, read the same way with the same gates, after automatic capture wrote it: every session is replayed by the bench user signed in to web chat, with no instruction to save, then session analysis reads those conversations and saves notes under the user's Auto setting. LoCoMo only; see [B2](#b2-automatic-capture) |
+| `b2e2e` end-to-end | the question asked to the same agent in a new signed-in web chat right after B2's capture, its own model and tools, so it reads B2's automatic notes and Past Conversation Search over that item's B2 conversations, one owner line per turn; LoCoMo only, needs `b2`, reported beside the headline, never pooled with it |
 
 `a0`–`b2` share one pinned answerer (`claude-sonnet-5-5`) and prompt (`answer.py`), so they differ only in context.
 
@@ -36,8 +37,8 @@ Judges:
 | `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
 | `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
-| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | none | the B2 bar (#4846): `--arms a1,b1i,b2` |
-| `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | none | everyday development of memory code: under $10 a run, about 15–20 minutes |
+| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | 25, as `regression` | the B2 bar (#4846): `--arms a1,b1i,b2`; notes plus search: `--arms a2,b2,b2e2e` |
+| `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | all 31 for `b1e2e`, the 21 LoCoMo ones for `b2e2e`, asked only when `--arms` names one | everyday development of memory code: under $10 a run, about 15–20 minutes |
 
 ## The dev tier
 
@@ -100,7 +101,8 @@ For each conversation (one LoCoMo item):
 
    Any refusal stops the item.
 2. **Relay through signed-in web chat.** The user signs in with a password, as a person does, so the conversations
-   are typed by that person (origin `session`). Automatic capture never reads a PAT-driven conversation like B1's.
+   are typed by that person (origin `session`), the only kind automatic capture reads. B1 relays the same way, so
+   B2 is ingested first: its capture jobs then never read a B1 conversation.
    - Each LoCoMo session is one web conversation, with one owner line per turn.
    - The partner's lines in between are quoted as `>` lines. The personal pass drops quoted lines, so only what the
      owner said is read.
@@ -110,12 +112,26 @@ For each conversation (one LoCoMo item):
      nothing.
    - Every turn is checked against the personal pass's own `typed_text` before it is sent; a turn whose owner line
      would be dropped stops the run.
-3. **Let capture run.** After the last conversation has been quiet for the export's settle window (5 minutes), the
-   harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its facets and a complete
-   capture row. That job is the session-facets and signals pass, the personal routing and the M9b check that applies a
-   note under Auto. Drains are serialised across the pool.
+3. **Let capture run.** `--b2-capture` picks how, and both modes run the same capture code: the session-facets and
+   signals pass, the personal routing and the M9b check that applies a note under Auto. Captures are serialised across
+   the pool.
+   - **`inprocess` (the default).** As soon as a session is relayed, its chat is backdated to the LoCoMo session's date:
+     every message keeps its spacing and the first lands on that date. The harness then reads each conversation back as
+     the job does (`_chat_records`, `record_from_conversation`) and calls the job's own functions in this process:
+     `extract_facets`, the facet row's upsert, and `capture_memory_signals`. It passes "arrived at" as now, the moment
+     the harness hands the conversation over. Capture still reads only conversations that arrived in the last 14 days,
+     so a 2023 conversation is read only this way; the personal pass resolves "ten years ago" or "last Friday" against
+     the session's 2023 date, as it would for a conversation held then. The capture's calls run in this process, so they
+     count as harness cost, not instance cost; `capture.json` keeps the ledger's figure for the item as
+     `harness_cost_usd`, for reference only.
+   - **`jobs`.** Conversations keep today's date. After the last one has been quiet for the export's settle window (5
+     minutes), the harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its facets
+     and a complete capture row. This keeps the job runner in a measured path; relative dates then resolve against the
+     day of the run, so temporal questions about LoCoMo's 2023 events stay near 0 in this mode. A resumed run whose mode
+     differs from the one an item was captured with re-ingests that item.
 4. **Backdate and read.**
-   - Each new note is backdated to the date of the conversation that wrote it, found through its source session.
+   - Each new note is backdated to the date of the conversation that wrote it, found through its source session. In
+     `inprocess` mode the conversation already carries that date; the note's own saved date still needs this step.
    - Notes captured from any other conversation, such as an abandoned earlier attempt, are erased.
    - The notebook is then read exactly as B1's is.
 
@@ -135,6 +151,25 @@ scripts/bench_memory/stack.sh reset
 .venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a1,b1i,b2
 ```
 
+`b2e2e` measures notes plus the shipped search the way a person meets them (#4847 AC-1). `b1e2e` understates the
+search: B1 replays each session as one turn of 1,400–6,700 characters across LoCoMo, and the search returns only the
+first 1,500 characters of a turn (`app/api/me_conversations.py`). Each B2 turn is one owner line, with the partner
+lines since the owner's previous line quoted above it; across all ten LoCoMo conversations no B2 turn is longer than
+843 characters, so a matching turn comes back whole. Once an item's capture is drained and its notebook frozen, each
+of the tier's `e2e_questions_per_item.locomo` questions is asked in a new web chat of the same bench user, while that
+item's B2 conversations are still live, and each question's chat is archived once it is answered. Rows carry the B2
+notebook id, so a re-ingest of B2 makes them stale.
+
+A failed end-to-end question costs a whole B2 ingest on resume. The question cannot be asked again on its own,
+because the item's B2 conversations are archived as soon as its bench user starts the next item, so the resume
+replays and captures the item again, with a new notebook id, and asks all its questions again. The records it
+replaces move to the item's `superseded/` folder, so the measured spend and `--max-usd` still count what they cost
+(B1 re-ingests the same way).
+
+```bash
+.venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a2,b2,b2e2e
+```
+
 ## What the report holds
 
 `bench.md` and `bench.json` are written to `.bench-runs/<tier>/`. They contain:
@@ -145,15 +180,17 @@ scripts/bench_memory/stack.sh reset
 - the LoCoMo owner/partner split, which separates questions about the notebook's owner from questions about the
   other speaker;
 - A2's evidence recall at k.
-- **Notes against keyword search:** each notes setup (`b1`, `b1i`, `b2`, `b1e2e`) paired with A2 over the questions
+- **Notes against keyword search:** each notes setup (`b1`, `b1i`, `b2`, `b1e2e`, `b2e2e`) paired with A2 over the questions
   both answered (LoCoMo adversarial questions left out): both accuracies, the difference in points, its 95% paired
   bootstrap interval, and whether the difference is clearly bigger than chance (the interval excludes zero).
-  Two known gaps:
-  - **`b1e2e` does not exercise the shipped search yet.** The bench relays ingest and questions through
-    `POST /api/v1/agents/default/responses`, which creates agent-API (`surface='api'`) conversations. Past
-    Conversation Search reads only plain web chats and refuses an agent-API caller, so `b1e2e` measures notes
-    only until the relay moves to web chat. That move is a follow-up, sharing B2's web-chat relay; the search's
-    scope stays on web chats.
+  - **`b1e2e` is notes plus the shipped search.** Ingest and questions both run in the bench user's signed-in web
+    chats, the only conversations Past Conversation Search reads. Every item starts by archiving that user's
+    earlier conversations, and each question's own chat is archived once it is answered, so a search finds only
+    the item's relayed sessions. Each answer row lists the tools its turn called (`tools`), so the report can
+    count the answers that searched.
+  - **`b2e2e` is the same over B2:** the automatic notes and the item's B2 conversations, at most 843 characters a
+    turn, so no hit is shortened.
+    The report counts its answers that searched separately from `b1e2e`'s.
   - **A2 is not the shipped search.** A2 is the bench's own BM25 (`retrieval.py`): same formula, `k1`, `b` and
     `\w+` tokenization, but it ranks every turn of one item with the speaker's name prepended and an exact
     average length, while the shipped search (`src/repositories/past_conversations_pg.py` + `src/search/bm25.py`)
@@ -214,6 +251,9 @@ The instance's settings are in `instance.yaml`:
 - `chat.rate_messages_per_hour: 1000` and `chat.daily_anthropic_spend_usd: 0` (no per-person cap; `--max-usd` caps
   the run), because B2 sends one person's 211 turns in about two hours, and the defaults (100 messages an hour,
   $20 a day) would stop it partway.
+
+The engine runs with `RATE_LIMIT_ENABLED=false`. Its burst limit (3 messages per person every 30 seconds) stopped
+B2's first session partway on the first paid dev run (2026-10-27), because B2 sends a session's turns back to back.
 
 The first ingest provisions a pool of bench users through the real API. Each user is created by the admin,
 redeems a reset link, logs in, and mints a PAT. Its default agent is set to `memory_write_mode=auto`. Each user
@@ -298,7 +338,9 @@ scripts/bench_memory/stack.sh reset
 What one run does, every write through the instance's HTTP API:
 
 1. **Provisions the company:** the twelve people, a reviewer, the four groups, the memory domains (one per group
-   plus `company`) granted to their groups, a curator group holding `memory_domain_curation` on every domain, and one
+   plus `company`) granted to their groups, a curator group holding `memory_domain_curation` on every domain, the
+   Decision Rights `company.yaml` names under `decision_rights` (each team decides for its own domain, Finance for
+   `company`), so an owner's own correction of a contradiction can apply under `auto`, and one
    data package per dataset, granted to the groups `company.yaml` says read it. The datasets are generated
    deterministically from `data_seed` and uploaded as CSV files to a collection, which registers them as tables.
 2. **Sets the policy** through `POST /api/admin/server-config`: session analysis on for the analyst corpus,
@@ -308,6 +350,10 @@ What one run does, every write through the instance's HTTP API:
 4. **Walks the timeline in epochs.** An epoch ends where a question falls before the next conversation, so each
    question is asked after every conversation dated before it and before any dated after it. Per epoch:
    - uploads each conversation as its author with `POST /api/upload/sessions`;
+   - for a lesson whose conversation reference names `states: organization_note`, has that author also state the
+     lesson word for word as a Memory Note suggested for everyone (`POST /api/me/memory/notes`, scope
+     `organization`), a confirmed signal; the gift-card correction goes this way, because a Decision Owner resolves a
+     contradiction only through what they typed and confirmed, and session-analysis signals never are;
    - drains `POST /api/admin/session-analysis/run?corpus=analyst` exactly as the spec's §5.2 loop gives it;
    - checks every uploaded thread at both stages: its facets row through the admin API, and its
      `memory_signal_captures` status, read in-process because no API exposes it. A missing row or an incomplete
@@ -321,7 +367,9 @@ What one run does, every write through the instance's HTTP API:
      `memory_item_usage` rows (read in-process).
 5. **Judges** every in-audience answer (`--judge-model`) against the lesson's statement; a `must_not_contain` hit
    fails an answer whatever the judge says.
-6. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`.
+6. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`. A statement made through a
+   confirmed channel gets its own table: whether its signal is confirmed and its author's, the proposal it became,
+   whether that proposal kept the statement word for word, and whether its Decision Owner resolved the contradiction.
 
 Before step 3, the A0 and A1 baselines are asked by a twin of each asker (`<name>+baseline@`, the same groups) while
 corporate memory and session analysis are off, so nothing they say reaches the M3 askers.
@@ -348,7 +396,7 @@ Review policies (`--policy`):
 |---|---|---|
 | `scripted-oracle` | `approval_policy: review`, checks off | approves a proposal whose statement states a current lesson, once per lesson, setting its domains to the lesson's audience; rejects the rest |
 | `approve-all` | `approval_policy: review`, checks off | approves every proposal that is not a `retire` or `resolve_conflict`, unedited |
-| `auto` | `approval_policy: auto`, `min_distinct_users: 1`, the product's default `check_runs_per_arm` (3), a $20 check budget | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
+| `auto` | `approval_policy: auto`, `min_distinct_users: 1`, the product's default `check_runs_per_arm` (3), a $20 check budget unless `--check-budget-usd` sets another | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
 
 The answers' model is the engine's: `stack.sh up --engine-model` sets and records it, and the runner refuses to start
 without a recorded model or when `--answer-model` names another. After each batch of answers, once the broker's
@@ -372,7 +420,7 @@ Time and cost, measured on 2026-10-11 and 2026-10-12 on an M-series MacBook, `re
 | `auto`, M3 only, A0 and A1 reused, one run per arm | 53 min | $27.13: memory checks and the improvement agent $13.56, M3 answers $13.80, judges $0.41, session analysis $0.09 |
 | ingest and review alone, no questions | 35 min | $0.35 |
 
-An answer costs about $0.15–0.30, and memory checks about $0.60 per proposal at one run per arm; the product default of three runs per arm costs about three times that, which can exceed the $20 check budget on the regression tier. About 4 minutes of every run are provisioning, which signs in 25 people one by
+An answer costs about $0.15–0.30, and memory checks about $0.60 per proposal at one run per arm; the product default of three runs per arm costs about three times that, about $40 on the regression tier, which exceeds the $20 check budget: pass `--check-budget-usd 45` so the checks are not stopped by the budget partway. About 4 minutes of every run are provisioning, which signs in 25 people one by
 one, and `auto` adds two to three minutes of memory checks per proposal.
 
 ## Tear down

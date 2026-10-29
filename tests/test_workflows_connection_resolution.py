@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src.workflows import definition_view as view
+from src.workflows import rights
+from src.workflows.actions import common
+from src.workflows.canonical import parse_definition_text
+
+FIXTURE = Path(__file__).parent / "fixtures" / "workflows" / "linear_watch.yaml"
+
+
+@pytest.fixture
+def sources(monkeypatch):
+    rows = {
+        "s-broken": {"id": "s-broken", "name": "Slack", "enabled": True},
+        "s-ok": {"id": "s-ok", "name": "slack", "enabled": True},
+        "lin-1": {"id": "lin-1", "name": "Linear", "enabled": True},
+    }
+    repo = SimpleNamespace(
+        get=lambda v: rows.get(v),
+        get_by_name=lambda v: next((s for s in rows.values() if s["name"] == v), None),
+        list_all=lambda: list(rows.values()),
+    )
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: repo)
+    return rows
+
+
+def test_a_connection_value_is_an_id_first_then_an_exact_name(sources):
+    assert rights.find_connection("s-broken")["id"] == "s-broken"
+    assert rights.find_connection("slack")["id"] == "s-ok"
+    assert rights.find_connection("Slack")["id"] == "s-broken"
+    assert rights.find_connection("SLACK") is None
+    assert rights.find_connection("LINEAR")["id"] == "lin-1"
+
+
+def test_readiness_and_the_executor_resolve_a_binding_to_the_same_source(sources):
+    ctx = SimpleNamespace(bindings={"slack": {"kind": "connection", "value": "slack"}})
+    assert common.find_connection(ctx, "slack")["id"] == rights.find_connection("slack")["id"] == "s-ok"
+    by_id = SimpleNamespace(bindings={"slack": {"kind": "connection", "value": "s-broken"}})
+    assert common.find_connection(by_id, "slack")["id"] == rights.find_connection("s-broken")["id"] == "s-broken"
+
+
+def test_a_provider_bound_by_source_id_is_checked_through_the_binding(sources):
+    definition = parse_definition_text(FIXTURE.read_text(encoding="utf-8"))
+    definition["bindings"]["linear"] = {"connection": "lin-1"}
+    definition["bindings"]["slack"] = {"connection": "s-ok"}
+    refs = view.owner_connections(definition)
+    assert refs["linear"] == "lin-1"
+    assert refs["slack"] == "s-ok"
+    assert set(refs) == {"linear", "slack"}
+    assert rights.find_connection(refs["slack"])["id"] == "s-ok"
+
+
+def test_an_auxiliary_connection_binding_never_replaces_the_provider_pin(sources):
+    definition = parse_definition_text(FIXTURE.read_text(encoding="utf-8"))
+    definition["bindings"]["linear"] = {"connection": "lin-1"}
+    definition["bindings"]["slack"] = {"connection": "s-ok"}
+    definition["bindings"]["spare"] = {"connection": "Linear"}
+    refs = view.owner_connections(definition)
+    assert refs == {"linear": "lin-1", "slack": "s-ok"}
+
+
+def test_a_consent_keeps_the_source_the_bound_connection_resolves_to(monkeypatch):
+    from src.workflows.consents import required_consents
+
+    rows = {
+        "s-A": {"id": "s-A", "name": "Linear", "enabled": True},
+        "s-B": {"id": "s-B", "name": "linear", "enabled": True},
+    }
+    repo = SimpleNamespace(
+        get=lambda v: rows.get(v),
+        get_by_name=lambda v: next((r for r in rows.values() if r["name"] == v), None),
+        list_all=lambda: list(rows.values()),
+    )
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: repo)
+    definition = {
+        "bindings": {"linear": {"connection": "Linear"}},
+        "consents": [{"person": "someone", "connection": "Linear", "operations": ["linear.read_comments"]}],
+    }
+    [req] = required_consents(definition)
+    assert req.connection == "linear"
+    assert rights.find_connection(req.connection_ref)["id"] == "s-A"
+    assert rights.find_connection(req.connection)["id"] == "s-B"
+
+
+def test_an_explicit_binding_equal_to_the_lowercased_provider_still_wins_over_the_consent_name(monkeypatch):
+    from src.workflows.consents import required_consents
+
+    rows = {
+        "s-A": {"id": "s-A", "name": "Linear", "enabled": True},
+        "s-B": {"id": "s-B", "name": "linear", "enabled": True},
+    }
+    repo = SimpleNamespace(
+        get=lambda v: rows.get(v),
+        get_by_name=lambda v: next((r for r in rows.values() if r["name"] == v), None),
+        list_all=lambda: list(rows.values()),
+    )
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: repo)
+    definition = {
+        "bindings": {"linear": {"connection": "linear"}},
+        "consents": [{"person": "someone", "connection": "Linear", "operations": ["linear.read_comments"]}],
+    }
+    [req] = required_consents(definition)
+    assert rights.find_connection(req.connection_ref)["id"] == "s-B"
+
+
+def test_a_probe_failure_names_only_the_error_class_never_the_message():
+    from src.workflows.readiness import probe_failure_reason
+
+    class Illegal(Exception):
+        pass
+
+    inner = Illegal("Illegal header value b'Bearer SECRET123\\n' at https://user:hunter2@example.test/mcp")
+    group = BaseExceptionGroup("unhandled errors in a TaskGroup", [ExceptionGroup("nested", [inner])])
+    reason = probe_failure_reason(group)
+    assert "SECRET123" not in reason
+    assert "hunter2" not in reason
+    assert "ExceptionGroup" not in reason
+    assert reason == "Other" or reason == "Illegal"

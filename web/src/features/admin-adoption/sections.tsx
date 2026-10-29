@@ -166,7 +166,7 @@ function Person({ row }: { row: AdoptionUserRow }) {
   const named = row.name && row.name !== email
   const label = (
     <span className="tw:flex tw:items-center tw:gap-2">
-      <Avatar user={{ name: row.name ?? undefined, email }} size={32} />
+      <Avatar aria-hidden user={{ name: row.name ?? undefined, email }} size={32} />
       <span className="tw:flex tw:flex-col">
         <strong>{named ? row.name : email || row.username}</strong>
         {named && email && <small className="tw:text-muted-foreground">{email}</small>}
@@ -237,8 +237,12 @@ function UsersTable({
 
 export const WINDOW_OPTIONS: TimeRangeOption<AdoptionWindow>[] = ADOPTION_WINDOWS.map((choice) => ({
   value: choice,
-  label: choice,
-  title: { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[choice],
+  label: { '24h': 'Today', '7d': '7d', '30d': '30d' }[choice],
+  title: {
+    '24h': 'Today (UTC)',
+    '7d': 'Last 7 calendar days (UTC)',
+    '30d': 'Last 30 calendar days (UTC)',
+  }[choice],
 }))
 
 export interface AdoptionContext {
@@ -264,7 +268,7 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
     {
       id: 'trends',
       title: 'Daily trends',
-      meta: 'Last 30 days · per day',
+      meta: 'Last 30 calendar days (UTC) · per day',
       frame: false,
       body: <Trends api={api} />,
     },

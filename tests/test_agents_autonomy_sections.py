@@ -57,13 +57,13 @@ class TestRenderedPage:
         assert "js/agents_autonomy.js" in resp.text
         island = re.search(r'<script type="application/json" id="ag-autonomy-config">(.*?)</script>', resp.text)
         assert island, "config island missing"
-        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": False}
+        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": False, "tools_runtime": False}
 
     def test_the_island_follows_the_inbound_trigger_flag(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_AGENT_INBOUND_TRIGGERS_ENABLED", "1")
         resp = seeded_app["client"].get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
         island = re.search(r'id="ag-autonomy-config">(.*?)</script>', resp.text)
-        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": True}
+        assert json.loads(island.group(1)) == {"inbound_triggers_enabled": True, "tools_runtime": False}
 
 
 class TestHostWiring:
@@ -479,6 +479,116 @@ class TestReloadOrdering:
         assert out["dirtyWorking"] == ["agnes:x"]
         # … and a clean list follows the server.
         assert out["cleanWorking"] == ["agnes:z"]
+
+
+_ONE_SAVE_HARNESS = r"""
+const fs = require('fs');
+global.window = {};
+global.document = {
+  getElementById: (id) => id === 'ag-autonomy-config' ? { textContent: '{}' } : null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener: () => {},
+  body: { appendChild() {}, removeChild() {} },
+};
+global.navigator = {};
+eval(fs.readFileSync(process.argv[2], 'utf8'));
+eval(fs.readFileSync(process.argv[3], 'utf8'));
+const AA = window.AgentAutonomy, T = AA._test;
+const sent = [];
+let failExec = false;
+global.fetch = function (url, init) {
+  sent.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+  if (failExec && url.endsWith('/execution-profile')) {
+    return Promise.resolve({ status: 422, ok: false, json: () => Promise.resolve({ detail: { code: 'x', message: 'Too many turns' } }) });
+  }
+  const body = url.endsWith('/tool-approvals')
+    ? { approvals: JSON.parse(init.body).approvals, available: [] }
+    : { profile: { max_turns: 7, egress_allow: [] }, policy: {} };
+  return Promise.resolve({ status: 200, ok: true, json: () => Promise.resolve(body) });
+};
+const agent = { id: 'ag1', slug: 'coder', owner_user_id: 'u1', card: { ownership: { kind: 'mine' } } };
+const out = {};
+const st = T.freshState(agent);
+st.appr.data = { approvals: ['agnes:a'], available: [] };
+st.appr.working = ['agnes:a'];
+st.exec.data = { profile: null, policy: {} };
+st.exec.form = { template: '', hosts: [], hostsDraft: '', maxTurns: '', toolTimeout: '', budget: '' };
+T.setState(st);
+out.cleanPending = AA.pending();
+st.appr.working = ['agnes:a', 'agnes:b'];
+st.exec.form.maxTurns = '7';
+out.dirtyPending = AA.pending().map((p) => p.key);
+out.summary = T.summaryOf('approvals');
+AA.commit().then((failed) => {
+  out.failed = failed;
+  out.sent = sent.map((r) => [r.method, r.url, r.body]);
+  out.afterPending = AA.pending();
+  st.exec.form.maxTurns = '9';
+  failExec = true;
+  return AA.commit();
+}).then((failed) => {
+  out.failedAgain = failed;
+  out.stillPending = AA.pending().map((p) => p.key);
+  failExec = false;
+  st.appr.working = ['agnes:a', 'agnes:c'];
+  st.exec.form.maxTurns = '3';
+  const running = AA.commit();
+  AA.close();
+  return running.then((f) => { out.closedMidSave = f; }, (e) => { out.closedMidSave = 'threw ' + e.message; });
+}).then(() => {
+  process.stdout.write(JSON.stringify(out));
+});
+"""
+
+
+class TestOneHeaderSave:
+    @pytest.fixture(scope="class")
+    def run(self, tmp_path_factory):
+        node = shutil.which("node") or ("/opt/node22/bin/node" if Path("/opt/node22/bin/node").exists() else None)
+        if node is None:
+            pytest.skip("node is not installed")
+        d = tmp_path_factory.mktemp("aa_one_save")
+        harness = d / "harness.js"
+        harness.write_text(_ONE_SAVE_HARNESS, encoding="utf-8")
+        result = subprocess.run(
+            [node, str(harness), str(BUILDER_SHELL), str(MODULE)],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        return json.loads(result.stdout)
+
+    @pytest.mark.parametrize("moment", ["cleanPending", "closedMidSave"])
+    def test_nothing_is_left_to_save(self, run, moment):
+        assert run[moment] == []
+
+    def test_edits_are_reported_as_unsaved(self, run):
+        assert run["dirtyPending"] == ["approvals", "execution"]
+        assert run["summary"] == "2 approved · not saved"
+
+    def test_commit_sends_each_edited_section(self, run):
+        assert run["failed"] == []
+        assert run["sent"] == [
+            ["PUT", "/api/v1/agents/ag1/tool-approvals", {"approvals": ["agnes:a", "agnes:b"]}],
+            [
+                "PUT",
+                "/api/v1/agents/ag1/execution-profile",
+                {
+                    "sandbox_template": None,
+                    "egress_allow": [],
+                    "max_turns": 7,
+                    "tool_timeout_s": None,
+                    "run_budget_usd": None,
+                },
+            ],
+        ]
+        assert run["afterPending"] == []
+
+    def test_a_refused_section_is_named_and_stays_unsaved(self, run):
+        assert run["failedAgain"] == ["execution"]
+        assert run["stillPending"] == ["execution"]
 
 
 class TestRuns:

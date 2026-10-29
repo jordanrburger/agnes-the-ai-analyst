@@ -1,6 +1,7 @@
 import { Button, copyToClipboard } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useRouter } from '@tanstack/react-router'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
@@ -22,7 +23,7 @@ import { CompareDialog, VersionsBody } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import { DetailsBody } from './DetailsPanel'
-import { Lead, Marks, VersionChip, at, readerHides, viewerMenu } from './bar'
+import { EditTool, Lead, editLabel, Marks, VersionChip, at, readerHides, viewerMenu } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 
 function storage(): Storage | null {
@@ -38,6 +39,17 @@ const RETURN_RE = /^\/artifacts(?:[?#]|$)/
 function backHref(): string {
   const target = new URLSearchParams(window.location.search).get('return')
   return target && RETURN_RE.test(target) ? target : '/artifacts'
+}
+
+function editParam(): boolean {
+  return new URLSearchParams(window.location.search).get('edit') === '1'
+}
+
+function withoutEdit(): string {
+  const params = new URLSearchParams(window.location.search)
+  params.delete('edit')
+  const rest = params.toString()
+  return window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash
 }
 
 function readingVersions(versions: VersionRow[]) {
@@ -174,6 +186,38 @@ export function useArtifactViewer(
   }, [data, versions.data, threads.data, seen, id, head, bootstrap.user.id])
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+
+  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const openEditor = useMutation({
+    mutationFn: client.openEditor,
+    meta: { errorShownInline: true },
+    onSuccess: (copy) => window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`),
+    onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not open the editor'),
+  })
+  const mutateEditor = openEditor.mutate
+  const startEdit = () => {
+    if (!openEditor.isPending) mutateEditor()
+  }
+  const reopenToEdit = () => setSettings('lifecycle')
+  const router = useRouter()
+  const [editAsked] = useState(editParam)
+  const editHandled = useRef(false)
+  useEffect(() => {
+    if (!editAsked || editHandled.current || !data) return
+    editHandled.current = true
+    router.history.replace(withoutEdit())
+    const entry = data.viewer?.edit
+    if (entry?.state === 'edit' && entry.route === 'agnes' && entry.agnes_url)
+      window.location.assign(entry.agnes_url)
+    else if (entry?.state === 'edit') mutateEditor()
+    else if (entry?.state === 'final') {
+      setSettings('lifecycle')
+      toast.info('This page is Final. Reopen it as a draft to edit.')
+    } else
+      toast.error(
+        'This page can’t be edited from here right now. It may be final, or editing may not be available to you.',
+      )
+  }, [editAsked, data, mutateEditor, router])
 
   const act = useMutation({
     mutationFn: async (run: { kind: string; call: () => Promise<unknown>; done: string }) => {
@@ -342,6 +386,16 @@ export function useArtifactViewer(
         a.viewer?.ask_url && !trashed && !hides.has('chat') ? (
           <AskAgnesButton href={a.viewer.ask_url} label="Ask Agnes" />
         ) : undefined,
+      tools:
+        trashed || !a.viewer?.edit ? undefined : (
+          <EditTool
+            edit={a.viewer?.edit}
+            brand={brand}
+            busy={openEditor.isPending}
+            onEdit={startEdit}
+            onReopen={reopenToEdit}
+          />
+        ),
       present:
         !trashed && head !== null && !!a.url && a.presentation !== 'off' && !hides.has('present'),
       primaryAction: trashed ? (
@@ -356,6 +410,16 @@ export function useArtifactViewer(
         </Button>
       ) : undefined,
       menu: viewerMenu(a, a.viewer, {
+        edit: a.viewer?.edit
+          ? a.viewer.edit.state === 'edit' &&
+            a.viewer.edit.route === 'agnes' &&
+            a.viewer.edit.agnes_url
+            ? { label: editLabel(a.viewer.edit, brand), href: a.viewer.edit.agnes_url }
+            : {
+                label: editLabel(a.viewer.edit, brand),
+                onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
+              }
+          : undefined,
         settings: () => setSettings('pd-sheet'),
         copy,
         watch: () => setWatching(true),

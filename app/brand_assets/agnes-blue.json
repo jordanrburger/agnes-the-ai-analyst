@@ -194,6 +194,7 @@
         "--ds-resource-skill-ink": "#6d28d9",
         "--ds-resource-skill-line": "#cfb8f8",
         "--ds-resource-skill-soft": "#f1eafe",
+        "--ds-shadow-color": "#0e1525",
         "--ds-state-selected-ink": "#005ba3",
         "--ds-state-selected-line": "#0073d1",
         "--ds-support-ink": "#f2b705",

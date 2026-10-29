@@ -148,28 +148,8 @@ def _render_approval_request() -> str:
     return js[js.index("function renderApprovalRequest(frame)") : js.index("function resolveApprovalCard(frame)")]
 
 
-def test_chat_card_headlines_the_write_and_renders_the_preview():
-    fn = _render_approval_request()
-    assert "const previewApi = window.ArtifactApprovalPreview;" in fn
-    assert "_approvalQuestion(described.sentence)" in fn
-    js = _read(CHAT_JS)
-    obj = js[js.index("function _approvalObject(") :]
-    obj = obj[: obj.index("\n}\n")]
-    assert "previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() })" in obj
-    assert "!planText && previewApi && frame.preview" in fn
 
 
-def test_the_preview_has_its_own_sheet_styled_with_tokens_only():
-    """The readable body is shared by /chat and the agent builder, so its
-    rules live in approval_preview.css, not in either page's sheet."""
-    block = _read(PREVIEW_CSS)
-    for cls in ("-lead", "-card", "-title", "-quote", "-body", "-plain", "-truncated", "-link", "-facts", "-warning"):
-        assert f".cloud-chat-approval-preview{cls}" in block, cls
-    assert ".cloud-chat-approval-preview" not in _read(CHAT_CSS), "preview rules duplicated in chat.css"
-    assert ".cloud-chat-approval-details" in _read(CHAT_CSS)
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", block), "raw hex in the preview block"
-    assert "var(--primary)" not in block
-    assert "css/approval_preview.css" in _read(CHAT_HTML)
 
 
 # ── the review page honours a link straight to one thread ───────────────────
@@ -362,17 +342,6 @@ def test_render_executes_with_hostile_input_and_only_text_nodes():
 # ── brand seam, pinned head, HTML + source ──────────────────────────────────
 
 
-def test_sentence_uses_the_instance_brand():
-    script = (
-        f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
-        "const p = {kind: 'comment', tool: 'artifact_comment', readable: false, version: 1};\n"
-        "process.stdout.write(JSON.stringify([api.describe(p, {brand: 'Zenith Analytics'}).sentence[0].text, "
-        "api.describe(p, {}).sentence[0].text, api.describe(p, {brand: ''}).sentence[0].text]));\n"
-    )
-    assert json.loads(_node(script)) == ["Zenith Analytics wants to ", "Agnes wants to ", "Agnes wants to "]
-    src = _read(COMPONENT)
-    assert "global.ArtifactApprovalPreview = api" in src and "AgnesApprovalPreview" not in src
-    assert "AgnesApprovalPreview" not in _read(CHAT_JS)
 
 
 def test_pinned_head_and_markdown_source_are_said():

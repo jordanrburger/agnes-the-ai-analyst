@@ -51,6 +51,8 @@ _REASONS: dict[str, str] = {
     "personal_agent_budget": "Your artifact agent ran out of budget",
     "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
+    "workflow_task": "A workflow step is waiting for your answer",
+    "workflow_approval": "A workflow action is waiting for your approval",
     "artifact_code_review": "You own this artifact",
     "agent_schedule_attention": "You own this schedule",
     "agent_task_failed": "You own this agent",
@@ -62,12 +64,15 @@ _REASONS: dict[str, str] = {
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
     "certification_request_resolved": "You asked for or voted on this certification request",
+    "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
     "sharepoint_crawl_overdue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
     "agent_transferred": "An admin made you this agent's owner",
+    "data_app_transferred": "An admin made you this app's owner",
+    "data_app_transferred_away": "You owned this app",
     "agent_shared_with_you": "You're in a group it was shared with",
     "template_share_decision": "You asked to share this template",
     "template_share_declined": "You asked to share this template",
@@ -83,6 +88,8 @@ _REASONS: dict[str, str] = {
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
     "metric_owner": "You own this metric",
+    "memory_curator": "You curate this memory domain",
+    "memory_curator_role": "Your group was given curation of this memory domain",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -95,11 +102,14 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "template_share_declined",
         "artifact_expiry",
         "artifact_code_review",
+        "workflow_task",
+        "workflow_approval",
         "sharepoint_crawl_overdue",
         "decision_confirmation_requested",
         "decision_request_routed",
         "decision_request_draft",
         "metric_owner",
+        "memory_curator",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
@@ -239,6 +249,49 @@ def bell_counts(user_id: str) -> dict[str, int]:
     except Exception:
         logger.warning("notification bell counts failed for %s", user_id, exc_info=True)
         return dict(_EMPTY_BELL)
+
+
+def agent_attention_count(user_id: str) -> int:
+    from app.instance_config import get_agent_profiles_enabled
+
+    if not get_agent_profiles_enabled():
+        return 0
+    try:
+        from src.repositories import RequiresPostgresBackend, agent_runs_repo
+
+        return int(agent_runs_repo().count_attention_for_owner(user_id))
+    except RequiresPostgresBackend:
+        logger.debug("agent attention count needs the Postgres backend")
+        return 0
+    except Exception:
+        logger.warning("agent attention count failed for %s", user_id, exc_info=True)
+        return 0
+
+
+def admin_signal_count(user: dict | None, *, wait: bool = True) -> int:
+    if not user:
+        return 0
+    try:
+        from app.auth.access import is_admin_session
+
+        if not is_admin_session(user):
+            return 0
+        from app.services.admin_dashboard import needs_fixing_if_cached, resolve_needs_fixing
+
+        signals = resolve_needs_fixing() if wait else needs_fixing_if_cached()
+    except Exception:
+        logger.warning("admin signal count failed for %s", user.get("id"), exc_info=True)
+        return 0
+    return sum(1 for s in signals or [] if s.failed or s.count > 0)
+
+
+def with_agents(counts: dict[str, int], agents: int, signals: int = 0) -> dict[str, int]:
+    return {
+        **counts,
+        "needs_you": int(counts.get("needs_you") or 0) + agents + signals,
+        "agents_need_you": agents,
+        "admin_signals": signals,
+    }
 
 
 def capped_count(count: int) -> str:

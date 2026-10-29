@@ -18,7 +18,9 @@ memory_admin_app = typer.Typer(
     no_args_is_help=True,
 )
 
-signals_app = typer.Typer(help="List memory signals recorded by session analysis.", no_args_is_help=True)
+signals_app = typer.Typer(
+    help="List memory signals recorded by session analysis (needs transcript access).", no_args_is_help=True
+)
 memory_admin_app.add_typer(signals_app, name="signals")
 
 proposals_app = typer.Typer(help="Review memory proposals.", no_args_is_help=True)
@@ -69,7 +71,7 @@ def signals_list(
     limit: int = typer.Option(50, "--limit"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List memory signals, newest first."""
+    """List memory signals, newest first. Needs transcript access."""
     params: dict = {"limit": limit}
     if kind:
         params["kind"] = kind
@@ -272,6 +274,21 @@ def proposals_edit(
         _fail(resp, "edit memory proposal statement")
     result = resp.json()
     typer.echo(f"{proposal_id}: statement saved; checks {result['checks']}, {result['retired_checks']} retired")
+
+
+@proposals_app.command("cosign")
+def proposals_cosign(
+    proposal_id: str = typer.Argument(..., help="A waiting proposal that names a domain you curate and one you don't"),
+    domain_id: str = typer.Argument(..., help="The domain you curate that it looks right for"),
+):
+    """Co-sign a waiting proposal for a domain you curate.
+
+    An admin still decides the proposal; the co-sign shows on it as a note.
+    """
+    resp = api_put(f"/api/memory/proposals/{proposal_id}/cosign", json={"domain_id": domain_id})
+    if resp.status_code != 200:
+        _fail(resp, "co-sign memory proposal")
+    typer.echo(f"{proposal_id}: co-signed for {domain_id}")
 
 
 @proposals_app.command("merge")
@@ -552,6 +569,23 @@ def questions_list(
     resp = api_get("/api/memory/open-questions", params=params)
     if resp.status_code != 200:
         _fail(resp, "list open knowledge questions")
+    rows = resp.json()["questions"]
+    if as_json:
+        _echo_json(rows)
+        return
+    for row in rows:
+        _echo_question(row)
+
+
+@questions_app.command("curated")
+def questions_curated(
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the open knowledge questions in the domains you curate, read-only."""
+    resp = api_get("/api/memory/curated-questions", params={"limit": limit})
+    if resp.status_code != 200:
+        _fail(resp, "list curated open knowledge questions")
     rows = resp.json()["questions"]
     if as_json:
         _echo_json(rows)

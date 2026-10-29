@@ -44,6 +44,16 @@
       "port": 9100
     },
     {
+      "name": "agnes-verify-real-auth",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "AGNES_VERIFY_AUTH=real",
+        "bash",
+        ".claude/skills/verify-agnes-app/scripts/launch.sh"
+      ],
+      "port": 9100
+    },
+    {
       "name": "agnes-verify-chat",
       "runtimeExecutable": "env",
       "runtimeArgs": [

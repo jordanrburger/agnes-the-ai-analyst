@@ -1,6 +1,6 @@
 import { Badge, Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
-import { ChevronDown } from '@keboola/design/icons'
-import { KindTile, relativeAgo, StatusMark, type OverflowMenuItem } from '../../patterns'
+import { ChevronDown, Pencil } from '@keboola/design/icons'
+import { AppLink, KindTile, relativeAgo, StatusMark, type OverflowMenuItem } from '../../patterns'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
 
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
@@ -96,11 +96,74 @@ export function versionWhen(v: VersionRow): string {
   return iso ? relativeAgo(String(iso)) : ''
 }
 
+export function editLabel(edit: NonNullable<ViewerContext['edit']>, brand: string): string {
+  if (edit.state === 'final') return 'Reopen as draft to edit'
+  return edit.route === 'agnes' ? `Edit with ${brand}` : 'Edit'
+}
+
+export function editHint(edit: NonNullable<ViewerContext['edit']>, brand: string): string {
+  if (edit.state === 'final')
+    return 'It’s Final. Settings opens where you can reopen it as a draft.'
+  if (edit.route === 'agnes')
+    return `This page is edited with ${brand}${edit.reason ? ` because ${edit.reason}` : ''}.`
+  return 'Open it in the editor. Your changes stay private until you publish.'
+}
+
+export function EditTool({
+  edit,
+  brand,
+  busy,
+  onEdit,
+  onReopen,
+}: {
+  edit: ViewerContext['edit'] | undefined
+  brand: string
+  busy: boolean
+  onEdit: () => void
+  onReopen: () => void
+}) {
+  if (!edit) return null
+  const label = editLabel(edit, brand)
+  const content = (
+    <>
+      <Pencil aria-hidden size={14} />
+      {busy ? 'Opening…' : label}
+    </>
+  )
+  const agnes = edit.state === 'edit' && edit.route === 'agnes' && edit.agnes_url
+  return (
+    <TooltipProvider>
+      <Tooltip tooltip={editHint(edit, brand)} placement="bottom" triggerAsChild>
+        {agnes ? (
+          <Button variant="invisible" size="small" asChild>
+            <AppLink href={edit.agnes_url!}>{content}</AppLink>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            aria-busy={busy || undefined}
+            onClick={() => {
+              if (busy) return
+              if (edit.state === 'final') onReopen()
+              else onEdit()
+            }}
+          >
+            {content}
+          </Button>
+        )}
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 export function Lead() {
   return <KindTile kind="page" size={20} />
 }
 
 export interface MenuHandlers {
+  edit?: OverflowMenuItem
   copy: (text: string, what: string) => void
   watch: () => void
   settings: () => void
@@ -123,8 +186,14 @@ export function viewerMenu(
   const trashed = artifact.status === 'trashed'
   const hides = readerHides(artifact, level)
   const items: OverflowMenuItem[] = []
+  if (on.edit && !trashed) items.push(on.edit)
   if (artifact.url && !trashed) {
-    items.push({ label: 'Open in new tab', href: artifact.url, external: true })
+    items.push({
+      label: 'Open in new tab',
+      href: artifact.url,
+      external: true,
+      separator: items.length > 0,
+    })
     if (!hides.has('copy_link')) {
       items.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
       if (!hides.has('comment'))

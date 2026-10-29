@@ -249,7 +249,7 @@ def open_chat_run(
         # every single message.
         return None
     try:
-        agent = agents_repo().get_by_id(agent_id)
+        agent = agents_repo().get_by_id(agent_id, include_managed=True)
         owner_user_id = str((agent or {}).get("owner_user_id") or "")
         if not owner_user_id:
             # No owner means no row we could write honestly: the column is

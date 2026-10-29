@@ -73,18 +73,43 @@ export const transcriptMarkdown = async (
   ].join('\n')
 }
 
-export const copyTranscript = async (...args: Parameters<typeof transcriptMarkdown>) => {
-  let markdown: string
-  try {
-    markdown = await transcriptMarkdown(...args)
-  } catch {
-    toast.warning("Couldn't read this conversation")
-    return
-  }
+const canWriteLazily = () =>
+  typeof ClipboardItem !== 'undefined' &&
+  typeof navigator.clipboard?.write === 'function' &&
+  window.isSecureContext
+
+const copyText = async (markdown: string) => {
   try {
     await copyToClipboard(markdown)
     toast.success('Transcript copied')
   } catch {
     toast.warning("Couldn't copy to clipboard")
   }
+}
+
+export const copyTranscript = async (...args: Parameters<typeof transcriptMarkdown>) => {
+  const markdown = transcriptMarkdown(...args)
+  markdown.catch(() => undefined)
+  if (canWriteLazily()) {
+    const blob = markdown.then((text) => new Blob([text], { type: 'text/plain' }))
+    blob.catch(() => undefined)
+    const written = await navigator.clipboard
+      .write([new ClipboardItem({ 'text/plain': blob })])
+      .then(
+        () => true,
+        () => false,
+      )
+    if (written) {
+      toast.success('Transcript copied')
+      return
+    }
+  }
+  let text: string
+  try {
+    text = await markdown
+  } catch {
+    toast.warning("Couldn't read this conversation")
+    return
+  }
+  await copyText(text)
 }

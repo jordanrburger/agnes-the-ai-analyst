@@ -43,7 +43,6 @@ export function PanelFilter<T>({ search, filter, tool }: PanelFilterProps<T>) {
         {search ? (
           <SearchInput
             type="search"
-            sizing="small"
             className="panel-filter__search"
             placeholder={search.placeholder ?? search.label}
             aria-label={search.label}

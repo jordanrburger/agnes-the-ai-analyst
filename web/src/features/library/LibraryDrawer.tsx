@@ -1,4 +1,4 @@
-import { displayName, hasSlugName } from './display'
+import { displayName, hasSlugName, hasStoredName, humanize } from './display'
 import { Button, SearchInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
@@ -19,6 +19,8 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { AgentsUseIt, agentsState, alwaysUsedText } from './AgentsUseIt'
+import { CatalogAction, Provenance } from './catalog'
+import type { ColumnContext } from './columns'
 import type { ApiClient } from '../../api/client'
 import {
   ConnectionSignInSection,
@@ -49,6 +51,7 @@ export interface DrawerHandlers {
   onShare: (entry: Entry) => void
   onMakePrivate: (entry: Entry) => void
   onToggleAgents: (entry: Entry, next: boolean) => void
+  catalog?: boolean
 }
 
 export interface LibraryAsideArgs extends DrawerHandlers {
@@ -105,6 +108,7 @@ export function drawerFacts(
     ['Access', admin && !alwaysUsedText(entry) ? page.requirement_label : ''],
     ['Marketplace', admin ? page.marketplace_label : ''],
     ['Name for agents', hasSlugName(entry) ? entry.name : ''],
+    ['File name', hasStoredName(entry) ? entry.name : ''],
     [
       'Tags',
       page.tags.join(', '),
@@ -117,6 +121,77 @@ export function drawerFacts(
     ['Details', detailsText(entry)],
     ['Usage', admin ? page.usage_text : ''],
   ]
+  return factList(facts, access)
+}
+
+const madeByYou = (entry: Entry) =>
+  entry.page.ownership === 'mine' || entry.page.ownership === 'shared_by_me'
+
+function teammates(entry: Entry): string {
+  const n = (entry.page.usage?.installed ?? 0) - (entry.page.stack_state === 'in_stack' ? 1 : 0)
+  return n > 0 ? `${n} ${n === 1 ? 'teammate' : 'teammates'}` : ''
+}
+
+export function catalogFacts(
+  entry: Entry,
+  handlers: SharingHandlers & { isAdmin?: boolean },
+): Fact[] {
+  const { page } = entry
+  const access = accessProps(entry, handlers)
+  const connection = entry.section.key === 'mcp_source'
+  const agents = entry.usedBy ?? []
+  const facts: Array<[string, string | undefined, ReactNode?]> = [
+    [
+      'Made by',
+      ownerLine(entry, page.owner_label),
+      <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
+        {ownerLine(entry, page.owner_label)}
+        <Provenance entry={entry} />
+      </span>,
+    ],
+    [
+      'Status',
+      inReview(entry) ? SHARING_PENDING : '',
+      <StatusMark tone="draft" label={SHARING_PENDING} />,
+    ],
+    [
+      SHARING_FIELD,
+      madeByYou(entry) ? accessLabel(entry) : '',
+      <AccessCell {...access} size="panel" />,
+    ],
+    [
+      'Your agents',
+      agents.length ? usedByText(agents) : 'None yet',
+      agents.length ? (
+        <UsedBy agents={agents} />
+      ) : (
+        <span>
+          None yet · <AppLink href="/agents">Attach in Agents</AppLink>
+        </span>
+      ),
+    ],
+    ['Used by', connection ? '' : teammates(entry)],
+    ['Added', addedText(page.added_iso)],
+    ['Name for agents', hasSlugName(entry) ? entry.name : ''],
+    ['File name', hasStoredName(entry) ? entry.name : ''],
+    [
+      'Tags',
+      page.tags.join(', '),
+      <span className="tw:flex tw:flex-wrap tw:gap-1.5">
+        {page.tags.map((tag) => (
+          <TagChip key={tag}>{tag}</TagChip>
+        ))}
+      </span>,
+    ],
+    ['Details', detailsText(entry)],
+  ]
+  return factList(facts, access)
+}
+
+function factList(
+  facts: Array<[string, string | undefined, ReactNode?]>,
+  access: ReturnType<typeof accessProps>,
+): Fact[] {
   const seen = new Set<string>()
   return facts.flatMap(([label, value, node]) => {
     if (!value || seen.has(value)) return []
@@ -133,6 +208,69 @@ export function drawerFacts(
   })
 }
 
+const FIRST_SENTENCE = /^(.+?[.!?])(\s|$)/
+
+const firstSentence = (text: string | null | undefined) => {
+  const flat = (text ?? '').replace(/\s+/g, ' ').trim()
+  const first = FIRST_SENTENCE.exec(flat)?.[1] ?? flat
+  return first.length > 110 ? `${first.slice(0, 107).trimEnd()}…` : first
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+function PluginContents({ entry, client }: { entry: Entry; client: LibraryClient }) {
+  const detail = useQuery({
+    queryKey: KEYS.plugin(entry.detailPath),
+    queryFn: () => client.pluginDetail(entry.detailPath),
+  })
+  const data = detail.data
+  const skills = data?.skills ?? []
+  const extras = [
+    data?.agents.length ? plural(data.agents.length, 'agent', 'agents') : '',
+    data?.commands.length ? plural(data.commands.length, 'command', 'commands') : '',
+    data?.mcps.length ? plural(data.mcps.length, 'tool connection', 'tool connections') : '',
+  ].filter(Boolean)
+  if (detail.isSuccess && data === null) return null
+  return (
+    <SidePanelSection
+      title={data ? `Includes ${plural(skills.length, 'skill', 'skills')}` : 'Includes'}
+      description={extras.length ? `Also ${extras.join(', ')}.` : undefined}
+    >
+      {detail.isPending && (
+        <StateView state="loading" message="Loading what this plugin includes" />
+      )}
+      {detail.isError && (
+        <StateView
+          state="failed"
+          message="What this plugin includes could not be loaded."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => void detail.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        />
+      )}
+      {data && skills.length > 0 && (
+        <RelatedList
+          label="Skills in this plugin"
+          limit={8}
+          items={skills.map((skill) => ({
+            href: skill.detail_url ?? entry.detailPath,
+            label: humanize(skill.name),
+            kind: 'skill' as const,
+            meta: firstSentence(skill.description) || undefined,
+          }))}
+        />
+      )}
+    </SidePanelSection>
+  )
+}
+
 function FolderFiles({ entry, client }: { entry: Entry; client: LibraryClient }) {
   const [term, setTerm] = useState('')
   const needle = useDebounced(term.trim())
@@ -145,7 +283,6 @@ function FolderFiles({ entry, client }: { entry: Entry; client: LibraryClient })
     <SidePanelSection title="Files">
       <SearchInput
         type="search"
-        sizing="medium"
         placeholder="Search file names"
         aria-label={`Search files in ${entry.name}`}
         autoComplete="off"
@@ -218,6 +355,12 @@ export function libraryAside({
   const menu: OverflowMenuItem[] = [{ label: 'Copy link', onSelect: () => onCopyLink(entry) }]
   if (isMovable(entry) && page.ownership !== 'shared_with_me')
     menu.push({ label: 'Move to folder…', onSelect: () => onMove(entry) })
+  const catalog = handlers.catalog === true
+  const panelCtx = {
+    onToggleAgents: handlers.onToggleAgents,
+    onDetails: () => undefined,
+  } as unknown as ColumnContext
+  const tryAsking = page.try_asking?.trim()
   return {
     open: true,
     label: 'Details',
@@ -233,6 +376,9 @@ export function libraryAside({
     bar: {
       buttons: (
         <>
+          {catalog && entry.section.key !== 'mcp_source' && (
+            <CatalogAction entry={entry} ctx={panelCtx} />
+          )}
           {mode === 'share' && (
             <Button
               type="button"
@@ -261,7 +407,24 @@ export function libraryAside({
     content: (
       <div className="tw:flex tw:flex-col tw:gap-6 tw:py-2">
         {entry.description && <ReadMore lines={4}>{entry.description}</ReadMore>}
-        <FactList layout="properties" facts={drawerFacts(entry, handlers)} />
+        {catalog && entry.section.key === 'plugin' && (
+          <PluginContents key={entry.key} entry={entry} client={client} />
+        )}
+        <FactList
+          layout="properties"
+          facts={catalog ? catalogFacts(entry, handlers) : drawerFacts(entry, handlers)}
+        />
+        {catalog && tryAsking && (
+          <SidePanelSection
+            title="Try asking"
+            description={`“${tryAsking}”`}
+            end={
+              <Button asChild variant="secondary" size="small">
+                <AppLink href={`/chat?q=${encodeURIComponent(tryAsking)}`}>Ask now</AppLink>
+              </Button>
+            }
+          />
+        )}
         {needsPersonalSignIn(entry) && (
           <ConnectionSignInSection
             key={entry.key}
@@ -272,8 +435,10 @@ export function libraryAside({
             arrival={handlers.arrival}
           />
         )}
-        {alwaysUsed && <SidePanelSection title="Agents use it" description={alwaysUsed} />}
-        {(agents.mode === 'toggle' || agents.mode === 'locked') && (
+        {!catalog && alwaysUsed && (
+          <SidePanelSection title="Agents use it" description={alwaysUsed} />
+        )}
+        {!catalog && (agents.mode === 'toggle' || agents.mode === 'locked') && (
           <SidePanelSection
             title="Agents use it"
             description={

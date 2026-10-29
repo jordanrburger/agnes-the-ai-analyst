@@ -466,6 +466,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill {
     background: var(--ds-surface-dim);
+    border: 1px solid var(--ds-border-light);
     color: var(--ds-text-secondary);
 }
 
@@ -477,6 +478,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.muted,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.muted {
     background: none;
+    border-color: transparent;
     color: var(--ds-text-muted);
 }
 
@@ -485,8 +487,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
    place in the header where the resource colour appears as a fill. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.type {
     background: var(--kind-soft);
+    border: 1px solid color-mix(in srgb, var(--kind) 20%, transparent);
     color: var(--kind);
     font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.04em);
 }
 
 /* Curated / Flea provenance chips carry hardcoded amber and violet pairs.
@@ -496,13 +500,24 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.curated,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.curated {
     background: var(--ds-accent-warn-bg);
+    border-color: var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.flea,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.flea {
     background: var(--ds-surface-dim);
+    border-color: var(--ds-border);
     color: var(--ds-text-secondary);
+}
+
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.muted,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill.type,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.curated,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.flea {
+    border: 0;
+    letter-spacing: normal;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry,

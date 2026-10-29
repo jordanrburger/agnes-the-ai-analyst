@@ -36,6 +36,12 @@ from src.session_analysis.signals import (
 #: formatting bug.
 MAX_TRANSCRIPT_CHARS = 6000
 
+MAX_PERSONAL_TRANSCRIPT_CHARS = 15000
+
+SHORTENED_MESSAGE_CHARS = 300
+
+_SHORTENED = " [...]"
+
 #: How much of the budget goes to the conversation's OPENING. The rest goes to
 #: its ending. Weighted toward the end on purpose — see `clip_transcript`.
 _HEAD_FRACTION = 0.4
@@ -79,6 +85,20 @@ def render_transcript(messages: Sequence[Message], limit: int = MAX_TRANSCRIPT_C
 
 def render_marked_transcript(messages: Sequence[Message]) -> str:
     return "\n".join(f"[t{index}] {m.role}: {m.content}" for index, m in enumerate(messages) if m.content)
+
+
+def render_user_first_transcript(messages: Sequence[Message], limit: int = MAX_PERSONAL_TRANSCRIPT_CHARS) -> str:
+    lines = [f"[t{index}] {m.role}: {m.content}" if m.content else "" for index, m in enumerate(messages)]
+    size = len("\n".join(line for line in lines if line))
+    for index, message in enumerate(messages):
+        if size <= limit:
+            break
+        if message.role == "user" or len(message.content or "") <= SHORTENED_MESSAGE_CHARS:
+            continue
+        shortened = f"[t{index}] {message.role}: {message.content[:SHORTENED_MESSAGE_CHARS]}{_SHORTENED}"
+        size -= len(lines[index]) - len(shortened)
+        lines[index] = shortened
+    return "\n".join(line for line in lines if line)
 
 
 def _definitions(definitions: dict[str, str]) -> str:
@@ -164,18 +184,30 @@ knowledge once, at most five. Most conversations carry none: leave the list
 empty."""
 
 PERSONAL_SIGNALS_SECTION = f"""Separately, record a user_stated_self entry when the user, in words they
-typed themselves in this conversation, said a lasting fact about their own work
-that should change how a later conversation helps them: their role, team or
-responsibilities, what they work on, or a standing preference about how they
-want answers (units, language, level of detail). The subject names only the
-kind of fact, for example "user's role" or "user's preferred currency", never a
-person, an id, an email address, a path or a link. Never record a request for
-this conversation, anything pasted, quoted or written by someone else, or
-anything about health, religion or beliefs, sexual orientation, political
-opinions, union membership, biometric or genetic data, plans to change jobs,
-money, family or personal life. A conversation of a single exchange almost
-never carries one. At most {MAX_PERSONAL_SIGNALS} user_stated_self entries,
-beside the organization entries."""
+typed themselves in this conversation, said something about themselves that a
+later conversation would help them better for knowing. Only these kinds count:
+- their role, team or responsibilities, or what they work on;
+- a standing preference about how they want answers (units, language, level
+  of detail);
+- a lasting fact about their own life: where they live, have lived or moved
+  from, their background, their family plans, a long-running commitment, or
+  something they are learning or doing over time;
+- what they are studying or training for, and the career they are aiming at;
+- an event in their own life, such as a move, a birthday or something they
+  went to, with when it happened.
+The subject names only the kind of fact, for example "user's role", "user's
+home country" or "user's move abroad", never a person, an id, an email address,
+a path or a link. Never record a request for this conversation; anything
+pasted, quoted or written by someone else; the life of anyone else, including
+whoever the user is talking to; anything about health or the care someone
+receives, religion or beliefs, racial or ethnic origin, sexual orientation or
+gender identity, political opinions, union membership, biometric or genetic
+data, or a criminal record, even as part of an event, plan or career aim;
+romantic relationships, partners or breakups; money; or a plan to leave a job,
+a job search or losing a job. A conversation of a single exchange
+almost never carries one. At most {MAX_PERSONAL_SIGNALS} user_stated_self
+entries, beside the organization entries; an entry may cover several facts
+from neighbouring turns."""
 
 _RESPONSE_CONTRACT = "Respond with valid JSON matching the provided schema and nothing else."
 
@@ -260,7 +292,14 @@ def facet_schema(*, knowledge_signals: bool, personal_signals: bool = False) -> 
     return {**FACET_SCHEMA, "properties": properties, "required": list(properties)}
 
 
-def transcript_for_extraction(record: ConversationRecord, *, knowledge_signals: bool) -> tuple[str, bool]:
+def transcript_for_extraction(
+    record: ConversationRecord, *, knowledge_signals: bool, personal_signals: bool = False
+) -> tuple[str, bool]:
+    if knowledge_signals and personal_signals:
+        whole = render_marked_transcript(record.messages)
+        transcript = render_user_first_transcript(record.messages)
+        clipped = clip_transcript(transcript, MAX_PERSONAL_TRANSCRIPT_CHARS)
+        return clipped, clipped != whole
     transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
     truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
     if truncated:
@@ -269,7 +308,11 @@ def transcript_for_extraction(record: ConversationRecord, *, knowledge_signals: 
 
 
 def build_prompt(
-    record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool = False
+    record: ConversationRecord,
+    deterministic: DeterministicFacets,
+    *,
+    knowledge_signals: bool = False,
+    personal_signals: bool = False,
 ) -> str:
     """The user turn: context the model cannot infer, then the fenced transcript.
 
@@ -277,7 +320,9 @@ def build_prompt(
     show — recorded error status, tool statistics, conversation shape. It
     never carries an instruction.
     """
-    transcript, truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
+    transcript, truncated = transcript_for_extraction(
+        record, knowledge_signals=knowledge_signals, personal_signals=personal_signals
+    )
 
     lines = [
         "Conversation metadata (recorded by the platform, not by the assistant):",
@@ -294,7 +339,13 @@ def build_prompt(
         )
     if deterministic.last_message_role == "tool":
         lines.append("- the conversation ended on a tool result with no assistant reply after it")
-    if truncated:
+    if truncated and knowledge_signals and personal_signals:
+        lines.append(
+            "- transcript abridged to fit: every user message is whole, long assistant "
+            "and tool messages are shortened and marked [...], and if that was not "
+            "enough the middle is elided and marked inline"
+        )
+    elif truncated:
         lines.append(
             "- transcript abridged to fit: its opening and its ending are both "
             "present, the middle is elided and marked inline"

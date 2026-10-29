@@ -40,6 +40,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import admin_reaches_private_content, reads_transcript_derived
 from app.job_correlation import stamp_request_id
 from src.repositories import audit_repo, jobs_repo
 from src.repositories.agent_job_protocol_pg import DURABLE_AGENT_JOB_KIND
@@ -49,6 +50,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 _MAX_LIST_LIMIT = 500
+
+CONTENT_PAYLOAD_KEYS = frozenset({"prompt", "effective_input", "input", "result", "metadata"})
+WITHHELD = "withheld"
+PERSON_BOUND_JOB_KINDS = frozenset({"agent_response"})
 
 
 class EnqueueJobRequest(BaseModel):
@@ -91,7 +96,36 @@ def _audit(actor_id: str, action: str, resource: str, params: Optional[Dict[str,
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
-def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
+def _same_person(value: Any, own: Any) -> bool:
+    return str(value or "").strip().lower() == str(own or "").strip().lower()
+
+
+def _chat_owner_email(chat_id: str) -> str | None:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(chat_id)
+    return getattr(session, "user_email", None) if session is not None else None
+
+
+def _refuse_foreign_target(job_payload: Dict[str, Any], user: dict) -> None:
+    targets_self = _same_person(job_payload.get("owner_email"), user.get("email")) and (
+        job_payload.get("owner_user_id") in (None, user.get("id"))
+    )
+    if job_payload.get("mode") == "continue":
+        chat_id = str(job_payload.get("chat_id") or "")
+        targets_self = bool(chat_id) and _same_person(_chat_owner_email(chat_id), user.get("email"))
+        targets_self = targets_self and job_payload.get("owner_user_id") in (None, user.get("id"))
+    if not targets_self:
+        raise HTTPException(status_code=403, detail="super_admin_required")
+
+
+def _visible_payload(payload: Dict[str, Any], reveal: bool) -> Dict[str, Any]:
+    if reveal:
+        return payload
+    return {key: (WITHHELD if key in CONTENT_PAYLOAD_KEYS else value) for key, value in payload.items()}
+
+
+def _serialize(row: Dict[str, Any], reveal: bool = True) -> Dict[str, Any]:
     """Render a repo job row for the API — ``payload_json`` (the DB column
     name, already decoded to a dict by the repo) surfaces as ``payload``
     to mirror the request field name; timestamp columns are isoformatted."""
@@ -102,7 +136,7 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": row["id"],
         "kind": row["kind"],
-        "payload": row.get("payload_json") or {},
+        "payload": _visible_payload(row.get("payload_json") or {}, reveal),
         "status": row["status"],
         "priority": row.get("priority", 0),
         "run_after": _iso(row.get("run_after")),
@@ -133,6 +167,11 @@ async def enqueue_job(
     """
     from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS
 
+    from src.agents_managed import is_managed
+
+    if isinstance(payload.payload, dict) and is_managed(payload.payload.get("agent_id")):
+        raise HTTPException(status_code=400, detail="agent_managed: a managed copy of an agent cannot be started here")
+
     if payload.kind == DURABLE_AGENT_JOB_KIND:
         raise HTTPException(
             status_code=400,
@@ -148,6 +187,8 @@ async def enqueue_job(
             detail=f"unknown_job_kind: {payload.kind!r}. Accepted kinds: {accepted}",
         )
 
+    if payload.kind in PERSON_BOUND_JOB_KINDS and not admin_reaches_private_content(user, conn):
+        _refuse_foreign_target(payload.payload, user)
     job = jobs_repo().enqueue(
         payload.kind,
         stamp_request_id(payload.payload),
@@ -159,7 +200,7 @@ async def enqueue_job(
         f"job:{job['id']}",
         {"kind": payload.kind, "idempotency_key": payload.idempotency_key},
     )
-    return {"job": _serialize(job)}
+    return {"job": _serialize(job, reads_transcript_derived(user, conn))}
 
 
 @router.get("/{job_id}", response_model=JobEnvelope)
@@ -171,7 +212,7 @@ async def get_job(
     job = jobs_repo().get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="job_not_found")
-    return {"job": _serialize(job)}
+    return {"job": _serialize(job, reads_transcript_derived(user, conn))}
 
 
 @router.get("")
@@ -183,4 +224,5 @@ async def list_jobs(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     rows = jobs_repo().list(status=status, kind=kind, limit=limit)
-    return {"jobs": [_serialize(r) for r in rows]}
+    reveal = reads_transcript_derived(user, conn)
+    return {"jobs": [_serialize(r, reveal) for r in rows]}

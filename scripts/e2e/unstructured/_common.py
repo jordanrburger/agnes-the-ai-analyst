@@ -8,10 +8,6 @@ fact-graph-over-Collections gates described in
 §15.1 (security), §15.4 (anonymization) and §15.5 (end-to-end runs). See
 ``README.md`` in this directory for prerequisites, run order, and a triage
 table for common failures.
-
-Uses ``httpx`` (a base project dependency — see ``pyproject.toml``) rather
-than ``requests`` so the pack needs nothing beyond what ``uv pip install
-".[dev,server]"`` already provides.
 """
 
 from __future__ import annotations

@@ -41,6 +41,7 @@ import {
   vaultStatus,
 } from './copy'
 import { initialValues, validateExposedName, validateSchedule } from './tools'
+import { instructionsSection, type InstructionsContext } from './instructions'
 import type {
   MCPSourceDetail,
   MCPToolProposal,
@@ -160,6 +161,7 @@ export interface SourceSectionsContext {
     onDirtyChange: (dirty: boolean) => void
   }
   onSaveSettings: (values: FormValues) => Promise<unknown>
+  instructions: InstructionsContext
   tools: {
     onMaterialize: (tool: MCPToolSummary) => void
     onDelete: (tool: MCPToolSummary) => void
@@ -645,10 +647,10 @@ export function mainSections(source: MCPSourceDetail, ctx: SourceSectionsContext
   if (showsPerUserCoverage(source)) sections.push(coverageSection(source))
   if (isOauth(source)) sections.push(oauthSection(source, ctx))
   if (isPerUser(source)) sections.push(myConnectionSection(source, ctx))
-  sections.push(
-    discoverSection(source, ctx),
-    registeredToolsSection(source, ctx),
-    settingsSection(source, ctx),
-  )
+  sections.push(discoverSection(source, ctx), registeredToolsSection(source, ctx))
+  if (source.instructions) {
+    sections.push(instructionsSection(source, source.instructions, ctx.instructions))
+  }
+  sections.push(settingsSection(source, ctx))
   return sections
 }

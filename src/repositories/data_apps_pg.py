@@ -219,6 +219,17 @@ class DataAppsPgRepository:
             )
             return (result.rowcount or 0) > 0
 
+    def transfer_owner(self, app_id: str, new_owner_id: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET owner_user_id = :owner, updated_at = now() "
+                    "WHERE id = :id OR parent_app_id = :id"
+                ),
+                {"owner": new_owner_id, "id": app_id},
+            )
+            return int(result.rowcount or 0)
+
     def set_state(self, app_id: str, state: str, detail: str = "") -> None:
         with self._engine.begin() as conn:
             conn.execute(

@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import {
   ConfirmAction,
@@ -17,6 +18,7 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { GroupPicker } from '../data-package-builder/GroupPicker'
 import type { AccessApi, OverviewGroup } from './api'
+import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
 import {
   groupHref,
   groupName,
@@ -78,6 +80,7 @@ export function ResourceHolders({
     {
       id: 'group',
       header: 'Group',
+      col: { width: '55%' },
       cell: (holder) => (
         <ResourceName
           title={holder.name}
@@ -103,7 +106,6 @@ export function ResourceHolders({
       selectColumn<Holder, GrantTier>({
         id: 'tier',
         header: 'Tier',
-        col: { width: '11rem' },
         options: TIERS,
         value: (holder) => holder.tier,
         label: (holder) => `Tier for ${holder.name}`,
@@ -231,6 +233,7 @@ function ShareWithGroups({
   refresh: () => Promise<unknown>
   onClose: () => void
 }) {
+  const navigate = useNavigate()
   const [chosen, setChosen] = useState<Record<string, GrantTier>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
@@ -272,6 +275,11 @@ function ShareWithGroups({
           `Shared ${row.name}. The grants are saved, but ${count(result.follow_up_failed.length, 'follow-up step', 'follow-up steps')} did not finish; members pick them up on their next sync.`,
         )
       else toast.success(`Shared ${row.name} with ${count(picked, 'group', 'groups')}`)
+      warnUnreachedCuration(
+        result.created,
+        () => curatedDomainName(row.name),
+        (href) => void navigate({ href }),
+      )
       close()
     } catch (failure) {
       setError(errorText(failure))

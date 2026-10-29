@@ -66,7 +66,6 @@ export function PeopleSection({
       <Combobox<PersonHit>
         key={pickerKey}
         id="share-dialog-people"
-        variant="primary"
         prefix={<Search aria-hidden size={16} />}
         placeholder="Add a person by name or email"
         items={options}
@@ -129,7 +128,6 @@ export function PeopleSection({
               <span className="tw:flex tw:items-center tw:gap-1">
                 <Select
                   aria-label={`Access for ${p.name}`}
-                  sizing="small"
                   items={LEVELS.map(([value, label]) => ({ value, label }))}
                   value={p.level}
                   onValueChange={(v) =>

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 
 import pytest
 
@@ -29,6 +31,22 @@ def test_outside_a_repository_the_notes_are_written_privately(tmp_path):
     assert target.read_text(encoding="utf-8") == NOTES
     assert target.stat().st_mode & 0o077 == 0
     assert "agnes_memory.md" in (tmp_path / ".claude/rules/.gitignore").read_text(encoding="utf-8").split()
+
+
+def test_unchanged_notes_are_not_rewritten_and_a_wrong_mode_is_fixed(tmp_path):
+    write_personal_rules(tmp_path, NOTES)
+    target = tmp_path / ".claude/rules/agnes_memory.md"
+    os.chmod(target, 0o644)
+    os.utime(target, ns=(1_000_000_000, 1_000_000_000))
+    inode = target.stat().st_ino
+
+    assert write_personal_rules(tmp_path, NOTES) is True
+    assert (target.stat().st_ino, target.stat().st_mtime_ns) == (inode, 1_000_000_000)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+    write_personal_rules(tmp_path, NOTES + "More.\n")
+    assert target.read_text(encoding="utf-8") == NOTES + "More.\n"
+    assert target.stat().st_mtime_ns != 1_000_000_000
 
 
 def test_in_a_repository_the_notes_are_never_staged(tmp_path):

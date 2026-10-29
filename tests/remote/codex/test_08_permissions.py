@@ -4,7 +4,8 @@ import secrets
 
 import pytest
 
-from tests.remote._admin import delete_action, feature_flags
+from tests.remote._admin import feature_flags
+from tests.remote._artifacts import remove_artifact
 from tests.remote._client import brief, json_or_none
 from tests.remote._seed import CUSTOMER_ROWS
 from tests.remote.codex._probe import hosted_tools, mcp_probe, probe_results
@@ -65,9 +66,7 @@ def test_b_cannot_open_a_artifact(driver_for, admin, analyst_a_session, seeder, 
         pytest.skip(f"artifacts need the Postgres app-state backend; {brief(created)}")
     assert created.status_code == 201, f"analyst_a must publish an artifact; {brief(created)}"
     artifact_id = str((json_or_none(created) or {})["id"])
-    seeder.register_cleanup(
-        f"codex artifact ({artifact_id})", delete_action(analyst_a_session, f"{ARTIFACTS}/{artifact_id}/purge")
-    )
+    seeder.register_cleanup(f"codex artifact ({artifact_id})", remove_artifact(analyst_a_session, artifact_id))
     drv = driver_for("analyst_b")
     ws = _onboarded(drv)
     steps = [

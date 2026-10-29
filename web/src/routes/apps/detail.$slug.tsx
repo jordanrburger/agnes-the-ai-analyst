@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { detailBackFor } from '../../bootstrap'
 import { DetailPage, Note } from '../../patterns'
+import { useLookNext } from '../../patterns/look'
 import { useFormSections } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { dataAppDetailApi } from '../../features/data-app-detail/api'
@@ -47,7 +48,7 @@ function DataAppDetailRoute() {
     queryKey: READINESS_QUERY_KEY(slug),
     queryFn: () => client.readiness(slug),
     enabled: deploying,
-    refetchInterval: deploying ? 4000 : false,
+    refetchInterval: 4000,
   })
 
   useEffect(() => {
@@ -57,16 +58,21 @@ function DataAppDetailRoute() {
     }
   }, [deploying, readiness.data, queryClient, slug])
 
+  const lookNext = useLookNext()
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — ${bootstrap.instance.name}`
+      document.title = lookNext
+        ? `${query.data.name} — ${bootstrap.instance.name}`
+        : `${query.data.name} — Apps — ${bootstrap.instance.name}`
     }
-  }, [query.data, bootstrap.instance.name])
+  }, [query.data, bootstrap.instance.name, lookNext])
 
   const canManage =
     query.data !== undefined &&
     (query.data.can_edit ??
       (query.data.owner_user_id === bootstrap.user.id || bootstrap.user.is_admin))
+  const canDiscuss =
+    bootstrap.switches?.data_app_discuss_chat === true && bootstrap.user.can_chat !== false
 
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
@@ -76,6 +82,7 @@ function DataAppDetailRoute() {
     slug,
     query.data,
     canManage,
+    canDiscuss,
     bootstrap.artifacts?.viewer === true,
   )
   const fromList = returnTo()

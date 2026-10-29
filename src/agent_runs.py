@@ -281,7 +281,7 @@ FAILURE_ATTENTION_REASONS: dict[str, str] = {
         "- raise its monthly token cap in the agent's boundaries"
     ),
     "run_budget_exhausted": (
-        "this run reached its run budget and the next model call was refused "
+        "this run reached its run budget and was stopped "
         "- raise the run budget in the agent's execution settings"
     ),
 }
@@ -435,7 +435,7 @@ def report_for(
     return kind, headline
 
 
-END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent"})
+END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent", "agnes-tools"})
 END_DETAIL_LOCAL_CAUSES = frozenset(
     {
         "human_input_timeout",

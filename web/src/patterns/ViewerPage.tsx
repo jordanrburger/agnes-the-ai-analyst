@@ -24,6 +24,7 @@ export interface ViewerBar {
   title: string
   marks?: ReactNode
   secondaryAction?: ReactNode
+  tools?: ReactNode
   present?: boolean
   primaryAction?: ReactNode
   menu?: OverflowMenuItem[]
@@ -144,15 +145,20 @@ export function ViewerPage<T>({
         marks={head.marks}
         secondaryAction={head.secondaryAction}
         tools={
-          head.present && onPresentingChange ? (
-            <IconButton
-              label="Present"
-              variant="invisible"
-              size="icon-sm"
-              onClick={() => onPresentingChange(true)}
-            >
-              <Presentation aria-hidden size={16} />
-            </IconButton>
+          head.tools || (head.present && onPresentingChange) ? (
+            <>
+              {head.tools}
+              {head.present && onPresentingChange && (
+                <IconButton
+                  label="Present"
+                  variant="invisible"
+                  size="icon-sm"
+                  onClick={() => onPresentingChange(true)}
+                >
+                  <Presentation aria-hidden size={16} />
+                </IconButton>
+              )}
+            </>
           ) : undefined
         }
         primaryAction={head.primaryAction}

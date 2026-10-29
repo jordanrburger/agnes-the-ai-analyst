@@ -5,6 +5,13 @@ export function DialogHost({ children }: { host?: HTMLElement | null; children: 
   return <>{children}</>
 }
 
+export function dialogOpener(): HTMLElement | null {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement)) return null
+  const menu = active.closest('[role="menu"]')?.getAttribute('aria-labelledby')
+  return (menu && document.getElementById(menu)) || active
+}
+
 export interface DialogShellProps {
   open: boolean
   title: string
@@ -15,7 +22,7 @@ export interface DialogShellProps {
   /** Id of the field to focus when the dialog opens (default: the first action button). */
   initialFocusId?: string
   error?: string
-  size?: 'small' | 'large'
+  size?: 'small' | 'large' | 'wide'
   handOff?: (() => void) | null
 }
 
@@ -37,13 +44,18 @@ export function DialogShell({
   return (
     <Modal open={open} onOpenChange={(next) => !next && onDismiss()}>
       <Modal.Content
-        size={size}
-        className={size === 'large' ? 'dialog-shell--large' : undefined}
+        size={size === 'wide' ? 'large' : size}
+        className={
+          size === 'wide'
+            ? 'dialog-shell--large dialog-shell--wide'
+            : size === 'large'
+              ? 'dialog-shell--large'
+              : undefined
+        }
         ref={content}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
-          opener.current =
-            document.activeElement instanceof HTMLElement ? document.activeElement : null
+          opener.current = dialogOpener()
           const field = initialFocusId ? document.getElementById(initialFocusId) : null
           ;(field ?? content.current?.querySelector<HTMLElement>('.modal-actions button'))?.focus()
         }}

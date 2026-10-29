@@ -30,7 +30,7 @@ import {
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 
-type Decision = components['schemas']['DecisionOut']
+type Decision = components['schemas']['app__api__artifact_decisions__DecisionOut']
 type Draft = components['schemas']['DecisionDraft']
 type Outcome = Decision['outcome']
 

@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
+import { topicHref } from '../../../features/artifact-viewer/DetailsPanel'
 import { createAppRouter } from '../../../router'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -47,7 +48,7 @@ function artifact(level: string, extra: Record<string, unknown> = {}) {
   }
 }
 
-function mount(level: string, extra: Record<string, unknown> = {}) {
+function mount(level: string, extra: Record<string, unknown> = {}, url = `/artifacts/${ID}`) {
   handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact(level, extra)))
   handlers.set(`GET /api/artifacts/${ID}/versions`, () =>
     json({
@@ -80,16 +81,18 @@ function mount(level: string, extra: Record<string, unknown> = {}) {
     route: '/artifacts/{artifact_id}',
     routes: [{ path: '/artifacts/{artifact_id}', spa: true }],
   }
+  const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(
     bootstrap,
     createApiClient('csrf-test', 'http://localhost'),
-    createMemoryHistory({ initialEntries: [`/artifacts/${ID}`] }),
+    history,
   )
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { history }
 }
 
 async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -265,5 +268,77 @@ describe('artifact viewer', () => {
     expect(await screen.findByText('Lifecycle')).toBeInTheDocument()
     expect(screen.getByText('For readers')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+  })
+
+  describe('editing', () => {
+    const editor = (edit: Record<string, unknown> | null, level = 'manage') => ({
+      status: 'draft',
+      viewer: { level, is_admin: false, may_start_chat: true, last_read: null, edit },
+    })
+
+    it('opens the web editor from Edit in the bar or ⋯, and shows no Edit to a reader', async () => {
+      const assign = vi.fn()
+      vi.stubGlobal('location', { ...window.location, assign })
+      handlers.set('POST /api/artifacts/working-copies', async (req) => {
+        expect(await req.json()).toEqual({ artifact_id: ID })
+        return json({ id: 'wc1' }, 201)
+      })
+      const user = userEvent.setup()
+      mount('manage', editor({ state: 'edit', route: 'editor' }))
+      await screen.findByRole('heading', { name: 'Q3 revenue review' })
+      await user.click(screen.getByRole('button', { name: 'More actions' }))
+      expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeInTheDocument()
+      await user.keyboard('{Escape}')
+      await user.click(screen.getByRole('button', { name: 'Edit' }))
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc1'))
+      cleanup()
+      mount('read', editor(null, 'read'))
+      await screen.findByRole('heading', { name: 'Q3 revenue review' })
+      expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
+    })
+
+    it('links Edit with Agnes when the editor cannot keep the page, and says why', async () => {
+      mount(
+        'manage',
+        editor({
+          state: 'edit',
+          route: 'agnes',
+          reason: 'it uses HTML inside its text',
+          agnes_url: '/chat?q=edit',
+        }),
+      )
+      const link = await screen.findByRole('link', { name: 'Edit with Agnes' })
+      expect(link).toHaveAttribute('href', '/chat?q=edit')
+    })
+
+    it('opens Settings from Reopen as draft to edit on a Final artifact', async () => {
+      const user = userEvent.setup()
+      mount('manage', { viewer: editor({ state: 'final', route: 'editor' }).viewer })
+      await screen.findByRole('heading', { name: 'Q3 revenue review' })
+      await user.click(screen.getByRole('button', { name: 'Reopen as draft to edit' }))
+      expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    })
+
+    it('opens the editor at once from a link with edit=1 and drops it from the address', async () => {
+      const assign = vi.fn()
+      window.history.replaceState(null, '', `/artifacts/${ID}?edit=1`)
+      vi.stubGlobal('location', { ...window.location, assign })
+      handlers.set('POST /api/artifacts/working-copies', () => json({ id: 'wc2' }, 201))
+      const { history } = mount(
+        'manage',
+        editor({ state: 'edit', route: 'editor' }),
+        `/artifacts/${ID}?edit=1`,
+      )
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc2'))
+      expect(history.location.search).not.toContain('edit=1')
+      vi.unstubAllGlobals()
+      window.history.replaceState(null, '', '/')
+    })
+  })
+
+  it('links a public tag to the list filtered by it, in the editor’s format', () => {
+    expect(topicHref('web-editor')).toBe('/artifacts?topic=%22web-editor%22')
+    expect(topicHref('1.0')).toBe('/artifacts?topic=%221.0%22')
+    expect(topicHref('a,b')).toBe('/artifacts?topic=%22a%5C%5C%2Cb%22')
   })
 })

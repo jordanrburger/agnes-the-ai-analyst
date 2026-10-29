@@ -772,6 +772,8 @@ def reader_menu_script_tag(
     version: int | None = None,
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
+    edit_url: str | None = None,
+    edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
 ) -> str:
@@ -782,10 +784,6 @@ def reader_menu_script_tag(
     through the script (the content CSP allows ``style-src 'unsafe-inline'``
     but not a stylesheet ``<link>``, which is why ``reader-menu.js`` injects a
     ``<style>`` rather than linking ``/_static/menu.css``).
-
-    ``data-readership`` (wave 2 Task 5) tells the script whether to disclose
-    "Reads are recorded" in the About row — the page never silently records
-    a read without saying so somewhere a reader can find it.
 
     ``data-signed-in`` / ``data-view-as`` let the menu say whose reader
     session this is. ``data-signed-in`` no longer gates a sign-out row (that
@@ -876,6 +874,10 @@ def reader_menu_script_tag(
         attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
     if manage_url:
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if edit_url:
+        attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
+        if edit_label:
+            attrs += f' data-edit-label="{html.escape(edit_label, quote=True)}"'
     if brand:
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:

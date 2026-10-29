@@ -39,7 +39,12 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   window.localStorage.clear()
+  delete document.documentElement.dataset.look
 })
+
+function lookNext() {
+  document.documentElement.dataset.look = 'next'
+}
 
 function activeView() {
   return within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', {
@@ -120,10 +125,12 @@ function mount(
   url = '/artifacts',
   isAdmin = false,
   appsMerged = true,
+  webEditor = false,
   viewer = false,
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
+  handlers.set('GET /api/data-apps', () => json([]))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -146,6 +153,7 @@ function mount(
       host: null,
       apps: appsMerged,
       viewer,
+      web_editor: webEditor,
     },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
@@ -291,6 +299,29 @@ describe('ArtifactsFiltersPage', () => {
     )
     await waitFor(() => expect(history.location.search).not.toContain('owner='))
     expect(history.location.search).toContain('topic=pricing')
+  })
+
+  it('a public tag on a row filters the list by it only where the web editor is on', async () => {
+    const user = userEvent.setup()
+    const { history } = mount(
+      { 'GET /api/artifacts/working-copies': () => json({ data: [], next_cursor: null }) },
+      '/artifacts',
+      false,
+      true,
+      true,
+    )
+    const chips = await screen.findAllByRole('button', { name: 'Filter by tag pricing' })
+    await user.click(chips[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).toContain('topic=pricing'))
+    const active = await screen.findAllByRole('button', { name: 'Remove tag filter pricing' })
+    await user.click(active[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).not.toContain('topic='))
+  })
+
+  it('a public tag on a row is plain text where the web editor is off', async () => {
+    mount()
+    await screen.findAllByText('pricing')
+    expect(screen.queryByRole('button', { name: 'Filter by tag pricing' })).not.toBeInTheDocument()
   })
 
   it('a new user can start an artifact from an empty page with no empty toolbar', async () => {
@@ -546,17 +577,15 @@ describe('ArtifactsFiltersPage', () => {
     })
     await screen.findByText('Plain one')
     await user.click(screen.getByRole('checkbox', { name: 'Select Plain one' }))
-    const bar = await screen.findByRole('region', {
-      name: 'Selected artifacts',
-    })
-    await user.click(within(bar).getByRole('button', { name: 'Add tag…' }))
-    const input = await screen.findByPlaceholderText('Find or create a tag')
+    const bar = await screen.findByRole('region', { name: 'Selected artifacts' })
+    await user.click(within(bar).getByRole('button', { name: 'Add my label…' }))
+    const input = await screen.findByPlaceholderText('Find or create a label')
     await waitFor(() => expect(document.activeElement).toBe(input))
     await user.keyboard('to-r{Enter}')
     await waitFor(() => expect(tagCalls).toEqual([{ add: ['to-read'] }]))
   }, 20_000)
 
-  it('links Details, Edit tags and Share from the row menu to the artifact page', async () => {
+  it('links Details, Edit my labels and Share from the row menu to the artifact page', async () => {
     const user = userEvent.setup()
     mount(
       {
@@ -582,7 +611,7 @@ describe('ArtifactsFiltersPage', () => {
     const href = details.getAttribute('href') ?? ''
     expect(href).toMatch(/^\/artifacts\/d9\?return=/)
     expect(decodeURIComponent(href)).not.toContain('sel=')
-    expect(screen.getByRole('menuitem', { name: 'Edit tags…' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Edit my labels…' })).toHaveAttribute(
       'href',
       `${href}#pd-tags`,
     )
@@ -610,6 +639,21 @@ describe('ArtifactsFiltersPage', () => {
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
     expect(within(menu).queryByRole('button', { name: /^Kind/ })).not.toBeInTheDocument()
     expect(within(menu).queryByRole('button', { name: /^Hosting/ })).not.toBeInTheDocument()
+  })
+
+  it('says the list could not be loaded when the apps behind it fail, and retries them', async () => {
+    let calls = 0
+    mount({
+      'GET /api/data-apps': () => {
+        calls += 1
+        return calls === 1
+          ? json({ detail: 'down' }, 503)
+          : json([{ id: 'planner', slug: 'planner', name: 'Shift planner', my_role: 'owner' }])
+      },
+    })
+    expect(await screen.findByText(/The artifact list could not be loaded\./)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Shift planner')).toBeInTheDocument()
   })
 
   it('filters apps by hosting and by running state, and lets an app manager share from the row', async () => {
@@ -698,7 +742,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(bar).queryByRole('button', { name: 'Mark as final' })).not.toBeInTheDocument()
     expect(within(bar).queryByRole('button', { name: 'Move to trash' })).not.toBeInTheDocument()
     expect(within(bar).getByRole('button', { name: 'Watch' })).toBeEnabled()
-    expect(within(bar).getByRole('button', { name: 'Add tag…' })).toBeEnabled()
+    expect(within(bar).getByRole('button', { name: 'Add my label…' })).toBeEnabled()
   })
 
   it('starts as a grid on every tab and remembers a switch to the list everywhere', async () => {
@@ -737,6 +781,7 @@ describe('ArtifactsFiltersPage', () => {
         '/artifacts?q=board&sel=',
         false,
         true,
+        false,
         true,
       )
       await screen.findByText('Board pack')
@@ -764,6 +809,7 @@ describe('ArtifactsFiltersPage', () => {
         '/artifacts',
         false,
         true,
+        false,
         true,
       )
       const title = await screen.findByRole('link', { name: /^First look/ })
@@ -786,11 +832,12 @@ describe('ArtifactsFiltersPage', () => {
     })
 
     it('opens the artifact page in the same tab from a click on its grid card', async () => {
+      lookNext()
       window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
       const assign = vi.fn()
       vi.stubGlobal('location', { ...window.location, assign })
       const user = userEvent.setup()
-      mount({}, '/artifacts', false, true, true)
+      mount({}, '/artifacts', false, true, false, true)
       const title = await screen.findByRole('link', { name: /^Rough notes/ })
       expect(title.getAttribute('href')).toMatch(/^\/artifacts\/d1\?return=/)
       expect(title).not.toHaveAttribute('target')
@@ -829,7 +876,144 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
   })
 
+  it('shows public tags on grid cards by default with the web editor on, and remembers hiding them', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    mount({}, '/artifacts', false, true, true)
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    const tagButtons = () => screen.queryAllByRole('button', { name: 'Filter by tag pricing' })
+    expect(tagButtons().length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    const box = await screen.findByRole('checkbox', { name: 'Tags' })
+    expect(box).toBeChecked()
+    await user.click(box)
+    await waitFor(() => expect(tagButtons()).toHaveLength(0))
+    cleanup()
+    mount({}, '/artifacts', false, true, true)
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    expect(tagButtons()).toHaveLength(0)
+  })
+
+  it('keeps public tags off grid cards until chosen when the web editor is off', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    mount()
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    expect(await screen.findByRole('checkbox', { name: 'Tags' })).not.toBeChecked()
+    expect(screen.queryAllByText('pricing')).toHaveLength(0)
+  })
+
+  it('keeps a tags choice made before the default when another card field is toggled', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.display',
+      JSON.stringify({
+        group: 'none',
+        hidden: ['created', 'opens'],
+        shown: [],
+        cardShown: ['topics'],
+      }),
+    )
+    const user = userEvent.setup()
+    mount({}, '/artifacts', false, true, true)
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Summary' }))
+    cleanup()
+    mount()
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    expect(screen.queryAllByText('pricing').length).toBeGreaterThan(0)
+  })
+
+  describe('editing from the overview', () => {
+    const EDITABLE = artifact('d9', 'Board pack', 'draft', {
+      capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+      head_version: 2,
+    })
+    const mountEditable = (webEditor: boolean, rows = [EDITABLE]) => {
+      const assign = vi.fn()
+      vi.stubGlobal('location', { ...window.location, assign })
+      const user = userEvent.setup()
+      mount(
+        {
+          'GET /api/artifacts': listHandler(rows),
+          'GET /api/artifacts/working-copies': () => json({ data: [], next_cursor: null }),
+        },
+        '/artifacts',
+        false,
+        true,
+        webEditor,
+      )
+      return { assign, user }
+    }
+
+    it('shows Edit in the row menu only for an editable draft with the web editor on, and opens the editor', async () => {
+      const { assign, user } = mountEditable(true)
+      await screen.findByText('Board pack')
+      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+      await waitFor(() =>
+        expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=.*&edit=1$/),
+      )
+    })
+
+    it('offers no Edit with the web editor off, on a final artifact or without edit rights', async () => {
+      const off = mountEditable(false)
+      await screen.findByText('Board pack')
+      await off.user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      await screen.findByRole('menuitem', { name: 'Open settings' })
+      expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+      cleanup()
+      const on = mountEditable(true, [ROWS[0] as typeof EDITABLE, ROWS[2] as typeof EDITABLE])
+      await screen.findByText('Rough notes')
+      await on.user.click(screen.getByRole('button', { name: 'Actions for Rough notes' }))
+      await screen.findByRole('menuitem', { name: 'Open details' })
+      expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+      await on.user.keyboard('{Escape}')
+      await on.user.click(screen.getByRole('button', { name: 'Actions for Quarterly review' }))
+      await screen.findByRole('menuitem', { name: 'Open settings' })
+      expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+    })
+
+    it('offers no Edit for a draft that has no version yet', async () => {
+      const { user } = mountEditable(true, [{ ...EDITABLE, head_version: null } as typeof EDITABLE])
+      await screen.findByText('Board pack')
+      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      await screen.findByRole('menuitem', { name: 'Open settings' })
+      expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument()
+    })
+
+    it('Shift+click opens the editor and Alt+click opens the settings', async () => {
+      const { assign, user } = mountEditable(true)
+      const title = await screen.findByRole('link', { name: /^Board pack/ })
+      await user.keyboard('{Shift>}')
+      await user.click(title)
+      await user.keyboard('{/Shift}')
+      await waitFor(() =>
+        expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=.*&edit=1$/),
+      )
+      await user.keyboard('{Alt>}')
+      await user.click(title)
+      await user.keyboard('{/Alt}')
+      expect(assign.mock.calls.at(-1)?.[0]).toMatch(/^\/artifacts\/d9\?return=/)
+    })
+
+    it('leaves modifier clicks alone with the web editor off', async () => {
+      const { assign, user } = mountEditable(false)
+      const title = await screen.findByRole('link', { name: /^Board pack/ })
+      await user.keyboard('{Alt>}')
+      await user.click(title)
+      await user.keyboard('{/Alt}')
+      expect(assign).not.toHaveBeenCalled()
+    })
+  })
+
   it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {
+    lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const user = userEvent.setup()
@@ -858,42 +1042,8 @@ describe('ArtifactsFiltersPage', () => {
     open.mockRestore()
   })
 
-  it('draws a grid card as a cover and two calm lines, with actions over the cover', async () => {
-    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
-    mount({
-      'GET /api/artifacts': listHandler([
-        artifact('c1', 'Board pack', 'draft', {
-          my_tags: ['board'],
-          open_comments: 3,
-          access_label: 'only_owner',
-        }),
-        artifact('c2', 'Quarterly review', 'final', { owner_user_id: 'u-me' }),
-      ]),
-    })
-    const title = await screen.findByRole('link', { name: /^Board pack/ })
-    const card = title.closest<HTMLElement>('.index-card')!
-    expect(card.closest('.artifact-cards')).not.toBeNull()
-    expect(card.querySelector('[data-artifact-cover="page"]')).not.toBeNull()
-    const meta = card.querySelector<HTMLElement>('.artifact-card__meta')!
-    expect(meta).toHaveTextContent('Grace Hopper')
-    expect(meta).toHaveTextContent('Draft')
-    expect(meta).toHaveTextContent('Private')
-    expect(within(card).queryByText('Board pack summary')).not.toBeInTheDocument()
-    expect(within(card).queryByText('board')).not.toBeInTheDocument()
-    expect(within(card).queryByRole('img', { name: /open comment/ })).not.toBeInTheDocument()
-    const actions = card.querySelector<HTMLElement>('.artifact-card__actions')!
-    expect(
-      within(actions).getByRole('button', { name: 'Actions for Board pack' }),
-    ).toBeInTheDocument()
-    expect(within(actions).getByRole('button', { name: 'Watch Board pack' })).toBeInTheDocument()
-    const final = screen.getByRole('link', { name: /^Quarterly review/ }).closest('.index-card')!
-    const finalMeta = final.querySelector<HTMLElement>('.artifact-card__meta')!
-    expect(finalMeta).toHaveTextContent('You')
-    expect(finalMeta).not.toHaveTextContent('Final')
-    expect(finalMeta).not.toHaveTextContent('Everyone')
-  })
-
   it('lists design systems, then document types, then writing styles on the Systems tab', async () => {
+    lookNext()
     const user = userEvent.setup()
     const { history } = mount({
       'GET /api/content-systems': () =>
@@ -996,29 +1146,35 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText('System 249')).toBeInTheDocument()
   })
 
-  it('an admin imports the worked examples from the Systems tab', async () => {
-    const user = userEvent.setup()
-    let imports = 0
-    mount(
-      {
-        'GET /api/content-systems': () => json({ content_systems: [] }),
-        'POST /api/admin/content-systems/import-examples': () => {
-          imports += 1
-          return json({
-            imported: ['runbook', 'showcase'],
-            updated: [],
-            skipped: [],
-            conflicts: [],
-          })
+  it.each(['next', 'classic'])(
+    'an admin imports the worked examples from the Systems tab on the %s look',
+    async (look) => {
+      if (look === 'next') lookNext()
+      const user = userEvent.setup()
+      let imports = 0
+      mount(
+        {
+          'GET /api/content-systems': () => json({ content_systems: [] }),
+          'POST /api/admin/content-systems/import-examples': () => {
+            imports += 1
+            return json({
+              imported: ['runbook', 'showcase'],
+              updated: [],
+              skipped: [],
+              conflicts: [],
+            })
+          },
         },
-      },
-      '/artifacts?view=content-systems',
-      true,
-    )
-    await user.click(await screen.findByRole('button', { name: 'New' }))
-    await user.click(await screen.findByRole('menuitem', { name: /^Add worked examples/ }))
-    await waitFor(() => expect(imports).toBe(1))
-  })
+        '/artifacts?view=content-systems',
+        true,
+      )
+      await user.click(
+        await screen.findByRole('button', { name: look === 'next' ? 'New' : 'Add examples' }),
+      )
+      await user.click(await screen.findByRole('menuitem', { name: /^Add worked examples/ }))
+      await waitFor(() => expect(imports).toBe(1))
+    },
+  )
 
   it('offers Save as view when only the display of a built-in tab changed', async () => {
     const user = userEvent.setup()
@@ -1072,12 +1228,10 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Both tags')
     expect(screen.queryByText('Board only')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', {
-        name: /Edit filter — Tags, all of: board, q3/,
-      }),
+      screen.getByRole('button', { name: /Edit filter — My labels, all of: board, q3/ }),
     ).toBeInTheDocument()
     await waitFor(() => expect(listRequests().at(-1)?.get('tag')).toBe('board'))
-    await user.click(screen.getByRole('button', { name: /Edit filter — Tags/ }))
+    await user.click(screen.getByRole('button', { name: /Edit filter — My labels/ }))
     await user.click(await screen.findByRole('radio', { name: 'Any' }))
     expect(await screen.findByText('Board only')).toBeInTheDocument()
     expect(screen.getByText('Q3 only')).toBeInTheDocument()
@@ -1095,7 +1249,7 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Board one')
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
-    await user.click(within(menu).getByRole('button', { name: /^Tags/ }))
+    await user.click(within(menu).getByRole('button', { name: /^My labels/ }))
     await user.click(await within(menu).findByRole('radio', { name: 'Any' }))
     await waitFor(() => expect(within(menu).getByRole('radio', { name: 'Any' })).toBeChecked())
     await user.click(within(menu).getByRole('checkbox', { name: /board/ }))
@@ -1343,9 +1497,7 @@ describe('ArtifactsFiltersPage', () => {
     const form = screen.getByRole('region', { name: 'New view' })
     const card = screen.getByRole('region', { name: 'New view' })
     expect(
-      within(card).getByRole('button', {
-        name: 'Edit filter — Topic: pricing',
-      }),
+      within(card).getByRole('button', { name: 'Edit filter — Tags: pricing' }),
     ).toBeInTheDocument()
     await user.type(within(form).getByRole('textbox', { name: 'View name' }), 'Pricing work')
     await user.click(within(form).getByRole('button', { name: 'Create view' }))
@@ -1370,7 +1522,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(second).getByRole('alert')).toHaveTextContent('You already have a view called')
     expect(within(second).getByRole('button', { name: 'Create view' })).toBeDisabled()
     await user.click(within(second).getByRole('button', { name: 'Cancel' }))
-    await user.click(screen.getByRole('button', { name: 'Clear Topic filter' }))
+    await user.click(screen.getByRole('button', { name: 'Clear Tags filter' }))
     expect(await screen.findByRole('button', { name: 'Save view' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))

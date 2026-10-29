@@ -2,6 +2,8 @@ import { Button } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StateView } from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { TopicItem } from '../agent-conversation/model'
 import type { AgentIndexRow } from './model'
@@ -10,6 +12,7 @@ import {
   DELETE_MESSAGE,
   LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
+  HEADER_SHOWN_MESSAGE,
   OPEN_AGENT_EVENT,
   OPEN_SESSION_EVENT,
   PANEL_FOCUS_MESSAGE,
@@ -17,6 +20,7 @@ import {
   PREFETCH_MESSAGE,
   RUN_DETAILS_MESSAGE,
   SAVE_TEMPLATE_MESSAGE,
+  LOOK_MESSAGE,
   SESSION_MESSAGE,
   SHARE_MESSAGE,
   SHOW_RUN_MESSAGE,
@@ -26,6 +30,7 @@ import { FramedPage } from '../notifications/FramedPage'
 const PANEL_MESSAGE = 'agnes:agent-panel'
 const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
 const PANEL_READY_MESSAGE = 'agnes:agent-panel-ready'
+const COVER_MAX_MS = 6000
 
 export function conversationSrc(agentId: string, sessionId?: string, question?: string): string {
   const params = new URLSearchParams({ agent: agentId })
@@ -51,6 +56,7 @@ export function ConversationPane({
   onRunDetails,
   onSession,
   onSaveTemplate,
+  onChangeLook,
   onShare,
   onDuplicate,
   onDelete,
@@ -71,9 +77,10 @@ export function ConversationPane({
   onPanel: (open: boolean | 'toggle') => void
   onClose: () => void
   show?: { id: string; n: number } | null
-  onRunDetails?: (runId: string) => void
+  onRunDetails?: (runId: string, inChat: boolean) => void
   onSession?: (sessionId: string | null, pinned: boolean) => void
   onSaveTemplate?: () => void
+  onChangeLook?: () => void
   onShare?: () => void
   onDuplicate?: () => void
   onDelete?: () => void
@@ -84,6 +91,12 @@ export function ConversationPane({
     epoch: 0,
   }))
   const ignore = useCallback(() => undefined, [])
+  const [headerShown, setHeaderShown] = useState(false)
+  useEffect(() => {
+    setHeaderShown(false)
+    const timer = window.setTimeout(() => setHeaderShown(true), COVER_MAX_MS)
+    return () => window.clearTimeout(timer)
+  }, [frame.epoch])
   const frameWindow = useRef<MessageEventSource | null>(null)
   const aliasesRef = useRef(agentAliases)
   aliasesRef.current = agentAliases
@@ -199,10 +212,8 @@ export function ConversationPane({
 
   const showRef = useRef(show)
   const showRun = useCallback((target: MessageEventSource | null, id: string) => {
-    ;(target as Window | null)?.postMessage(
-      { type: SHOW_RUN_MESSAGE, runId: id },
-      window.location.origin,
-    )
+    const frame = (target as Window | null) ?? root.current?.querySelector('iframe')?.contentWindow
+    frame?.postMessage({ type: SHOW_RUN_MESSAGE, runId: id }, window.location.origin)
   }, [])
   useEffect(() => {
     showRef.current = show
@@ -220,8 +231,11 @@ export function ConversationPane({
           window.location.origin,
         )
         if (showRef.current) showRun(source, showRef.current.id)
+      } else if (message.type === HEADER_SHOWN_MESSAGE) {
+        setHeaderShown(true)
       } else if (message.type === RUN_DETAILS_MESSAGE) {
-        if (typeof message.runId === 'string' && message.runId) onRunDetails?.(message.runId)
+        if (typeof message.runId === 'string' && message.runId)
+          onRunDetails?.(message.runId, message.inChat === true)
       } else if (message.type === SESSION_MESSAGE) {
         if (message.agentId === agentId) {
           const reported = typeof message.sessionId === 'string' ? message.sessionId : null
@@ -232,6 +246,8 @@ export function ConversationPane({
         }
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
         if (message.agentId === agentId) onSaveTemplate?.()
+      } else if (message.type === LOOK_MESSAGE) {
+        if (message.agentId === agentId) onChangeLook?.()
       } else if (message.type === SHARE_MESSAGE) {
         if (message.agentId === agentId) onShare?.()
       } else if (message.type === DUPLICATE_MESSAGE) {
@@ -251,6 +267,7 @@ export function ConversationPane({
       onPanel,
       onRunDetails,
       onSaveTemplate,
+      onChangeLook,
       onSession,
       onShare,
       panelOpen,
@@ -259,6 +276,10 @@ export function ConversationPane({
       tell,
     ],
   )
+
+  const lookNext = useLookNext()
+  const coverAgent = context?.agent
+  const cover = !headerShown && coverAgent && !coverAgent.is_default ? coverAgent : null
 
   return (
     <div ref={root} className="agent-detail agents-conversation" data-pane="conversation">
@@ -272,7 +293,7 @@ export function ConversationPane({
       ) : null}
       {unavailable ? (
         <StateView state="failed" message="This conversation could not be opened here." />
-      ) : (
+      ) : !lookNext ? (
         <FramedPage
           key={frame.epoch}
           src={frame.src}
@@ -282,6 +303,36 @@ export function ConversationPane({
           onUnavailable={() => setUnavailable(true)}
           onMessage={onMessage}
         />
+      ) : (
+        <div className="agents-conversation__frame">
+          <FramedPage
+            key={frame.epoch}
+            src={frame.src}
+            title={agentName ? `Conversation with ${agentName}` : 'Conversation'}
+            onLocation={ignore}
+            onEscape={ignore}
+            onUnavailable={() => setUnavailable(true)}
+            onMessage={onMessage}
+          />
+          {cover ? (
+            <div className="agents-conversation__cover" aria-hidden>
+              <div className="agents-conversation__cover-head">
+                <AgentAvatar
+                  seed={cover.id}
+                  kind="named"
+                  size={40}
+                  look={cover.avatar}
+                  flat={cover.status === 'draft'}
+                  outline={cover.status === 'draft'}
+                />
+                <p className="agents-conversation__cover-name">{agentName}</p>
+              </div>
+              <div className="agents-conversation__cover-body">
+                <StateView state="loading" message="Opening the conversation" />
+              </div>
+            </div>
+          ) : null}
+        </div>
       )}
     </div>
   )

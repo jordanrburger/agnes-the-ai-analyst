@@ -12,6 +12,7 @@ import {
   improvementTabs,
   REVIEW_GUIDE_MENU,
   QUESTIONS_PATH,
+  topicFindingsOn,
 } from '../../../features/improvement/paths'
 import {
   AnswerDialog,
@@ -33,6 +34,9 @@ import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtit
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
+
+const CURATOR_SUBTITLE =
+  'What people needed written down in the domains you curate, gathered from the conversations that ran into it. Admins answer or dismiss these questions; if you know an answer, send it to one of them.'
 
 type QuestionSearch = { view?: QuestionView; open?: string } & ListSearch
 
@@ -61,7 +65,7 @@ function QuestionsRoute() {
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const search = Route.useSearch()
-  const view = search.view ?? 'open'
+  const view = bootstrap.user.is_admin ? (search.view ?? 'open') : 'open'
   const update = useCallback(
     (patch: ListSearch) =>
       void navigate({
@@ -72,18 +76,23 @@ function QuestionsRoute() {
     [navigate],
   )
   const { term, setTerm } = useListState(search, update)
+  const readOnly = !bootstrap.user.is_admin
   const columns = useMemo(
-    () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id)),
-    [search],
+    () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id), topicFindingsOn(bootstrap)),
+    [search, bootstrap],
   )
   const [answering, setAnswering] = useState<OpenQuestion | null>(null)
   const [dismissing, setDismissing] = useState<OpenQuestion | null>(null)
   const [note, setNote] = useState('')
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
 
-  const queryKey = ['improvement', 'questions']
-  const questions = useQuery({ queryKey, queryFn: () => client.openQuestions(true) })
+  const queryKey = ['improvement', 'questions', readOnly ? 'curated' : 'all']
+  const questions = useQuery({
+    queryKey,
+    queryFn: () => (readOnly ? client.curatedQuestions() : client.openQuestions(true)),
+  })
   const decisionsOn = useQuery({
+    enabled: !readOnly,
     queryKey: ['decisions', 'available'],
     queryFn: () =>
       decisions.decisionDomains().then(
@@ -175,29 +184,31 @@ function QuestionsRoute() {
     <IndexPage
       header={{
         title: 'Improvement',
-        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        subtitle: <UnclampedSubtitle text={readOnly ? CURATOR_SUBTITLE : SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, QUESTIONS_PATH)} />}
       views={
-        <ViewTabs
-          views={QUESTION_VIEWS.map((v) => ({
-            id: v.id,
-            label: v.label,
-            count: all?.filter((row) => row.status === v.id).length,
-            href: viewHref(QUESTIONS_PATH, search, v.id === 'open' ? undefined : v.id),
-          }))}
-          activeId={view}
-          onSelect={(id) =>
-            void navigate({
-              resetScroll: false,
-              search: (prev) => ({
-                ...prev,
-                view: id === 'open' ? undefined : (id as QuestionView),
-              }),
-            })
-          }
-        />
+        readOnly ? undefined : (
+          <ViewTabs
+            views={QUESTION_VIEWS.map((v) => ({
+              id: v.id,
+              label: v.label,
+              count: all?.filter((row) => row.status === v.id).length,
+              href: viewHref(QUESTIONS_PATH, search, v.id === 'open' ? undefined : v.id),
+            }))}
+            activeId={view}
+            onSelect={(id) =>
+              void navigate({
+                resetScroll: false,
+                search: (prev) => ({
+                  ...prev,
+                  view: id === 'open' ? undefined : (id as QuestionView),
+                }),
+              })
+            }
+          />
+        )
       }
       search={{
         label: 'Search questions',
@@ -218,29 +229,35 @@ function QuestionsRoute() {
         selectedKey: opened?.question_id,
         onRowActivate: (row) => openQuestion(row.question_id),
         selection:
-          view === 'open'
+          view === 'open' && !readOnly
             ? {
                 selected,
                 onChange: setSelected,
                 label: (row) => `Select ${row.subject}`,
               }
             : undefined,
-        rowActions: (row) =>
-          questionActions(
-            row,
-            {
-              answer: setAnswering,
-              dismiss: (q) => {
-                setNote('')
-                setDismissing(q)
-              },
-              reopen: (q) => reopen.mutate(q.question_id),
-            },
-            decisionsOn.data === true,
-          ),
+        rowActions: readOnly
+          ? undefined
+          : (row) =>
+              questionActions(
+                row,
+                {
+                  answer: setAnswering,
+                  dismiss: (q) => {
+                    setNote('')
+                    setDismissing(q)
+                  },
+                  reopen: (q) => reopen.mutate(q.question_id),
+                },
+                decisionsOn.data === true,
+              ),
         messages: {
           loading: 'Loading open questions',
-          empty: view === 'open' ? 'No open question right now.' : 'None yet.',
+          empty: readOnly
+            ? 'No open question in the domains you curate. Questions appear here when conversations run into something undecided in these domains.'
+            : view === 'open'
+              ? 'No open question right now.'
+              : 'None yet.',
           failed: questions.error ? 'Failed to load: ' + questions.error.message : undefined,
         },
       }}
@@ -262,6 +279,7 @@ function QuestionsRoute() {
           merge: (ids) => merge.mutate(ids),
           close: () => openQuestion(undefined),
         },
+        readOnly,
       )}
     >
       {chosen.length > 0 ? (

@@ -24,7 +24,7 @@ regression-locomo:
   locomo:
     conversations: [conv-26]
   e2e_questions_per_item:
-    locomo: 0
+    locomo: 25
 
 prepublication:
   locomo:
@@ -58,6 +58,9 @@ smoke:
 
 dev:
   manifest: dev_manifest.yaml
+  e2e_questions_per_item:
+    locomo: 21
+    longmemeval: 1
 
 full:
   cbb:

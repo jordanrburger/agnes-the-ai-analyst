@@ -14,6 +14,7 @@ export type RetargetBody = Schemas['MemoryRetargetIn']
 export type MergeBody = Schemas['MemoryProposalMergeIn']
 export type MergeResult = Schemas['MemoryProposalMergeOut']
 export type PromoteBody = Schemas['MemorySourceGapPromotionIn']
+export type ReachPreview = Schemas['MemoryReachPreviewOut']
 export type Item = Schemas['MemoryItemOut']
 export type ItemPage = Schemas['MemoryItemListResponse']
 export type ItemDetail = Schemas['MemoryItemDetailOut']
@@ -41,26 +42,16 @@ export type NodeImpact = Schemas['NodeImpactOut']
 export type CorpusImpact = Schemas['CorpusImpactOut']
 export type NodeLevel = 'theme' | 'category' | 'topic'
 export type LevelImpact = NodeImpact & { level: NodeLevel }
+export type TopicFinding = Schemas['TopicFinding']
+export type TopicFindings = Schemas['TopicFindings']
+export type ProposalTopicFinding = Schemas['MemoryProposalTopicFindingOut']
 
+export type ProposalListParams = NonNullable<
+  operations['list_memory_proposals_api_memory_proposals_get']['parameters']['query']
+>
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
-export type ProposalAction = NonNullable<ProposalListParams['action']>
-
-export interface ProposalListParams {
-  status?:
-    | 'open'
-    | 'drafted'
-    | 'evaluating'
-    | 'unverified'
-    | 'verified'
-    | 'rejected'
-    | 'applied'
-    | 'merged'
-  target_kind?: 'memory' | 'semantic_model' | 'source_gap'
-  action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
-  limit?: number
-  cursor?: string
-  q?: string
-}
+export type ProposalAction = NonNullable<ProposalListParams['action']>[number]
+export type ProposalCheck = NonNullable<ProposalListParams['check']>[number]
 
 export type ItemListParams = NonNullable<
   operations['list_memory_items_api_memory_items_get']['parameters']['query']

@@ -1,0 +1,5 @@
+### Fixed
+- A workflow with an absurdly long interval schedule (such as every 999999999999999999999h) is now refused when saved, with a ceiling of 366 days, and a schedule that cannot be evaluated no longer stops the workflow sweep for every other workflow.
+- A workflow is now refused when a `call` step carries `checks` (they were never enforced), when a `for` loop declares both `in` and `while` (the `while` was silently ignored), or when a step declares an empty `approval: []` (it silently sent without approval; write `approval: none` to say so). The workflow format published by `workflow_dsl` says the same.
+- An already active workflow that uses call-step `checks` or a loop with both `in` and `while` now fails when its run starts or resumes, before any step runs, and shows as an invalid definition in its readiness check until it is edited. An `approval: []` saved before this change was stored as `none` and cannot be detected afterwards, so review old workflows that send without approval.
+- `checks` on a nested `workflow` step are now evaluated: a failed check fails that step, as the documentation says. Before, they were ignored.

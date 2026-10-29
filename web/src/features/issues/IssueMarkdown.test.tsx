@@ -347,16 +347,16 @@ const RUNAWAY_BODIES = [
 ]
 
 describe('IssueMarkdown runaway nesting', () => {
-  it('flattens every kind of nesting past the limit', () => {
-    for (const make of RUNAWAY_BODIES) {
-      for (const length of [8000, 65_536]) {
-        const container = renderIssue(make(length))
-        expect(container.textContent).toContain('x')
-        expect(deepest(container, 'blockquote, li')).toBeLessThanOrEqual(MAX_NESTING)
-        expect(deepest(container, 'em, strong, del')).toBeLessThanOrEqual(MAX_NESTING)
-      }
-    }
-  }, 60_000)
+  const cases = RUNAWAY_BODIES.flatMap((make, body) =>
+    [8000, 65_536].map((length) => ({ body, length, make })),
+  )
+
+  it.each(cases)('flattens nesting past the limit: body $body at $length', ({ length, make }) => {
+    const container = renderIssue(make(length))
+    expect(container.textContent).toContain('x')
+    expect(deepest(container, 'blockquote, li')).toBeLessThanOrEqual(MAX_NESTING)
+    expect(deepest(container, 'em, strong, del')).toBeLessThanOrEqual(MAX_NESTING)
+  })
 })
 
 const THROW_ON_STRONG: Components = {

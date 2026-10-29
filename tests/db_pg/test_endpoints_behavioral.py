@@ -1712,6 +1712,61 @@ class TestFactsGraphCountsSmoke:
         assert r.json() == {"facts": 1, "edges": 0, "graph_counts_kind": "approximate"}
 
 
+class TestFactsPruneExcludedSmoke:
+    def _connection(self, cid):
+        from src.repositories import source_connections_repo
+
+        source_connections_repo().create(
+            id=cid,
+            name="Facts Prune Smoke",
+            source_type="sharepoint",
+            config={"tenant_id": "t1", "client_id": "c1", "scopes": []},
+        )
+        return cid
+
+    def test_switch_off_hides_the_route_and_refuses_the_setting(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        cid = self._connection("sp-facts-prune-off")
+        r = client.post(f"/api/admin/sharepoint/connections/{cid}/facts/prune-excluded", headers=headers)
+        assert r.status_code == 404
+        r = client.patch(
+            f"/api/admin/sharepoint/connections/{cid}/extraction/facts-config",
+            headers=headers,
+            json={"exclude_paths": ["*/data room/*"]},
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "facts_exclude_paths_disabled"
+
+    def test_switch_on_sets_paths_and_refuses_prune_without_them(self, state_backend, seeded_app_both, monkeypatch):
+        if state_backend != "pg":
+            pytest.skip("the fact graph is Postgres-only")
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+        monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        cid = self._connection("sp-facts-prune-on")
+        path = f"/api/admin/sharepoint/connections/{cid}/facts/prune-excluded"
+        r = client.post(path, headers=headers)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "facts_exclude_paths_empty"
+
+        r = client.patch(
+            f"/api/admin/sharepoint/connections/{cid}/extraction/facts-config",
+            headers=headers,
+            json={"exclude_paths": ["*/Data Room/*", " ", "*/data room/*"]},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["exclude_paths"] == ["*/Data Room/*"]
+
+        r = client.post(path, headers=headers, json={"dry_run": True})
+        assert r.status_code == 200, r.text
+        assert r.json()["files_excluded"] == 0
+
+
 class TestFactsResetNoClaimsSmoke:
     """`POST .../facts/reset-no-claims` — TCRD-296 gap #62's recovery
     surface for a facts-ledger entry a PRE-fix pass wrote as ``done``

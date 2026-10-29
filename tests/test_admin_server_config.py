@@ -276,6 +276,40 @@ class TestPostServerConfigAPI:
         assert data["restart_required"] is True
         assert "auth" in data["sections_updated"]
 
+    @pytest.mark.parametrize("confirmation", ["yes", "true", "on", "1", 1, 1.0])
+    @pytest.mark.parametrize(
+        "section,key,value",
+        [
+            ("server", "hostname", "verify.localhost"),
+            ("auth", "allowed_domain", "verify.localhost"),
+            ("instance", "logo_svg", "<svg><title>Verify</title></svg>"),
+            ("instance", "logo_mark_svg", "<svg><title>Verify</title></svg>"),
+            ("instance", "support", "<p>Verify</p>"),
+            ("instance", "overview", "<p>Verify</p>"),
+            ("instance", "custom_scripts", '<script type="application/json">{"verify":true}</script>'),
+        ],
+    )
+    def test_post_danger_confirmation_rejects_coercion(
+        self, seeded_app, tmp_path, monkeypatch, section, key, value, confirmation
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(exist_ok=True)
+        overlay = state / "instance.yaml"
+        original = "instance:\n  name: Unchanged\n"
+        overlay.write_text(original)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {section: {key: value}}, "confirm_danger": confirmation},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert any(
+            error["loc"] == ["body", "confirm_danger"] and error["type"] == "bool_type"
+            for error in resp.json()["detail"]
+        )
+        assert overlay.read_text() == original
+
     def test_post_writes_instance_yaml(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
@@ -593,6 +627,23 @@ class TestPostServerConfigDailyBackupRetention:
         resp = c.post(
             "/api/admin/server-config",
             json={"sections": {"retention": {"daily_backups_days": bad}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+
+class TestPostServerConfigGraphLibraryReadTimeout:
+    @pytest.mark.parametrize("bad", [0, -1, 2_147_484, 2.5, "lots", True])
+    def test_a_value_the_library_reads_would_refuse_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"graph": {"library_read_timeout_s": bad}}},
             headers=_auth(token),
         )
         assert resp.status_code == 422, resp.text

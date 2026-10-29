@@ -1,4 +1,4 @@
-import { Button, Checkbox, Table } from '@keboola/design'
+import { Button, Checkbox, Select, Table } from '@keboola/design'
 import {
   Fragment,
   useEffect,
@@ -13,7 +13,6 @@ import { GroupHeadRow, GroupToggle, type GroupHeadProps } from './groupToggle'
 import { IndexLayoutContext } from './indexLayout'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { SkeletonCards, SkeletonRows } from './PageSkeleton'
-import { Segmented } from './Segmented'
 import { StateView, type ViewState } from './StateView'
 import { toast } from './toast'
 
@@ -141,6 +140,7 @@ export interface IndexBodyProps<T> {
   card?: (row: T, context: CardContext) => ReactNode
   cardsClassName?: string
   onRowActivate?: (row: T) => void
+  onRowModifiedActivate?: (row: T, event: ReactMouseEvent<HTMLElement>) => void
   groups?: IndexGroup<T>[]
   selection?: RowSelection<T>
   groupHead?: GroupHeadProps
@@ -224,7 +224,10 @@ function focusPrimaryTarget(rowElement: HTMLElement) {
   primary?.focus({ preventScroll: true })
 }
 
-function useRowActivation<T>(onRowActivate: ((row: T) => void) | undefined) {
+function useRowActivation<T>(
+  onRowActivate: ((row: T) => void) | undefined,
+  onRowModifiedActivate?: (row: T, event: ReactMouseEvent<HTMLElement>) => void,
+) {
   const pointerOrigin = useRef<PointerOrigin>(null)
   return (row: T) => {
     if (!onRowActivate) return {}
@@ -235,7 +238,15 @@ function useRowActivation<T>(onRowActivate: ((row: T) => void) | undefined) {
       onClick: (event: ReactMouseEvent<HTMLElement>) => {
         const origin = pointerOrigin.current
         pointerOrigin.current = null
-        if (isModifiedClick(event)) return
+        if (isModifiedClick(event)) {
+          if (
+            event.button === 0 &&
+            !isRowActivateExempt(event.target) &&
+            !endedTextSelection(origin, event)
+          )
+            onRowModifiedActivate?.(row, event)
+          return
+        }
         if (isRowActivateExempt(event.target)) return
         if (endedTextSelection(origin, event)) return
         focusPrimaryTarget(event.currentTarget)
@@ -295,6 +306,7 @@ export function IndexBody<T>({
   card,
   cardsClassName,
   onRowActivate,
+  onRowModifiedActivate,
   groups,
   selection,
   groupHead,
@@ -323,7 +335,7 @@ export function IndexBody<T>({
         view={view === 'cards' && card ? 'cards' : 'table'}
       />
     ) : null
-  const rowActivation = useRowActivation(onRowActivate)
+  const rowActivation = useRowActivation(onRowActivate, onRowModifiedActivate)
   const [ownCollapsed, setOwnCollapsed] = useState<ReadonlySet<string>>(new Set())
   const collapsed = controlledCollapsed ?? ownCollapsed
   const toggleGroup = (key: string) => {
@@ -725,10 +737,9 @@ function SelectCell<V extends string>({
   const [pending, setPending] = useState<V | null>(null)
   const shown = pending ?? value
   return (
-    <Segmented
-      type="single"
-      size="small"
+    <Select
       aria-label={label}
+      items={[...items]}
       value={shown}
       disabled={pending !== null}
       onValueChange={(next) => {
@@ -739,12 +750,6 @@ function SelectCell<V extends string>({
           .catch((error: unknown) => toast.error(failed(error)))
           .finally(() => setPending(null))
       }}
-    >
-      {items.map((item) => (
-        <Segmented.Item key={item.value} value={item.value}>
-          {item.label}
-        </Segmented.Item>
-      ))}
-    </Segmented>
+    />
   )
 }

@@ -14,8 +14,11 @@ from src.models.admin_queue_notification_state import AdminQueueNotificationStat
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_avatars import AgentAvatar
+from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
@@ -42,6 +45,7 @@ from src.models.artifacts import (
     ArtifactCounter,
     ArtifactDataSnapshot,
     ArtifactDecision,
+    ArtifactEditorAssistSpend,
     ArtifactEvent,
     ArtifactExpiryNotice,
     ArtifactFollow,
@@ -58,6 +62,7 @@ from src.models.artifacts import (
     ArtifactWatch,
     ArtifactWatchChannel,
     ArtifactWebhook,
+    ArtifactWorkingCopy,
     PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
@@ -75,7 +80,14 @@ from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
-from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
+from src.models.client_sessions import (
+    ClientIdentity,
+    ClientSession,
+    ClientSessionEvent,
+    ClientSessionProjection,
+    OtlpInboxRow,
+    TelemetryBatch,
+)
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.company_decisions import CompanyDecision
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
@@ -118,7 +130,10 @@ from src.models.source_access import (
     SourceUserCredential,
 )
 from src.models.group_sync_state import GroupSyncState
+from src.models.home_layouts import HomeLayout
+from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
+from src.models.issue_triage import IssueResponderMove, IssueTriage, IssueTriageRubric
 from src.models.jobs import Job
 from src.models.knowledge import (
     MemoryDomain,
@@ -144,6 +159,7 @@ from src.models.mcp import (
     ToolRegistry,
 )
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.mcp_source_instructions import MCPSourceInstructions
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
@@ -188,6 +204,8 @@ from src.models.personal_agent import (
     PersonalAgentRule,
     PersonalAgentSpend,
 )
+from src.models.ops_export import OpsExportState
+from src.models.otlp_ledger import OtlpLockWaitMinute, OtlpOutcomeMinute, OtlpRejectedTokenMinute
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
@@ -209,6 +227,7 @@ from src.models.session_facets import SessionFacet
 from src.models.session_failure_issues import SessionFailureIssue
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
+from src.models.session_topic_findings import SessionTopicFinding
 from src.models.session_topics import (
     SessionFacetEmbedding,
     SessionTopic,
@@ -221,6 +240,8 @@ from src.models.sharepoint_state import SharepointConnectionState, SharepointCra
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
+    MarketplacePluginHistory,
+    MarketplacePluginVersionEvent,
     MarketplaceRegistry,
     StoreEntity,
     StoreEntityVote,
@@ -258,6 +279,7 @@ from src.models.voice import (
     VoiceDtmfFailure,
 )
 from src.models.vault import SystemSecret
+from src.models.voice_outbound import VoiceOutboundCall
 from src.models.wallet import (
     Merchant,
     SpendingMandate,
@@ -270,9 +292,58 @@ from src.models.wallet import (
 )
 from src.models.wallet_access import AccessCredential, AccessUsage, PurchasedAccess, PurchasedAccessGroup
 from src.models.web_journeys import WebJourneySample
+from src.models.workflows import (
+    Workflow,
+    WorkflowActivation,
+    WorkflowApproval,
+    WorkflowAttempt,
+    WorkflowBudgetReservation,
+    WorkflowConsent,
+    WorkflowCursor,
+    WorkflowDeputy,
+    WorkflowDeputyEvent,
+    WorkflowEventKey,
+    WorkflowEventOutbox,
+    WorkflowEventRevision,
+    WorkflowEventWebhook,
+    WorkflowInvocation,
+    WorkflowReceipt,
+    WorkflowReceiptEvent,
+    WorkflowRun,
+    WorkflowRunEventSequence,
+    WorkflowRunInput,
+    WorkflowStepRun,
+    WorkflowTrigger,
+    WorkflowTriggerDelivery,
+    WorkflowVersion,
+)
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "Workflow",
+    "WorkflowActivation",
+    "WorkflowApproval",
+    "WorkflowAttempt",
+    "WorkflowBudgetReservation",
+    "WorkflowConsent",
+    "WorkflowCursor",
+    "WorkflowDeputy",
+    "WorkflowDeputyEvent",
+    "WorkflowEventKey",
+    "WorkflowEventOutbox",
+    "WorkflowEventRevision",
+    "WorkflowEventWebhook",
+    "WorkflowInvocation",
+    "WorkflowReceipt",
+    "WorkflowReceiptEvent",
+    "WorkflowRun",
+    "WorkflowRunEventSequence",
+    "WorkflowRunInput",
+    "WorkflowStepRun",
+    "WorkflowTrigger",
+    "WorkflowTriggerDelivery",
+    "WorkflowVersion",
+    "AgentInstructionRevision",
     "AccessCredential",
     "AccessUsage",
     "PurchasedAccess",
@@ -291,8 +362,10 @@ __all__ = [
     "AgentCredential",
     "AgentExecutionProfile",
     "AgentContact",
+    "AgentAvatar",
     "AgentPause",
     "AgentQuestion",
+    "CantAnswerReport",
     "AgentTask",
     "AgentTaskRun",
     "AgentJobBinding",
@@ -317,6 +390,7 @@ __all__ = [
     "ArtifactDataSnapshot",
     "ArtifactMetricUsage",
     "ArtifactDecision",
+    "ArtifactEditorAssistSpend",
     "ArtifactExpiryNotice",
     "ArtifactGrant",
     "ArtifactLink",
@@ -327,6 +401,7 @@ __all__ = [
     "ArtifactUserGrant",
     "ArtifactUserTag",
     "ArtifactVersion",
+    "ArtifactWorkingCopy",
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
@@ -354,6 +429,7 @@ __all__ = [
     "ClientIdentity",
     "ClientSession",
     "ClientSessionEvent",
+    "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
     "ConnectionSecret",
@@ -397,6 +473,7 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
     "MaterializedResultBases",
@@ -410,7 +487,12 @@ __all__ = [
     "InstanceTemplate",
     "IssueComment",
     "IssueCommentAttachment",
+    "HomeLayout",
+    "HomePin",
     "IssueReport",
+    "IssueResponderMove",
+    "IssueTriage",
+    "IssueTriageRubric",
     "Job",
     "KnowledgeDigest",
     "LlmCall",
@@ -419,11 +501,14 @@ __all__ = [
     "MCPSecret",
     "MCPSource",
     "MCPSourceMemberAccess",
+    "MCPSourceInstructions",
     "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",
     "MarketplacePlugin",
+    "MarketplacePluginHistory",
+    "MarketplacePluginVersionEvent",
     "MarketplaceRegistry",
     "MemoryCheck",
     "MemoryCheckAttempt",
@@ -497,6 +582,7 @@ __all__ = [
     "UiPreviewFeedback",
     "SessionTaxonomyEvent",
     "SessionTaxonomyNode",
+    "SessionTopicFinding",
     "SessionTopic",
     "SessionTopicAssignment",
     "SessionTopicRun",
@@ -545,6 +631,10 @@ __all__ = [
     "WebJourneySample",
     "McpClientName",
     "ProductEvent",
+    "OpsExportState",
+    "OtlpLockWaitMinute",
+    "OtlpOutcomeMinute",
+    "OtlpRejectedTokenMinute",
     "ProductEventsState",
     "PushDelivery",
     "PushDevice",
@@ -558,4 +648,5 @@ __all__ = [
     "AgentVoiceExtension",
     "UserPhonePin",
     "VoiceDtmfFailure",
+    "VoiceOutboundCall",
 ]

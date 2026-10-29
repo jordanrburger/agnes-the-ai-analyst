@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DataAppRow } from '../data-apps-index/types'
 import {
   appInPlace,
+  appMatches,
   appStatus,
   appToRow,
   isUnpublished,
@@ -61,11 +62,10 @@ describe('appToRow', () => {
       public_links: false,
       ask_agnes: false,
     })
-  })
-
-  it('lets the people who manage an app share it from the list', () => {
     expect(appToRow(app({ can_edit: true, my_role: 'owner' })).capabilities?.share).toBe(true)
     expect(appToRow(app({ can_edit: true, my_role: 'admin' })).capabilities?.share).toBe(true)
+    const linked = appToRow(app({ kind: 'linked', state: 'linked' }))
+    expect([linked.owner_name, linked.owner_email]).toEqual(['Dana Novak', 'dana@example.com'])
   })
 
   it('shows a Markdown description as plain text', () => {
@@ -75,25 +75,34 @@ describe('appToRow', () => {
     expect(row.head_summary).toBe('Weekly revenue by region')
   })
 
-  it('links a published app to itself and an unpublished one nowhere', () => {
-    expect(appToRow(app()).url).toBe('https://ceo-scorecard.apps.example.com/')
-    const draft = appToRow(app({ state: 'created', reachable: false }))
-    expect(draft.url).toBeNull()
-    expect(draft.head_summary).toBe('Not published yet')
-  })
+  const appUrl = 'https://ceo-scorecard.apps.example.com/'
+  const described = 'Revenue and retention on one screen'
 
-  it('offers Open only when the server says the app answers', () => {
-    expect(appToRow(app({ state: 'running', reachable: false })).url).toBeNull()
-    expect(appToRow(app({ state: 'stopped', reachable: true })).url).toBe(
-      'https://ceo-scorecard.apps.example.com/',
-    )
-    expect(appToRow(app({ kind: 'linked', state: 'linked', url: '' })).url).toBeNull()
-  })
-
-  it('credits a linked app to the person who added it', () => {
-    const row = appToRow(app({ kind: 'linked', state: 'linked' }))
-    expect(row.owner_name).toBe('Dana Novak')
-    expect(row.owner_email).toBe('dana@example.com')
+  it.each<[string, Partial<DataAppRow>, string | null, string]>([
+    ['a published app', {}, appUrl, described],
+    ['an unpublished app', { state: 'created', reachable: false }, null, 'Not published yet'],
+    [
+      'a running app the server says does not answer',
+      { state: 'running', reachable: false },
+      null,
+      described,
+    ],
+    [
+      'a stopped app the server says answers',
+      { state: 'stopped', reachable: true },
+      appUrl,
+      described,
+    ],
+    [
+      'a linked app without an address',
+      { kind: 'linked', state: 'linked', url: '' },
+      null,
+      described,
+    ],
+  ])('opens %s only where the server says it answers', (_case, over, url, summary) => {
+    const row = appToRow(app(over))
+    expect(row.url).toBe(url)
+    expect(row.head_summary).toBe(summary)
   })
 })
 
@@ -128,6 +137,13 @@ describe('appInPlace', () => {
     expect(appInPlace('shared', app(), 'olga')).toBe(false)
     expect(appInPlace('watching', app(), 'dana')).toBe(false)
     expect(appInPlace('trash', app(), 'dana')).toBe(false)
+  })
+})
+
+describe('appMatches', () => {
+  it('matches every word of a search across the name, description and owner', () => {
+    expect(appMatches(app(), 'scorecard retention')).toBe(true)
+    expect(appMatches(app(), 'scorecard churn')).toBe(false)
   })
 })
 

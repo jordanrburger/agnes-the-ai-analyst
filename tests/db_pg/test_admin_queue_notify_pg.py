@@ -21,6 +21,7 @@ _HREFS = {
     "semantic_findings": "/admin/improvement/source-gaps",
     "semantic_reports": "/admin/semantic-layer?tab=feedback",
     "certification_requests": "/metric-catalog/requests",
+    "data_requests": "/admin/improvement/data-requests",
 }
 
 
@@ -222,6 +223,15 @@ class Env:
             "app.instance_config.get_value",
             lambda *keys, default=None: True if keys == ("corporate_memory_v2", "enabled") else default,
         )
+
+    def switches(self, **values):
+        from app import switches
+
+        original = switches.switch_value
+        self.monkeypatch.setattr("app.switches.switch_value", lambda name: values.get(name, original(name)))
+
+    def skip_linked(self):
+        self.switches(admin_queue_skips_linked_reports=True)
 
     def unresolved_admin_queue_rows(self, user_id):
         return [r for r in self.rows(user_id) if r["resolved_at"] is None]
@@ -496,6 +506,96 @@ def test_a_report_mirrored_to_the_tracker_is_named_by_its_tracker_key(env):
     for admin in env.admins:
         body = env.item_row(admin, "issue_reports", iss)["body"]
         assert "EXT-7" in body and f"#{number}" not in body
+
+
+def test_a_report_sent_to_the_support_tracker_leaves_needs_you(env):
+    env.skip_linked()
+    iss, _ = env.issue()
+    env.run()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=iss)
+    env.run()
+    for admin in env.admins:
+        row = env.item_row(admin, "issue_reports", iss)
+        assert row["resolution"] == "Sent to the support tracker" and row["resolved_by"] is None
+        assert env.inbox.counts(admin, ["admin_queue"])["needs_you"] == 0
+
+
+def test_a_report_already_in_the_support_tracker_gets_no_item(env):
+    env.skip_linked()
+    linked, _ = env.issue()
+    done, _ = env.issue()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-' || number WHERE id IN (:a, :b)", a=linked, b=done)
+    env.sql("UPDATE issue_reports SET status = 'resolved', resolved_by = 'admin@test.com' WHERE id = :id", id=done)
+    report = env.run()
+    assert report["queues"]["issue_reports"] == 0
+    assert env.items.waiting_ids("issue_reports") == set()
+    for admin in env.admins:
+        assert env.item_row(admin, "issue_reports", linked) is None
+    states = env.items.states("issue_reports", [linked, done])
+    assert (states[linked]["waiting"], states[linked]["state"]) == (False, "linked")
+    assert (states[done]["waiting"], states[done]["state"]) == (False, "resolved")
+    assert aqn.outcome_text("issue_reports", states[done]) == "Resolved by Admin"
+
+
+def test_a_report_whose_tracker_link_is_cleared_needs_you_again(env):
+    env.skip_linked()
+    iss, _ = env.issue()
+    env.run()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=iss)
+    env.run()
+    env.published.clear()
+    env.sql("UPDATE issue_reports SET external_key = NULL WHERE id = :id", id=iss)
+    env.run()
+    for admin in env.admins:
+        row = env.item_row(admin, "issue_reports", iss)
+        assert row["resolved_at"] is None and row["read_at"] is None
+    assert env.published == [(a, f"admin_queue:issue_reports:{iss}") for a in env.admins]
+
+
+def test_the_backlog_leaves_out_reports_in_the_support_tracker(env):
+    env.skip_linked()
+    _unrolled(env)
+    env.issue(title="Old one")
+    linked, _ = env.issue(title="Old linked")
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=linked)
+    env.run()
+    assert env.backlog_row(env.admins[0], "issue_reports")["title"] == "1 issue report from before the Inbox"
+
+
+@pytest.mark.parametrize(("skip_linked", "counts"), [(True, (1, None)), (False, (2, 2))])
+def test_the_admin_decision_counts_reports_in_the_support_tracker_only_while_the_switch_is_off(
+    env, skip_linked, counts
+):
+    from app.web.admin_signals import _resolve_issue_reports
+
+    env.switches(issue_reports=True, admin_queue_skips_linked_reports=skip_linked)
+    first, _ = env.issue()
+    second, _ = env.issue()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=first)
+    signal = _resolve_issue_reports()
+    assert signal.count == counts[0]
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-8' WHERE id = :id", id=second)
+    signal = _resolve_issue_reports()
+    assert (signal.count if signal else None) == counts[1]
+
+
+def test_an_item_that_appears_after_the_count_does_not_reset_its_queue(env):
+    iss, _ = env.issue()
+    env.run()
+    calls = []
+
+    def resolve():
+        calls.append(1)
+        return [] if len(calls) == 1 else env._resolve()
+
+    env.monkeypatch.setattr("app.services.admin_dashboard.resolve_waiting_decisions", resolve)
+    aqn.run_admin_queue_notifications()
+    assert len(calls) == 2
+    for admin in env.admins:
+        assert env.item_row(admin, "issue_reports", iss)["resolved_at"] is None
+    from src.repositories import admin_queue_notification_state_repo
+
+    assert "issue_reports" in admin_queue_notification_state_repo().cutoffs()
 
 
 def test_an_item_whose_text_did_not_change_is_not_rewritten(env):
@@ -931,3 +1031,12 @@ def test_open_questions_count_every_undecided_or_reopened_question_past_the_list
     ask(next(q.subject for q in decided if q.status != "open"), "t-new")
     assert count_open_questions() == 2
     assert count_open_questions() == len(list_open_questions(include_decided=False, limit=50))
+
+
+@pytest.mark.parametrize("skip_linked", [True, False])
+def test_a_tracker_link_asks_for_a_refresh_only_while_the_switch_is_on(env, skip_linked):
+    calls = []
+    env.switches(admin_queue_skips_linked_reports=skip_linked)
+    env.monkeypatch.setattr(aqn, "request_refresh", lambda: calls.append(1))
+    aqn.request_linked_report_refresh()
+    assert calls == ([1] if skip_linked else [])

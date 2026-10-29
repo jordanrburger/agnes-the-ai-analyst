@@ -89,6 +89,10 @@ export function viewerApi(api: ApiClient, id: string) {
         api.PUT('/api/artifacts/{artifact_id}/password', { ...path, body: { password } } as never),
       ),
     clearPassword: () => unwrap(api.DELETE('/api/artifacts/{artifact_id}/password', path as never)),
+    openEditor: () =>
+      unwrap<{ id: string }>(
+        api.POST('/api/artifacts/working-copies', { body: { artifact_id: id } } as never),
+      ),
   }
 }
 

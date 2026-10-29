@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.artifacts.fakes import FakeObjectStore
+
+pytestmark = pytest.mark.pg_only
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def fake_store(monkeypatch) -> FakeObjectStore:
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    return store
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch, fake_store):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+
+
+@pytest.fixture
+def home_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "home_dashboard" or real(name))
+
+
+def _skip_unless_pg(state_backend) -> None:
+    if state_backend != "pg":
+        pytest.skip("home_pins is Postgres-only (A3 ratchet)")
+
+
+def _other_user(uid: str = "other1", email: str = "other@test.com") -> dict:
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id=uid, email=email, name=uid)
+    return _auth(create_access_token(uid, email))
+
+
+def _artifact(c, tok, *names: str, mode: str | None = "viewer", title: str = "Dash") -> str:
+    queries = [{"name": n, "sql": "SELECT 1 AS n", "description": f"about {n}"} for n in names]
+    body = {"markdown": f"# {title}", "title": title}
+    if queries:
+        body["queries"] = queries
+    r = c.post("/api/artifacts", json=body, headers=tok)
+    assert r.status_code in (200, 201), r.text
+    aid = r.json()["id"]
+    if mode:
+        s = c.put(f"/api/artifacts/{aid}/data-settings", json={"data_mode": mode}, headers=tok)
+        assert s.status_code == 200, s.text
+    return aid
+
+
+def _share(c, tok, aid: str, email: str = "other@test.com") -> None:
+    r = c.put(f"/api/sharing/artifact/{aid}", json={"users": [{"email": email, "level": "read"}]}, headers=tok)
+    assert r.status_code == 200, r.text
+
+
+@pytest.fixture
+def ctx(state_backend, seeded_app_both, home_on, monkeypatch):
+    _skip_unless_pg(state_backend)
+    monkeypatch.setattr("app.api.home_pins._held", lambda pub: False)
+    return seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+
+
+def test_every_route_is_404_while_the_switch_is_off(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    assert c.get("/api/me/home/pins", headers=tok).status_code == 404
+    assert c.post("/api/me/home/pins", json={"artifact_id": "a", "query_name": "q"}, headers=tok).status_code == 404
+    assert c.put("/api/me/home/pins/order", json={"ids": []}, headers=tok).status_code == 404
+    assert c.delete("/api/me/home/pins/x", headers=tok).status_code == 404
+    assert c.get("/api/me/home/tile-candidates", headers=tok).status_code == 404
+    assert c.post("/api/me/home/pins/from-query", json={"sql": "SELECT 42 AS n"}, headers=tok).status_code == 404
+    assert c.get("/api/me/home/layout", headers=tok).status_code == 404
+
+
+def test_pin_roundtrip_and_idempotency(ctx):
+    c, tok = ctx
+    aid = _artifact(c, tok, "revenue", "costs")
+    r = c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "revenue"}, headers=tok)
+    assert r.status_code == 201, r.text
+    pin = r.json()
+    assert pin["available"] is True and pin["unavailable_reason"] is None
+    assert pin["artifact_title"] == "Dash" and pin["query_description"] == "about revenue"
+    again = c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "revenue"}, headers=tok)
+    assert again.status_code == 200 and again.json()["id"] == pin["id"]
+    second = c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "costs"}, headers=tok).json()
+    assert second["position"] > pin["position"]
+    listed = c.get("/api/me/home/pins", headers=tok).json()
+    assert listed["limit"] == 8
+    assert [p["query_name"] for p in listed["pins"]] == ["revenue", "costs"]
+
+
+def test_create_validation(ctx):
+    c, tok = ctx
+    plain = _artifact(c, tok, "q", mode=None)
+    r = c.post("/api/me/home/pins", json={"artifact_id": plain, "query_name": "q"}, headers=tok)
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "no_live_data"
+    live = _artifact(c, tok, "q")
+    r = c.post("/api/me/home/pins", json={"artifact_id": live, "query_name": "nope"}, headers=tok)
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "unknown_query"
+    r = c.post("/api/me/home/pins", json={"artifact_id": "missing", "query_name": "q"}, headers=tok)
+    assert r.status_code == 404
+
+
+def test_pin_limit(ctx):
+    c, tok = ctx
+    names = [f"q{i}" for i in range(9)]
+    aid = _artifact(c, tok, *names)
+    for name in names[:8]:
+        assert (
+            c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": name}, headers=tok).status_code == 201
+        )
+    r = c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": names[8]}, headers=tok)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "pin_limit"
+    again = c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": names[0]}, headers=tok)
+    assert again.status_code == 200
+
+
+def test_delete_and_other_users_pin(ctx):
+    c, tok = ctx
+    aid = _artifact(c, tok, "q")
+    pin = c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "q"}, headers=tok).json()
+    other = _other_user()
+    assert c.delete(f"/api/me/home/pins/{pin['id']}", headers=other).status_code == 404
+    assert c.get("/api/me/home/pins", headers=other).json()["pins"] == []
+    assert c.delete(f"/api/me/home/pins/{pin['id']}", headers=tok).status_code == 204
+    assert c.delete(f"/api/me/home/pins/{pin['id']}", headers=tok).status_code == 404
+    assert c.get("/api/me/home/pins", headers=tok).json()["pins"] == []
+
+
+def test_reorder(ctx):
+    c, tok = ctx
+    aid = _artifact(c, tok, "a", "b", "c")
+    ids = [
+        c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": n}, headers=tok).json()["id"]
+        for n in ("a", "b", "c")
+    ]
+    r = c.put("/api/me/home/pins/order", json={"ids": [ids[2], ids[0], ids[1]]}, headers=tok)
+    assert r.status_code == 200, r.text
+    assert [p["id"] for p in r.json()["pins"]] == [ids[2], ids[0], ids[1]]
+    assert [p["id"] for p in c.get("/api/me/home/pins", headers=tok).json()["pins"]] == [ids[2], ids[0], ids[1]]
+    for bad in ([ids[0]], [ids[0], ids[0], ids[1]], [*ids, "extra"], [ids[0], ids[1], "other"]):
+        assert c.put("/api/me/home/pins/order", json={"ids": bad}, headers=tok).status_code == 400
+    foreign = _other_user()
+    assert c.put("/api/me/home/pins/order", json={"ids": ids}, headers=foreign).status_code == 400
+
+
+def test_availability_reasons(ctx):
+    c, tok = ctx
+    other = _other_user()
+    gone_query = _artifact(c, tok, "keep", "drop", title="Query gone")
+    no_access = _artifact(c, tok, "q", title="Secret title")
+    no_live = _artifact(c, tok, "q", title="No live")
+    trashed = _artifact(c, tok, "q", title="Trashed one")
+    for aid in (no_access, no_live, trashed):
+        _share(c, tok, aid)
+    ok = _artifact(c, tok, "q", title="Fine")
+    _share(c, tok, ok)
+    _share(c, tok, gone_query)
+    for aid, name in ((gone_query, "drop"), (no_access, "q"), (no_live, "q"), (trashed, "q"), (ok, "q")):
+        r = c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": name}, headers=other)
+        assert r.status_code == 201, r.text
+
+    v = c.post(
+        f"/api/artifacts/{gone_query}/versions",
+        json={"markdown": "# v2", "base_version": 1, "queries": [{"name": "keep", "sql": "SELECT 1 AS n"}]},
+        headers=tok,
+    )
+    assert v.status_code in (200, 201), v.text
+    c.put(f"/api/sharing/artifact/{no_access}", json={"users": []}, headers=tok)
+    assert c.put(f"/api/artifacts/{no_live}/data-settings", json={"data_mode": "none"}, headers=tok).status_code == 200
+    assert c.delete(f"/api/artifacts/{trashed}", headers=tok).status_code == 204
+
+    pins = {p["artifact_id"]: p for p in c.get("/api/me/home/pins", headers=other).json()["pins"]}
+    assert pins[gone_query]["unavailable_reason"] == "query_gone" and pins[gone_query]["available"] is False
+    assert pins[no_access]["unavailable_reason"] == "no_access" and pins[no_access]["artifact_title"] is None
+    assert pins[no_live]["unavailable_reason"] == "no_live_data"
+    assert pins[trashed]["unavailable_reason"] == "removed" and pins[trashed]["artifact_title"] is None
+    assert pins[ok]["available"] is True
+
+
+def test_tile_candidates(ctx):
+    c, tok = ctx
+    first = _artifact(c, tok, "a", "b", title="First")
+    second = _artifact(c, tok, "c", title="Second")
+    _artifact(c, tok, "z", mode=None, title="No live data")
+    trashed = _artifact(c, tok, "t", title="Trashed")
+    assert c.delete(f"/api/artifacts/{trashed}", headers=tok).status_code == 204
+    hidden = _artifact(c, tok, "h", title="Hidden")
+    other = _other_user()
+    c.post("/api/me/home/pins", json={"artifact_id": first, "query_name": "b"}, headers=tok)
+
+    rows = c.get("/api/me/home/tile-candidates", headers=tok).json()["candidates"]
+    keys = [(r["artifact_id"], r["query_name"]) for r in rows]
+    assert set(keys) == {(first, "a"), (first, "b"), (second, "c"), (hidden, "h")}
+    assert keys.index((second, "c")) < keys.index((first, "a"))
+    by_key = {(r["artifact_id"], r["query_name"]): r for r in rows}
+    assert by_key[(first, "b")]["pinned"] is True and by_key[(first, "a")]["pinned"] is False
+    assert by_key[(first, "a")]["description"] == "about a"
+    assert by_key[(first, "a")]["data_mode"] == "viewer" and by_key[(first, "a")]["artifact_updated_at"]
+    assert c.get("/api/me/home/tile-candidates", headers=other).json()["candidates"] == []
+    _share(c, tok, hidden)
+    seen = c.get("/api/me/home/tile-candidates", headers=other).json()["candidates"]
+    assert [(r["artifact_id"], r["query_name"]) for r in seen] == [(hidden, "h")]
+
+
+def test_pins_removed_with_the_user(ctx):
+    c, tok = ctx
+    aid = _artifact(c, tok, "q")
+    other = _other_user()
+    _share(c, tok, aid)
+    c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "q"}, headers=other)
+    from src.repositories import home_pins_repo, users_repo
+
+    users_repo().delete("other1")
+    assert home_pins_repo().list_for_user("other1") == []
+
+
+def _pins(c, tok, **params) -> dict:
+    r = c.get("/api/me/home/pins", params=params, headers=tok)
+    assert r.status_code == 200, r.text
+    return {p["artifact_id"]: p for p in r.json()["pins"]}
+
+
+def _no_hold(monkeypatch) -> None:
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
+
+
+def test_with_values_returns_the_stored_result_without_running_the_query(ctx, monkeypatch):
+    c, tok = ctx
+    _no_hold(monkeypatch)
+    aid = _artifact(c, tok, "q", title="Values")
+    assert c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "q"}, headers=tok).status_code == 201
+
+    assert _pins(c, tok)[aid]["last_value"] is None
+    assert _pins(c, tok, with_values="true")[aid]["last_value"] is None
+
+    live = c.get(f"/api/artifacts/{aid}/data/q", headers=tok)
+    assert live.status_code == 200, live.text
+    value = _pins(c, tok, with_values="true")[aid]["last_value"]
+    assert value["rows"] == live.json()["rows"]
+    assert value["refreshed_at"] == live.json()["refreshed_at"]
+
+    from src.artifacts.errors import ArtifactError
+
+    monkeypatch.setattr(
+        "src.artifacts.code_review.hold_error", lambda hold: ArtifactError("code_review_pending", 409, "held")
+    )
+    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: {"state": "pending"})
+    assert _pins(c, tok, with_values="true")[aid]["last_value"] is None
+
+
+def test_with_values_never_serves_a_value_after_access_ends(ctx, monkeypatch):
+    c, tok = ctx
+    _no_hold(monkeypatch)
+    other = _other_user()
+    aid = _artifact(c, tok, "q", title="Shared values")
+    _share(c, tok, aid)
+    assert c.post("/api/me/home/pins", json={"artifact_id": aid, "query_name": "q"}, headers=other).status_code == 201
+    assert c.get(f"/api/artifacts/{aid}/data/q", headers=other).status_code == 200
+    assert _pins(c, other, with_values="true")[aid]["last_value"] is not None
+
+    c.put(f"/api/sharing/artifact/{aid}", json={"users": []}, headers=tok)
+
+    pin = _pins(c, other, with_values="true")[aid]
+    assert pin["available"] is False
+    assert pin["last_value"] is None

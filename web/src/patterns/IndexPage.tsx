@@ -28,7 +28,7 @@ import {
 import { usePaneHost } from './PaneHost'
 import { matchesAllTerms } from './quickFilter'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
-import { SidePanel, type SidePanelBar } from './SidePanel'
+import { SidePanel, tooltipHoldsEscape, type SidePanelBar } from './SidePanel'
 import { withSideNav } from './SideNavPage'
 import type { StateMessage } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
@@ -159,6 +159,7 @@ export interface IndexCards<T> {
   switchable?: boolean
   view?: IndexView
   onViewChange?: (view: IndexView) => void
+  className?: string
 }
 
 type IndexBodyMessages<T> = Omit<IndexBodyProps<T>['messages'], 'empty' | 'nothingFound'> & {
@@ -323,6 +324,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
 function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
   const menu = useFacetMenu()
   const narrow = useNarrow()
+  const lookNext = useLookNext()
   const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
   if (!search && !facets && !display && !flat) return null
@@ -338,7 +340,6 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {search && (
           <SearchInput
             type="search"
-            sizing="medium"
             className="index-toolbar__search"
             placeholder={search.placeholder}
             aria-label={search.label}
@@ -360,12 +361,15 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {flat && <FlatDisplay flat={flat} />}
         {display}
       </div>
-      {shared && (
-        <AppliedFilters
-          chips={<FacetChipRow facets={shared} menu={menu} />}
-          hasChips={appliedCount(selection) > 0}
-        />
-      )}
+      {shared &&
+        (lookNext ? (
+          <AppliedFilters
+            chips={<FacetChipRow facets={shared} menu={menu} />}
+            hasChips={appliedCount(selection) > 0}
+          />
+        ) : (
+          appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />
+        ))}
     </>
   )
 }
@@ -594,10 +598,15 @@ function useAsideKeys({
 }) {
   const latest = useRef({ docked, onClose, searchRef, menu })
   latest.current = { docked, onClose, searchRef, menu }
+  const tooltipEscape = useRef<KeyboardEvent | null>(null)
   useEffect(() => {
+    const onTooltipKey = (event: KeyboardEvent) => {
+      if (tooltipHoldsEscape(event, null)) tooltipEscape.current = event
+    }
     const onKey = (event: KeyboardEvent) => {
       const { docked, onClose, searchRef, menu } = latest.current
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      const prevented = event.defaultPrevented && event !== tooltipEscape.current
+      if (prevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTyping(event.target as HTMLElement | null)) return
       if (event.key === 'Escape' && docked && onClose) {
         if (document.querySelector(OVERLAY_SELECTOR)) return
@@ -615,8 +624,12 @@ function useAsideKeys({
         menu.setOpen(true)
       }
     }
+    window.addEventListener('keydown', onTooltipKey, true)
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onTooltipKey, true)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [])
 }
 

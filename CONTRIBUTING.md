@@ -144,6 +144,35 @@ source the customer chooses to connect (BigQuery, Snowflake, Databricks,
 Keboola) — its SDK lives in `connectors/<name>/` — and the Terraform module
 under `infra/`, which is the managed-cloud path by definition.
 
+## Container images come from our private registries
+
+Every container image any component, instance, CI job, test harness or
+development environment pulls comes from a private registry Keboola controls:
+`agnes-upstream` for Agnes app builds, `agnes-releases` for everything a fleet
+release or platform runs, or another private Keboola Artifact Registry
+repository. That covers compose services and overlays, Terraform module
+defaults, startup and host scripts, images the app pulls at runtime (data-app
+runtimes, sandboxes) and `FROM` stages. A public registry — `ghcr.io/keboola/*`,
+Docker Hub, `gcr.io`, a public ACR — is not a place Agnes pulls from, including
+as a fallback default.
+
+- **During development** a branch may use a public image temporarily, when no
+  private copy exists yet. The pull request description says so.
+- **Before the merge to `main`** every reference the pull request adds or
+  bumps points at a private registry, and an automatic mechanism makes the
+  version the code names available there, so that raising the version in code
+  is enough. The preferred mechanism is the fleet's release and platform
+  manifests in keboola/agnes-fleet: they name each image by source and digest,
+  and the pull request that adds the manifest checks it and its merge copies it
+  into `agnes-releases`. The pull request description names the mechanism for
+  each image.
+- **A manual copy** is the exception: only with the explicit approval of the
+  person you work for, recorded in the pull request description, following
+  the documented procedure and listed in its register.
+
+Registries, mechanisms, the manual-copy procedure and the references still to
+migrate: [`docs/container-images.md`](docs/container-images.md).
+
 ## No comments in code
 
 Code explains itself: clear names, small well-named functions, explicit
@@ -192,10 +221,9 @@ permanent emergency off switch for a shipped capability, default on) and
 
 **Lifecycle.** *New*: the switch exists with `default=False` and the feature
 is off on every instance until its admin turns it on in
-`/admin/server-config`. *Done*: the feature has run switched on across every
-instance of the managed fleet for 14 days with no regression attributed to it;
-a PR then flips the default to on, records `default_on_since` and states the
-evidence (which instances, since when, no open regression) in its description.
+`/admin/server-config`. *Done*: the feature's owner judges it finished and
+ready for every instance; a PR then flips the default to on, records
+`default_on_since` and says in its description why the feature is ready.
 *Removed*: within 30 days after `default_on_since` a PR deletes the switch and
 its switch-off code path, or deliberately reclassifies it as a `kill` switch
 with a one-line reason. A rollout switch past that window is overdue and is
@@ -267,19 +295,29 @@ image runs. Two rules follow:
   `--frozen` (the repo's hooks already do). A dirty `uv.lock` you did not mean
   to change is `git checkout -- uv.lock`, never a commit.
 
-Build the local venv with the extras the test lanes need:
+Build the local venv from the lock, with the extras the test lanes need:
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-uv pip install ".[dev,server,extraction,session-analysis]"
+uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis
+source .venv/bin/activate
 ```
 
-The image installs `extraction` and `session-analysis`, and CI's test shards
-install `dev server extraction` (`scripts/ci/install-from-lock.sh` in
-`.github/workflows/ci.yml`). Without them, tests fail locally with
-`extraction_dependencies_missing` while CI is green. This venv resolves from
-the ranges; `INSTALL_PYTHON=.venv/bin/python scripts/ci/install-from-lock.sh
-dev server extraction session-analysis` installs the exact locked set instead.
+`uv sync` creates `.venv` with the interpreter `.python-version` names (a
+`UV_PYTHON` in your shell overrides that, and 3.14 is outside the project's
+bound) and installs exactly what `uv.lock` pins; `--frozen` keeps it from
+rewriting the lock. Keep the venv activated while you work: tests call host
+scripts through `python3`, which has to resolve to `.venv/bin/python3`.
+`uv pip install ".[dev,server,extraction,session-analysis]"` is not the
+same thing: it resolves `pyproject.toml`'s ranges afresh, so the venv drifts
+from the lock as soon as a dependency releases (on 2026-10-26 it picked
+starlette 1.10.0 and click 8.5.0 against the locked 1.3.1 and 8.3.2, and the
+smoke lane failed on the newer click and starlette while CI, installing from
+the lock, was green). The image installs `extraction` and `session-analysis`,
+and CI's test shards install `dev server extraction`
+(`scripts/ci/install-from-lock.sh` in `.github/workflows/ci.yml`: the same
+locked set through `uv export --frozen` and `uv pip install`, for environments
+without a project venv). Without those extras, tests fail locally with
+`extraction_dependencies_missing` while CI is green.
 
 ## Landing a PR — the merge queue is the gate, not the review badge
 
@@ -295,6 +333,35 @@ issues), so the gate reads **CI green + Devin clean = the author queues**. An
 outside collaborator's PR needs a human approval; the release-cut PR is
 approved by `release-cut-approve.yml`, and by a human only while its token is
 missing — a human always queues it.
+
+A same-repository PR targeting `main` by the pinned Keboola Development Runtime
+App is also eligible: actor `348476270` (`BOT_kgDOFMVTbg`), App `5484898`.
+This runtime exception deliberately pins the approval issuer to
+`github-actions[bot]` (actor `41898282`) and is enabled only while the bridge
+uses its Actions-token fallback. Configuring `DEVIN_BRIDGE_TOKEN`, or disabling
+Actions-created approvals, disables this runtime path. The dedicated-credential
+setup remains available for organization-member PRs; enabling it for runtime
+PRs requires a separate reviewed change that observes and pins the dedicated
+issuer in both the workflow and controller, with the same receipt checks.
+Changing credentials never implicitly trusts the new issuer.
+The exception admits no other author bot. It requires completed Devin analysis on
+the current head from the pinned Devin actor, every review thread resolved,
+and the existing clean-verdict or fully-accounted-for findings rule. A skipped
+analysis and a security finding without a fresh clean verdict still block.
+The bridge rechecks the evidence around approval and records the exact review
+ID, head, verdict, workflow source, run and attempt in its job log. The runtime
+receipt also fingerprints the verdict's ID, exact body, commit, state and actor.
+An earlier approval is reused only while its source, completed attempt and
+emitted receipt remain verifiable for the current head and verdict; invalid
+receipts are replaced after fresh checks, while an unfinished issuing attempt
+is allowed to finish. The runtime controller must verify that receipt against
+the trusted default-branch workflow
+before treating `github-actions[bot]` as an allowed approver; its login or a
+review-body marker alone is insufficient. Resolving a thread is not evidence
+that a fix works: the author must verify the fix or record a reasoned disposition
+before resolving it. This is an automated approval, not a human approval, and
+it changes neither CI requirements nor merge-queue admission rules.
+
 Devin's approval holds only for a head Devin has analysed: a push dismisses
 it, and it comes back once Devin's "Devin Review" status lands on the new
 head saying the analysis completed (a status saying the review was skipped approves nothing, and the PR then needs a person); a later Devin review that lists issues dismisses it too. What follows from that, for an agent or a person:
@@ -470,6 +537,9 @@ Whether a change needs a test, and how to write the few that do, is in
 cutting an area's tests down is `agnes-test-review`. The conventions below are
 the ones reviewers check by reading a test that is allowed.
 
+**Phone widths are not tested until the mobile interface is supported.** A browser
+test, CSS assertion or mocked media query checks tablet (768 px) and desktop widths only.
+
 **API tests share one app.** When a test is allowed at all, a function-scoped
 fixture does not call
 `create_app()` (about 430 ms each); it requests the session-shared
@@ -585,6 +655,7 @@ test that head anyway.
 | Lane | Command | What it is |
 |---|---|---|
 | `smoke` | `pytest tests/ connectors/ --lane smoke -n 4 -q` | The local gate: the smoke set above, about 700 tests. CI runs it on every PR too. |
+| `guards` | `pytest tests/ connectors/ --lane guards -n 4 -q` | The cheap whole-surface guards and registry sweeps in `scripts/dev/guards_lane.txt` (files or node ids), about 2 000 tests in under a minute. A Claude Code hook (`scripts/dev/pre_pr_guards.py`) runs it before `gh pr create` and `gh pr ready` and blocks the command while it is red (`AGNES_SKIP_PRE_PR_GUARDS=1` skips it, for emergencies); CI runs it as the `guards` job on every non-documentation pull request. |
 | `impacted` | `pytest tests/ connectors/ --lane impacted -n auto -q` | Only the test files this branch's diff plausibly touches. When the diff is too broad to target (a merge magnet like `src/db.py`, or a match set covering >25% of the suite's runtime) it stops locally instead of running the fast lane; with `--broad-local` it falls back to `fast`. A diff no test file names runs the always-run doc guards and the repo-wide gates. Inspect the selection with `python3 scripts/dev/impacted_tests.py --json`. |
 | `fast` | `pytest tests/ connectors/ --lane fast --broad-local -n 4 -q` | Not a local gate. Every test whose recorded runtime sits under the ~150 ms floor a test pays the moment it builds a `system.duckdb`, **plus every test with no recorded duration in a file your branch changed**. A test with no recorded duration in a file you did not touch is judged by the recorded tests of its file (or, for a file with none, of its directory), and a file the lane would empty is never imported. |
 | full | `pytest tests/ connectors/ --broad-local -n 4 -q` | CI runs this in the merge queue, on pushes to `main`/`integration`/`feature/**`, nightly, and on a PR that carries the `full-ci` label. Locally only to reproduce a CI failure. |
@@ -641,7 +712,7 @@ Locally, run the smoke lane and the tests that name what you changed, and push.
 
 | Event | Scope |
 |---|---|
-| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build`, `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
+| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build` runs only when the diff touches a path inside the Docker build context (not excluded by `.dockerignore`; `scripts/ci/ci_scope.py` applies its patterns) or `Dockerfile`, `docker-compose.ci.yml`, `scripts/smoke-test.sh` or `ci.yml`, and reads layer cache from `ghcr.io/<repo>:stable`; a skipped `docker-build` is a pass for the required check, and the merge queue always runs it. `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
 | `pull_request`, draft | **the light lane** — what the ready lane would pick, cut by `scripts/ci/draft_lane.py` to the smoke set on the smallest shards, with no `docker-build` and no `cli-wheel-clean-install`; `Web`, `lint`, `lock-check`, `suite-cost` and the markdown lane run as for a ready PR. Marking the PR ready runs the full pull-request lane (`ready_for_review` is a trigger), and the `full-ci` label opts a draft into the full suite. A draft can never enter the merge queue, so the skipped `docker-build` required check costs nothing; the queue runs everything. |
 | `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. |
 | `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested. |
@@ -740,16 +811,18 @@ mirror is missing.
 | A new, renamed or redefined domain term a user, admin or API caller sees — an entity or concept name in a payload field, CLI verb, MCP tool, UI label, config key or doc heading | `GLOSSARY.md`, in the same PR, following the `agnes-domain-language` skill (`.claude/skills/agnes-domain-language/`): the canonical term, a one-to-two-sentence definition with no implementation detail, and the synonyms to avoid. A word already on an _Avoid_ list never enters user-visible text | BLOCKING | none — review only (`agnes-reviewer-rules` §11) |
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
 | New or changed CLI command or group (`cli/commands/`) | help text per the command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md` → "Help text"): a one-line summary of at most 80 characters ending with a period, in the user's language (no API paths, spec references, backticks or internal words); details in later paragraphs; a group past 12 visible subcommands split into `rich_help_panel` sections. Older violations are frozen in `tests/snapshots/cli_help_violations.txt`, which only shrinks | BLOCKING | `tests/test_cli_help_panels.py` (whole command tree via `scripts/cli_help_lint.py`; wording quality beyond the rules is review) |
+| New import in `cli/**/*.py` | Typer's own API, never the standalone `click` package: Typer 0.26 and later vendors click and a wheel install gets the newest Typer, so `click.Choice`, `click.Option` or `except click.exceptions.Exit` silently stop matching. Use `typer.Exit`, `typer.Abort`, `typer.BadParameter`, `typer.prompt`, and a StrEnum or Enum annotation for a fixed-value option (`cli/commands/data_apps.py`) | BLOCKING | `scripts/verify_syncmap.py` (added `import click` / `from click` lines under `cli/`) |
 | Changed `--json` output of a CLI command the macOS desktop runs (`clients/macos/Sources/AgnesDesktop/Services/AgnesCLIProviding.swift`), or of the `app/api/*` route it relays; or a change to what a desktop parser reads | the call's contract in `tests/fixtures/desktop_cli/manifest.json` — the JSON paths the parser reads, each with its type and whether it is required — stays true of the output; removing, renaming or retyping a listed field is a breaking change fixed in the same PR in the CLI or in the Swift parser and its contract. Adding fields and changing text never touch it. A parser that starts reading a new field adds it to the contract; a new desktop call adds a contract, a manifest entry and its row in `DesktopCLIContract.calls`; a new producer file joins the `desktop CLI contract` rule in `scripts/ci/selection_rules.json`. Samples are refreshed only on purpose (`AGNES_REGEN_GOLDENS=1 pytest tests/db_pg/test_desktop_cli_goldens.py`) | BLOCKING | `tests/db_pg/test_desktop_cli_goldens.py` (the real CLI against the real app, every contract; selected on the PR for every producer by the `desktop CLI contract` rule) + `clients/macos/Tests/AgnesDesktopTests/DesktopCLIGoldenTests.swift` (every sample through the production client with its argv; a sample stripped to the contract decodes to the same model; every required field changes the decode when removed) |
 | API change that refreshes `tests/snapshots/openapi.json` | `web/src/api/schema.d.ts`, which is GENERATED from that snapshot — `make update-openapi-snapshot` regenerates both, or `pnpm --dir web gen:api` on its own. A snapshot refreshed alone lands on `main` already drifted, and CI's `web` job then fails on the merge-queue build of the NEXT, unrelated PR | BLOCKING | `scripts/verify_syncmap.py` (the two paths must move together in one diff) + the `web` job's generated-files guard in `.github/workflows/ci.yml` (exact, but only once the tree is merged) |
 | New MCP foundation tool | defined in `app/api/mcp/foundation_tools.py` + name appended to `FOUNDATION_TOOL_NAMES` — never hand-added to a single transport module | BLOCKING | `tests/test_mcp_tool_parity.py` |
 | New local client adapter (a coding client Agnes converges on a user's machine, next to Claude Code and Codex) | a `ClientDef` in `src/clients.py` `CLIENTS` + `cli/clients/<id>.py` registered in `cli/clients/__init__.py` + shim-based contract tests (model: `tests/test_client_codex.py`) + its row in the `docs/clients.md` capability table + a `scripts/dev/codex_compat_probe.py`-style probe of the real client | BLOCKING | `tests/test_clients_docs.py` (table vs `CLIENTS`) + `tests/test_client_adapter_boundary.py` + `tests/test_clients_registry.py` |
 | New Access Adapter (a Merchant whose prepaid access an agent can buy) | the adapter in `src/wallet/access_adapters.py` `ADAPTERS` with its pinned purchase URL, extraction pointer, MCP endpoint, balance URL and tool allowlist + its foundation tools in `app/api/mcp/foundation_tools.py` and its runtime tools in every agent runtime + the approval classification of each tool name + captured fixtures + `docs/on-prem-deployment.md` Appendix A row for its hosts + `app/user_docs/purchased-access.md` | BLOCKING | none — review only |
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
+| New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
-| New feature (a page, route, endpoint, CLI command, MCP tool, agent behaviour, integration, user-visible job, or a changed behaviour of an existing capability; not a bug or security fix, copy, refactor, tooling, test or docs change) | a rollout `Switch` in `app.switches.SWITCHES` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) + its row in `docs/feature-flags.md` + the feature's code path unreachable while it is off, on every surface (API, CLI, MCP, UI). Full rule: `CONTRIBUTING.md` → "New features ship behind a rollout switch" | BLOCKING | `tests/test_switches.py` (registry: purpose and lifecycle fields) for the switch; `none — review only` for whether the feature is gated |
+| New feature (a page, route, endpoint, CLI command, MCP tool, agent behaviour, integration, user-visible job, or a changed behaviour of an existing capability; not a bug or security fix, copy, refactor, tooling, test or docs change) | a rollout `Switch` in `app.switches.SWITCHES` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) + its row in `docs/feature-flags.md` + its RC flag-sweep entry (`SWEEP`, or a reasoned `EXCLUDED_FROM_SWEEP` entry, in `tests/remote/test_admin_config.py`) + the feature's code path unreachable while it is off, on every surface (API, CLI, MCP, UI). Full rule: `CONTRIBUTING.md` → "New features ship behind a rollout switch" | BLOCKING | `tests/test_switches.py` (registry: purpose and lifecycle fields; the sweep entry) for the switch; `none — review only` for whether the feature is gated |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`, dispatched with the calendar version) owns the cut, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |
 | Prompt rule edited in `app/initial_workspace_default/CLAUDE.md` (chat-sandbox-only bundled fallback) | mirror the same section in `config/claude_md_template.txt` (server-rendered — `WorkdirManager.run_init` overwrites the bundled file with this on the sandbox's common path, `is_sandbox=True`; `agnes init` on a laptop also renders this template via `GET /api/welcome`, but with `is_sandbox=False`, so a section whose wording differs by surface must branch on `is_sandbox` rather than stay literally identical — see the "Charts" section for the pattern) | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_raw_template_section_does_not_drift` (surface-invariant sections) + `::test_sandbox_render_section_does_not_drift` (surface-dependent sections — pin the bundled file against the template's `is_sandbox=True` *render*, not its raw source) + `tests/test_chat_general_question_rails.py` (the "General questions" and "Pictures and illustrations" sections, plus their condensed copy in `app/chat/agent_profile.py::GENERAL_QUESTION_RAILS` — a persona replaces the file, so a rule that lives only in the file never reaches a persona-backed agent) |

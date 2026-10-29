@@ -1,10 +1,14 @@
 import type { JsonValue } from '../../api/chatFrames'
 import type { components } from '../../api/schema'
+import type { ChatAbout } from '../../patterns/askHandoff'
 
 export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
+export type ConversationArtifact = components['schemas']['ConversationArtifact']
+export type MessageSources = components['schemas']['MessageSources']
+export type SourceClaim = components['schemas']['SourceClaim']
 export interface LiveStanding extends StoredStanding {
   messageId: string
 }
@@ -103,11 +107,16 @@ export interface ChatMessage {
   createdAt?: string
   senderEmail?: string
   clientMsgId?: string
+  attachedArtifacts?: readonly string[]
+  quote?: string
+  about?: ChatAbout
   turnId?: string
   status?: DeliveryStatus
   streaming?: boolean
   agentQuestion?: AgentQuestion
   standing?: readonly StoredStanding[]
+  files?: readonly components['schemas']['MessageFile'][]
+  sources?: MessageSources
 }
 
 export interface ChatNotice {
@@ -116,6 +125,8 @@ export interface ChatNotice {
   text: string
   details?: string
   resumable?: boolean
+  retry?: boolean
+  resendId?: string
   action?: { label: string; run: () => void }
 }
 
@@ -138,6 +149,8 @@ export interface TranscriptState {
   readOnly: boolean
   decisions: Readonly<Record<string, DecisionCard>>
   liveStanding: readonly LiveStanding[]
+  artifacts: readonly ConversationArtifact[]
+  companionClosed: string | null
 }
 
 export const emptyTranscript: TranscriptState = {
@@ -148,4 +161,6 @@ export const emptyTranscript: TranscriptState = {
   readOnly: false,
   decisions: {},
   liveStanding: [],
+  artifacts: [],
+  companionClosed: null,
 }

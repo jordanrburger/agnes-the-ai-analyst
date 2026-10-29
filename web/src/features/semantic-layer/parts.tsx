@@ -5,6 +5,7 @@ import { ProseBlock } from '../../patterns/ProseView'
 import { metricName } from './filter'
 import type { LayerMetric, LayerModel, LayerSort, LayerTab, LayerTerm } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
+import { useLookNext } from '../../patterns/look'
 
 const SORT_ITEMS: SelectItem[] = [
   { value: 'name_asc', label: 'A → Z' },
@@ -22,7 +23,6 @@ export function LayerSortControl({
     <div className="tw:w-36">
       <Select
         aria-label={`Sort definitions ${SORT_ITEMS.find((item) => item.value === value)?.label ?? ''}`}
-        sizing="medium"
         items={SORT_ITEMS}
         value={value}
         onValueChange={(next) => onChange(next === 'name_desc' ? 'name_desc' : 'name_asc')}
@@ -305,24 +305,35 @@ export const TAB_LABELS: Record<LayerTab, string> = {
   all_glossary: 'All glossary',
 }
 
+const NEXT_TAB_LABELS: Record<LayerTab, string> = { ...TAB_LABELS, all_glossary: 'All terms' }
+
+export function useTabLabels(): Record<LayerTab, string> {
+  return useLookNext() ? NEXT_TAB_LABELS : TAB_LABELS
+}
+
 export interface OtherTab {
   tab: LayerTab
   count: number
 }
 
-export function nothingFoundMessage(others: OtherTab[]): string {
+export function nothingFoundMessage(
+  others: OtherTab[],
+  labels: Record<LayerTab, string> = TAB_LABELS,
+): string {
   if (others.length === 0) return 'Nothing matches that search.'
   return `Nothing here matches — but ${others
-    .map((o) => `${o.count} in ${TAB_LABELS[o.tab]}`)
+    .map((o) => `${o.count} in ${labels[o.tab]}`)
     .join(' and ')}.`
 }
 
 export function JumpButtons({
   others,
   onJump,
+  labels = TAB_LABELS,
 }: {
   others: OtherTab[]
   onJump: (tab: LayerTab) => void
+  labels?: Record<LayerTab, string>
 }) {
   return others.map((o) => (
     <Button
@@ -332,7 +343,7 @@ export function JumpButtons({
       size="small"
       onClick={() => onJump(o.tab)}
     >
-      Show {TAB_LABELS[o.tab]}
+      Show {labels[o.tab]}
     </Button>
   ))
 }

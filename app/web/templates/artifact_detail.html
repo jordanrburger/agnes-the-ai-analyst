@@ -506,11 +506,13 @@
   </div>
 </div>
 
+{% set _as_page = look_next() or artifacts_apps_merged_enabled() %}
 {% call detail.hero(
-     kind='page', glyph='page', name=pub.title, compact=True,
-     type_label='Page', menu=_menu|trim,
+     kind='page' if _as_page else 'file', glyph='page' if _as_page else 'doc', name=pub.title, compact=True,
+     type_label='Page' if _as_page else 'Artifact', menu=_menu|trim,
      description='A self-contained document at a stable link, with numbered versions and comments.',
-     meta=_meta, owner_name=owner_label,
+     meta=_meta, owner_name=owner_label, tags=head_keywords,
+     tag_href='/artifacts?topic=' if tags_link_to_list else None,
      crumbs=[{'href': list_href or '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
   {# Open + Copy link: what every reader came for, in the header rather than
      below the fold. Plain elements so `pub.url` goes through autoescaped
@@ -537,6 +539,15 @@
   {% if can_manage and pub.status == 'trashed' %}
   <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
+  {% if web_editor and web_editor.state == 'edit' %}
+  {% if web_editor.route == 'agnes' %}
+  <a class="btn btn-secondary" id="pd-edit" href="{{ web_editor.agnes_url }}" data-edit-intent title="This page is edited with {{ instance_brand_short or 'Agnes' }}{% if web_editor.reason %} because {{ web_editor.reason }}{% endif %}.">Edit with {{ instance_brand_short or 'Agnes' }}</a>
+  {% else %}
+  <button type="button" class="btn btn-secondary" id="pd-edit" data-edit-intent>Edit</button>
+  {% endif %}
+  {% elif web_editor and web_editor.state == 'final' %}
+  <button type="button" class="btn btn-secondary" id="pd-edit-final" disabled>Reopen as draft to edit</button>
+  {% endif %}
   {% if can_owner and pub.status != 'trashed' %}
   {# A shortcut, not a second editing path: sharing is edited in the People
      & access section below, and this jumps there (js focuses its picker). #}
@@ -555,22 +566,22 @@
   <button type="button" class="pd-sections-bar__btn" data-sections-all="closed">Collapse all</button>
 </div>
 
-{{ detail.section_open('Your tags', icon='layers', id='pd-tags', collapse='artifact-tags',
-     status=((my_tags | length) ~ ' tag' ~ ('s' if my_tags | length != 1 else '')) if my_tags is not none else 'not available') }}
+{{ detail.section_open('My labels', icon='layers', id='pd-tags', collapse='artifact-tags',
+     status=((my_tags | length) ~ ' label' ~ ('s' if my_tags | length != 1 else '')) if my_tags is not none else 'not available') }}
   {% if my_tags is none %}
-  <p class="pd-note">{% if pub.status == 'trashed' %}Tags can't be changed while it is in the trash.{% else %}Tags aren't available for this account.{% endif %}</p>
+  <p class="pd-note">{% if pub.status == 'trashed' %}Labels can't be changed while it is in the trash.{% else %}Labels aren't available for this account.{% endif %}</p>
   {% else %}
-  <p class="pd-note">Only you see your tags.</p>
-  <ul class="pd-tags" id="pd-tags-list" aria-label="Your tags">
+  <p class="pd-note">Only you see your labels. Tags, set in the Summary and tags section, are public.</p>
+  <ul class="pd-tags" id="pd-tags-list" aria-label="My labels">
     {%- for t in my_tags -%}
     <li class="pd-tags__item" data-tag="{{ t }}">
-      {{- ds.pill_chip(label=t, href='/artifacts?tags=' ~ (t | replace('\\', '\\\\') | replace(',', '\\,') | urlencode)) -}}
-      <button type="button" class="pd-tags__remove" data-pd-tag-remove aria-label="Remove tag {{ t }}">&times;</button>
+      {{- ds.pill_chip(label=t, href='/artifacts?tags=' ~ (t | replace('\\', '\\\\') | replace(',', '\\,') | tojson | urlencode)) -}}
+      <button type="button" class="pd-tags__remove" data-pd-tag-remove aria-label="Remove label {{ t }}">&times;</button>
     </li>
     {%- endfor -%}
   </ul>
   <div class="pd-form-row">
-    {{ ds.drawer_field(id='pd-tags-input', label='Add a tag', placeholder='Type a tag and press Enter', attrs='autocomplete="off" list="pd-tags-options"') }}
+    {{ ds.drawer_field(id='pd-tags-input', label='Add a label', placeholder='Type a label and press Enter', attrs='autocomplete="off" list="pd-tags-options"') }}
     <datalist id="pd-tags-options"></datalist>
   </div>
   <p class="pd-err" id="pd-tags-err" role="alert" hidden></p>
@@ -759,36 +770,45 @@
    link to the list filtered by that keyword. Edit is for a manager or the
    head version's own author (`can_edit_summary`, the service's rule). #}
 {% if head_summary or head_keywords or can_edit_summary %}
-{{ detail.section_open('Summary', icon='info', id='pd-summary', collapse='artifact-summary',
+{{ detail.section_open('Summary and tags', icon='info', id='pd-summary', collapse='artifact-summary',
      status=('v' ~ pub.head_version) if head_summary else 'not written yet') }}
   {% if head_summary %}
   <p class="pd-summary" id="pd-summary-text">{{ head_summary }}</p>
   {% else %}
   <p class="pd-note">No summary for v{{ pub.head_version }} yet.{% if can_edit_summary %} Add one or two sentences so the list and search can describe it.{% endif %}</p>
   {% endif %}
-  {% if head_keywords %}
-  <div class="pd-keywords" aria-label="Keywords">
-    {% for k in head_keywords %}{{ ds.pill_chip(label=k, href='/artifacts?topic=' ~ (k | lower | urlencode)) }}{% endfor %}
+  <p class="pd-note" id="pd-public-tags-note">Tags are public: everyone who can open this artifact sees them and can filter the list by them.</p>
+  <div class="pd-keywords" id="pd-public-tags" aria-label="Tags"{% if not head_keywords %} hidden{% endif %}>
+    {% for k in head_keywords %}{% if tags_link_to_list %}{{ ds.pill_chip(label=k, href='/artifacts?topic=' ~ (k | replace('\\', '\\\\') | replace(',', '\\,') | tojson | urlencode)) }}{% else %}{{ ds.pill_chip(label=k) }}{% endif %}{% endfor %}
   </div>
-  {% endif %}
+  {% if not head_keywords and not can_edit_summary %}<p class="pd-note">No tags yet.</p>{% endif %}
   {% if head_summary and head_summary_source == 'llm' %}<p class="pd-note pd-summary__source">Generated by the assistant from the document.</p>{% endif %}
   {% if can_edit_summary %}
   {# "Generate with AI" asks the server-side model for a suggestion (never
      saved until the person saves it). Present for whoever may edit, enabled
      only when the instance has a server-side model. #}
-  {% set _ai_title = 'Suggest a summary and keywords with the server-side model — you review before saving' if summary_ai_available else 'No server-side model is configured — an admin sets one in the AI config' %}
+  {% set _ai_title = 'Suggest a summary and tags with the server-side model — you review both before saving' if summary_ai_available else 'No server-side model is configured — an admin sets one in the AI config' %}
   <div class="pd-form-row">
     <button type="button" class="btn btn-secondary btn-sm" id="pd-summary-edit" data-version="{{ pub.head_version }}">{{ 'Edit summary' if head_summary else 'Add summary' }}</button>
     {% if not head_summary %}
     <span title="{{ _ai_title }}">{{ ds.button('Generate with AI', variant='secondary', size='sm', id='pd-summary-generate-empty', klass='pd-summary-generate', disabled=not summary_ai_available) }}</span>
     {% endif %}
   </div>
+  <div class="pd-form-row">
+    <button type="button" class="btn btn-secondary btn-sm" id="pd-public-tags-edit" data-version="{{ pub.head_version }}">{{ 'Edit tags' if head_keywords else 'Add tags' }}</button>
+  </div>
+  <div class="pd-summary-form" id="pd-public-tags-form" hidden>
+    {{ ds.drawer_field(id='pd-public-tags-input', label='Tags', value=head_keywords | join(', '),
+                       placeholder='teag-292, revenue, q3', hint='Comma-separated, at most 20 of at most 40 characters. Saved without a new version.') }}
+    <div class="pd-form-row">
+      {{ ds.button('Save tags', variant='primary', size='sm', id='pd-public-tags-save') }}
+      {{ ds.button('Cancel', variant='ghost', size='sm', id='pd-public-tags-cancel') }}
+    </div>
+  </div>
   <div class="pd-summary-form" id="pd-summary-form" hidden>
     {{ ds.drawer_field(id='pd-summary-input', label='Summary', type='textarea', value=head_summary or '',
                        placeholder='One or two sentences: what this is and who it is for.',
                        attrs='maxlength="2000" rows="3"') }}
-    {{ ds.drawer_field(id='pd-keywords-input', label='Keywords', value=head_keywords | join(', '),
-                       placeholder='revenue, q3, board', hint='Comma-separated, at most 20.') }}
     <div class="pd-form-row">
       {{ ds.button('Save summary', variant='primary', size='sm', id='pd-summary-save') }}
       <span title="{{ _ai_title }}">{{ ds.button('Generate with AI', variant='secondary', size='sm', id='pd-summary-generate', klass='pd-summary-generate', disabled=not summary_ai_available) }}</span>
@@ -1473,9 +1493,9 @@
   <div class="pd-form-row">
     {{ ds.drawer_checkbox(id='pd-readership-enabled', label='Record who opens this artifact', checked=pub.readership_enabled) }}
   </div>
-  <p class="pd-note">Reads are recorded only while this is on: who opened the artifact and which
-    version, at most once per reader every 15 minutes. Visitors of a public link are counted
-    without a name.</p>
+  <p class="pd-note">Who opened the artifact and which version is recorded only while this is on,
+    at most once per reader every 15 minutes. Visitors of a public link are counted without a
+    name.</p>
   <div class="pd-tiles">
     <div class="pd-tile"><span class="pd-tile__label">Total opens</span><span class="pd-tile__value" id="pd-reads-total">—</span></div>
     <div class="pd-tile"><span class="pd-tile__label">Unique readers</span><span class="pd-tile__value" id="pd-reads-unique">—</span></div>
@@ -1515,7 +1535,7 @@
 {{ detail.section_open('Webhooks', icon='history', id='pd-notifications', collapse='artifact-notifications', collapsed=True) }}
   <div class="aw-part" id="pd-webhooks-part" data-aw-owner
        data-webhooks-url="/api/artifacts/{{ pub.id }}/webhooks" data-watches-url="/api/artifacts/{{ pub.id }}/watches">
-    <p class="aw-intro">Tell a system — or your own agent — when something happens to this artifact. Only you and
+    <p class="aw-intro">Tell a system{% if not personal_agent_available %} — or your own agent —{% endif %} when something happens to this artifact. Only you and
       the other managers see these.</p>
     <div class="data-table-wrap">
       <table class="data-table aw-hooks" id="pd-webhooks-table">
@@ -1526,6 +1546,7 @@
     {% if pub.status != 'trashed' %}
     <div class="aw-add" id="pd-webhook-form">
       <h3 class="aw-part__title">Add a webhook</h3>
+      {% if not personal_agent_available %}
       <fieldset class="aw-cards" data-aw-target>
         <legend>Send to</legend>
         <label class="aw-card-opt"><input type="radio" name="pd-webhook-target" value="url" checked>
@@ -1535,17 +1556,22 @@
           <span class="aw-card-opt__title">My agent</span>
           <span class="aw-card-opt__desc">Your agent reads what happened and tells you what it means.</span></label>
       </fieldset>
+      {% endif %}
       <div class="aw-grid" data-aw-target-url>
         <div class="aw-full aw-inline">
           {{ ds.drawer_field(id='pd-webhook-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='aw-grow') }}
           {{ ds.button('Send test', variant='secondary', size='sm', id='pd-webhook-test-url', attrs='data-test-url="/api/artifacts/' ~ pub.id ~ '/webhooks/test-url"') }}
         </div>
+        {% set aw_hdr_prefix = 'pd-webhook' %}
+        {% include "_aw_auth_header_fields.html" %}
         <span class="aw-result aw-full" id="pd-webhook-test-result" role="status"></span>
       </div>
+      {% if not personal_agent_available %}
       <div data-aw-target-agent hidden>
         {% set aw_mode = 'agent' %}
         {% include "_artifact_watch_form.html" %}
       </div>
+      {% endif %}
       <fieldset class="aw-cards aw-cards--grid" id="pd-webhook-events">
         <legend>When</legend>
         {% for e in _aw_events %}
@@ -1605,6 +1631,8 @@
        {'key': 'Reach', 'val': _reach_label},
        {'key': 'Password', 'val': ('Set' if pub.password_active else 'Stored, inactive (not a public link)') if pub.has_password else 'None'},
        {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
+       {'key': 'Content system', 'html': True, 'val': head_content_system or ''},
+       {'key': 'Design system', 'html': True, 'val': head_design_system or ''},
        {'key': 'Your role', 'val': _role.get(level, level)},
        {'key': 'Comments', 'val': _comments_label},
        {'key': 'Updated', 'html': True, 'val': rel_time(pub.updated_at) if pub.updated_at else ''},

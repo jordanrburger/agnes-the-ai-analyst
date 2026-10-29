@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketState
 
 from app.api.chat_models import (
     ChatCost,
+    ChatLanding,
     ChatMessage,
     ChatSessionRow,
     ChatSessionsPage,
@@ -93,7 +94,7 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
@@ -111,6 +112,7 @@ from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
+    MAX_INT4,
     check_limit,
     decode_id_cursor,
     decode_key_cursor,
@@ -551,6 +553,11 @@ async def create_session(
                 "kind": "profile_retired",
                 "hint": "use profile artifact-discuss with profile_context {artifact_id, ask: true}",
             },
+        )
+    if body.profile == WORKFLOW_DESIGNER_SLUG and not body.profile_context:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_invalid", "hint": "the workflow designer needs {artifact_id}"},
         )
     context_text: str | None = None
     bound = None
@@ -1542,6 +1549,13 @@ def list_sessions(
         # a page showing v3 never found v3's conversation once a v4 one
         # existed. Ignored for any other profile (nothing is bound there).
         bound = version if profile == ARTIFACT_COMPANION_SLUG else None
+        if profile == WORKFLOW_DESIGNER_SLUG:
+            from app.chat.workflow_designer import require_designer_access
+
+            try:
+                require_designer_access(subject, user)
+            except CompanionRefused as refused:
+                raise refused.http() from refused
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision
             # 3: adopt the newest), matched by the internal id AND the
@@ -2866,6 +2880,25 @@ async def get_suggestions(
     return build_suggestions(auth, _chat_capability_snapshot(conn, user))
 
 
+@router.get("/landing", response_model=ChatLanding)
+def get_landing(
+    request: Request,
+    preview: str | None = Query(
+        None, description="Local-dev render preview (member, empty, newcomer); inert elsewhere."
+    ),
+    user: dict = Depends(require_chat_access),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat)."""
+    del preview
+    _reject_restricted_principal(user, "read the chat landing")
+    from app.web.router import _chat_landing
+    from src.request_memo import request_memo
+
+    with request_memo():
+        return _chat_landing(request, user, conn)
+
+
 class JourneyUpdateBody(BaseModel):
     """Partial update — every field optional; only the ones present change."""
 
@@ -2876,7 +2909,7 @@ class JourneyUpdateBody(BaseModel):
     use_anywhere: bool | None = None
     agent_created: bool | None = None
     onboarded: bool | None = None
-    successful_answers: int | None = None
+    successful_answers: int | None = Field(default=None, ge=0, le=MAX_INT4)
 
 
 @router.get("/journey", response_model=JourneyState)
@@ -4303,6 +4336,18 @@ def _text_about_run(repo: Any, chat_id: str, user_email: str, run_id: Any, text:
         return text
 
 
+def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
+    from app.chat import day_context
+    from app.instance_config import get_home_dashboard_enabled
+
+    if not get_home_dashboard_enabled():
+        return text
+    session = repo.get_session(chat_id)
+    if session is None or session.user_email != user_email:
+        return text
+    return day_context.compose(raw, text)
+
+
 async def _submit_with_selection(
     ws: WebSocket,
     mgr: Any,
@@ -4633,6 +4678,10 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             user_email,
                             frame.get("reply_to_run_id"),
                             text,
+                        )
+                    elif frame.get("about") is not None and frame.get("selection") is None and isinstance(text, str):
+                        text = await asyncio.to_thread(
+                            _text_about_day, ws.app.state.chat_repo, chat_id_v, user_email, frame.get("about"), text
                         )
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is

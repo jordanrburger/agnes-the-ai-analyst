@@ -140,6 +140,52 @@ def resolve_waiting_decisions() -> list[ResolvedSignal]:
     return out
 
 
+REVIEWED_IN_REVIEW = frozenset({"semantic_findings"})
+
+
+@dataclass(frozen=True)
+class NavSignal:
+    path: str
+    count: int
+    phrase: str
+
+
+def nav_signals(resolved: list[ResolvedSignal]) -> list[NavSignal]:
+    from urllib.parse import urlsplit
+
+    from app.services.admin_queue_notify import waiting_phrase
+    from app.services.improvement_waiting import one_count_on, review_waiting
+
+    one_count = one_count_on()
+    waiting = review_waiting() if one_count else None
+    out = []
+    for item in resolved:
+        if item.signal is None or item.failed or item.severity != "action":
+            continue
+        if one_count and item.key in REVIEWED_IN_REVIEW:
+            continue
+        if waiting is not None and item.key == "memory_review":
+            phrase = waiting.phrase()
+        else:
+            phrase = waiting_phrase(item.key, item.count, item.title)
+        out.append(NavSignal(urlsplit(item.signal.href).path, item.count, phrase))
+    return out
+
+
+def nav_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+    from app.web.admin_nav import attention_counts, attention_hints
+
+    signals = nav_signals(resolved)
+    counts = attention_counts((item.path, item.count) for item in signals)
+    hints = attention_hints((item.path, item.phrase) for item in signals)
+    prefix = "section:"
+    return [
+        {"section": key.removeprefix(prefix), "count": count, "label": hints.get(key, f"{count} waiting")}
+        for key, count in counts.items()
+        if key.startswith(prefix)
+    ]
+
+
 # --- Zone 2 cache -----------------------------------------------------------
 
 _cache_lock = threading.Lock()
@@ -165,6 +211,8 @@ def resolve_needs_fixing(*, force: bool = False) -> list[ResolvedSignal]:
 
 
 def needs_fixing_if_cached() -> list[ResolvedSignal] | None:
+    if _cache_value is None or (time.monotonic() - _cache_at) >= _ZONE_FIXING_TTL_SECONDS:
+        return None
     return _cache_value
 
 
@@ -973,6 +1021,34 @@ def _build_steps(data: dict | None, people: dict | None, access: dict | None) ->
             cta="Check a person's access",
         )
     )
+    from app.instance_config import feature_enabled
+
+    if feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+        from src.repositories import resource_grants_repo
+
+        holders = {g["group_id"] for g in resource_grants_repo().list_all(resource_type="data_app_authoring")}
+        steps.append(
+            _step(
+                "builders",
+                "Let a team build apps",
+                area=access,
+                done=bool(holders),
+                detail=(
+                    f"{len(holders)} {_plural(len(holders), 'group', 'groups')} may create and deploy apps."
+                    if holders
+                    else "Data apps are on, but no group may create or deploy one yet."
+                ),
+                why=(
+                    "Anyone can open an app shared with them. Building one, pushing code and deploying it, "
+                    "is a permission you give a group. Admins can always build."
+                ),
+                facts=[{"n": len(holders), "label": "groups"}],
+                href="/admin/access?capability=data_app_authoring",
+                cta="Choose a group",
+                done_cta="Change who can build",
+                done_href="/admin/access?capability=data_app_authoring",
+            )
+        )
     return steps
 
 

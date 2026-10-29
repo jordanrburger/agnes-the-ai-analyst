@@ -116,14 +116,29 @@ def can_view_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
     """
     if user_id == row.get("owner_user_id"):
         return True
-    from app.auth.access import can_access, is_user_admin
+    from app.auth.access import can_access, has_explicit_grant, is_user_admin
     from app.resource_types import ResourceType
 
     if is_user_admin(user_id):
-        return True
+        if admin_reaches_data_app(user_id, row):
+            return True
+        return is_data_app_collaborator(user_id, row) or has_explicit_grant(
+            user_id, ResourceType.DATA_APP.value, row["slug"]
+        )
     if is_data_app_collaborator(user_id, row):
         return True
     return can_access(user_id, ResourceType.DATA_APP.value, row["slug"])
+
+
+def admin_reaches_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
+    from app.auth.super_admin import admin_reaches_item
+
+    owner_row = row
+    if row.get("is_draft") and row.get("parent_app_id"):
+        from src.repositories import data_apps_repo
+
+        owner_row = data_apps_repo().get(str(row["parent_app_id"])) or row
+    return admin_reaches_item(owner_row.get("owner_user_id"), user_id)
 
 
 def is_data_app_collaborator(user_id: str, row: Mapping[str, Any]) -> bool:
@@ -145,7 +160,9 @@ def can_edit_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
         return True
     from app.auth.access import is_user_admin
 
-    return is_user_admin(user_id) or is_data_app_collaborator(user_id, row)
+    if is_user_admin(user_id) and admin_reaches_data_app(user_id, row):
+        return True
+    return is_data_app_collaborator(user_id, row)
 
 
 def data_app_role(user_id: str, row: Mapping[str, Any]) -> str:
@@ -153,7 +170,7 @@ def data_app_role(user_id: str, row: Mapping[str, Any]) -> str:
 
     if user_id == row.get("owner_user_id"):
         return "owner"
-    if is_user_admin(user_id):
+    if is_user_admin(user_id) and admin_reaches_data_app(user_id, row):
         return "admin"
     if is_data_app_collaborator(user_id, row):
         return "collaborator"
@@ -237,11 +254,21 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
 
 
+def viewer_credential_claims(payload: Mapping[str, Any], token: str | None) -> dict[str, Any]:
+    from app.auth.pat_resolver import credential_anchor_claims, revocable_lineage
+
+    claims = credential_anchor_claims(payload, token)
+    lineage = revocable_lineage(payload)
+    if lineage:
+        claims[VIEWER_TOKEN_LINEAGE_CLAIM] = list(lineage)
+    return claims
+
+
 def mint_viewer_data_token(
     row: Mapping[str, Any],
     user: Mapping[str, Any],
     chat_session_id: str | None = None,
-    lineage: tuple[str, ...] = (),
+    credential_claims: Mapping[str, Any] | None = None,
 ) -> str:
     """The server-signed viewer data token (viewer mode only — the caller
     checks ``viewer_mode(row)``). ``app_id`` pins it to THIS registry row so a
@@ -255,8 +282,7 @@ def mint_viewer_data_token(
     claims: dict[str, Any] = {"scope": f"{DATA_APP_VIEWER_SCOPE_PREFIX}{slug}", "slug": slug, "app_id": row["id"]}
     if chat_session_id:
         claims[CARRIED_SESSION_CLAIM] = chat_session_id
-    if lineage:
-        claims[VIEWER_TOKEN_LINEAGE_CLAIM] = list(lineage)
+    claims.update(credential_claims or {})
     return create_access_token(
         user_id=user["id"],
         email=user.get("email") or "",
@@ -311,7 +337,7 @@ def build_viewer_headers(
     user: Mapping[str, Any],
     via: str,
     chat_session_id: str | None = None,
-    lineage: tuple[str, ...] = (),
+    credential_claims: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
     """The headers the proxy adds to one upstream request/handshake: the
     assertion always (when mintable), the data token only in viewer mode."""
@@ -321,7 +347,7 @@ def build_viewer_headers(
         headers[VIEWER_HEADER] = assertion
     if viewer_mode(row):
         refuse_viewer_data_for_a_refused_session(chat_session_id, user)
-        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id, lineage)
+        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id, credential_claims)
     return headers
 
 
@@ -387,10 +413,13 @@ def resolve_viewer_principal(
     if not isinstance(lineage, list) or not all(isinstance(token_id, str) and token_id for token_id in lineage):
         return None, "invalid_token"
 
-    from app.auth.pat_resolver import lineage_refusal
+    from app.auth.pat_resolver import credential_anchor_refusal, lineage_refusal, token_ancestry
     from src.repositories import access_token_repo, data_apps_repo, users_repo
 
-    lineage_refused = lineage_refusal(access_token_repo(), lineage)
+    ancestry = token_ancestry(payload)
+    if ancestry is None:
+        return None, "invalid_token"
+    lineage_refused = lineage_refusal(access_token_repo(), [*lineage, *ancestry])
     if lineage_refused:
         return None, lineage_refused
 
@@ -407,6 +436,9 @@ def resolve_viewer_principal(
         return None, "user_not_found"
     if not bool(viewer.get("active", True)):
         return None, "deactivated"
+    anchor_refused = credential_anchor_refusal(viewer, payload)
+    if anchor_refused:
+        return None, anchor_refused
     owner = users_repo().get_by_id(row.get("owner_user_id") or "")
     if not owner:
         return None, "invalid_token"

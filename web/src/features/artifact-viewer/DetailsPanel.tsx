@@ -19,6 +19,7 @@ import {
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
+import { joinValues } from '../artifacts-filters/state'
 import type { ArtifactView, ViewerContext } from './api'
 
 interface LinkRow {
@@ -205,7 +206,7 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
           {(a.head_keywords?.length ?? 0) > 0 && (
             <div className="tw:flex tw:flex-wrap tw:gap-2">
               {a.head_keywords!.map((k) => (
-                <AppLink key={k} href={`/artifacts?topic=${encodeURIComponent(k.toLowerCase())}`}>
+                <AppLink key={k} href={topicHref(k)}>
                   <TagChip>{k}</TagChip>
                 </AppLink>
               ))}
@@ -215,6 +216,10 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
       ) : null}
     </SidePanelSection>
   )
+}
+
+export function topicHref(tag: string): string {
+  return `/artifacts?topic=${encodeURIComponent(JSON.stringify(joinValues([tag])))}`
 }
 
 function Related({ ctx }: { ctx: DetailsContext }) {

@@ -74,8 +74,12 @@ corporate_memory_v2:
   proposal that meets the policy without a person (see
   [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
   so under `auto` a proposal no check has verified still waits for a person. A
-  `retire`, a conflict, a directive finding, or a proposal not naming exactly
-  one domain is routed to `review` under `auto` too. So is an `update` the
+  `retire`, a directive finding, or a proposal not naming exactly one domain is
+  routed to `review` under `auto` too, and so is a conflict, except on the
+  owner path: a `verified` conflict that names one domain, reaches everyone and
+  whose newer statement is the confirmed own words of a Decision Owner of every
+  contradicted item's domain and of the proposal's own domain
+  (`src/corporate_memory/conflict_owner.py`, `policy._owner_resolves`). So is an `update` the
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
@@ -238,10 +242,21 @@ The model then picks one of six actions:
   person to settle. The proposal targets the contradicted item and carries the
   signal's statement and evidence; approving it gives the item that statement
   and retires any other item making the same claim (`conflict_item_ids`),
-  rejecting it keeps the item. It is never applied automatically, and a single
-  contradicted item is enough;
+  rejecting it keeps the item. It applies automatically only on the owner path
+  described under `approval_policy`, and a single contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
+
+A `resolve_conflict` whose target and normalised statement match an open
+conflict proposal joins it as evidence instead of opening a second proposal
+and a second decision request, when both name the same domains and scope and
+the new one names no contradicted item the open one lacks
+(`_Run._joined_conflict`). A decision owner's own words never join a conflict
+proposal whose statement someone else wrote when that proposal could take the
+owner path with them as its author, here or through the same-statement shortcut
+(`_Run._withholds_owner_path`, `conflict_owner.could_settle`): they open a
+proposal of their own, so the owner path stays open to them. Where the owner
+path is closed anyway, such as a proposal naming two domains, they join.
 
 Every decision also says whether its statement is a `rule` (what a later
 assistant must know or do) or a `finding` (a defect, a bug or a missing record
@@ -652,6 +667,37 @@ that proposal, whether the same-statement attach or the model's own `attach`
 decision made it. The payload is unchanged, so the proposal carries no
 `approved_upstream` mark and trust never applies to an attached proposal.
 
+## Moving a note between scopes (M13)
+
+One module, `src/corporate_memory/scope_moves.py`, is the only code that moves a
+note: `move(note_id, "share" | "unshare", *, reader)` shares an agent's note with
+every caller or takes it back. The repository's `rescope` accepts only a
+`ScopeMovePermit`, which `scope_moves` issues after its checks, and it repeats
+the provenance checks under the note's row lock, so a note made private while it
+is being shared stays put. `MemoryItemsPgRepository.add_revision`, the review
+path's writer, refuses any item outside the organisation's scopes, so a proposal
+can never rescope a note. The refusals:
+
+- `409 memory_not_shareable`: the note is not in one of an agent's two scopes (a
+  person's own note never moves);
+- `422 repository_derived_note`: `memory_items.source_kind = 'personal_repo'`,
+  a note from the person's Personal Knowledge Repository, which stays in the
+  person's own scope;
+- `422 private_source_note`: `memory_items.private_source_at` is set (its source
+  was private when captured, or became private later, through `pin_private`), or
+  its repository source cannot be confirmed as not private.
+
+`write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
+note written with `replaces` keeps the provenance of the note it replaces.
+`suggest_memory_note` refuses a pending note the same way, whichever route calls
+it. The agent-capture router shares its lessons through `move`, and a capture
+`Notebook` passes `source="personal_repo"` through to `write_memory`.
+`private_source_at` is set once and never cleared. Nothing marks notes yet: the
+Personal Knowledge Repository capture (Scout slice A7) is the first writer, so
+until it ships these refusals guard only notes that already carry provenance. A
+repository note counts as private for promotion until the repository index can
+confirm its label.
+
 ## What is out of scope here
 
 - **M6** — the admin page for review (check results, run detail, loop
@@ -705,7 +751,11 @@ agent's notes (`agent_memory.md`) share `memory.rules_budget_tokens`
 `memory.rules_share_personal` and `memory.rules_share_agent` (defaults 0.4,
 0.4, 0.2). A share a part leaves unused goes to the parts that still have
 items, in proportion to their shares; within a part, notes are taken newest
-first. Every key is read per call and editable in `/admin/server-config`; a
+first. Notes drawn from the person's Personal Knowledge Repository, delivered
+only to that person's Private Sessions, take at most
+`memory.rules_share_repository` (default 0.5) of the personal share, and room
+either half leaves unused goes to the other half first; the laptop copy
+(`agnes pull`) never carries them. Every key is read per call and editable in `/admin/server-config`; a
 mistyped value is clamped, never trusted. Paths with only organisation items
 (`GET /api/memory/bundle`, `agnes pull`, the workspace convergence, memory
 check runs) receive the whole budget. The company decisions file keeps its
@@ -763,15 +813,22 @@ true, so it never reaches the improvement agent.
 **Problem reports.** A person can report a problem with an item they receive.
 The note is masked for contact details and recorded as one direct memory
 signal: origin `item_report`, kind `user_corrected`, source `memory_item`,
-thread id the item id, subject the item's title, statement `<note> (a
-reported problem with the item "<the item's statement>")`. The note comes
-first, so a fallback proposal cut to the statement limit keeps it. Two people
+thread id the item id, subject the item's title, statement the note alone, so
+an owner who writes the corrected statement can settle a contradiction on the
+owner path. The item stays referenced through the thread id: the decision
+prompt names it as the item the signal reports, and the run adds it to the
+candidates the model sees when retrieval did not find it. Because the note
+alone can match a note filed against another item, the same-statement
+shortcut looks for a report's match only among open proposals that target the
+reported item, and a
+fallback proposal written from a report carries the item's statement after the
+note. Two people
 filing the same note are two pieces of evidence: an item report's evidence key
 includes the reporter. The daily cap is counted and enforced in the insert's
 transaction, under a per-person advisory lock. A direct improvement run is
-queued at once. The agent's retrieval finds the reported item as the nearest
-candidate, so its decision is an `update`, `retire` or `resolve_conflict`
-against it, or `no_change`; the report itself never changes the item. A person
+queued at once. The model sees the reported item while it is active, so its
+decision is an `update`, `retire` or `resolve_conflict` against it, or
+`no_change`; the report itself never changes the item. A person
 can file at most five reports a day (`429 report_limit`). The audit record
 names the item, never the note.
 
@@ -858,6 +915,17 @@ it ends before anything is drafted or spent). An evaluation whose proposal was
 decided while it ran is `abandoned` with reason `decided`, and the proposal
 keeps the decision a person made.
 
+A correction (`update` or `resolve_conflict`) also runs up to two of its
+target item's own checks, and those checks assert the fact the correction
+replaces. So the drafting model sees them too, and for each one whose correct
+answer the correction changes, it writes a revised check: the same question,
+with the claim a correct answer states after the correction. The revised check
+runs as one of the proposal's own checks, and the original is left out of the
+regression set. A target check the model leaves unrevised still runs as a
+regression check, so a correction that drops or breaks a different claim on
+the same item is still caught. Checks of other items always run as regression
+checks.
+
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
@@ -907,22 +975,26 @@ finds nothing changed writes nothing. The judge reads the
 whole answer; an answer over 60,000 characters is not judged and makes the
 attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
-over-count, never under-count. The runner is also bound by the chat per-sender
-cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
-check budget above that cap has no effect until the chat cap is raised too.
+over-count, never under-count. The check budget is the only spend cap on the
+runner: the chat per-sender cap (`chat.daily_anthropic_spend_usd`) is for
+people and does not apply to `memory-check-runner@system.local`, so a person's
+cap never stops a check and the check budget alone decides how much checks
+spend.
 
-The check budget is checked before each attempt starts and the chat cap before
-each proposal is claimed, so attempts already running when a cap is reached
-finish and are counted: a day's check spend can exceed `check_daily_budget_usd`
-by up to `check_parallel_attempts` attempts, since that many can pass the check
-together before any of their costs are recorded.
+The check budget is checked before each attempt starts. An attempt that starts
+holds back one attempt's estimate until it finishes and for 90 seconds after,
+until its cost is in the ledger, so parallel attempts never pass the budget
+together. When only those held-back estimates stand in the way, the next
+attempt waits for them to clear and the evaluation goes on; an attempt that
+failed in the engine and spent nothing never makes the budget look spent.
+Attempts already running when the budget is spent finish and are counted.
 
-When either cap is reached the job claims no new proposals; they stay
-`drafted` for the next day. The evaluation running when a cap is reached is
-scored from the attempts it finished when every arm already has the completed
-attempts a result needs (two of three); otherwise it ends `unverified` with
-`budget_exhausted`. Either way the run stops there rather than moving on to
-the next proposal.
+When the day's recorded spend leaves no room for another attempt, the job
+claims no new proposals; they stay `drafted` for the next day. The evaluation
+running then is scored from the attempts it finished when every arm already
+has the completed attempts a result needs (two of three); otherwise it ends
+`unverified` with `budget_exhausted`. Either way the run stops there rather
+than moving on to the next proposal.
 
 ### The runner
 
@@ -957,7 +1029,30 @@ scored: a proposal is scored from the attempts that completed when each check's
 arm completed at least two thirds of its `check_runs_per_arm` runs, rounded up
 (all of one or two, two of three, three of four). Once an arm has lost more
 positions than that allows, the evaluation stops and ends `unverified` with
-reason `error`, and the proposal waits in Review, never applied. A
+reason `error`. A proposal whose first evaluation ended `error` is checked
+again on the next tick; after a second it waits in Review, never applied. An
+attempt's error names its cause: `turn_failed` (with the engine's error kind
+when it reported one, as in `turn_failed:engine_error`), `timeout`,
+`concurrency_cap`, or `chat_limit` when a sending limit refused the turn (the
+message length, the conversation's token budget or the sender's rate), never
+`budget_exhausted`, which only the check budget sets.
+
+An attempt refused a sandbox because the host is full (`sandbox_full`: the
+docker provider's `chat.docker_max_total_sandboxes` is reached and no paused
+sandbox can be freed) is not an error. Its position waits 15 seconds and tries
+again, until the tick's time or the budget runs out. The refusal is recorded on
+the attempt, but it does not count toward the two errors that lose a position,
+it does not hold back budget, and the review page does not list it as a failed
+attempt. A turn refused before its chat session exists because the runner
+user is at its concurrent-session cap (`concurrency_cap`) waits the same way:
+no attempt is recorded, nothing is spent, and the worker log names the runner
+user, the check, the arm and the position at warning level. A cap or host that
+never frees therefore pauses the evaluation at the end of every tick rather
+than ending it as `error`; the warning log is the signal.
+With `check_parallel_attempts` above the host's sandbox limit, the
+extra attempts therefore queue rather than fail. When concurrent spawns find
+the host full, they free paused sandboxes one at a time, so each frees a
+different one. A
 proposal has one to four checks (up to two drafted and up to two regression
 checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
 an explicit capture's proposal then finishes in a few rounds of parallel
@@ -986,8 +1081,11 @@ with `POST /api/memory/proposals/{id}/evaluations` or
 
 Under `auto`, a `verified` `create` or `update` proposal that meets the policy
 is applied without a person. Applying a proposal, by anyone, makes its checks
-the item's checks; an `update` supersedes the item's old checks only when it
-brings checks of its own. Re-running an item's checks against later revisions
+the item's checks; an `update` or `resolve_conflict` supersedes the item's
+old checks only when it brings checks of its own, which it always does when it
+revised one of them. When its latest evaluation is `verified` and the statement
+was not edited at approval, the target's checks that evaluation ran as
+regression checks stay active: they held with the correction applied. Re-running an item's checks against later revisions
 is M6's scheduled re-check.
 
 ### REST and CLI
@@ -1055,6 +1153,14 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
 | Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations that used an item beside comparable ones, per Conversation Theme, Category and Topic. |
+
+With the `improvement_five_tabs` switch on (TEAG-956) the strip is five tabs:
+Review, Corporate memory, Open questions, Source gaps and Health & impact.
+Conflicts is Review filtered on the Resolve conflict action, with an Items
+involved column from the proposal's `conflict_items`; Health & impact is
+`/admin/improvement/health` with Loop health under "Is it running" and Impact
+under "Is it helping", one window for both (14 days by default).
+`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there.
 
 Who reaches the page is the `memory_reviewer` check: an admin, or anyone
 holding a `memory_domain_curation` grant on at least one domain. Curators who
@@ -1151,8 +1257,8 @@ A memory item's adopted checks are run again, so an item that stopped being
 true, or stopped changing the answer, reaches a reviewer. A **Memory
 Re-check** runs only the baseline arm: the check runner's chat session
 receives the delivered bundle, which already contains the item, and no
-overlay. It shares M4's runner identity, `CHECK_RUN_LOCK`, daily budget and
-chat cap, so re-checks and proposal checks never run at the same time and
+overlay. It shares M4's runner identity, `CHECK_RUN_LOCK` and daily budget,
+so re-checks and proposal checks never run at the same time and
 never spend more than `check_daily_budget_usd` between them.
 
 **When an item is due.** An active item with at least one active check is
@@ -1186,7 +1292,7 @@ with `trigger = 'recheck'`, `item_id` and `item_revision` (no
 | every check passed every run | `verified` / `recheck_passed` | `verified` | not due until the interval passes again |
 | a check never passed | `unverified` / `recheck_failed` | `failing` | one `update` proposal, unless one is already open for the item |
 | a check passed some runs | `unverified` / `recheck_flaky` | unchanged | not due until the interval passes again |
-| an attempt errored, the budget or chat cap ran out, the lease or deadline ran out | `unverified` with that reason, or paused and resumed next tick | unchanged | the item stays due and keeps its request |
+| an attempt errored, the budget ran out, the lease or deadline ran out | `unverified` with that reason, or paused and resumed next tick | unchanged | the item stays due and keeps its request |
 
 The `update` proposal carries the item's current statement unchanged, the
 reason "its memory check stopped passing: <question>", and one `recheck`
@@ -1297,7 +1403,6 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
-| `chat.daily_anthropic_spend_usd` | — | ≥ `check_daily_budget_usd` (default `20` is fine) | The check runner is bound by it too (spec row 34). |
 
 ### Operator steps after the settings
 

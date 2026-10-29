@@ -8,35 +8,70 @@ on:
       - "clients/shared/**"
       - "tests/fixtures/desktop_cli/**"
       - "tests/fixtures/chat_jsonl/**"
-      - "pyproject.toml"
-      - "uv.lock"
       - "scripts/ci/stamp_build_version.py"
       - ".github/workflows/macos-desktop.yml"
   pull_request:
     branches: [main]
-    paths:
-      - "clients/macos/**"
-      - "clients/shared/**"
-      - "tests/fixtures/desktop_cli/**"
-      - "tests/fixtures/chat_jsonl/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "scripts/ci/stamp_build_version.py"
-      - ".github/workflows/macos-desktop.yml"
+    types: [opened, synchronize, reopened, labeled]
   schedule:
     - cron: "30 2 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: macos-desktop-${{ github.event.pull_request.number || github.ref }}
+  group: macos-desktop-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'macos' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Decide whether the desktop app is affected
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Compare the pull request with its base
+        id: decide
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          HAS_MACOS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'macos') }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_ACTION" = "labeled" ] && [ "$LABEL_NAME" != "macos" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Label '$LABEL_NAME' is not 'macos'; nothing to do"
+            exit 0
+          fi
+          if [ "$HAS_MACOS_LABEL" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "The pull request carries the 'macos' label"
+            exit 0
+          fi
+          run=false
+          while IFS= read -r file; do
+            case "$file" in
+              clients/macos/*|clients/shared/*|tests/fixtures/desktop_cli/*|tests/fixtures/chat_jsonl/*|scripts/ci/stamp_build_version.py|.github/workflows/macos-desktop.yml)
+                run=true
+                echo "Desktop input changed: $file"
+                break
+                ;;
+            esac
+          done < <(git diff --name-only HEAD^1 HEAD)
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          echo "Desktop inputs changed: ${run}"
+
   test-and-build:
     name: Swift test and app build
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.run != 'false') }}
     runs-on: macos-15
     defaults:
       run:
@@ -51,7 +86,7 @@ jobs:
         run: xcodebuild -scheme AgnesCore -destination 'generic/platform=iOS Simulator' build
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.12.19"
 

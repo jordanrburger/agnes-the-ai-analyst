@@ -6,6 +6,7 @@ import {
   type OverflowMenuItem,
   type RowAction,
 } from '../../patterns'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { ageInDays, plural } from './format'
 import type { AdminUser, GroupBrief, ServiceAccount } from './types'
 
@@ -13,10 +14,11 @@ const STALE_PULL_DAYS = 7
 
 type BadgeColor = 'amber-inverse' | 'gray-inverse' | 'green-inverse' | 'purple-inverse'
 
-function chipColor(group: GroupBrief): BadgeColor {
+function chipColor(group: GroupBrief, nextLook: boolean): BadgeColor {
   if (group.name === 'Admin') return 'amber-inverse'
   if (group.name === 'Everyone') return 'gray-inverse'
-  return group.origin === 'google_sync' ? 'green-inverse' : 'purple-inverse'
+  if (group.origin === 'google_sync') return 'green-inverse'
+  return nextLook ? 'gray-inverse' : 'purple-inverse'
 }
 
 function Person({ user }: { user: AdminUser }) {
@@ -36,6 +38,7 @@ function Person({ user }: { user: AdminUser }) {
 }
 
 function Groups({ user }: { user: AdminUser }) {
+  const nextLook = useMotionEnv().look
   if (user.groups.length === 0) {
     return <span className="tw:text-muted-foreground">— no groups —</span>
   }
@@ -43,7 +46,7 @@ function Groups({ user }: { user: AdminUser }) {
     <span className="tw:flex tw:flex-wrap tw:gap-1">
       {user.groups.map((group) => (
         <span key={group.id} title={group.name}>
-          <Badge variant="pill" color={chipColor(group)}>
+          <Badge variant="pill" color={chipColor(group, nextLook)}>
             {group.display_name || group.name}
           </Badge>
         </span>
@@ -105,7 +108,6 @@ export function userColumns({ now, writing, onToggle }: UserColumnContext): Colu
       header: 'Active',
       cell: (user) => (
         <Switch
-          size="small"
           aria-label={`Active — ${user.email}`}
           checked={user.active !== false}
           disabled={writing.includes(user.id)}
@@ -190,7 +192,6 @@ export function serviceAccountColumns({
       header: 'Active',
       cell: (account) => (
         <Switch
-          size="small"
           aria-label={`Active — ${account.email}`}
           checked={account.active !== false}
           disabled={writing.includes(account.id)}

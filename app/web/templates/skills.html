@@ -90,7 +90,7 @@
        was the largest thing between the page title and the workspace. */
     padding: 7px 12px;
     border-radius: 9px;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     line-height: 1.5;
     background: var(--ds-accent-warn-bg);
     color: var(--ds-accent-warn-ink);
@@ -100,7 +100,7 @@
   .sk-no-review-body { flex: 1; min-width: 0; }
   .sk-no-review strong { margin-right: 4px; }
   .sk-no-review-x { flex-shrink: 0; border: 1px solid var(--ds-accent-warn-line); background: none;
-    color: inherit; font: inherit; font-size: 12px; font-weight: 600; padding: 3px 10px;
+    color: inherit; font: inherit; font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); padding: 3px 10px;
     border-radius: var(--ds-radius-pill); cursor: pointer; }
   .sk-no-review-x:hover { background: var(--ds-surface); }
   /* The dismissed form. Focusable, so the tooltip is reachable without a
@@ -115,7 +115,7 @@
     width: max-content; max-width: 300px;
     padding: 8px 11px; border-radius: 9px;
     background: var(--ds-text-primary); color: var(--ds-surface);
-    font-size: 12.5px; font-weight: 400; line-height: 1.5; text-align: left;
+    font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-400, 400); line-height: 1.5; text-align: left;
     opacity: 0; visibility: hidden;
     /* Instant in, unhurried out — a tooltip you have to wait for is a tooltip
        nobody discovers, and one that vanishes the moment the pointer drifts
@@ -156,9 +156,9 @@
   .sk-titlewrap { position: relative; display: inline-flex; max-width: 100%; }
   /* Mirrors .ag-build-head h2, minus the overflow clip — the ellipsis moved
      to the button so the menu can escape the heading. */
-  .sk-titleh2 { font-size: 19px; margin: 0; min-width: 0; }
+  .sk-titleh2 { font-size: var(--fs-19, 19px); margin: 0; min-width: 0; }
   /* Which mode the header is in, said quietly beside the item's name. */
-  .sk-title-mode { color: var(--ds-text-muted); font-weight: 400; }
+  .sk-title-mode { color: var(--ds-text-muted); font-weight: var(--fw-400, 400); }
   .sk-opening { color: var(--ds-text-muted); padding: 40px 0; }
   .sk-titlebtn { display: inline-flex; align-items: center; gap: 6px; border: none; background: none; padding: 2px 6px 2px 0;
                  font: inherit; font-size: inherit; font-weight: inherit; color: inherit; cursor: pointer; border-radius: 8px;
@@ -169,22 +169,22 @@
   .sk-typemenu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: 340px; max-width: 80vw;
                  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px;
                  box-shadow: var(--ds-shadow-lg); padding: 6px; text-align: left; }
-  .sk-typemenu-head { margin: 6px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
-                      text-transform: uppercase; color: var(--ds-text-muted); }
-  .sk-typemenu-foot { margin: 4px 10px 6px; font-size: 11.5px; color: var(--ds-text-muted); }
+  .sk-typemenu-head { margin: 6px 10px 4px; font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.04em);
+                      text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); }
+  .sk-typemenu-foot { margin: 4px 10px 6px; font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); }
   .sk-typemenu-item { display: flex; gap: 10px; width: 100%; text-align: left; border: none; background: none;
                       padding: 8px 10px; border-radius: 9px; cursor: pointer; font: inherit; color: var(--ds-text-primary); }
   .sk-typemenu-item:hover { background: var(--ds-surface-sunken); }
   .sk-typemenu-item.is-current { background: var(--ds-surface-sunken); }
   .sk-typemenu-ico { flex-shrink: 0; color: var(--ds-text-secondary); }
   .sk-typemenu-ico svg { width: 18px; height: 18px; display: block; }
-  .sk-typemenu-name { display: block; font-size: 13.5px; font-weight: 600; }
-  .sk-typemenu-what { display: block; font-size: 11.5px; line-height: 1.45; color: var(--ds-text-muted);
+  .sk-typemenu-name { display: block; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); }
+  .sk-typemenu-what { display: block; font-size: var(--fs-11-5, 11.5px); line-height: 1.45; color: var(--ds-text-muted);
                       overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .sk-req { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-secondary); }
-  .sk-opt { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ds-text-muted); }
-  .sk-gate { font-size: 12px; color: var(--ds-text-muted); align-self: center; }
-  .sk-draft-discard { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; padding: 5px 10px; border-radius: 8px; }
+  .sk-req { font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.04em); color: var(--ds-text-secondary); }
+  .sk-opt { font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-600, 600); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.04em); color: var(--ds-text-muted); }
+  .sk-gate { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); align-self: center; }
+  .sk-draft-discard { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font: inherit; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); padding: 5px 10px; border-radius: 8px; }
   .sk-draft-discard:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
 
   /* ── Step 2: builder shell (shared by every type) ── */
@@ -194,7 +194,7 @@
      has one; it must not invent its own rhythm. It also has to live in the
      SAME band as the heading it precedes — parked in the head band it was
      separated from the build head by the shell's 28px inter-band gap. */
-  .sk-back { display: inline-flex; align-items: center; gap: 6px; border: none; background: none; color: var(--ds-text-secondary); font: inherit; font-size: 13px; cursor: pointer; padding: 0; margin: 0 0 14px; text-decoration: none; }
+  .sk-back { display: inline-flex; align-items: center; gap: 6px; border: none; background: none; color: var(--ds-text-secondary); font: inherit; font-size: var(--fs-13, 13px); cursor: pointer; padding: 0; margin: 0 0 14px; text-decoration: none; }
   .sk-back:hover { color: var(--ds-primary); }
   /* The left pane's scroll region. The shell gives each pane a fixed height
      and expects its content to scroll inside — without this the card preview
@@ -204,24 +204,24 @@
   .sk-build-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; }
   /* What is being made, beside the title. Carries the kind accent so the
      three types are told apart at a glance without a card to say so. */
-  .sk-typechip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 650;
+  .sk-typechip { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-650, 650);
     padding: 3px 10px 3px 8px; border-radius: var(--ds-radius-pill); white-space: nowrap; }
   .sk-typechip-ico { display: inline-flex; width: 15px; height: 15px; }
   .sk-typechip-ico svg { width: 15px; height: 15px; }
   .sk-typechip--skill { color: var(--ds-kind-skill); background: var(--ds-kind-skill-soft); }
   .sk-typechip--plugin { color: var(--ds-kind-plugin); background: var(--ds-kind-plugin-soft); }
   .sk-typechip--agent { color: var(--ds-kind-agent); background: var(--ds-kind-agent-soft); }
-  .sk-typechip-change { font: inherit; font-size: 12px; padding: 2px 6px; border: none; background: none;
+  .sk-typechip-change { font: inherit; font-size: var(--fs-12, 12px); padding: 2px 6px; border: none; background: none;
     color: var(--ds-text-muted); text-decoration: underline; cursor: pointer; border-radius: 5px; }
   .sk-typechip-change:hover, .sk-typechip-change:focus-visible { color: var(--ds-text-primary); }
-  .sk-build-kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-kind-skill); }
+  .sk-build-kicker { font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.04em); text-transform: var(--tt-label, uppercase); color: var(--ds-kind-skill); }
   .sk-build-kicker--skill { color: var(--ds-kind-skill); }
   .sk-build-kicker--plugin { color: var(--ds-kind-plugin); }
   /* The interview's progress line lives in builder.css now (.ag-prog) — it is
      the shell's, and keeping it here made it invisible on every other builder
      that rendered the same markup. */
   .sk-build-kicker--agent { color: var(--ds-kind-agent); }
-  .sk-build-head h2 { font-size: 24px; margin: 2px 0 0; word-break: break-word; }
+  .sk-build-head h2 { font-size: var(--fs-24, 24px); margin: 2px 0 0; word-break: break-word; }
   .sk-build-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex: 1 1 320px; flex-wrap: wrap; min-width: 0; margin-top: 4px; }
   .sk-bgrid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 22px; align-items: start; }
   /* Before a type is chosen there is no preview to show, so step 1 gets the
@@ -240,8 +240,8 @@
   .sk-access-opt.is-on { border-color: var(--ds-primary); background: var(--ds-primary-light); }
   .sk-access-opt input { margin-top: 2px; accent-color: var(--ds-primary); flex-shrink: 0; }
   .sk-access-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .sk-access-name { font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); }
-  .sk-access-hint { font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); }
+  .sk-access-name { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .sk-access-hint { font-size: var(--fs-12-5, 12.5px); line-height: 1.45; color: var(--ds-text-secondary); }
 
   /* Numbered sections. */
   /* Step 1 keeps its own markup (it is a decision already made, not an
@@ -252,11 +252,11 @@
   .sk-sec { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; margin-bottom: 14px; overflow: hidden; }
   .sk-sec-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
   .sk-sec-no { width: 24px; height: 24px; border-radius: 50%; background: var(--ds-primary-light);
-    color: var(--ds-primary); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+    color: var(--ds-primary); font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); font-variant-numeric: tabular-nums;
     display: grid; place-items: center; flex-shrink: 0; }
-  .sk-sec-head h3 { font-size: 15px; margin: 0; }
-  .sk-sec-head h3 .sk-sec-note { font-weight: 400; color: var(--ds-text-muted); font-size: 13px; margin-left: 4px; }
-  .sk-sec-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .sk-sec-head h3 { font-size: var(--fs-15, 15px); margin: 0; }
+  .sk-sec-head h3 .sk-sec-note { font-weight: var(--fw-400, 400); color: var(--ds-text-muted); font-size: var(--fs-13, 13px); margin-left: 4px; }
+  .sk-sec-sub { margin: 2px 0 0; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); }
   .sk-sec-grow { flex: 1; min-width: 0; }
   .sk-sec-body { padding: 4px 18px 18px; border-top: 1px solid var(--ds-border); }
 
@@ -267,18 +267,18 @@
      hints under Description and Body came out as a second bold 13px label
      instead of the quiet line they are. Every `.sk-field` opens with its
      label, so scoping it here is what lets the hints style themselves. */
-  .sk-field > span:first-child { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--ds-text-primary); }
-  .sk-field > span:first-child em { font-weight: 400; color: var(--ds-text-muted); font-style: normal; }
+  .sk-field > span:first-child { display: block; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); margin-bottom: 6px; color: var(--ds-text-primary); }
+  .sk-field > span:first-child em { font-weight: var(--fw-400, 400); color: var(--ds-text-muted); font-style: normal; }
   /* Same treatment as `.ag-field` in builder.css — softer rule, more room,
      rounder — so the two field families on one panel stay one family. */
   .sk-field input[type=text], .sk-field textarea, .sk-field select { width: 100%; padding: 10px 13px;
     border: 1px solid color-mix(in srgb, var(--ds-border) 78%, transparent);
-    border-radius: 10px; font: inherit; font-size: 14px; background: var(--ds-surface);
+    border-radius: 10px; font: inherit; font-size: var(--fs-14, 14px); background: var(--ds-surface);
     color: var(--ds-text-primary); resize: vertical;
     transition: border-color var(--ds-motion-fast) var(--ds-ease-standard),
                 box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
   .sk-field input[type=text]:hover, .sk-field textarea:hover { border-color: var(--ds-border); }
-  .sk-field textarea.mono { font-family: var(--ds-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 13px; line-height: 1.55; }
+  .sk-field textarea.mono { font-family: var(--ds-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--fs-13, 13px); line-height: 1.55; }
   .sk-field input:focus, .sk-field textarea:focus, .sk-field select:focus { outline: none;
     border-color: var(--ds-primary); box-shadow: 0 0 0 3px var(--ds-primary-light); }
   /* Category dropdown. The border/background above already applied, but the
@@ -298,26 +298,26 @@
     right: 12px;
     top: 50%;
     transform: translateY(-50%);
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--ds-text-muted);
     pointer-events: none;
   }
   .sk-selectwrap select { padding-right: 32px; cursor: pointer; -webkit-appearance: none; appearance: none; }
-  .sk-hint { font-size: 12px; color: var(--ds-text-muted); margin: 6px 0 0; }
+  .sk-hint { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin: 6px 0 0; }
   .sk-hint.err { color: var(--ds-accent-danger-ink); }
   /* The chosen groups, under the "These groups" tier. */
   .sk-access-groups { margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .sk-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--ds-border);
-             border-radius: 999px; font-size: 12.5px; background: var(--ds-surface-sunken); }
-  .sk-chip-x { border: 0; background: none; cursor: pointer; color: var(--ds-text-muted); font-size: 12px; padding: 0; }
+             border-radius: 999px; font-size: var(--fs-12-5, 12.5px); background: var(--ds-surface-sunken); }
+  .sk-chip-x { border: 0; background: none; cursor: pointer; color: var(--ds-text-muted); font-size: var(--fs-12, 12px); padding: 0; }
   .sk-chip-x:hover { color: var(--ds-accent-danger-ink); }
   /* Guidance attached to a field. On the sunken surface these read as
      disabled chrome and get skipped; the blue info vocabulary + an ⓘ badge
      in the gutter files them as "something you want to know" instead. */
-  .sk-note { position: relative; font-size: 12.5px; line-height: 1.55; color: var(--ds-info-ink); background: var(--ds-info-bg); border: 1px solid color-mix(in srgb, var(--ds-info-line) 32%, transparent); border-left: 3px solid var(--ds-info-line); border-radius: 9px; padding: 9px 12px 9px 33px; margin: 14px 0 0; }
-  .sk-note::before { content: "i"; position: absolute; left: 11px; top: 10px; width: 15px; height: 15px; border-radius: 50%; background: var(--ds-info-ink); color: var(--ds-surface); font-size: 11px; font-weight: 700; line-height: 15px; text-align: center; }
+  .sk-note { position: relative; font-size: var(--fs-12-5, 12.5px); line-height: 1.55; color: var(--ds-info-ink); background: var(--ds-info-bg); border: 1px solid color-mix(in srgb, var(--ds-info-line) 32%, transparent); border-left: 3px solid var(--ds-info-line); border-radius: 9px; padding: 9px 12px 9px 33px; margin: 14px 0 0; }
+  .sk-note::before { content: "i"; position: absolute; left: 11px; top: 10px; width: 15px; height: 15px; border-radius: 50%; background: var(--ds-info-ink); color: var(--ds-surface); font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); line-height: 15px; text-align: center; }
   .sk-note a { color: var(--ds-info-ink); text-decoration: underline; }
-  .sk-note strong { color: var(--ds-info-ink); font-weight: 650; }
+  .sk-note strong { color: var(--ds-info-ink); font-weight: var(--fw-650, 650); }
   .sk-note code { background: color-mix(in srgb, var(--ds-info-line) 16%, transparent); color: var(--ds-info-ink); padding: 1px 5px; border-radius: 4px; }
 
   /* Callout explaining what an agent template is and is not. Uses the
@@ -348,7 +348,7 @@
      buttons are concentric by the nested-radius rule (outer = inner +
      padding: 6 + 3 = 9), so the gap between them stays even at the corners. */
   .sk-modes { display: inline-flex; gap: 3px; padding: 3px; margin: 14px 0 0; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 9px; }
-  .sk-mode { display: inline-flex; align-items: center; gap: 7px; border: none; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); padding: 7px 14px; border-radius: 6px; cursor: pointer; }
+  .sk-mode { display: inline-flex; align-items: center; gap: 7px; border: none; background: none; font: inherit; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); padding: 7px 14px; border-radius: 6px; cursor: pointer; }
   .sk-mode svg { width: 15px; height: 15px; flex-shrink: 0; }
   .sk-mode:hover { color: var(--ds-text-primary); }
   .sk-mode[aria-pressed="true"] { background: var(--ds-surface); color: var(--ds-primary); box-shadow: var(--ds-shadow-sm); }
@@ -358,16 +358,16 @@
      whole content section (`#sk-drop`), not just the dashed box, so a file
      dragged onto the textarea in Write mode is caught rather than opened by the
      browser; the dashed box is only where the target is visible. */
-  .sk-mdrop { border: 1.5px dashed var(--ds-border); border-radius: 12px; padding: 26px 18px; margin: 14px 0 0; font-size: 13px; color: var(--ds-text-secondary); text-align: center; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), background var(--ds-motion-fast) var(--ds-ease-standard); }
+  .sk-mdrop { border: 1.5px dashed var(--ds-border); border-radius: 12px; padding: 26px 18px; margin: 14px 0 0; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); text-align: center; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), background var(--ds-motion-fast) var(--ds-ease-standard); }
   #sk-drop.is-dragover { outline: 2px dashed var(--ds-primary); outline-offset: -6px; border-radius: 12px; }
   #sk-drop.is-dragover .sk-mdrop { border-color: var(--ds-primary); background: var(--ds-primary-light); color: var(--ds-primary); }
   .sk-mdrop-ico { display: block; width: 30px; height: 30px; margin: 0 auto 10px; color: var(--ds-text-muted); }
-  .sk-mdrop-lead { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); margin: 0 0 10px; }
-  .sk-mdrop-sub { margin: 10px 0 0; font-size: 12px; color: var(--ds-text-muted); }
+  .sk-mdrop-lead { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); margin: 0 0 10px; }
+  .sk-mdrop-sub { margin: 10px 0 0; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   /* "Choose a file" is a real <button>, not a <label for>. A label is not
      keyboard-focusable and the input it pointed at is `hidden`, so until this
      the file route could not be reached without a mouse at all. */
-  .sk-browse { border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-primary); font: inherit; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 9px; cursor: pointer; }
+  .sk-browse { border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-primary); font: inherit; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); padding: 7px 14px; border-radius: 9px; cursor: pointer; }
   .sk-browse:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
   .sk-browse--link { border: none; background: none; padding: 0; color: var(--ds-primary); font-size: inherit; text-decoration: underline; }
   .sk-browse--link:hover { border: none; }
@@ -379,64 +379,60 @@
   .sk-filecard-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0; background: var(--ds-surface-sunken); color: var(--ds-text-secondary); }
   .sk-filecard-ico svg { width: 17px; height: 17px; }
   .sk-filecard-txt { min-width: 0; flex: 1; }
-  .sk-file-name { display: block; font-size: 13.5px; font-weight: 650; color: var(--ds-text-primary); word-break: break-all; }
-  .sk-file-size { display: block; font-size: 12px; color: var(--ds-text-muted); }
+  .sk-file-name { display: block; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-650, 650); color: var(--ds-text-primary); word-break: break-all; }
+  .sk-file-size { display: block; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .sk-filecard-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-  .sk-filecard-act { border: none; background: none; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); cursor: pointer; padding: 5px 9px; border-radius: 8px; }
+  .sk-filecard-act { border: none; background: none; font: inherit; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); cursor: pointer; padding: 5px 9px; border-radius: 8px; }
   .sk-filecard-act:hover { color: var(--ds-primary); background: var(--ds-surface-sunken); }
   .sk-filecard-act--danger:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
   /* What actually arrived. An upload with no visible content is an act of
      faith; the head of the file is the cheapest possible proof. */
-  .sk-filepv { border-top: 1px solid var(--ds-border); background: var(--ds-surface-sunken); margin: 0; padding: 12px 14px; max-height: 230px; overflow: auto; font-family: var(--ds-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; line-height: 1.55; color: var(--ds-text-secondary); white-space: pre-wrap; word-break: break-word; }
+  .sk-filepv { border-top: 1px solid var(--ds-border); background: var(--ds-surface-sunken); margin: 0; padding: 12px 14px; max-height: 230px; overflow: auto; font-family: var(--ds-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--fs-12, 12px); line-height: 1.55; color: var(--ds-text-secondary); white-space: pre-wrap; word-break: break-word; }
 
   /* Preview aside. */
   .sk-preview { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 14px; }
-  .sk-preview h3 { font-size: 14px; margin: 0 0 10px; }
+  .sk-preview h3 { font-size: var(--fs-14, 14px); margin: 0 0 10px; }
   .sk-pv-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); overflow: hidden; }
   .sk-pv-hd { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--ds-border); }
   .sk-pv-hd .sk-ava { width: 32px; height: 32px; border-radius: 9px; }
-  .sk-pv-name { font-size: 14px; font-weight: 650; color: var(--ds-text-primary); word-break: break-word; }
-  .sk-pv-cat { font-size: 12px; color: var(--ds-text-muted); }
+  .sk-pv-name { font-size: var(--fs-14, 14px); font-weight: var(--fw-650, 650); color: var(--ds-text-primary); word-break: break-word; }
+  .sk-pv-cat { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .sk-pv-body { padding: 14px; }
-  .sk-pv-desc { font-size: 13.5px; color: var(--ds-text-secondary); line-height: 1.5; white-space: pre-wrap; min-height: 20px; }
+  .sk-pv-desc { font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-secondary); line-height: 1.5; white-space: pre-wrap; min-height: 20px; }
   .sk-pv-meta { margin-top: 12px; border: 1px solid var(--ds-border); border-radius: 10px; overflow: hidden; }
-  .sk-pv-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 12px; font-size: 12.5px; border-bottom: 1px solid var(--ds-border); }
+  .sk-pv-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 12px; font-size: var(--fs-12-5, 12.5px); border-bottom: 1px solid var(--ds-border); }
   .sk-pv-row:last-child { border-bottom: none; }
   .sk-pv-k { color: var(--ds-text-secondary); }
-  .sk-pv-v { color: var(--ds-text-primary); font-weight: 550; text-align: right; word-break: break-word; }
-  .sk-pv-v code { font-family: var(--ds-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; }
+  .sk-pv-v { color: var(--ds-text-primary); font-weight: var(--fw-550, 550); text-align: right; word-break: break-word; }
+  .sk-pv-v code { font-family: var(--ds-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--fs-12, 12px); }
 
   /* Check panel — the type-adapted "test it before you ship it" result.
      Advisory throughout: it never blocks saving. */
   .sk-lint { border: 1px solid var(--ds-border); border-radius: 12px; padding: 12px 14px; background: var(--ds-surface); }
-  .sk-lint-head { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; font-weight: 700; color: var(--ds-text-muted); margin: 0 0 8px; }
+  .sk-lint-head { font-size: var(--fs-11, 11px); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, .4px); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); margin: 0 0 8px; }
   .sk-lint-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .sk-lint-row { display: flex; align-items: flex-start; gap: 8px; }
   .sk-lint-sev { flex: 0 0 auto; font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); padding: 1px 8px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); text-transform: capitalize; }
   .sk-lint-sev--fail { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
   .sk-lint-sev--pass { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .sk-lint-msg { flex: 1; font-size: 12.5px; color: var(--ds-text-primary); line-height: 1.45; }
-  .sk-lint-msg a { font-size: 12px; white-space: nowrap; color: var(--ds-primary); }
-  .sk-lint-clean { font-size: 12.5px; color: var(--ds-accent-success-ink); }
-  .sk-lint-sub { font-size: 11.5px; color: var(--ds-text-muted); margin: 8px 0 0; }
+  .sk-lint-msg { flex: 1; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-primary); line-height: 1.45; }
+  .sk-lint-msg a { font-size: var(--fs-12, 12px); white-space: nowrap; color: var(--ds-primary); }
+  .sk-lint-clean { font-size: var(--fs-12-5, 12.5px); color: var(--ds-accent-success-ink); }
+  .sk-lint-sub { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); margin: 8px 0 0; }
 
   /* ── Review status banner (shown above the builder form after save) ── */
-  .sk-review-banner { display: flex; align-items: flex-start; gap: 14px; padding: 18px 20px; border-radius: 12px; margin-bottom: 20px; font-size: 14px; line-height: 1.5; }
+  .sk-review-banner { display: flex; align-items: flex-start; gap: 14px; padding: 18px 20px; border-radius: 12px; margin-bottom: 20px; font-size: var(--fs-14, 14px); line-height: 1.5; }
   .sk-review-banner.pending { background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); color: var(--ds-accent-warn-ink); }
   .sk-review-banner.ok      { background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
   .sk-review-banner.err     { background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); }
-  .sk-review-banner-icon { font-size: 22px; line-height: 1; flex-shrink: 0; margin-top: 1px; }
+  .sk-review-banner-icon { font-size: var(--fs-22, 22px); line-height: 1; flex-shrink: 0; margin-top: 1px; }
   .sk-review-banner-body { flex: 1; min-width: 0; }
-  .sk-review-banner-title { font-weight: 700; margin-bottom: 4px; }
-  .sk-review-banner-hint { font-size: 13px; opacity: 0.85; }
+  .sk-review-banner-title { font-weight: var(--fw-700, 700); margin-bottom: 4px; }
+  .sk-review-banner-hint { font-size: var(--fs-13, 13px); opacity: 0.85; }
   .sk-review-pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 6px; animation: sk-pulse 1.4s ease-in-out infinite; }
   @keyframes sk-pulse { 0%,100%{opacity:1} 50%{opacity:.25} }
   .sk-review-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
-  .sk-review-meta { font-size: 12.5px; color: var(--ds-text-muted); margin-top: 12px; }
-  .sk-review-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; padding: 3px 9px; border-radius: var(--ds-radius-pill); }
-  .sk-review-label.pending { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
-  .sk-review-label.ok      { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .sk-review-label.err     { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  .sk-review-meta { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin-top: 12px; }
 
   /* ── Feedback: two channels, split by "must the author DO something?" ──
      RECEIPTS — draft saved, file loaded, check finished, item created — are
@@ -459,19 +455,19 @@
   /* Tinted disc rather than a solid fill: the ink token flips with the theme
      and the tint mixes into the CURRENT surface, so the glyph keeps its
      contrast in light and dark alike. */
-  .sk-alert-ico { flex-shrink: 0; width: 19px; height: 19px; margin-top: 1px; border-radius: 50%; background: color-mix(in srgb, var(--ds-accent-danger-line) 24%, var(--ds-surface)); color: var(--ds-accent-danger-ink); font-size: 13px; font-weight: 700; line-height: 19px; text-align: center; }
+  .sk-alert-ico { flex-shrink: 0; width: 19px; height: 19px; margin-top: 1px; border-radius: 50%; background: color-mix(in srgb, var(--ds-accent-danger-line) 24%, var(--ds-surface)); color: var(--ds-accent-danger-ink); font-size: var(--fs-13, 13px); font-weight: var(--fw-700, 700); line-height: 19px; text-align: center; }
   .sk-alert-body { flex: 1; min-width: 0; }
-  .sk-alert-title { margin: 0; font-size: 13.5px; font-weight: 650; color: var(--ds-text-primary); }
+  .sk-alert-title { margin: 0; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-650, 650); color: var(--ds-text-primary); }
   .sk-alert-list { list-style: none; margin: 9px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
-  .sk-alert-row { font-size: 12.5px; line-height: 1.5; color: var(--ds-text-secondary); overflow-wrap: anywhere; }
-  .sk-alert-field { font-weight: 650; color: var(--ds-text-primary); }
-  .sk-alert-jump { border: none; background: none; padding: 0; margin-left: 4px; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ds-primary); cursor: pointer; text-decoration: underline; white-space: nowrap; }
-  .sk-alert-x { flex-shrink: 0; border: none; background: none; padding: 2px 4px; margin: -2px -4px 0 0; font: inherit; font-size: 13px; line-height: 1; color: var(--ds-text-muted); cursor: pointer; border-radius: 6px; }
+  .sk-alert-row { font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-secondary); overflow-wrap: anywhere; }
+  .sk-alert-field { font-weight: var(--fw-650, 650); color: var(--ds-text-primary); }
+  .sk-alert-jump { border: none; background: none; padding: 0; margin-left: 4px; font: inherit; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-primary); cursor: pointer; text-decoration: underline; white-space: nowrap; }
+  .sk-alert-x { flex-shrink: 0; border: none; background: none; padding: 2px 4px; margin: -2px -4px 0 0; font: inherit; font-size: var(--fs-13, 13px); line-height: 1; color: var(--ds-text-muted); cursor: pointer; border-radius: 6px; }
   .sk-alert-x:hover { color: var(--ds-text-primary); }
 
   /* The same problem, restated where it can be fixed. Hidden (not
      zero-height) when clean, so nothing reserves space for a good day. */
-  .sk-fielderr { margin: 6px 0 0; font-size: 12px; font-weight: 550; line-height: 1.45; color: var(--ds-accent-danger-ink); }
+  .sk-fielderr { margin: 6px 0 0; font-size: var(--fs-12, 12px); font-weight: var(--fw-550, 550); line-height: 1.45; color: var(--ds-accent-danger-ink); }
   .sk-field input.is-err, .sk-field textarea.is-err, .sk-field select.is-err { border-color: var(--ds-accent-danger-line); }
 </style>
 {% endblock %}
@@ -484,7 +480,8 @@
    every other, and `#sk-home` in `page_surface` rendered `null` — HOME.href
    then threw and the builder painted nothing. #}
 {% set _sk_home = {'href': '/marketplace', 'label': 'Marketplace'} if named_browse_destinations | default(false)
-                  else {'href': '/library', 'label': 'Library'} %}
+                  else ({'href': '/plugins', 'label': 'Plugins'} if plugins_destination_enabled()
+                        else {'href': '/library', 'label': 'Library'}) %}
 {% block page_head %}
 {# The EMPTY STATE's header: back link, title, lede. The whole band retires the
    moment a type is chosen — the build head below ("Authoring skill / <name>")
@@ -498,7 +495,7 @@
   <div class="sk-head">
     <div>
       <h1 class="page-title">Builder</h1>
-      <p class="page-lede">Author a skill, a plugin, or an agent template. Keep it as a draft while you work, then save it to your Library — privately, or published for everyone here.</p>
+      <p class="page-lede">Author a skill, a plugin, or an agent template. Keep it as a draft while you work, then save it to {% if plugins_destination_enabled() %}Plugins{% else %}your Library{% endif %} — privately, or published for everyone here.</p>
     </div>
   </div>
 </div>
@@ -546,6 +543,7 @@
 
   var CATEGORIES = JSON.parse(document.getElementById('sk-categories').textContent || '[]');
   var HOME = JSON.parse(document.getElementById('sk-home').textContent || '{"href":"/library","label":"Library"}');
+  var PLUGINS_NEXT = HOME.href === '/plugins';
   var NO_REVIEW = JSON.parse(document.getElementById('sk-no-review').textContent || 'false');
   var USER_ID = "{{ session.user.id }}";
   // What the store appends to every name, and the floors it enforces.
@@ -1198,7 +1196,7 @@
       'A <strong>Skill</strong> is a recipe an agent loads when it needs one — how to run a report, how your ' +
       'team does a thing. You write it as Markdown.',
     plugin:
-      'A <strong>Plugin</strong> hands someone several things at once: items already in your Library, or a ' +
+      'A <strong>Plugin</strong> hands someone several things at once: ' + (PLUGINS_NEXT ? 'skills you can already use' : 'items already in your Library') + ', or a ' +
       '.zip packaged elsewhere.',
     agent:
       /* "nothing you write here inherits yours" is load-bearing, not padding:
@@ -2335,7 +2333,7 @@
         /* NOT "Save changes" — that button does not exist until the first
            keystroke converts this into an edit, so the one line whose job is
            "what next" named a control nobody could see. */
-        '<span class="ag-prog-t">it is in your Library — start typing to edit it</span></div>';
+        '<span class="ag-prog-t">it is in your ' + (PLUGINS_NEXT ? 'Plugins' : 'Library') + ' — start typing to edit it</span></div>';
     }
     /* Editing something whose update is held back. The third way this line
        could claim "Ready" over a Save nobody can press — the first two were a
@@ -2991,7 +2989,7 @@
       : '';
     return '<div class="sk-access" role="radiogroup" aria-label="Who can use this">' +
         accessOpt('private', 'Only me',
-          'It lands in your Library and nobody else sees it.', t === 'private') +
+          'It lands in your ' + (PLUGINS_NEXT ? 'Plugins' : 'Library') + ' and nobody else sees it.', t === 'private') +
         accessOpt('groups', 'These groups',
           'Shared with the groups you pick — they can find it, open it and add it. Nobody else can.',
           t === 'groups') +
@@ -4020,6 +4018,7 @@
          private Library" banner could never be stood down and the header
          never became "Save changes". */
       var reviewType = type;
+      var forYou = PLUGINS_NEXT && reviewType !== 'agent';
 
       /* One place decides what a verdict does to the author's work and to the
          form, so a new verdict kind cannot forget one of the two. */
@@ -4117,14 +4116,16 @@
            The promise is narrowed to one the system keeps. */
         updateBanner({
           kind: 'ok',
-          title: 'Saved to your private Library.',
-          hint: 'Only you can install it. This instance\u2019s administrators can see it.',
+          title: forYou ? 'Saved, and on for you.' : PLUGINS_NEXT ? 'Saved to your Plugins.' : 'Saved to your private Library.',
+          hint: PLUGINS_NEXT
+            ? (forYou ? 'Your chats can use it now. ' : '') + 'Only you can use it; this instance\u2019s administrators can see it.'
+            : 'Only you can install it. This instance\u2019s administrators can see it.',
         });
         return;
       }
 
       if (!GUARDRAILS_ENABLED) {
-        updateBanner({ kind: 'ok', title: 'Published immediately.', hint: 'Content guardrails are disabled on this instance — the ' + cfg().label.toLowerCase() + ' is live.' });
+        updateBanner({ kind: 'ok', title: forYou ? 'Published, and on for you.' : 'Published immediately.', hint: 'Content guardrails are disabled on this instance — the ' + cfg().label.toLowerCase() + ' is live' + (forYou ? ' and your chats can use it now.' : '.') });
         return;
       }
       if (!GUARDRAILS_LLM_READY) {
@@ -4132,12 +4133,12 @@
           filed: true,
           kind: 'pending',
           title: 'Saved — waiting for admin review.',
-          hint: 'No LLM provider is configured, so the ' + cfg().label.toLowerCase() + ' sits in the admin queue. An admin can approve it manually or configure an API key.',
+          hint: 'No LLM provider is configured, so the ' + cfg().label.toLowerCase() + ' sits in the admin queue. An admin can approve it manually or configure an API key.' + (forYou ? ' It turns on for you once it is approved.' : ''),
         });
         return;
       }
 
-      updateBanner({ kind: 'pending', title: 'Your ' + cfg().label.toLowerCase() + ' is under review.', hint: 'The automated guardrail is checking the content. This usually takes less than a minute.' });
+      updateBanner({ kind: 'pending', title: 'Your ' + cfg().label.toLowerCase() + ' is under review.', hint: 'The automated guardrail is checking the content. This usually takes less than a minute.' + (forYou ? ' It turns on for you as soon as it passes.' : '') });
 
       var pollTimer = null;
       var pollCount = 0;
@@ -4151,7 +4152,7 @@
             var subStatus = sub.status || '';
             if (vis === 'approved' || subStatus === 'approved') {
               clearInterval(pollTimer); _reviewPoll = null;
-              updateBanner({ kind: 'ok', title: 'Published! Your skill is live.', hint: data.hint || 'The review passed — your skill is now visible to everyone in the organization.' });
+              updateBanner({ kind: 'ok', title: forYou ? 'Published, and on for you.' : 'Published! Your skill is live.', hint: data.hint || 'The review passed — your ' + (PLUGINS_NEXT ? cfg().label.toLowerCase() : 'skill') + ' is now visible to everyone in the organization' + (forYou ? ' and your chats can use it.' : '.') });
             } else if (subStatus === 'blocked_llm' || subStatus === 'blocked_inline' || vis === 'quarantined') {
               clearInterval(pollTimer); _reviewPoll = null;
               var errHint = data.hint || 'The review did not pass. Edit the skill and try saving again.';
@@ -4177,7 +4178,7 @@
             filed: true,
             kind: 'pending',
             title: 'Still under review.',
-            hint: 'This is taking longer than usual. Track the outcome in the Library or contact your admin.',
+            hint: 'This is taking longer than usual. Track the outcome in ' + (PLUGINS_NEXT ? HOME.label : 'the Library') + ' or contact your admin.',
           });
         }
       }
@@ -4224,7 +4225,9 @@
     done(); done = busy('sk-save', 'Reviewing with AI…');
     postJson('/api/store/entities/from-markdown', markdownPayload({ dry_run: true, include_llm: true }))
       .then(function (res) {
-        if (!res.guardrails_active || res.llm_safe || res.llm_error) {
+        var gates = (res.llm_findings && Array.isArray(res.llm_findings.blocked_by)) ? res.llm_findings.blocked_by : [];
+        var sizeOnly = gates.length > 0 && gates.every(function (g) { return g === 'size'; });
+        if (!res.guardrails_active || res.llm_safe || res.llm_error || sizeOnly) {
           // Passed, guardrails toggled off, or reviewer itself errored —
           // pass the verdict_token so the BG review skips the Anthropic call.
           commitSave(res.verdict_token || null);
@@ -4293,11 +4296,17 @@
     try {
       sessionStorage.setItem('agnes.flash.toast', JSON.stringify({
         kind: 'success',
-        msg: access === 'everyone'
+        msg: !PLUGINS_NEXT
+          ? (access === 'everyone'
+            ? '“' + name + '” saved — ' + (GUARDRAILS_LLM_READY
+                ? 'publishing to everyone once the automated review passes.'
+                : 'waiting for an admin to review it. No automated review runs on this instance.')
+            : '“' + name + '” saved to your Library.')
+          : access === 'everyone'
           ? '“' + name + '” saved — ' + (GUARDRAILS_LLM_READY
-              ? 'publishing to everyone once the automated review passes.'
-              : 'waiting for an admin to review it. No automated review runs on this instance.')
-          : '“' + name + '” saved to your Library.',
+              ? 'publishing to everyone once the automated review passes'
+              : 'waiting for an admin to review it') + (created && created.type === 'agent' ? '.' : '. It turns on for you then.')
+          : '“' + name + '” saved' + (created && created.type === 'agent' ? '.' : ', and on for you.'),
         timeout: 7000
       }));
     } catch (_) { /* private mode — the ?new= flash on the Library still lands */ }

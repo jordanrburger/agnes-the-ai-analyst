@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { json, renderAt, stubFetch } from '../../../features/improvement/testing/harness'
 
@@ -43,6 +43,30 @@ const PIPELINE = {
     abandoned_conversations: 0,
   },
   unbacked_evidence: { count: 0, proposals: [] },
+}
+
+const IMPACT = {
+  days: 14,
+  corpora: [],
+  proposals_created: 12,
+  proposals_open: 3,
+  proposals_decided: 8,
+  proposals_applied: 6,
+  proposals_checked: 4,
+  proposals_verified: 2,
+  share_approved: 0.75,
+  share_verified: 0.5,
+  items_delivered: 7,
+  conversations_attributed: 0,
+  attributed_success_rate: null,
+  comparison: {
+    basis: 'same_topics',
+    unattributed_conversations: 0,
+    unattributed_success_rate: null,
+  },
+  topics: [],
+  categories: [],
+  themes: [],
 }
 
 function render(overrides: Record<string, unknown> = {}, path = '/admin/improvement/health') {
@@ -144,5 +168,34 @@ describe('/admin/improvement/health', () => {
   it('names the window in the empty states for the selected window', async () => {
     render({ stages: [], cost: [] }, '/admin/improvement/health?days=30')
     expect(await screen.findByText('No job has run in the last 30 days.')).toBeTruthy()
+  })
+
+  it('shows Is it running and Is it helping under one window when Improvement has five tabs', async () => {
+    renderAt(
+      '/admin/improvement/health',
+      {
+        'GET /api/memory/pipeline': () => json(PIPELINE),
+        'GET /api/memory/impact': () => json(IMPACT),
+      },
+      { isAdmin: true, memoryReview: { curator: true, metric_owner: false, five_tabs: true } },
+    )
+    expect(await screen.findByRole('heading', { name: 'Is it running' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Is it helping' })).toBeTruthy()
+    expect(await screen.findByText('75% (6 of 8 decided)')).toBeTruthy()
+    expect(screen.getByText('Signals stored, last 14 days')).toBeTruthy()
+  })
+
+  it('sends an Impact link to the Is it helping section when Improvement has five tabs', async () => {
+    const router = renderAt(
+      '/admin/improvement/impact?days=30',
+      {
+        'GET /api/memory/pipeline': () => json(PIPELINE),
+        'GET /api/memory/impact': () => json(IMPACT),
+      },
+      { isAdmin: true, memoryReview: { curator: true, metric_owner: false, five_tabs: true } },
+    )
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/improvement/health'))
+    expect(router.state.location.search).toMatchObject({ days: 30 })
+    expect(router.state.location.hash).toBe('helping')
   })
 })

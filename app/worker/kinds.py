@@ -281,6 +281,8 @@ from app.worker.registry import (
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
+from src.models.issue_triage import TRIAGE_JOB_KIND, TRIAGE_RETRY_IN_SECONDS
+from src.ops_export.settings import RUN_LEASE_S
 
 logger = logging.getLogger(__name__)
 
@@ -467,6 +469,12 @@ def _run_analytics_rebuild(payload: dict) -> None:
     errors = result.get("errors") or []
     if errors:
         raise RuntimeError(f"analytics-rebuild surfaced {len(errors)} error(s); first: {errors[:3]}")
+
+
+def _run_data_app_tables_rebuild(payload: dict) -> None:
+    from src.data_apps.tables_service import run_owed_rebuild
+
+    run_owed_rebuild(payload["source"])
 
 
 def _run_collections_purge(payload: dict) -> None:
@@ -933,7 +941,7 @@ def _run_distribution_mirror(payload: dict) -> None:
         logger.info("distribution mirror: no object store configured, skipping")
         return
 
-    from app.utils import resolve_local_parquet
+    from app.utils import LocalParquetIndex, resolve_local_parquet
     from src.distribution import write_mirror_index
     from src.object_store import hash_file_md5
     from src.repositories import sync_state_repo, table_registry_repo
@@ -951,6 +959,7 @@ def _run_distribution_mirror(payload: dict) -> None:
     failed = 0
     withdrawn = 0
     mirrored: dict[str, str] = {}
+    parquet_index = LocalParquetIndex()
 
     for state in sync_state_repo().get_all_states():
         raw_table_id = state["table_id"]
@@ -1015,7 +1024,7 @@ def _run_distribution_mirror(payload: dict) -> None:
                 stem,
             )
             continue
-        parquet_path = resolve_local_parquet(stem, reg.get("source_type"))
+        parquet_path = resolve_local_parquet(stem, reg.get("source_type"), parquet_index=parquet_index)
         if parquet_path is None:
             logger.warning("distribution mirror: no on-disk parquet found for %s, skipping", stem)
             continue
@@ -1193,6 +1202,15 @@ def _run_agent_response(payload: dict) -> dict:
     """
     import asyncio
 
+    from src.workflows.agent_claims import assert_managed_session_allowed
+
+    assert_managed_session_allowed(payload.get("agent_id"), payload.get("workflow_step"))
+    if payload.get("mode") == "continue" and payload.get("chat_id"):
+        from src.repositories import chat_session_repo
+        from src.workflows.agent_claims import assert_session_may_use_agent
+
+        assert_session_may_use_agent(chat_session_repo().get_session(payload["chat_id"]))
+
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_loop, get_current_chat_manager
 
     manager = get_current_chat_manager()
@@ -1214,7 +1232,13 @@ def _run_agent_response(payload: dict) -> dict:
 
     timeout_s = _agent_response_job_timeout_seconds()
     mode = payload.get("mode", "fresh")
-    if mode == "continue":
+    if mode == "continue" and payload.get("runtime") == "tools":
+        from app.chat import tool_runtime
+
+        coro = tool_runtime.await_result(
+            chat_id=payload["chat_id"], turn_id=payload.get("expected_turn_id"), timeout_s=timeout_s
+        )
+    elif mode == "continue":
         coro = await_completion(
             manager,
             chat_id=payload["chat_id"],
@@ -1236,6 +1260,10 @@ def _run_agent_response(payload: dict) -> dict:
             }
         if payload.get("response_format") is not None:
             mandate_kwargs["response_format"] = payload["response_format"]
+        if payload.get("workflow_step") is not None:
+            from src.workflows.agent_steps import step_launch_kwargs
+
+            mandate_kwargs.update(step_launch_kwargs(payload["workflow_step"]))
         try:
             bind_kwargs = _legacy_run_bind(payload)
         except RunDispatchRefused as exc:
@@ -1308,7 +1336,7 @@ def _toolset_for_run(payload: dict, chat_id: str) -> dict:
     from src.repositories import agents_repo
 
     try:
-        agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
+        agent = agents_repo().get_by_id(payload.get("agent_id"), include_managed=True) if payload.get("agent_id") else None
         return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(
@@ -1518,6 +1546,36 @@ def _run_agent_notify_sweep(payload: dict) -> dict:
     from app.chat.agent_notify import run_sweep_job
 
     return run_sweep_job(payload)
+
+
+def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
+    from src.workflows.actions import install_action_executors
+    from src.workflows.agent_steps import install_agent_executor
+    from src.workflows.engine.jobs import run_workflow_job
+    from src.workflows.human_tasks import install_human_executor
+
+    install_action_executors()
+    install_agent_executor()
+    install_human_executor()
+    return run_workflow_job(payload, claim)
+
+
+def _run_workflow_sweep(payload: dict) -> dict:
+    from src.workflows.engine.jobs import run_sweep_job
+
+    return run_sweep_job(payload)
+
+
+def _run_workflow_event_deliveries(payload: dict) -> dict:
+    from app.worker.kinds_workflow_event_deliveries import run_workflow_event_deliveries
+
+    return run_workflow_event_deliveries(payload)
+
+
+def _run_workflow_watch(payload: dict) -> dict:
+    from src.workflows.watcher import run_watch_job
+
+    return run_watch_job(payload)
 
 
 def _run_agent_task_sweep(payload: dict) -> dict:
@@ -1995,7 +2053,7 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
     if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
         raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
 
-    from app.auth.access import can_access_collection
+    from app.auth.access import can_user_access_collection
     from connectors.sharepoint.folder_reindex import (
         FolderReindexFailed,
         ReindexFailure,
@@ -2013,9 +2071,9 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
             "collection", frozenset()
         )
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed, read_scope=scope)
-    requested_by = str(payload["requested_by"])
+    requester = {"id": str(payload["requested_by"]), "credential_surface": payload.get("credential_surface") or "all"}
     return run_folder_reindex(
-        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id), read_scope=scope
+        payload, can_access=lambda collection_id: can_user_access_collection(requester, collection_id), read_scope=scope
     )
 
 
@@ -2216,6 +2274,24 @@ def _run_session_taxonomy_name(payload: dict) -> dict:
 
 def _run_session_failure_issues(payload: dict) -> dict:
     from app.worker.kinds_session_failure_issues import run
+
+    return run()
+
+
+def _run_issue_triage(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import run
+
+    return run(payload)
+
+
+def _run_issue_triage_sweep(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import sweep
+
+    return sweep(payload)
+
+
+def _run_session_topic_findings(payload: dict) -> dict:
+    from app.worker.kinds_session_topic_findings import run
 
     return run()
 
@@ -2461,6 +2537,12 @@ def _run_voice_call_post(payload: dict) -> dict:
     return run_voice_call_post(payload)
 
 
+def _run_phone_call_result(payload: dict) -> Any:
+    from app.worker.kinds_voice import run_phone_call_result
+
+    return run_phone_call_result(payload)
+
+
 def _run_voice_call_sweep(payload: dict) -> dict:
     from app.worker.kinds_voice import run_voice_call_sweep
 
@@ -2496,10 +2578,28 @@ def _run_product_events_flush(payload: dict) -> dict:
     return flush()
 
 
+def _run_ops_export(payload: dict) -> dict:
+    from src.ops_export.runner import tick
+
+    days = payload.get("days")
+    return tick(
+        force=bool(payload.get("force")),
+        days=int(days) if days else None,
+        trigger=str(payload.get("trigger") or "scheduler"),
+    )
+
+
+
 def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
 
     return prune()
+
+
+def _run_product_events_unfinished_turns(payload: dict) -> dict:
+    from src.product_events.unfinished_turns import run
+
+    return run()
 
 
 def _run_product_events_backfill(payload: dict) -> dict:
@@ -2812,6 +2912,43 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-notify-sweep",
             handler=_run_agent_notify_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-run",
+            handler=_run_workflow_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-sweep",
+            handler=_run_workflow_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-event-deliveries",
+            handler=_run_workflow_event_deliveries,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="workflow-watch",
+            handler=_run_workflow_watch,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3139,6 +3276,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="workflow-phone-call-result",
+            handler=_run_phone_call_result,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=30,
+        )
+    )
+    register_kind(
+        JobKind(
             name="voice-call-sweep",
             handler=_run_voice_call_sweep,
             lane=LIGHT_LANE,
@@ -3188,8 +3334,26 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="ops-export",
+            handler=_run_ops_export,
+            lane=LIGHT_LANE,
+            lease_seconds=RUN_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="product-events-prune",
             handler=_run_product_events_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="product-events-unfinished-turns",
+            handler=_run_product_events_unfinished_turns,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3227,6 +3391,15 @@ def register_all_kinds() -> None:
             # views) — reuse its lease knob.
             lease_seconds=_data_refresh_lease_seconds(),
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="data-app-tables-rebuild",
+            handler=_run_data_app_tables_rebuild,
+            lane=HEAVY_LANE,
+            lease_seconds=_data_refresh_lease_seconds(),
+            retry_in_seconds=60,
         )
     )
     register_kind(
@@ -3465,6 +3638,33 @@ def register_all_kinds() -> None:
         JobKind(
             name="session-failure-issues",
             handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name=TRIAGE_JOB_KIND,
+            handler=_run_issue_triage,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=TRIAGE_RETRY_IN_SECONDS,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="issue-triage-sweep",
+            handler=_run_issue_triage_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-topic-findings",
+            handler=_run_session_topic_findings,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=3600,

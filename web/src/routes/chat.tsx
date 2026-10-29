@@ -1,15 +1,48 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useCallback, useMemo } from 'react'
+import { StateView } from '../patterns'
+import { chatApi } from '../features/chat/api'
+import { useWorkflowSession } from '../features/chat/useWorkflowSession'
+import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatPage } from '../features/chat/ChatPage'
+import type { DiscussSearch } from '../features/chat/discussLink'
 
-type ChatSearch = { session?: string; agent?: string }
+type ChatSearch = DiscussSearch & {
+  preview?: string
+  channel?: string
+  channel_thread?: string
+  workflow?: string
+}
+
+const KEYS: readonly (keyof ChatSearch)[] = [
+  'session',
+  'agent',
+  'artifact',
+  'data_app',
+  'ask',
+  'v',
+  'comment',
+  'action_preview',
+  'action',
+  'q',
+  'preview',
+  'channel',
+  'channel_thread',
+  'workflow',
+]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
 
-const validateSearch = (raw: Record<string, unknown>): ChatSearch => {
-  const session = text(raw.session)
-  const agent = text(raw.agent)
-  return { ...(session ? { session } : {}), ...(agent ? { agent } : {}) }
-}
+const validateSearch = (raw: Record<string, unknown>): ChatSearch =>
+  Object.fromEntries(
+    KEYS.flatMap((key) => {
+      const value = text(raw[key])
+      return value === undefined ? [] : [[key, value]]
+    }),
+  )
+
+const withoutKeys = (search: ChatSearch, drop: readonly string[]): ChatSearch =>
+  Object.fromEntries(Object.entries(search).filter(([key]) => !drop.includes(key)))
 
 export const Route = createFileRoute('/chat')({
   validateSearch,
@@ -18,20 +51,77 @@ export const Route = createFileRoute('/chat')({
 
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
-  const { session, agent } = Route.useSearch()
+  const framed = embedded === true || bootstrap.framed === true
+  const search = Route.useSearch()
+  const { session, agent, preview, channel, channel_thread: thread, workflow } = search
+  const paneAgent = {
+    ...(framed && agent ? { agent } : {}),
+    ...(workflow ? { workflow } : {}),
+  }
+  const client = useMemo(() => chatApi(api), [api])
+  const designer = useWorkflowSession(client, workflow)
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
+  const onThreadChange = useCallback(
+    (id: string | null) => {
+      if ((id ?? undefined) === thread) return
+      void navigate({
+        search: { ...(channel ? { channel } : {}), ...(id ? { channel_thread: id } : {}) },
+        replace: true,
+      })
+    },
+    [channel, thread, navigate],
+  )
+  if (channel || thread) {
+    return (
+      <ChannelScreen
+        api={api}
+        channelId={channel ?? ''}
+        threadId={thread ?? null}
+        viewerEmail={user.email ?? undefined}
+        brand={instance.brand_short ?? instance.brand}
+        onThreadChange={onThreadChange}
+        onLeave={() => void navigate({ search: {} })}
+      />
+    )
+  }
+  if (workflow && designer.status !== 'ready') {
+    return designer.status === 'refused' ? (
+      <StateView state="blocked" message={designer.message} />
+    ) : (
+      <StateView state="loading" message="Opening the designer chat…" />
+    )
+  }
   return (
     <ChatPage
       api={api}
-      chatId={session ?? null}
+      workflow={workflow}
+      chatId={workflow && designer.status === 'ready' ? designer.chatId : (session ?? null)}
       brand={instance.brand_short ?? instance.brand}
+      branded={instance.has_logo ?? false}
+      landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
-      embeddedAgent={embedded === true ? (agent ?? null) : null}
+      embeddedAgent={framed ? (agent ?? null) : null}
+      agentConversations={bootstrap.agent_conversations === true}
+      link={search}
+      readerOrigin={bootstrap.artifacts?.origin ?? ''}
+      publicLinks={bootstrap.artifacts?.public_links ?? true}
       journeyMetrics={bootstrap.web_journey_metrics === true}
+      admin={user.is_admin}
       userMemory={bootstrap.user_memory}
-      onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
-      onNewChat={() => void navigate({ search: {} })}
+      mediaUpload={bootstrap.chat_media_upload}
+      pinToHome={bootstrap.chat_pin_to_home === true}
+      voice={bootstrap.voice}
+      onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
+      onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
+      onClearLink={() => void navigate({ search: workflow ? { workflow } : {}, replace: true })}
+      onClearQuestion={() =>
+        void navigate({ search: (prev) => withoutKeys(prev, ['q']), replace: true })
+      }
+      onClearAgent={() =>
+        void navigate({ search: (prev) => withoutKeys(prev, ['agent', 'q']), replace: true })
+      }
+      onNewChat={() => void navigate({ search: { ...paneAgent } })}
     />
   )
 }

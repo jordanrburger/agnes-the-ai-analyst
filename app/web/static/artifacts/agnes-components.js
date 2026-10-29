@@ -9,7 +9,14 @@
   var DEFAULT_AT_RISK = 0.05;
   var DEFAULT_OFF_TRACK = 0.10;
   var OPTIONS_LIMIT = 200;
-  var NOT_APPLICABLE = { filter_not_allowed: true, not_filterable: true, time_range_not_allowed: true };
+  var NOT_APPLICABLE = {
+    filter_not_allowed: true,
+    not_filterable: true,
+    time_range_not_allowed: true,
+    filters_not_allowed: true,
+    params_not_allowed: true
+  };
+  var ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
   var LIMIT_CODES = {
     budget_exhausted: true,
     filtered_runs_quota_exhausted: true,
@@ -25,12 +32,15 @@
   var listening = false;
   var expiryTimer = null;
   var expiryAt = 0;
+  var reportRange = null;
 
   var STYLE = [
     "agnes-filter,agnes-time-filter{display:inline-block;margin:0 1rem 1rem 0;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
     "agnes-filter[hidden],agnes-time-filter[hidden]{display:none}",
     ".agnes-filter-box{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}",
     ".agnes-filter-box label{display:flex;flex-direction:column;gap:.2rem;font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
+    ".agnes-range-custom{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.4rem}",
+    ".agnes-range-custom[hidden]{display:none}",
     "agnes-kpi,agnes-table,agnes-chart,agnes-provenance{display:block;box-sizing:border-box;min-width:min(100%,var(--agnes-component-min,10rem));max-width:100%;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
     ".agnes-card{border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));background:var(--agnes-surface,var(--ds-surface,transparent));padding:var(--agnes-pad,1rem)}",
     ".agnes-label{font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
@@ -143,11 +153,64 @@
     });
   }
 
-  function runOptions(selection) {
+  function entryInfo(name) {
+    return typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
+  }
+
+  function rangeOf(info) {
+    if (!info || !Array.isArray(info.parameters)) { return null; }
+    var found = {};
+    info.parameters.forEach(function (param) {
+      if (param && param.type === "date" && (param.name === "from" || param.name === "to")) { found[param.name] = param; }
+    });
+    return found.from && found.to ? found : null;
+  }
+
+  function allowsRange(info) {
+    if (!info) { return true; }
+    if (Array.isArray(info.parameters)) { return !!rangeOf(info); }
+    return !Array.isArray(info.reader_filters) || !!info.reader_time_range;
+  }
+
+  function readerParameters() {
+    return typeof window.Agnes.freshness === "function" && !!window.Agnes.freshness().reader_parameters;
+  }
+
+  function takesRange(info) {
+    return !!rangeOf(info) || !!(info && info.reader_time_range);
+  }
+
+  function shiftDay(iso, days) {
+    var parts = iso.split("-").map(Number);
+    return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days)).toISOString().slice(0, 10);
+  }
+
+  function rangeText(range) {
+    if (!range) { return ""; }
+    if (range.last_days) { return "last " + range.last_days + " days"; }
+    return range.from + " to " + range.to;
+  }
+
+  function runOptions(name, selection) {
     var options = {};
     if (Object.keys(selection.filters).length) { options.filters = selection.filters; }
-    if (selection.range) { options.time_range = selection.range; }
+    var range = selection.range;
+    if (range) {
+      if (Array.isArray((entryInfo(name) || {}).parameters)) {
+        options.params = range.last_days
+          ? { from: { days_ago: range.last_days }, to: { days_ago: 1 } }
+          : { from: range.from, to: range.to };
+      } else {
+        options.time_range = range.last_days ? { last_days: range.last_days } : { from: range.from, to: shiftDay(range.to, 1) };
+      }
+    }
     return options;
+  }
+
+  function effective(name, selection) {
+    if (!selection || !selection.range || !selection.range.report || takesRange(entryInfo(name))) { return selection; }
+    if (!Object.keys(selection.filters).length) { return null; }
+    return { filters: selection.filters, range: null };
   }
 
   function failure(error, filtered, explained) {
@@ -162,6 +225,8 @@
         reason = "Filter limit reached, try again later";
       } else if (code === "time_range_outside_entry") {
         reason = "Selected period is outside this report's period";
+      } else if (code === "parameter_out_of_range") {
+        reason = "That period is outside the dates this report allows. Pick a shorter range.";
       } else {
         reason = "Filtered numbers are unavailable";
       }
@@ -181,8 +246,11 @@
         parts.push(dim + ": " + (values.length ? values.join(", ") : "no matching values"));
       }
     });
-    if (selection.range && echo.time_range) {
-      parts.push("period: " + echo.time_range.from + " to " + echo.time_range.to);
+    if (selection.range && echo.time_range && ISO_DATE.test(echo.time_range.to)) {
+      var end = readerParameters() ? shiftDay(echo.time_range.to, -1) : echo.time_range.to;
+      parts.push("period: " + echo.time_range.from + " to " + end);
+    } else if (selection.range && echo.params && echo.params.from && echo.params.to) {
+      parts.push("period: " + echo.params.from + " to " + echo.params.to);
     }
     return parts.join("; ");
   }
@@ -218,7 +286,12 @@
   }
 
   function selectionRefused(name, selection) {
-    var entry = typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
+    var entry = entryInfo(name);
+    if (entry && Array.isArray(entry.parameters)) {
+      var named = Object.keys(selection.filters);
+      if (named.length) { return "This number does not support " + titleCase(named[0]) + " filtering"; }
+      return selection.range && !rangeOf(entry) ? "This number does not support Period filtering" : "";
+    }
     if (!entry || !Array.isArray(entry.reader_filters)) { return ""; }
     var reasons = entry.reader_filter_reasons || {};
     var dims = Object.keys(selection.filters);
@@ -235,6 +308,7 @@
 
   function fetchQuery(name, selection) {
     if (!name) { return Promise.resolve(normalise(null)); }
+    selection = effective(name, selection);
     var canon = canonical(selection);
     var refusal = canon ? selectionRefused(name, selection) : "";
     if (refusal) {
@@ -249,7 +323,7 @@
             resolve(failure(null, true));
             return;
           }
-          var request = canon ? window.Agnes.run(name, runOptions(selection)) : window.Agnes.data(name);
+          var request = canon ? window.Agnes.run(name, runOptions(name, selection)) : window.Agnes.data(name);
           request.then(
             function (body) { resolve(normalise(body)); },
             function (error) { resolve(canon ? failure(error, true) : normalise(null)); }
@@ -386,7 +460,7 @@
     var parts = Object.keys(selection.filters).sort().map(function (dim) {
       return dim + ": " + selection.filters[dim].join(", ");
     });
-    if (selection.range) { parts.push("period: " + JSON.stringify(selection.range)); }
+    if (selection.range) { parts.push("period: " + rangeText(selection.range)); }
     card.appendChild(node("div", "agnes-note", parts.length ? "Updating for " + parts.join("; ") : "Updating"));
     return card;
   }
@@ -417,6 +491,7 @@
       connectedCallback() {
         installStyle();
         if (registry.indexOf(this) < 0) { registry.push(this); }
+        if (reportRange && !this._selection) { this.selection().range = reportRange; }
         this.update();
       }
 
@@ -452,9 +527,13 @@
         this._ticket = ticket;
         var boundQuery = attr(this, "query").slice(0, 64);
         if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
-        var requested = this._selection
+        var raw = this._selection
           ? { filters: JSON.parse(JSON.stringify(this._selection.filters)), range: this._selection.range }
           : null;
+        var names = queryNames(this);
+        var requested = names.some(function (name) { return effective(name, raw) === raw; })
+          ? raw
+          : effective(names[0], raw);
         var key = canonical(requested);
         if (key !== (this._shownKey || "")) {
           this._results = null;
@@ -725,12 +804,13 @@
     });
   }
 
-  function filterBox(el, labelText, control, onReset, note) {
+  function filterBox(el, labelText, control, onReset, note, extra) {
     var box = node("div", "agnes-filter-box");
     var label = node("label");
     label.appendChild(node("span", null, labelText));
     label.appendChild(control);
     box.appendChild(label);
+    if (extra) { box.appendChild(extra); }
     var reset = node("button", null, "Reset");
     reset.type = "button";
     reset.addEventListener("click", onReset);
@@ -802,21 +882,59 @@
     }
   });
 
+  function reportScope(el) {
+    return attr(el, "scope") === "report" && !attr(el, "for") && readerParameters();
+  }
+
+  function rangeTargets(el) {
+    if (reportScope(el)) {
+      return registry.filter(function (target) { return typeof target.applyRange === "function"; });
+    }
+    return targetsOf(el);
+  }
+
   function anyTargetAllowsRange(el) {
-    var entry = typeof window.Agnes.query === "function" ? window.Agnes.query : null;
-    if (!entry) { return true; }
-    return targetsOf(el).some(function (target) {
-      var info = entry(target.getAttribute("query"));
-      return !info || !Array.isArray(info.reader_filters) || info.reader_time_range;
+    if (typeof window.Agnes.query !== "function") { return true; }
+    var report = reportScope(el);
+    return rangeTargets(el).some(function (target) {
+      var info = entryInfo(target.getAttribute("query"));
+      return report ? takesRange(info) : allowsRange(info);
     });
+  }
+
+  function rangeBounds(el) {
+    var bounds = { min: "", max: "", from: "", to: "" };
+    rangeTargets(el).forEach(function (target) {
+      var range = rangeOf(entryInfo(target.getAttribute("query")));
+      if (!range) { return; }
+      if (range.from.min && range.from.min > bounds.min) { bounds.min = range.from.min; }
+      if (range.to.max && (!bounds.max || range.to.max < bounds.max)) { bounds.max = range.to.max; }
+      if (!bounds.from) { bounds.from = range.from["default"] || ""; }
+      if (!bounds.to) { bounds.to = range.to["default"] || ""; }
+    });
+    return bounds;
+  }
+
+  function dateInput(labelText) {
+    var label = node("label");
+    label.appendChild(node("span", null, labelText));
+    var input = node("input");
+    input.type = "date";
+    label.appendChild(input);
+    return { label: label, input: input };
   }
 
   window.customElements.define("agnes-time-filter", class extends HTMLElement {
     connectedCallback() {
       installStyle();
       var self = this;
+      var customOption = node("option", null, "Custom range");
+      customOption.value = "custom";
+      customOption.hidden = true;
+      customOption.disabled = true;
       var visibility = function () {
         self.hidden = !anyTargetAllowsRange(self);
+        customOption.hidden = customOption.disabled = !readerParameters();
       };
       whenReady().then(visibility);
       document.addEventListener("agnes:data", visibility);
@@ -832,15 +950,59 @@
         option.value = String(n);
         select.appendChild(option);
       });
-      function emit() {
-        var range = select.value ? { last_days: Number(select.value) } : null;
-        targetsOf(self).forEach(function (target) { target.applyRange(range); });
+      select.appendChild(customOption);
+      var from = dateInput("From");
+      var to = dateInput("To (inclusive)");
+      var apply = node("button", null, "Apply range");
+      apply.type = "button";
+      var custom = node("span", "agnes-range-custom");
+      custom.appendChild(from.label);
+      custom.appendChild(to.label);
+      custom.appendChild(apply);
+      custom.hidden = true;
+      function valid() {
+        var start = from.input.value;
+        var end = to.input.value;
+        if (!ISO_DATE.test(start) || !ISO_DATE.test(end) || start > end) { return false; }
+        if (from.input.min && start < from.input.min) { return false; }
+        return !(to.input.max && end > to.input.max);
       }
-      select.addEventListener("change", emit);
+      function sync() { apply.disabled = !valid(); }
+      function showCustom() {
+        var bounds = rangeBounds(self);
+        [from.input, to.input].forEach(function (input) {
+          input.min = bounds.min;
+          input.max = bounds.max;
+        });
+        if (!from.input.value) { from.input.value = bounds.from; }
+        if (!to.input.value) { to.input.value = bounds.to; }
+        custom.hidden = false;
+        sync();
+      }
+      function emit(range) {
+        var report = reportScope(self);
+        if (range && report) { range.report = true; }
+        if (report) { reportRange = range; }
+        rangeTargets(self).forEach(function (target) { target.applyRange(range); });
+      }
+      select.addEventListener("change", function () {
+        if (select.value === "custom") {
+          showCustom();
+          return;
+        }
+        custom.hidden = true;
+        emit(select.value ? { last_days: Number(select.value) } : null);
+      });
+      from.input.addEventListener("input", sync);
+      to.input.addEventListener("input", sync);
+      apply.addEventListener("click", function () {
+        if (valid()) { emit({ from: from.input.value, to: to.input.value }); }
+      });
       filterBox(this, attr(this, "label") || "Period", select, function () {
         select.value = "";
-        emit();
-      }, null);
+        custom.hidden = true;
+        emit(null);
+      }, null, custom);
     }
   });
 

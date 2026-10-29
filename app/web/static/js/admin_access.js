@@ -156,7 +156,7 @@
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const STATUS_SHAPE = { "needs-you": "triangle-alert", stuck: "triangle-alert", failed: "octagon-alert", running: "loader-circle" };
-  const STATUS_COLOUR = { "needs-you": "warning", stuck: "warning", failed: "destructive", running: "info", ready: "success" };
+  const STATUS_COLOR = { "needs-you": "warning", stuck: "warning", failed: "destructive", running: "info", ready: "success" };
   const sentence = (word) => {
     const text = String(word || "").replace(/_/g, " ").trim();
     return text.charAt(0).toUpperCase() + text.slice(1);
@@ -166,7 +166,7 @@
     const mark = shape
       ? `<svg class="ds-icon status-mark__shape${tone === "running" ? " status-mark__spin" : ""}" aria-hidden="true"><use href="#${shape}"/></svg>`
       : "";
-    return `<span class="status-mark" data-tone="${tone}" data-colour="${STATUS_COLOUR[tone] || "neutral"}"${
+    return `<span class="status-mark" data-tone="${tone}" data-color="${STATUS_COLOR[tone] || "neutral"}"${
       title ? ` title="${esc(title)}"` : ""}>${mark}<span class="status-mark__label">${esc(label)}</span></span>`;
   };
   // datetime.js is loaded `defer`, so window.AgnesTime does not exist until
@@ -834,6 +834,7 @@
     corpus_file: "file", knowledge_digest: "digest", data_app: "app",
     table: "table", marketplace_plugin: "plugin", store_entity: "skill",
     agent: "agent", chat: "chat", slack_channel: "slack", mcp_source: "mcp",
+    data_app_authoring: "apps",
   };
   const kindWord = (t) => KIND_WORD[t.type_key] || t.type_display;
 
@@ -1819,8 +1820,53 @@
            Nobody in it can reach anything until something is added.</div>
            ${addRow}
          </div>`);
-    host.innerHTML = painted;
+    host.innerHTML = capsStripHtml() + painted;
     paintBucketBoxes();
+  }
+
+  const CAPABILITY_ID = "data_app_authoring";
+  function capabilityGrant(groupId) {
+    return (overview.grants || []).find((g) => g.group_id === groupId && g.resource_type === CAPABILITY_ID);
+  }
+  function capsStripHtml() {
+    if (!selectedGroup || selectedGroup === everyoneGroupId()) return "";
+    const on = !!capabilityGrant(selectedGroup);
+    return `
+      <div class="ax-caps" data-caps>
+        <div class="ax-caps__txt"><strong>Can build apps</strong>
+          <span>Create, push and deploy data apps. Opening an app is granted per app.</span></div>
+        <button type="button" class="ax-caps__tog${on ? " is-on" : ""}" role="switch" aria-checked="${on}"
+                data-cap-toggle="${CAPABILITY_ID}" data-cap-group="${esc(selectedGroup)}" aria-label="Can build apps"></button>
+      </div>`;
+  }
+  async function toggleCapability(groupId) {
+    const held = capabilityGrant(groupId);
+    try {
+      if (held) await deleteGrant(held);
+      else await writeGrant(CAPABILITY_ID, CAPABILITY_ID, "available", groupId);
+      toast(held ? "That group can no longer build apps." : "That group can now build apps.", true);
+    } catch (err) {
+      if (err.message !== "changed_elsewhere") toast(err.message || "Could not change that.", false);
+    }
+    await repaint();
+    paintCapabilityPanel();
+  }
+  function paintCapabilityPanel() {
+    const host = document.getElementById("ax-cap-panel");
+    if (!host) return;
+    if (new URLSearchParams(location.search).get("capability") !== CAPABILITY_ID) { host.hidden = true; return; }
+    const groups = (overview.groups || []).filter((g) => !g.is_system && !g.is_everyone);
+    host.hidden = false;
+    host.innerHTML = `
+      <div class="ax-cap-panel">
+        <span class="ax-cap-panel__lbl">Who can build apps</span>
+        ${groups.length ? groups.map((g) => {
+          const on = !!capabilityGrant(g.id);
+          return `<button type="button" class="ax-cap-chip${on ? " is-on" : ""}" aria-pressed="${on}"
+            data-cap-toggle="${CAPABILITY_ID}" data-cap-group="${esc(g.id)}">${on ? "✓ " : ""}${esc(titleOf(g))}</button>`;
+        }).join("") : `<span class="ax-cap-panel__none">No groups yet.</span>`}
+        <a class="ax-cap-panel__x" href="?" aria-label="Close">×</a>
+      </div>`;
   }
 
   /* `indeterminate` is a DOM property, not an attribute — it cannot be set
@@ -2925,6 +2971,7 @@
       chips.hidden = true;
       return;
     }
+    if (wrap) wrap.hidden = false;
 
     const typeLabel = new Map((overview.resources || []).map((t) => [t.type_key, t.type_display]));
     const rank = new Map((overview.resources || []).map((t, i) => [t.type_key, i]));
@@ -3341,6 +3388,7 @@
     await renderMembers();
     bindFind();
     renderResources();
+    paintCapabilityPanel();
   }
 
   //: Repaint whatever view is on. Grant writes happen in both.
@@ -4115,6 +4163,12 @@
       return;
     }
 
+    const capToggle = e.target.closest("[data-cap-toggle]");
+    if (capToggle) {
+      toggleCapability(capToggle.dataset.capGroup);
+      return;
+    }
+
     if (e.target.closest("[data-add-grant]")) {
       if (selectedGroup) openPicker(selectedGroup);
       return;
@@ -4204,7 +4258,7 @@
         paintTabState();
         await repaint();
         const strip = el("ax-by");
-        if (strip && strip.getBoundingClientRect().top < 0) strip.scrollIntoView({ block: "start" });
+        if (strip && document.documentElement.dataset.look === "next" && strip.getBoundingClientRect().top < 0) strip.scrollIntoView({ block: "start" });
       }
       return;
     }
@@ -4986,7 +5040,7 @@
       return paintGroupPicker(els);
     }
     const cands = pickerCandidates();
-    const families = overview.families || [];
+    const families = [...(overview.families || [])].sort((a, b) => (b.key === "capability") - (a.key === "capability"));
     const total = [...cands.values()].reduce((n, a) => n + a.length, 0);
     if (!total) {
       els.list.innerHTML = pickerState.q

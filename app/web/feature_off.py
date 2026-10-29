@@ -58,7 +58,9 @@ FEATURES: dict[str, OffFeature] = {
         "Editor connection", "Connect your code editor or desktop assistant to Agnes.", "mcp_connector_ui"
     ),
     "data_apps": OffFeature("Apps", "Interactive tools built on your data, shared with your team.", "data_apps"),
-    "apps_page": OffFeature("Apps", "Interactive tools built on your data, shared with your team.", "data_apps"),
+    "sharepoint": OffFeature(
+        "SharePoint extraction", "Documents from SharePoint, extracted and kept in sync for Agnes.", "sharepoint"
+    ),
     "studio": OffFeature("Studio", "Build and suggest skills, definitions and other content for Agnes.", "studio"),
     "knowledge_digests": OffFeature(
         "Knowledge digests", "Regular summaries of what changed in your company's knowledge.", "knowledge_digests"
@@ -69,8 +71,13 @@ FEATURES: dict[str, OffFeature] = {
     "store_moderation": OffFeature(
         "Store moderation", "Review what people submit before it reaches everyone.", "store_moderation"
     ),
+    "telemetry_health": OffFeature(
+        "Telemetry health",
+        "Whether session telemetry is being refused, kept up with and complete.",
+        "telemetry_health",
+    ),
     "wallet": OffFeature(
-        "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _switch_on("wallet")
+        "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
     ),
 }
 
@@ -86,9 +93,22 @@ def _switch_on(name: str) -> bool:
         return True
 
 
+def _wallet_available() -> bool:
+    if _switch_on("wallet"):
+        return True
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return bool(wallet_repo().any_wallet_exists())
+    except RequiresPostgresBackend:
+        return False
+
+
 def feature_off(guard: str | None, user: dict[str, Any] | None = None, path: str = "") -> OffFeature | None:
     feature = FEATURES.get(guard or "")
-    if feature is None or (feature.switched_on is not None and feature.switched_on()):
+    if feature is None:
+        return None
+    if feature.switched_on() if feature.switched_on is not None else _switch_on(feature.switch):
         return None
     if path.startswith("/admin") and not (user or {}).get("is_admin"):
         return None
@@ -96,7 +116,10 @@ def feature_off(guard: str | None, user: dict[str, Any] | None = None, path: str
 
 
 def setting_href(feature: OffFeature) -> str | None:
-    key = ".".join(get_switch(feature.switch).config_keys)
+    try:
+        key = ".".join(get_switch(feature.switch).config_keys)
+    except KeyError:
+        return None
     return setting_path(key) if key in FIELDS else None
 
 

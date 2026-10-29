@@ -17,3 +17,8 @@
   presentation turned off hides Present for everyone. The versions list (`GET /api/artifacts/{id}/versions`, CLI, MCP)
   now names each version's author in `author_name`, and `embed-codes` takes `purpose: "view"` for the
   viewer's frame, which carries live data and counts as a read.
+  Where the web editor is also on (`artifact_web_editor`), an Editor gets a pencil in the bar: **Edit** opens the
+  web editor, **Edit with Agnes** opens editing with Agnes for a page the editor can't keep, and on a Final artifact
+  it opens Settings to reopen it as a draft. Links with `?edit=1` (the list's Edit, the document menu) open the
+  editor directly in the viewer too, and a public tag in Details opens Artifacts filtered by it, like the classic
+  page. `GET /api/artifacts/{id}?include=viewer` adds `viewer.edit` (`state`, `route`, `reason`, `agnes_url`).

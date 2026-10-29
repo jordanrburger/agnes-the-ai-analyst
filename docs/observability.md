@@ -84,8 +84,9 @@ Retention, per trail:
 | `chat_messages` | — | no policy | — (privacy decision, deliberately out of scope) |
 | CLI session JSONLs | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
 | Exported chat-session JSONLs (`sessions.include_chat`, default: on; viewer: `/admin/sessions`) | `retention.session_transcripts_days` | 0 = forever | daily `retention-prune` |
-| `client_sessions` and `client_session_events` (sessions received over OTLP or uploaded into the session store) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
+| `client_sessions`, `client_session_events` and `client_session_projections` (sessions received over OTLP or uploaded into the session store, and the incremental projection's checkpoint, deleted with its session) | `retention.session_transcripts_days`, measured from a session's `last_received_at` | 0 = forever | daily `retention-prune`; an expired session and its events are deleted row by row in any month, the current one included; a month that ended before the window and holds no session any more is dropped as a whole partition |
 | `telemetry_batches` (raw OTLP request bodies) | — | 7 days, fixed | daily `retention-prune` drops whole day partitions older than the window |
+| `otlp_inbox` (OTLP request bodies stored by the store-first receiver; a row is removed when the worker has processed it) | — | failed rows 7 days from receipt, fixed; pending rows are never expired | daily `retention-prune` deletes failed rows older than the window |
 
 `sync_state` (current per-table sync status) and the live `agents` table are
 never touched by any prune above — only the trail tables themselves
@@ -113,7 +114,7 @@ person or the conversation. All three paths run the same code
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
 | `agent_scope_snapshots` | the person who started the session (`caller_user_id`) and what their session could reach (`caller_authority`) removed; the agent's own scope stays | the same for the account's conversations, and the account removed from every other snapshot that names it | own window, `retention.agent_scope_snapshots_days` |
-| `client_sessions`, `client_session_events`, `telemetry_batches`, `client_identities`, `private_client_sessions` | — | sessions the account owns deleted; its private-session marks deleted; raw batches sent with the account's own token deleted, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
+| `client_sessions`, `client_session_events`, `telemetry_batches`, `otlp_inbox`, `client_identities`, `private_client_sessions` | — | sessions the account owns deleted; its private-session marks deleted; raw batches sent with the account's own token deleted, and so are its batches still waiting in the inbox, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the
 session teardown skips the export it performs for an archive or an idle
@@ -161,8 +162,9 @@ their own usage with `agnes query` instead of an admin page:
 | Table | Source | Row scope |
 |---|---|---|
 | `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
+| `agnes_sessions_everyone` | `usage_session_summary` (fixed column list) | only with `usage_visible_to_everyone` on: every session except other people's private ones, for every signed-in person including admins |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
-| `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
+| `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
 | `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
@@ -208,6 +210,69 @@ before 12 counted every line; their rows and summaries are corrected as the
 version bump reprocesses each session, without an operator step. Rows whose
 session file is no longer on disk are not reprocessed and keep their old
 values.
+
+**Turns per day.** `usage_turn_days` holds one row per `(session_file,
+user_id, UTC day, model)` with the session's turn count, how many of those turns
+carry a timestamp, and the four token sums. Every write to `usage_turns`
+recomputes the rows of the session files it touched, in the same transaction
+and under a per-file advisory lock: the five `UsageTurnsPgRepository` writers,
+and the client-session prune, owner purge, file retract and key adoption that
+delete projected rows. The Activity center's strip, daily chart and
+leaderboard read their turn days from it, and so do the Tokens view, every
+cost figure (`app/services/usage_stats.py`) and the tokens and cost on the
+Adoption dashboard: one read, `activity_token_groups`, returns a row per
+`(user, session, day, model)`. A session whose turns account for its summary
+contributes a row per day and model it has turns on; any other session (turns
+not recorded yet, partly recorded, a turn key two people share, and every
+session on DuckDB) contributes its whole summary on its start day at its
+`primary_model`, when it started in the period. Cost is priced per row and
+summed. Each row also keeps apart the tokens of the calls that crossed their
+model's long-prompt tier: `usage_turns.long_prompt` marks such a call when it
+is written (one `usage_turns` row is one call for a Claude Code session; a chat
+turn or a Codex turn can be several calls and is never marked), so the tier
+lands on those calls only and the rest of the row prices at the
+normal rate (see *Pricing invariant*). A row on the summary basis prices at the
+normal rate. Each row also counts the prompts its turns answer:
+`usage_turns.prompts` is the number of typed prompts (the rule of the
+summary's `user_messages`) since the session's previous turn, set when an
+uploaded transcript or a telemetry projection writes the turn, so a prompt
+counts on the day of the turn that answers it, seconds later in practice. A
+prompt no turn has answered yet (the last one of a session, or one interrupted
+before any reply) is not counted until a turn answers it; a live projection
+carries it across its checkpoint. Chat turns and turns written before
+`0428_usage_turn_prompts` carry no count (`NULL`), a rollup row with such a
+turn has a `NULL` count, and a session with one counts its summary's
+`user_messages` on its start day when it started in the period, as before.
+The Activity strip, its daily chart and the leaderboard, and the Adoption
+KPIs, user table, drill-down and both 30-day trends take prompts from this
+read; sessions without a `user_id` keep their start-day prompts there.
+Sessions, hours and tokens in the Adoption trends, sessions and hours
+elsewhere on Adoption, the digest and the `/home` status frame still count by
+session start. `USAGE_PROCESSOR_VERSION` 16
+re-reads every uploaded session once after the upgrade and fills the counts
+in; a telemetry session gets them on its next projection, or every one at once
+with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`.
+A session file that has turns but
+no rollup rows is read from `usage_turns` directly, with the same result, so
+the numbers never depend on how far the rollup has been filled. Migrations
+`0393_usage_turn_days`, `0409_usage_turn_days_model` and
+`0418_usage_turn_days_long_prompt` fill it during the
+upgrade when `usage_turns` has at most 5,000,000 rows; above that it logs a warning, and
+`python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
+safe to re-run while sessions are processed). A turn without a model is
+rolled up with an empty `model`, so a NULL `model` only comes from a writer
+older than `0409` (a worker still on the previous release during the
+upgrade); every rollup write also recomputes up to 100 such files, found
+through the partial index `ix_usage_turn_days_unmodelled`, so they get their
+models back without the backfill. The leaderboard's per-person
+rows are cached per period in the coordination store (shared by every app
+process when `coordination.backend` is `redis`, per process otherwise) and kept
+for 26 hours. A view of rows older than 10 minutes, or computed for an earlier
+window (the day changed), returns them and starts one background refresh,
+guarded by a coordination lease; only a view with nothing cached for that
+period computes the rows in the request. The activity read runs with
+`jit = off` for its transaction: its plan cost is far above `jit_above_cost`,
+and compiling the plan added about a third to the read's time.
 
 **A message copied into a second session file is counted in one of them.**
 Forking a Claude Code session (`--fork-session`, or the desktop app's fork)
@@ -261,7 +326,31 @@ What this does not cover:
   rows stay.
 
 The first five tables are filtered to the caller's own rows (a full-surface
-admin sees everyone; a `surface='stack'` admin credential sees its own rows). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+admin sees everyone; a `surface='stack'` admin credential sees its own rows).
+With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
+off by default), a further table, `agnes_sessions_everyone`, lists everyone's
+sessions to every signed-in person on any credential surface, admins included.
+It reads `usage_session_summary` through a fixed column list (who, where, when,
+activity counters, main model, tokens; no session file, upload time or processor
+columns). Another person's sessions marked private (`private_client_sessions`,
+set by `/agnes-private` and `agnes mark-private`) are filtered out in the
+Postgres read, matched on `session_id` or the session file's name, and the
+`row_scope` note says so; the caller's own private sessions stay.
+`agnes_sessions` keeps its own-rows meaning whatever the switch says, so a
+query, artifact or dashboard written against it never starts counting other
+people. With the switch off the table is left out of the catalog and of the
+package's table list, and a query on it answers 403. `agnes_telemetry`, `agnes_turns`, `agnes_llm_calls`,
+`agnes_audit`, the issue tables, the two run tables and another person's
+personal-memory LLM calls are not covered, because they carry working
+directories, suggestion text, tool and MCP names, per-turn timing and per-call
+costs; chat-agent, co-session and channel principals, service accounts and
+system identities keep their usual scope (principals get 403 on the table).
+Whoever should see usage data still needs the `agnes-usage` grant, which the
+table joins on the first boot that registers it, so for "everyone sees
+everyone's sessions" grant the package to Everyone as well. A query over
+`agnes_sessions_everyone` copies every visible session row
+per request, as an admin's query already does, up to the 1,000,000-row
+materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -315,13 +404,28 @@ reported **separately**, priced by `src/llm_pricing.py` at the rates of the
 model that session actually ran on.
 
 **Pricing invariant.** `src/llm_pricing.py` is the only place token counts
-become USD. A model resolves by exact id, then by longest known prefix; an
-unknown model prices at `DEFAULT_PRICE`, the most expensive general-purpose
-tier, so a guess errs toward stopping sooner. Both budget surfaces (the
+become USD. A model resolves by exact id, then by longest known prefix; a
+model outside the Claude table that the bundled `genai-prices` snapshot knows
+prices at that snapshot's rates in the records the in-process LLM runtime
+writes (a Gemini or OpenAI model it runs, priced once at write time); any other unknown model prices at `DEFAULT_PRICE`, the
+most expensive general-purpose tier, so a guess errs toward stopping sooner. Both budget surfaces (the
 agent `token_budget_monthly` and the chat quota/daily cap) share one
 definition of a chargeable token, stated by `budget_tokens()`: input + output +
 cache writes, with cache reads excluded. The ledger row is priced with the same
 table when it is written (`src/observability/llm_record.py`).
+
+**Long-prompt tiers apply per call.** A model with a long-prompt tier (today
+`claude-haiku-5-5`: above 100,000 prompt tokens, cache reads and writes
+included, every token of that call costs 5x) is priced that way only for the
+single call that crossed it. `call_cost_usd` prices one call and picks the tier
+from that call's prompt; `aggregate_cost_usd` prices a sum of calls at the
+normal rate, except the part its caller names as tokens of calls that crossed
+(`long_prompt_*_tokens`). Where per-call usage exists it is priced per call: the
+`llm_calls` ledger, a Claude Code transcript's turn costs, and the Activity,
+Tokens and Adoption costs read from `usage_turn_days` (see *Turns per day*).
+A figure with no per-call data behind it (a chat or Codex turn, which is one or
+more calls; a session summary; this readout's per-session rows) prices at the
+normal tier, so a single call above the threshold inside it is underpriced.
 
 **Self-service, for the caller's own conversation.** A user who wants to
 gauge whether their own ongoing/long-term use is worth its cost is not an
@@ -647,7 +751,7 @@ Each row carries the call's **context**
 `chat`, `agent_api`, `builder`, `extraction`, `corporate_memory`,
 `knowledge`, `semantic_layer`, `anonymization`, `ocr`, `vision`,
 `auto_title`, `readiness`, `store_guardrails`, `verification`, `admin_ask`,
-`session_analysis`, `artifacts`, `wallet`),
+`session_analysis`, `artifacts`, `wallet`, `personal_agent`, `issue_triage`),
 `purpose` (a finer call-site label, e.g. `entity_builder_turn`,
 `facts_extraction`, `digest`), `session_id`/`turn_id` for a chat call,
 `user_id`/`agent_id` for identity, `job_id` when the call ran inside a
@@ -740,6 +844,17 @@ edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
 (`agnes admin telemetry next-actions`). Both are Postgres-only (the signal
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.
+
+### Editor assistant provenance
+
+Each turn of the artifact editor's assistant writes `llm_calls` rows with
+`workload=artifacts`, `purpose=editor_assistant_turn`, the person as `user_id`,
+the working copy id as `subject_id` and the reservation id
+(`artifact_editor_assist_spend.attempt_id`) as `turn_id`. One row is written per
+provider attempt, so a retried call has several rows. The assistant settles a
+turn at the sum of those rows only when every row recorded usage; otherwise the
+turn stays charged at its reserved amount. See `docs/artifacts.md` → *Editor
+assistant*.
 
 ### Extraction provenance
 
@@ -1209,6 +1324,39 @@ below. It is governed by `observability.content_export` in `instance.yaml`,
 never by an environment variable; the old `AGNES_OTEL_CAPTURE_CONTENT`
 switch is no longer read.
 
+**Workflow spans.** With the `agent_workflows` switch on, the same export
+carries two more span names, both created when the work reaches a terminal
+state and backdated to the database times (`started_at` to `finished_at`;
+a run that never started, such as one cancelled while queued, is a
+zero-length span at its finish time):
+
+- `workflow.run` for a run in `succeeded`, `failed`, `rejected` or
+  `cancelled`; `workflow.step` for a step that finished (a step closed by a
+  cancel included).
+- Attributes, a strict allowlist: `agnes.kind`, `agnes.workflow.artifact_id`,
+  `.version`, `.run_id`, `.root_run_id`, `.parent_run_id`, `.depth`,
+  `.trigger_kind`, `.mode`, `.state`, `.duration_ms` (`.parent_run_id` and
+  `.depth` are structural ids, never content), and for a step also
+  `.step_path` and `.attempts`. Never a goal, label, error, output,
+  destination, approval reason, name or email. The status is ERROR for
+  `failed` and `rejected`, with no description.
+- `duration_ms` is elapsed wall time, so a wait for an approval or a person
+  counts. A nested workflow's run is its own span; `.parent_run_id` and
+  `.root_run_id` join them. A step that only holds other steps (`do`,
+  `fork`, `switch`, a nested workflow) records no start of its own, so its
+  span is zero-length at its finish; the steps inside it carry the timing.
+- A step that ran an agent carries a link (not a parent) to the agent
+  session's first model-call span, read from `llm_calls`, not to the turn
+  span (the turn's ids are not stored); without a recorded span there is no
+  link.
+- Spans are emitted after the state change has committed and are best
+  effort: an exporter or collector failure is logged and swallowed and never
+  fails or retries the run, and nothing is emitted while the
+  `agent_workflows` switch is off (a cancellation finalised then exports
+  nothing). A crash between the commit and the emit loses
+  that span; nothing replays it. Nothing is read or emitted while no
+  collector is configured.
+
 **A change needs no restart.** Every process that carries the OpenTelemetry
 SDK (the app, the scheduler, a collector — they share one logging entrypoint)
 installs a tracer provider at start, whether or not a collector is
@@ -1665,8 +1813,8 @@ own memory fold into one `personal_memory` purpose or are left out of the
 lists; "people" are accounts of kind human, so service accounts are not counted
 as people. The tables are server-side only (`agnes pull` never carries them),
 they are not members of `agnes-usage`, and a chat or agent session is refused
-them. The reader is normally the operator's service account; a person an admin
-adds to `Maintainer` uses `agnes query` like for any other table.
+them. A person an admin adds to `Maintainer` uses `agnes query` like for any
+other table.
 
 How this differs from the other ways numbers leave the instance:
 
@@ -1675,26 +1823,54 @@ How this differs from the other ways numbers leave the instance:
 | Product events (`product_events`) | pushed by the worker to a receiver an admin enters | one metadata line per action; the person is a hashed id and an e-mail domain, or absent with `include_person: false` | off |
 | OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
 | Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
-| Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
+| Maintainer ops tables (`maintainer_ops`) | read by a person in `Maintainer` over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
+| Ops export (`ops_export`) | **pushed** once a day by the worker to a Keboola Storage bucket | the same operating numbers, plus version and health; every row tagged with the instance's name | off; an explicit off or a cleared token is never overwritten |
 
-The instance sends nothing for this feature and opens no connection of its
+`maintainer_ops` sends nothing and opens no connection of its
 own, so there is no endpoint to configure and no row in the instance's
 outbound allowlist. Each pull is recorded in the audit log as an internal query
-(`query.internal`) by the service account, naming the tables it read, so an
-admin can see when it ran. Setting it up is the operator's one-time task:
-[`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md).
+(`query.internal`) by the reader, naming the tables read. An admin enables
+access and chooses the people who receive it:
+[`runbooks/maintainer-access.md`](runbooks/maintainer-access.md).
 Who may reach the tables:
-[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package). How the
-service account is protected from removal by an organization admin:
-[`runbooks/protected-identity.md`](runbooks/protected-identity.md).
+[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
+
+## Ops export
+
+The `ops_export` switch (off by default) makes the worker push the maintainer
+tables' numbers instead of waiting for a pull. Once a day (`ops_export.interval_hours`,
+checked by an hourly `ops-export` job that the scheduler registers while the instance is provisioned, by the operator's provisioning call or `agnes admin ops-export setup`) it reads the `ops_*` views with the
+application's own database rights, takes each destination table's columns and
+primary key from the Storage API, and for every table sends one gzipped CSV of
+all its columns through the Storage import service: the daily tables are deleted
+for this instance's recent days and re-sent, so a status that moved leaves no
+stale row, and the snapshot and list tables are upserted (the `_active` list is replaced like a daily table). Each table has its own
+watermark, so one failing table neither stops the others nor widens their
+windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
+`interval_hours`, `window_days`, `include_recent`) are read on every run and the
+token is the vault row `ops_export/token`. Status: `agnes admin ops-export
+status`. It needs the Postgres app-state backend.
+
+Every event is one JSON log line with a stable `message`, `logger=src.ops_export`
+and low-cardinality fields: `ops_export_push_ok`, `ops_export_push_failed`
+(`table`, `http_status`, `error_class`, `reason`, `tables_failed`, `paused`),
+`ops_export_table_failed`, `ops_export_table_missing`, `ops_export_tick` (every
+hourly check of a provisioned instance, with its `state`), `ops_export_disabled`
+(the instance opted out: switch off or token cleared), `ops_export_skipped`,
+`ops_export_overdue` (enabled, with a token, last success older than the interval
+plus two hours), `ops_export_paused` and `ops_export_resumed`. Lines carry the
+class and status of a failure, never a response body, a row or the token. A
+failed run backs off 1, 2, 4, 8 then 12 hours; after five failed runs in a row it
+is marked paused and keeps probing every 12 hours.
 
 ## No telemetry vendor
 
 Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
 points it, with the operator's credential, and is off until they do. The
-maintainer ops tables above are not sent anywhere either: the operator's
-service account pulls them, and only while `maintainer_ops` is on. An
+maintainer ops tables above are not pushed anywhere by `maintainer_ops`: the
+person in Maintainer queries them, and only while it is on. The ops export
+above is the separate, opt-in push of the same numbers to a Storage bucket. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so

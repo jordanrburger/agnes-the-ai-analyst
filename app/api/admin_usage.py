@@ -24,6 +24,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import reads_transcript_derived
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -45,8 +46,10 @@ from src.repositories import (
 )
 from src.usage_ask import (
     RESPONSE_SCHEMA,
+    TRANSCRIPT_DERIVED_EVENT_COLUMNS,
     build_prompt,
     system_prompt,
+    transcript_column_refusal,
     validate_select_only,
 )
 
@@ -112,12 +115,24 @@ def export_usage(
         logger.exception("audit_log write failed for usage.export; continuing")
 
     cols, rows = repo.export_events(filters)
+    if not reads_transcript_derived(user):
+        rows = list(_without_transcript_columns(cols, rows, user.get("id")))
     if format == "csv":
         return _stream_csv(cols, rows)
     elif format == "json":
         return _stream_ndjson(cols, rows)
     else:
         return _stream_parquet(cols, rows)
+
+
+def _without_transcript_columns(cols, rows, own_id):
+    masked = {index for index, name in enumerate(cols) if name in TRANSCRIPT_DERIVED_EVENT_COLUMNS}
+    owner = cols.index("user_id") if "user_id" in cols else None
+    for row in rows:
+        if not masked or (owner is not None and own_id and row[owner] == own_id):
+            yield row
+        else:
+            yield tuple(None if index in masked else value for index, value in enumerate(row))
 
 
 def _stream_csv(cols, rows):
@@ -300,6 +315,18 @@ def ask_usage(
             "llm_ms": llm_ms,
         }
 
+    refusal = None if reads_transcript_derived(user) else transcript_column_refusal(validated.sql, dialect)
+    if refusal is not None:
+        return {
+            "question": question,
+            "sql": validated.sql,
+            "rationale": rationale,
+            "rejected": refusal,
+            "rows": None,
+            "row_count": 0,
+            "llm_ms": llm_ms,
+        }
+
     audit_params: dict[str, Any] = {
         "question_chars": len(question),
         "sql_hash": _sql_hash(validated.sql),
@@ -357,14 +384,13 @@ def ask_usage(
 
 
 def _requeue_projections() -> dict[str, int]:
-    from app.worker.kinds_client_session_projection import enqueue_projections_counted
-    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+    from app.worker.kinds_client_session_projection import requeue_all_projections
+    from src.repositories import RequiresPostgresBackend
 
     try:
-        sessions = client_sessions_repo().forget_projections()
+        queued, failed = requeue_all_projections()
     except RequiresPostgresBackend:
         return {"projections_requeued": 0, "projections_failed": 0}
-    queued, failed = enqueue_projections_counted(sessions)
     return {"projections_requeued": queued, "projections_failed": failed}
 
 
@@ -718,7 +744,7 @@ def next_actions(
     offers, o_capped = collect_server_events(
         usage_repo(), "chat.next_action.offer", events_since, max_events=_NEXT_ACTIONS_EVENT_CAP
     )
-    return summarise_next_actions(
+    body = summarise_next_actions(
         accepts,
         offers,
         contents,
@@ -726,6 +752,10 @@ def next_actions(
         capped=len(contents) >= _NEXT_ACTIONS_CONTENT_CAP,
         events_capped=a_capped or o_capped,
     )
+    if not reads_transcript_derived(admin):
+        body["top_accepted"] = [{**row, "text": None} for row in body["top_accepted"]]
+        body["notes"].append("The text of accepted suggestions needs the transcript access right.")
+    return body
 
 
 class LlmCostResponse(BaseModel):

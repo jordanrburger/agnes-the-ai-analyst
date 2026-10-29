@@ -101,8 +101,13 @@
     };
   }
 
+  function lookNext() {
+    return typeof document !== "undefined" && document.documentElement.dataset.look === "next";
+  }
+
   function pageRow(p) {
-    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where, href: p.href };
+    const where = p.where === "Page" && lookNext() ? "Go to" : p.where;
+    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: where, href: p.href };
   }
 
   const SECTION_KEYWORDS = {
@@ -113,11 +118,24 @@
     files: "documents uploads",
   };
 
+  const PLUGIN_SECTIONS = { skill: "skills", plugin: "plugins", mcp_source: "connections" };
+
   function librarySectionPages(data) {
     const out = [];
     ((data && data.tabs) || []).forEach((tab) => {
       (tab.sections || []).forEach((sec) => {
-        if (!sec || !sec.key || !sec.label) return;
+        const pluginsOn = typeof document !== "undefined" && !!document.getElementById("nav-plugins");
+        if (!sec || !sec.key || !sec.label || (pluginsOn && sec.key === "data_app")) return;
+        if (pluginsOn && PLUGIN_SECTIONS[sec.key]) {
+          out.push({
+            label: "Plugins › " + sec.label,
+            href: "/plugins?view=" + PLUGIN_SECTIONS[sec.key],
+            where: "Page",
+            keywords: SECTION_KEYWORDS[sec.key] || "",
+            sub: "",
+          });
+          return;
+        }
         const anchor = sec.key === "recipe" ? "recipes" : "lib-sec-" + sec.key;
         out.push({
           label: "Library › " + sec.label,
@@ -173,7 +191,7 @@
     if (first === "chats") return "chats";
     if (first === "agents") return "agents";
     if (first === "artifacts") return "artifacts";
-    if (["library", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
+    if (["library", "plugins", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
     return "";
   }
 
@@ -207,7 +225,7 @@
         .map(pageRow),
       query
     ).slice(0, 6);
-    if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });
+    if (pageHits.length) groups.push({ label: lookNext() ? "Places" : "Pages", rows: pageHits });
     const chatHits = titleFirst(chats.filter((s) => matches(s.title, terms)).map(chatRow), query).slice(0, 5);
     if (chatHits.length) groups.push({ label: "Chats", rows: chatHits, tagless: true });
     const agentHits = titleFirst(
@@ -298,6 +316,11 @@
   const ICONS = {
     ask: '<path d="M12 3.5 13.9 9 19.5 12 13.9 15 12 20.5 10.1 15 4.5 12 10.1 9z"/>',
     page: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    chat: '<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z"/>',
+    agent: '<rect x="4" y="8" width="16" height="12" rx="3.5"/><path d="M12 4.2v3.8M9.3 13.5h.01M14.7 13.5h.01"/>',
+    artifact: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8M8 13h8M8 17h4"/>',
+    library: '<path d="M5 4v16M9.5 6v14M14 6v14M17.2 6.4l3.6 13.2"/>',
+    data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
   };
   const SHARED_ICONS = { chat: "chat", agent: "agents", artifact: "artifacts", library: "library", data: "data" };
 
@@ -420,7 +443,8 @@
 
   function icon(row) {
     const name = row.icon;
-    if (row.avatar) {
+    const next = document.documentElement.dataset.look === "next";
+    if (next && row.avatar) {
       const avatar = document.createElement("span");
       avatar.className = "agnes-search-row-ico agnes-search-row-avatar";
       avatar.setAttribute("aria-hidden", "true");
@@ -428,7 +452,7 @@
       avatar.dataset.agentAvatar = row.avatar;
       return avatar;
     }
-    const shared = SHARED_ICONS[name] && window.AgnesIconSvg && window.AgnesIconSvg[SHARED_ICONS[name]];
+    const shared = next && SHARED_ICONS[name] && window.AgnesIconSvg && window.AgnesIconSvg[SHARED_ICONS[name]];
     if (shared) {
       const holder = document.createElement("span");
       holder.innerHTML = shared;

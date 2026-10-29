@@ -459,8 +459,14 @@ async def password_login_web(
             reset_token=hash_token(reset_tok),
             reset_token_created=datetime.now(UTC),
         )
+        from app.auth._common import safe_next_path
+
+        target = safe_next_path(next, default="")
         return RedirectResponse(
-            url=(f"/auth/password/reset?email={quote(user['email'], safe='')}&token={reset_tok}&reason=must_change"),
+            url=(
+                f"/auth/password/reset?email={quote(user['email'], safe='')}&token={reset_tok}&reason=must_change"
+                + (f"&next={quote(target, safe='')}" if target else "")
+            ),
             status_code=303,
         )
 
@@ -502,21 +508,11 @@ async def password_setup(
     repo = users_repo()
     email = (request_body.email or "").strip()
     if sso_forced_for_email(email):
-        # Forced to the sso door — a pre-minted invite must not redeem once
-        # the domain is in the allowlist. The refusal mirrors this
-        # endpoint's existing response pair so an arbitrary string learns
-        # nothing about the allowlist: unknown addresses keep the same 404
-        # they get outside the forced domains, known ones get the same copy
-        # an unknown token gets.
-        if not repo.get_by_email_ci(email):
-            raise HTTPException(status_code=404, detail="User not found")
         raise HTTPException(status_code=400, detail="Invalid setup token")
     # The invitation is minted by user id, so it can sit on a case variant the
     # oldest-wins lookup does not return — resolve by the token it carries.
     user, identity_active = _row_holding_setup_token(repo, email, request_body.token)
     if user is None:
-        if not repo.get_by_email_ci(email):
-            raise HTTPException(status_code=404, detail="User not found")
         raise HTTPException(status_code=400, detail="Invalid setup token")
     if not _token_is_fresh(user.get("setup_token_created"), SETUP_TOKEN_TTL):
         raise HTTPException(status_code=400, detail="Setup token has expired")
@@ -652,6 +648,7 @@ async def reset_confirm(
     token: str = Form(...),
     password: str = Form(...),
     confirm_password: str = Form(...),
+    next_path: str = Form("", alias="next"),
 ):
     """Submit a new password using a reset token.
 
@@ -789,7 +786,17 @@ async def reset_confirm(
     # after the floor so it is never caught by its own revocation.
     repo.revoke_sessions(user["id"])
 
-    response = _redirect(request, "/login/password?msg=password_reset", status_code=302)
+    from app.api.source_credentials import sign_in_landing
+    from app.auth._common import safe_next_path
+
+    target = await sign_in_landing(
+        request, user["id"], safe_next_path(next_path, user_id=user["id"]), provider="password"
+    )
+    response: Response
+    if _wants_json(request):
+        response = JSONResponse({"redirect": target, "password_changed": True})
+    else:
+        response = RedirectResponse(url=target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     # A completed reset signs the person straight in, so it owes the trail the
     # same row the login routes write. No `account_activated` beside it: this

@@ -686,7 +686,7 @@
     display: grid; place-items: center;
     background: var(--ds-kind-data-soft, #e1f3f1);
     color: var(--ds-kind-data, #185a57);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-shadow-color) 7%, transparent);
     font-weight: var(--fw-800, 800); font-size: var(--fs-13, 13px); letter-spacing: -0.01em;
   }
   /* Basis kept well under the sentence's own width: flexbox decides wrapping

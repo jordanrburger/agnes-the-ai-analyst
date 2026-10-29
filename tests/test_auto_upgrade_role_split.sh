@@ -223,6 +223,13 @@ else
             fi
             exit 1
             ;;
+        exec)
+            if [ "${3:-} ${4:-}" = "cat /etc/caddy/Caddyfile" ] && [ -n "${FAKE_CADDY_SEEN:-}" ]; then
+                cat "$FAKE_CADDY_SEEN"
+                exit 0
+            fi
+            exit 1
+            ;;
         rm|pull)
             exit 0
             ;;
@@ -995,6 +1002,40 @@ grep -qF "docker image rm" "$transcript" \
 grep -qF "docker compose up -d" "$transcript" \
     || fail "Q: the upgrade must still proceed"
 echo "OK: Q — a failed container inventory removes nothing and the upgrade proceeds"
+rm -rf "$tmp"
+
+run_caddy_scenario() {
+    local name=$1
+    run_scenario "$name"
+    printf '# caddyfile current\n' > "$tmp/opt/agnes/Caddyfile"
+    printf '%s' "$2" > "$tmp/caddy-seen"
+    rc=0
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        READYZ_STATE_DIR="$readyz_state_dir" \
+        FAKE_TOPOLOGY=single \
+        FAKE_TAG_ID=sha256:sameimage000 \
+        FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+        FAKE_CADDY_SEEN="$tmp/caddy-seen" \
+        WEBHOOK_URL="" \
+        PATH="$fake_bin:$PATH" \
+        bash "$sandboxed" || rc=$?
+    [ "$rc" -eq 0 ] || fail "$name: the tick must exit 0 (got $rc)"
+}
+
+run_caddy_scenario R $'# caddyfile the running container still sees\n'
+grep -qxF "docker compose up -d --no-deps --force-recreate caddy" "$transcript" \
+    || fail "R: a caddy serving a Caddyfile that differs from the host file must be recreated"
+grep -qF "recreated caddy to load the current Caddyfile" "$transcript" \
+    || fail "R: the caddy recreate must be logged"
+[ "$(grep -c '^docker compose up -d' "$transcript")" -eq 1 ] \
+    || fail "R: caddy is the only thing recreated when neither the image nor the config drifted"
+echo "OK: R — a caddy serving a stale Caddyfile is recreated, nothing else is"
+rm -rf "$tmp"
+
+run_caddy_scenario S $'# caddyfile current\n'
+grep -qF -- "--force-recreate caddy" "$transcript" \
+    && fail "S: a caddy already serving the host Caddyfile must be left alone"
+echo "OK: S — a caddy serving the host Caddyfile is left alone"
 rm -rf "$tmp"
 
 echo "OK"

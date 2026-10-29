@@ -1,8 +1,17 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
-import { APP_STATES, HOSTING, KINDS, appStateWord, hostingOf, kindOf } from './appRows'
+import { APP, APP_STATES, HOSTING, PAGE, appStateWord, hostingOf, kindOf } from './appRows'
 import { accessShort, ownerName } from './columns'
-import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } from './state'
+import {
+  DRAFT,
+  FINAL,
+  LIVE_DATA,
+  REPORT,
+  STATIC_DATA,
+  YOU,
+  type FacetKey,
+  type Place,
+} from './state'
 
 const DAY_MS = 86_400_000
 
@@ -56,14 +65,16 @@ export function rowFacets(
   place: Place,
   tagMatch?: TagMatch,
   now = new Date(),
+  readable = false,
 ): RowFacet[] {
   const facets: RowFacet[] = [
     {
       key: 'kind',
       label: 'Kind',
-      values: (row) => [kindOf(row)],
-      order: KINDS,
-      options: KINDS,
+      values: (row) =>
+        !row.app && (row.verifiable_numbers ?? 0) > 0 ? [kindOf(row), REPORT] : [kindOf(row)],
+      order: [PAGE, REPORT, APP],
+      options: [PAGE, REPORT, APP],
     },
     {
       key: 'hosting',
@@ -73,7 +84,7 @@ export function rowFacets(
     },
     {
       key: 'tags',
-      label: 'Tags',
+      label: 'My labels',
       values: (row) => row.my_tags ?? [],
       multi: true,
       match: tagMatch?.match ?? 'all',
@@ -105,7 +116,7 @@ export function rowFacets(
     {
       key: 'owner',
       label: 'Owner',
-      values: (row) => [ownerName(row, me)],
+      values: (row) => [ownerName(row, me, readable)],
       order: [YOU],
     },
     {
@@ -115,7 +126,7 @@ export function rowFacets(
     },
     {
       key: 'topic',
-      label: 'Topic',
+      label: 'Tags',
       values: (row) => row.all_topics ?? [],
       multi: true,
       match: tagMatch?.topicMatch ?? 'any',

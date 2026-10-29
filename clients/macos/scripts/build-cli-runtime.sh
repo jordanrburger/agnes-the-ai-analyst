@@ -7,7 +7,7 @@ repo_dir="$(cd "$client_dir/../.." && pwd)"
 pin_file="$client_dir/cli-runtime.json"
 cache_dir="$client_dir/.build/cli-runtime-cache"
 
-excluded_distributions=(duckdb pyarrow numpy pillow anthropic openai)
+excluded_distributions=(duckdb pyarrow numpy pillow anthropic openai pydantic-ai-slim)
 root_distribution="agnes-the-ai-analyst"
 
 out_dir=""
@@ -140,7 +140,7 @@ for arch in arm64 x86_64; do
   if (( ${#resolved_here[@]} > 0 )); then
     python3 -I "$script_dir/requirements_blocks.py" drop "$requirements" "$arch_requirements" "${resolved_here[@]}"
     printf '%s\n' "${resolved_here[@]}" > "$work_dir/resolve-$arch.in"
-    uv pip compile --quiet "$work_dir/resolve-$arch.in" \
+    uv pip compile --quiet --no-config "$work_dir/resolve-$arch.in" \
       --python-platform "$triple" \
       --python-version "$python_minor" \
       --only-binary :all: \
@@ -152,7 +152,7 @@ for arch in arm64 x86_64; do
     cp "$requirements" "$arch_requirements"
   fi
 
-  MACOSX_DEPLOYMENT_TARGET=14.0 uv pip install \
+  MACOSX_DEPLOYMENT_TARGET=14.0 uv pip install --no-config \
     --target "$site" \
     --python-platform "$triple" \
     --python-version "$python_minor" \

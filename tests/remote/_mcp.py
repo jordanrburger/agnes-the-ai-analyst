@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
+from src.artifacts.agent_access import FENCE_BEGIN, FENCE_END
 from tests.remote._client import RemoteClient, brief, json_or_none
 
 MCP_PATH = "/api/mcp/http"
 MCP_PROTOCOL_VERSION = "2025-03-26"
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 CLIENT_INFO = {"name": "agnes-rc-regression", "version": "1"}
+FENCED_TEXT_RE = re.compile(
+    rf"{re.escape(FENCE_BEGIN)} (?P<nonce>[0-9a-f]{{16}})>>>\n(?P<text>.*)\n{re.escape(FENCE_END)} (?P=nonce)>>>",
+    re.DOTALL,
+)
 
 
 class McpError(AssertionError):
@@ -115,3 +121,8 @@ def rpc_messages(response: httpx.Response) -> list[dict]:
 
 def open_session(client: RemoteClient) -> McpSession:
     return McpSession(client).initialize()
+
+
+def unfence(value: object) -> str | None:
+    match = FENCED_TEXT_RE.fullmatch(value) if isinstance(value, str) else None
+    return match["text"] if match else None

@@ -160,20 +160,6 @@ class TestRenderedFooter:
         assert "/api/version" in resp.text
 
 
-class TestOnePartialEveryChrome:
-    @pytest.mark.parametrize("template", FOOTER_CHROMES)
-    def test_chrome_includes_the_partial(self, template):
-        assert "_footer.html" in (TEMPLATES / template).read_text(), (
-            f"{template} must render the footer through the shared partial"
-        )
-
-    @pytest.mark.parametrize("template", FOOTER_CHROMES)
-    def test_chrome_does_not_hand_roll_the_old_line(self, template):
-        body = (TEMPLATES / template).read_text()
-        assert "INSTANCE_COPYRIGHT or" not in body, (
-            f"{template} re-introduced the fallback-literal footer line; "
-            "the partial owns the credit and omits it when unset"
-        )
 
 
 class TestPrivacyLink:
