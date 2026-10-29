@@ -47,7 +47,8 @@ if [[ -f "$RUN_DIR/uvicorn.pid" ]]; then
 fi
 
 if [[ -f "$RUN_DIR/state/pg/PG_VERSION" ]]; then
-  LC_ALL=C pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
+  source "$(dirname "$0")/pg-env.sh"
+  LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
 fi
 rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/web-build.log" "$RUN_DIR/stub.log" "$RUN_DIR/web-watch.log"
 

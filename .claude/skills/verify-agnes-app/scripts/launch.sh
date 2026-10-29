@@ -17,6 +17,7 @@ RUN_DIR="${RUN_DIR%/}"
 STATE="$RUN_DIR/state"
 DB_URL="postgresql+psycopg://agnes@127.0.0.1:$PG_PORT/agnes"
 
+source "$ROOT/.claude/skills/verify-agnes-app/scripts/pg-env.sh"
 for tool in initdb pg_ctl createdb psql lsof curl; do
   command -v "$tool" >/dev/null || { echo "launch: $tool not on PATH (Postgres: brew install postgresql@18)" >&2; exit 1; }
 done
@@ -45,11 +46,16 @@ if [[ "${AGNES_VERIFY_SKIP_WEB_BUILD:-0}" != 1 ]]; then
     || { tail -20 "$RUN_DIR/web-build.log" >&2; exit 1; }
 fi
 
-if [[ ! -f "$STATE/pg/PG_VERSION" ]]; then
-  LC_ALL=C initdb -D "$STATE/pg" -U agnes --auth=trust --locale=C -E UTF8 >"$STATE/initdb.log"
+if [[ ${#AS_PG[@]} -gt 0 ]]; then
+  chmod 711 "$STATE"
+  mkdir -p "$STATE/pg" && touch "$STATE/pg.log"
+  chown postgres "$STATE/pg" "$STATE/pg.log" && chmod 700 "$STATE/pg"
 fi
-if ! LC_ALL=C pg_ctl -D "$STATE/pg" status >/dev/null 2>&1; then
-  LC_ALL=C pg_ctl -D "$STATE/pg" -w -l "$STATE/pg.log" \
+if [[ ! -f "$STATE/pg/PG_VERSION" ]]; then
+  LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} initdb -D "$STATE/pg" -U agnes --auth=trust --locale=C -E UTF8 >"$STATE/initdb.log"
+fi
+if ! LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$STATE/pg" status >/dev/null 2>&1; then
+  LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$STATE/pg" -w -l "$STATE/pg.log" \
     -o "-p $PG_PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=''" start >/dev/null
 fi
 psql -h 127.0.0.1 -p "$PG_PORT" -U agnes -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='agnes'" | grep -q 1 \
