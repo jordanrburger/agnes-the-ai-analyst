@@ -30,6 +30,7 @@ export interface BuilderSearch {
   schedule?: string
   newSchedule?: boolean
   tool?: string
+  tab?: 'preview'
 }
 
 export interface BuilderOptions {
@@ -185,7 +186,9 @@ export function useAgentBuilder(
       .then((created) => {
         createdId.current = created.id
         handoff.current = created.id
-        setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
+        setExitTo(
+          `/agents/build?open=${encodeURIComponent(created.id)}${search.tab ? `&tab=${search.tab}` : ''}`,
+        )
         return created
       })
       .catch((failure: unknown) => {

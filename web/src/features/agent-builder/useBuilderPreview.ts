@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { agentBuilderApi } from './api'
 import type { BuilderAgent, PageContext } from './model'
@@ -107,6 +107,14 @@ export function useBuilderPreview(api: ApiClient, builder: AgentBuilder, recipie
     pending.current = null
     setOpened(null)
   }
+  const currentId = agent?.id ?? null
+  const restartRef = useRef(restart)
+  restartRef.current = restart
+  useEffect(() => {
+    if (!currentId || !agentId.current || agentId.current === currentId) return
+    agentId.current = null
+    restartRef.current()
+  }, [currentId])
   return {
     controller: { ...controller, restart },
     stale: !!shown && !!agent && runtimeFingerprint(agent) !== shown.key,

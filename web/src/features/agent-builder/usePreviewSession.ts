@@ -30,7 +30,9 @@ export function usePreviewSession(options: PreviewHookOptions) {
       readOnly: () => latest.current.readOnly?.() ?? false,
       sessionExtras: () => latest.current.sessionExtras?.() ?? {},
       onSession: (id, fresh) => latest.current.onSession?.(id, fresh),
-      onAssistant: options.onAssistant && ((raw) => latest.current.onAssistant?.(raw) ?? Promise.resolve(null)),
+      onAssistant:
+        options.onAssistant &&
+        ((raw) => latest.current.onAssistant?.(raw) ?? Promise.resolve(null)),
       onToolCall: (frame) => latest.current.onToolCall?.(frame),
       onDailyLimit: () => latest.current.onDailyLimit?.(),
       newSubmitId: options.newSubmitId,

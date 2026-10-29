@@ -17,7 +17,11 @@ export function BuilderCards({ question, approval, brand, onAnswer, onDecide }: 
     <>
       {question && (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          {question.refusal && <Note tone="warn" role="alert">{question.refusal}</Note>}
+          {question.refusal && (
+            <Note tone="warn" role="alert">
+              {question.refusal}
+            </Note>
+          )}
           <QuestionDecisionView
             card={{
               kind: 'question',

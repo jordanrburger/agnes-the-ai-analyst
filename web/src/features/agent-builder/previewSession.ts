@@ -207,8 +207,11 @@ export function createPreviewSession(options: PreviewOptions) {
     s.phase = phase
     publish()
   }
-  const copy = (message: string | null | undefined, kind: string | null | undefined, extra?: object) =>
-    errorCopy(message, kind, noun, extra ? extraOf(extra) : undefined, readOnly())
+  const copy = (
+    message: string | null | undefined,
+    kind: string | null | undefined,
+    extra?: object,
+  ) => errorCopy(message, kind, noun, extra ? extraOf(extra) : undefined, readOnly())
 
   const closeSocket = (keep?: OpenHandle) => {
     s.socket?.close()
@@ -384,8 +387,7 @@ export function createPreviewSession(options: PreviewOptions) {
         if (/^daily_budget/i.test(frame.kind)) onDailyLimit?.()
         s.stream = ''
         s.phase = null
-        const names =
-          !!s.pending && !!frame.client_msg_id && frame.client_msg_id === s.pending.id
+        const names = !!s.pending && !!frame.client_msg_id && frame.client_msg_id === s.pending.id
         if ((names && frame.persisted === false) || PRE_PERSIST_KINDS.test(frame.kind))
           takeBack(frame.client_msg_id)
         publish()

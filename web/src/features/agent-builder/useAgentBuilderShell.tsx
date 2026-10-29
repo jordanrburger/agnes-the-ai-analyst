@@ -1,8 +1,14 @@
 import { Button, Tooltip, TooltipProvider } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ConfirmAction, StateView, type OverflowMenuItem } from '../../patterns'
+import {
+  ConfirmAction,
+  StateView,
+  type DetailPageProps,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { BuilderShellProps } from '../../patterns/BuilderShell'
 import type { LeaveCopy } from '../../patterns/leaveGuard'
@@ -10,6 +16,7 @@ import { toast } from '../../patterns/toast'
 import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
+import type { AboutInfo } from './aboutModel'
 import { agentBuilderApi } from './api'
 import { BuildPane } from './BuildPane'
 import { ChannelsSection } from './ChannelsSection'
@@ -19,6 +26,7 @@ import { BoundariesSection } from './BoundariesSection'
 import { ConfigPane } from './ConfigPane'
 import { plannedSurfaces } from './ingredients'
 import { InstructionHistorySection } from './InstructionHistorySection'
+import { LeadTabs, type LeadTab } from './LeadTabs'
 import {
   displayName,
   isSharedOrWaiting,
@@ -27,13 +35,16 @@ import {
   type BuilderAgent,
   type IndexRow,
 } from './model'
+import { PreviewPane } from './PreviewPane'
 import { SchedulesSection } from './SchedulesSection'
 import { StandingSection } from './StandingSection'
+import { RECIPIENT_NOTE, useAboutPage } from './useAboutPage'
 import { useAgentBuilder, type BuilderSearch } from './useAgentBuilder'
 import { useAutonomy, type AutonomyTarget } from './useAutonomy'
 import { useHiddenSection } from './useHiddenSection'
 import { channelsHidden } from './channels'
 import { historyHidden } from './instructionHistory'
+import { useBuilderPreview } from './useBuilderPreview'
 import { useIngredientSections } from './useIngredientSections'
 import { useScheduleTemplate } from './useScheduleTemplate'
 
@@ -74,11 +85,21 @@ function ShareButton({ row, onClick }: { row: IndexRow | null; onClick: () => vo
   )
 }
 
+export interface AgentBuilderView {
+  shell: BuilderShellProps
+  about: DetailPageProps<AboutInfo> | null
+}
+
+const previewNote = (isNew: boolean) =>
+  isNew
+    ? 'A real session with this agent. Your first message saves it as a draft.'
+    : 'A real session with this agent, using the configuration on the right.'
+
 export function useAgentBuilderShell(
   api: ApiClient,
   search: BuilderSearch,
   isAdmin: boolean,
-): BuilderShellProps {
+): AgentBuilderView {
   const afterCreate = useRef<(created: BuilderAgent) => Promise<unknown>>(async () => undefined)
   const builder = useAgentBuilder(api, search, {
     onCreated: (created) => afterCreate.current(created),
@@ -97,6 +118,34 @@ export function useAgentBuilderShell(
   const [deleting, setDeleting] = useState(false)
   const client = agentBuilderApi(api)
   const ready = builder.load.kind === 'ready' ? builder.load : null
+  const recipient = !!ready && !builder.editable && !builder.isNew
+  const preview = useBuilderPreview(api, builder, recipient)
+  const about = useAboutPage(
+    api,
+    recipient && ready
+      ? {
+          agent: ready.agent,
+          row: ready.row,
+          context: ready.context,
+          status: headerStatus(ready.row, ready.agent),
+        }
+      : null,
+    preview,
+  )
+  const navigate = useNavigate()
+  const [focusKey, setFocusKey] = useState(0)
+  const tab: LeadTab = search.tab ?? 'build'
+  const setTab = (next: LeadTab) => {
+    if (next === 'preview') setFocusKey((key) => key + 1)
+    void navigate({
+      to: '/agents/build',
+      search: (prev: BuilderSearch) => ({
+        ...prev,
+        tab: next === 'preview' ? ('preview' as const) : undefined,
+      }),
+      replace: true,
+    })
+  }
   const standingShown = !!ready?.context.switches.standing_instructions && !builder.isNew
   const firstIngredient = standingShown ? 3 : 2
   const ingredients = useIngredientSections(api, {
@@ -196,7 +245,7 @@ export function useAgentBuilderShell(
   })
 
   if (builder.load.kind !== 'ready') {
-    return {
+    const shell: BuilderShellProps = {
       header: { title: 'Agent', back: BACK },
       configLabel: 'Configuration',
       config: null,
@@ -210,6 +259,7 @@ export function useAgentBuilderShell(
         ? { config: <StateView state="loading" message="Loading agent…" /> }
         : {}),
     }
+    return { shell, about: null }
   }
 
   const { agent, row, context } = builder.load
@@ -348,7 +398,7 @@ export function useAgentBuilderShell(
         (channelsGone ? 0 : 1) +
         (context.switches.instruction_history && !historyGone ? 1 : 0)
       : firstIngredient + 4
-  return {
+  const shell: BuilderShellProps = {
     header,
     configLabel: 'Configuration',
     configHint: 'what this agent is, editable by hand',
@@ -430,18 +480,38 @@ export function useAgentBuilderShell(
     ),
     dirty,
     leave: leaveCopy(isNew, agent.name.trim()),
-    chatLabel: 'Build',
+    chatLabel: 'Conversation',
     chat: (
-      <BuildPane
-        api={api}
-        agent={agent}
-        isNew={isNew}
-        readOnly={!editable}
-        context={builder.load.context}
-        templateId={search.template}
-        save={builder.save}
-        apply={builder.apply}
+      <LeadTabs
+        tab={tab}
+        onTab={setTab}
+        build={
+          <BuildPane
+            api={api}
+            agent={agent}
+            isNew={isNew}
+            readOnly={!editable}
+            context={builder.load.context}
+            templateId={search.template}
+            save={builder.save}
+            apply={builder.apply}
+          />
+        }
+        preview={
+          <PreviewPane
+            controller={preview.controller}
+            brand={name}
+            emptyText={`Talk to ${name} the way your team will.`}
+            placeholder={`Ask ${name}…`}
+            greeting={preview.greeting}
+            note={recipient ? RECIPIENT_NOTE : previewNote(isNew)}
+            stale={preview.stale}
+            locked={agent.name.trim() ? null : 'Start by defining your agent.'}
+            focusKey={focusKey}
+          />
+        }
       />
     ),
   }
+  return { shell, about }
 }
