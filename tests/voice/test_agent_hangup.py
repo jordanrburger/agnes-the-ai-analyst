@@ -27,6 +27,11 @@ def make_session(*, outbound: bool = True) -> VoiceSession:
     s._hangup_task = None
     s._loud_chunks = 0
     s._speech_seen = False
+    s._goodbye_armed = False
+    s._unconfirmed_at = None
+    s._rearms = 0
+    s._agent_turn_open = False
+    s.UNCONFIRMED_QUIET_S = 0.1
     s._hanging_up = False
     s._saying_goodbye = False
     s._caller_heard = False
@@ -34,7 +39,6 @@ def make_session(*, outbound: bool = True) -> VoiceSession:
     s.played = set()
     s._next_mark = 0
     s._session = None
-    s.AGENT_HANGUP_DRAIN_MAX_S = 0.3
 
     async def end_turn():
         return None
@@ -204,7 +208,6 @@ def test_caller_speech_between_the_goodbye_and_the_turn_end_prevents_arming(betw
 def test_the_grace_starts_only_after_the_goodbye_audio_has_played():
     s = make_session()
     s._pending_marks = {1}
-    s.AGENT_HANGUP_DRAIN_MAX_S = 2.0
 
     async def scenario(s):
         await after_a_question(s)
@@ -212,6 +215,7 @@ def test_the_grace_starts_only_after_the_goodbye_audio_has_played():
         await asyncio.sleep(0.3)
         assert s.outcome is None
         s.played = {1}
+        s._poll_agent_hangup()
 
     assert run((s, scenario)).outcome == ("ended", "agent_hangup")
 
@@ -242,3 +246,85 @@ def test_an_end_call_cancels_the_pending_timer_and_stops_once():
 
     run((s, scenario))
     assert stops == [("ended", "agent_hangup")]
+
+
+def test_a_goodbye_whose_last_audio_plays_after_a_long_delay_still_hangs_up_once_it_has():
+    s = make_session()
+    s._pending_marks = {1}
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+        await asyncio.sleep(0.5)
+        assert s.outcome is None and s._goodbye_armed
+        s.played = {1}
+        s._poll_agent_hangup()
+
+    assert run((s, scenario)).outcome == ("ended", "agent_hangup")
+
+
+def test_caller_speech_between_two_goodbye_fragments_is_not_forgotten():
+    s = make_session()
+
+    async def scenario(s):
+        await after_a_question(s)
+        await s._on_event(OutputTranscript("Děkuji za váš čas,"))
+        for _ in range(3):
+            s._watch_caller_speech(loud())
+        await s._on_event(OutputTranscript(" na shledanou."))
+        await s._on_event(TurnComplete())
+        assert s._hangup_task is None and s._unconfirmed_at is not None
+
+    assert run((s, scenario)).outcome is None
+
+
+def test_unconfirmed_noise_pauses_the_hangup_and_the_quiet_line_rearms_it():
+    s = make_session()
+    s.AGENT_HANGUP_GRACE_S = 0.3
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+        for _ in range(3):
+            s._watch_caller_speech(loud())
+        assert s._hangup_task is None
+        for _ in range(3):
+            s._watch_caller_speech(quiet())
+        await asyncio.sleep(0.15)
+        s._poll_agent_hangup()
+        assert s._hangup_task is not None
+
+    assert run((s, scenario)).outcome == ("ended", "agent_hangup")
+
+
+def test_noise_that_keeps_coming_back_stops_rearming_after_two_tries():
+    s = make_session()
+    s.AGENT_HANGUP_GRACE_S = 0.5
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+        for _ in range(3):
+            for _ in range(3):
+                s._watch_caller_speech(loud())
+            s._watch_caller_speech(quiet())
+            await asyncio.sleep(0.15)
+            s._poll_agent_hangup()
+        assert not s._goodbye_armed
+        await asyncio.sleep(0.6)
+
+    assert run((s, scenario)).outcome is None
+
+
+def test_a_confirmed_caller_transcript_ends_the_pending_hangup_for_good():
+    s = make_session()
+
+    async def scenario(s):
+        await after_a_question(s)
+        await say_turn(s, GOODBYE)
+        await s._on_event(InputTranscript("Moment"))
+        assert not s._goodbye_armed
+        await asyncio.sleep(0.2)
+        s._poll_agent_hangup()
+
+    assert run((s, scenario)).outcome is None
