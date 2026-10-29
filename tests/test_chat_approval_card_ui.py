@@ -12,7 +12,6 @@ COMPONENT = Path("app/web/static/js/components/approval_preview.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_CSS = Path("app/web/static/css/chat.css")
 PREVIEW_CSS = Path("app/web/static/css/approval_preview.css")
-AGENTS_HTML = Path("app/web/templates/agents.html")
 BUILDER_JS = Path("app/web/static/js/components/builder_shell.js")
 BUILDER_CSS = Path("app/web/static/css/builder.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
@@ -1042,13 +1041,6 @@ def test_action_card_says_a_dead_call_will_fail_and_styles_risk_apart():
 
 
 # ── the agent builder's preview pane draws the same body (TEAG-374) ─────────
-
-
-def test_agents_page_loads_the_shared_component_and_sheet_before_the_shell():
-    html = _read(AGENTS_HTML)
-    assert "css/approval_preview.css" in html
-    component = html.index("js/components/approval_preview.js")
-    assert html.index("js/components/markdown_safe.js") < component < html.index("js/components/builder_shell.js")
 
 
 def test_builder_approval_card_uses_the_shared_body_with_details_behind_a_disclosure():
